@@ -20,8 +20,6 @@ use crate::ui::{EVENTS, Event};
 
 const ROWS: usize = 5;
 const COLUMNS: usize = 4;
-/// Keys of the matrix, the place without a key included.
-pub const COUNT: u8 = (ROWS * COLUMNS) as u8;
 
 const SCAN: Duration = Duration::from_millis(20);
 /// Between driving a row and reading the columns, and after letting it
@@ -114,7 +112,6 @@ pub async fn task(pins: Pins) {
                     .send(Event::Key {
                         key: n as u8,
                         down: now & 1 << n != 0,
-                        keys: now,
                     })
                     .await;
             }

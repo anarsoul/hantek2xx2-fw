@@ -206,6 +206,16 @@ generator). So the FPGA takes a capture by itself when it comes up, the
 state of a complete capture is 4, not 5 as guessed under "Scan" below,
 and the registers can be read without PC0 driven high.
 
+Seen on the same device with the open firmware running the scope (channel
+1 alone, 1 ms/div, `pre` and `bak` 1536, auto sweep, nothing on the
+input, PC0 still floating): a write of `01` to register `17` does start
+an acquisition, and 17 captures a second came, each read whole and
+started again with that write alone. The status between two captures was
+`08` mostly, `0c` and `28` now and then, and `12` when complete: states
+2, 3 and 4, bit 0 clear in an auto sweep that found no edge, and a bit 5
+that is not in the table above. The samples were 130 to 137 with the
+offset DAC at 33400.
+
 ## The capture
 
 ### Memory of the FPGA

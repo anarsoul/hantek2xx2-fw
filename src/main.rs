@@ -24,7 +24,6 @@ use embassy_stm32::rcc::{
     PllSource, Sysclk,
 };
 use embassy_stm32::time::Hertz;
-use embassy_time::Timer;
 
 /// The clocks of the stock firmware, see "The clock" in `docs/README.md`:
 /// an 8 MHz crystal, PLL times 9, SYSCLK, HCLK and PCLK2 72 MHz, PCLK1
@@ -146,27 +145,11 @@ async fn main(spawner: Spawner) {
             miso: p.PA6,
             mosi: p.PA7,
             cs: fpga_cs,
+            led_run: Output::new(p.PE5, Level::Low, Speed::Low),
+            led_stop: Output::new(p.PE3, Level::High, Speed::Low),
         })
         .unwrap(),
     );
 
-    // The two LEDs of the Run/Stop key. A heartbeat until there is
-    // something to run or stop.
-    spawner.spawn(
-        heartbeat(
-            Output::new(p.PE5, Level::High, Speed::Low),
-            Output::new(p.PE3, Level::Low, Speed::Low),
-        )
-        .unwrap(),
-    );
-
     ui::run(lcd, mcu).await
-}
-
-#[embassy_executor::task]
-async fn heartbeat(mut run: Output<'static>, _stop: Output<'static>) {
-    loop {
-        Timer::after_millis(500).await;
-        run.toggle();
-    }
 }

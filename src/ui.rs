@@ -11,6 +11,7 @@ use embedded_graphics::mono_font::MonoTextStyleBuilder;
 use embedded_graphics::mono_font::ascii::FONT_9X15;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
+use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::{Baseline, Text};
 
 use crate::fpga;
@@ -20,9 +21,8 @@ use crate::mcu::Mcu;
 
 #[derive(Clone, Copy)]
 pub enum Event {
-    /// A key went down or up. `keys` has a bit for every key that is down
-    /// now, bit `key`.
-    Key { key: u8, down: bool, keys: u32 },
+    /// A key went down or up.
+    Key { key: u8, down: bool },
     Battery {
         mv: u32,
         external: bool,
@@ -36,6 +36,8 @@ pub enum Event {
         status: Option<u8>,
         counters: fpga::Counters,
     },
+    /// A capture is in `fpga::TRACE` to be drawn.
+    Capture(fpga::Capture),
 }
 
 /// Events for the screen. A sender waits when it is full.
@@ -46,6 +48,37 @@ const LEFT: i32 = 6;
 const LINE_HEIGHT: i32 = 18;
 /// Characters of the font that fit in a line.
 const COLUMNS: usize = 34;
+
+/// Where the trace is drawn: 12 divisions of 25 pixels across, and the
+/// 256 values of a sample on what is left below the text.
+const TRACE_LEFT: i32 = 10;
+const TRACE_TOP: i32 = 134;
+const TRACE_HEIGHT: i32 = 104;
+const TRACE_BACKGROUND: Rgb565 = Rgb565::BLACK;
+
+/// The row of the screen for a sample. 255 is at the top.
+fn trace_y(sample: u8) -> i32 {
+    TRACE_TOP + (255 - i32::from(sample)) * (TRACE_HEIGHT - 1) / 255
+}
+
+/// Draws the trace over the last one, column by column.
+fn draw_trace(lcd: &mut Lcd) {
+    let trace = fpga::TRACE.lock(|t| *t.borrow());
+    for (x, &(min, max)) in trace.iter().enumerate() {
+        let x = TRACE_LEFT + x as i32;
+        let top = trace_y(max);
+        let bottom = trace_y(min);
+        // The LCD cannot fail.
+        let _ = lcd.fill_solid(
+            &Rectangle::new(Point::new(x, TRACE_TOP), Size::new(1, TRACE_HEIGHT as u32)),
+            TRACE_BACKGROUND,
+        );
+        let _ = lcd.fill_solid(
+            &Rectangle::new(Point::new(x, top), Size::new(1, (bottom - top + 1) as u32)),
+            Rgb565::YELLOW,
+        );
+    }
+}
 
 /// A line of text of a fixed length. What does not fit is dropped.
 struct Line {
@@ -109,9 +142,22 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         Rgb565::WHITE,
         format_args!("MCU: {:?}, j_id {}", mcu.kind, mcu.j_id),
     );
-    draw_line(&mut lcd, 3, Rgb565::WHITE, format_args!("Battery: ..."));
-    draw_line(&mut lcd, 5, Rgb565::WHITE, format_args!("Key: none yet"));
-    draw_line(&mut lcd, 8, Rgb565::WHITE, format_args!("FPGA: ..."));
+    draw_line(&mut lcd, 2, Rgb565::WHITE, format_args!("Battery: ..."));
+    draw_line(&mut lcd, 3, Rgb565::WHITE, format_args!("Key: none yet"));
+    draw_line(&mut lcd, 4, Rgb565::WHITE, format_args!("FPGA: ..."));
+    draw_line(
+        &mut lcd,
+        6,
+        Rgb565::WHITE,
+        format_args!("CH1: no capture yet"),
+    );
+    let _ = lcd.fill_solid(
+        &Rectangle::new(
+            Point::new(TRACE_LEFT, TRACE_TOP),
+            Size::new(fpga::COLUMNS as u32, TRACE_HEIGHT as u32),
+        ),
+        TRACE_BACKGROUND,
+    );
 
     loop {
         match EVENTS.receive().await {
@@ -121,7 +167,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 charging,
             } => draw_line(
                 &mut lcd,
-                3,
+                2,
                 Rgb565::GREEN,
                 format_args!(
                     "Battery: {}.{:03} V{}{}",
@@ -131,46 +177,49 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     if charging { ", charging" } else { "" },
                 ),
             ),
-            Event::FpgaVersion(Some(v)) => {
-                let mut line = Line::new();
-                let _ = line.write_str("FPGA:");
-                for b in v {
-                    let _ = write!(line, " {:02x}", b);
-                }
-                draw_line(
-                    &mut lcd,
-                    8,
-                    Rgb565::GREEN,
-                    format_args!("{}", line.padded()),
-                );
-            }
+            // Byte 6 is what the stock firmware shows as `FPGA : V07`.
+            Event::FpgaVersion(Some(v)) => draw_line(
+                &mut lcd,
+                4,
+                Rgb565::GREEN,
+                format_args!("FPGA: V{:02x}", v[6]),
+            ),
             Event::FpgaVersion(None) => {
-                draw_line(&mut lcd, 8, Rgb565::RED, format_args!("FPGA: no answer"))
+                draw_line(&mut lcd, 4, Rgb565::RED, format_args!("FPGA: no answer"))
             }
-            Event::FpgaStatus { status, counters } => {
-                match status {
-                    Some(s) => draw_line(
-                        &mut lcd,
-                        9,
-                        Rgb565::WHITE,
-                        format_args!("Status: {:02x}", s),
-                    ),
-                    None => draw_line(&mut lcd, 9, Rgb565::RED, format_args!("Status: no answer")),
-                }
-                draw_line(
-                    &mut lcd,
-                    10,
-                    Rgb565::WHITE,
-                    format_args!(
-                        "Reads: {}, no answer: {}",
-                        counters.transfers, counters.unanswered
-                    ),
-                );
-            }
-            Event::Key { key, down, keys } => {
-                draw_line(
+            Event::FpgaStatus { status, counters } => match status {
+                Some(s) => draw_line(
                     &mut lcd,
                     5,
+                    Rgb565::WHITE,
+                    format_args!(
+                        "St {:02x} rd {} na {} drop {}",
+                        s, counters.transfers, counters.unanswered, counters.dropped
+                    ),
+                ),
+                None => draw_line(
+                    &mut lcd,
+                    5,
+                    Rgb565::RED,
+                    format_args!(
+                        "St -- rd {} na {} drop {}",
+                        counters.transfers, counters.unanswered, counters.dropped
+                    ),
+                ),
+            },
+            Event::Capture(c) => {
+                draw_trace(&mut lcd);
+                draw_line(
+                    &mut lcd,
+                    6,
+                    Rgb565::YELLOW,
+                    format_args!("CH1: min {} max {} mean {}", c.min, c.max, c.mean),
+                );
+            }
+            Event::Key { key, down } => {
+                draw_line(
+                    &mut lcd,
+                    3,
                     Rgb565::WHITE,
                     format_args!(
                         "Key: {} {}, code {}",
@@ -179,13 +228,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         key + 1,
                     ),
                 );
-                // The keys that are down, as many as fit.
-                let mut held = Line::new();
-                let _ = held.write_str("Down:");
-                for n in (0..keys::COUNT).filter(|n| keys & 1 << n != 0) {
-                    let _ = write!(held, " {}", keys::name(n));
+                if down && keys::name(key) == "Run/Stop" {
+                    // Lost if four are waiting already.
+                    let _ = fpga::COMMANDS.try_send(fpga::Command::RunStop);
                 }
-                draw_line(&mut lcd, 6, Rgb565::CYAN, format_args!("{}", held.padded()));
             }
         }
     }
