@@ -45,8 +45,8 @@ count y from the bottom.
   level on the right edge, trigger position on the top edge.
 - Measurements: one or two lines in a dark box at the bottom left inside
   the grid, the source channel's colour.
-- Colours (RGB565 near these): CH1 amber `#FAC775`, CH2 light blue
-  `#85B7EB`, trigger orange `#EF9F27`, grid `#3a3a3a` dotted and
+- Colours (RGB565 near these): CH1 yellow `#FFFF00`, CH2 blue
+  `#4090FF`, trigger orange `#EF9F27`, grid `#3a3a3a` dotted and
   `#5e5e5e` solid, text `#D1D1D1`, bars `#1c1c1c`, cells `#2c2c2c`,
   background black. Keep them in one module of constants.
 - Font: one monospace font for everything, about 6 × 11 px for bars and

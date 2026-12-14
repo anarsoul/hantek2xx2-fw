@@ -17,8 +17,8 @@ pub const BACKGROUND: Rgb565 = Rgb565::BLACK;
 pub const BAR: Rgb565 = rgb(0x1c, 0x1c, 0x1c);
 pub const TEXT: Rgb565 = rgb(0xd1, 0xd1, 0xd1);
 pub const ERROR: Rgb565 = Rgb565::RED;
-/// The two channels.
-pub const CHANNEL_COLOURS: [Rgb565; 2] = [rgb(0xfa, 0xc7, 0x75), rgb(0x85, 0xb7, 0xeb)];
+/// The two channels: yellow, as in the stock firmware, and blue.
+pub const CHANNEL_COLOURS: [Rgb565; 2] = [rgb(0xff, 0xff, 0x00), rgb(0x40, 0x90, 0xff)];
 /// The marks of the trigger.
 pub const TRIGGER: Rgb565 = rgb(0xef, 0x9f, 0x27);
 /// The dots of the divisions.
