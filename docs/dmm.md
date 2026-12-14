@@ -9,6 +9,34 @@ not measure anything: it sets the chip's function pins and "presses" its keys
 through shift registers, switches the input path, and reads the LCD segments
 the chip sends over its serial output.
 
+## What the datasheets say
+
+The datasheet of the CS7721 (`CS7721 Datasheet - EN.pdf` at the top of this
+repository) is two pages: 4000 counts, three conversions a second, a supply
+of 2.4 to 3.6 V, a 4 MHz crystal, a buzzer driver of about 2.7 kHz, a serial
+output. It has no pins and no protocol. The CS7721 is said to be pin
+compatible with the FS9721_LP3 of Fortune Semiconductor, whose datasheet
+(Rev. 2.1) has both, and what the stock firmware does fits it:
+
+- The function code is the pins MEA4 to MEA1, open for 1: `1010` DC V,
+  `1001` AC V, `1011` DC mV, `1000` A, `1110` mA, `1100` uA, `0111`
+  capacitance, `1101` resistance, diode and continuity, which the SELECT key
+  goes through in this order, `0101` frequency and duty cycle. These are bits
+  4 to 1 of register A below as the stock firmware writes them. In the
+  current functions SELECT changes between DC and AC.
+- The keys are SELECT, RANGE (manual range: a press goes a range up, 2 s
+  go back to auto; not for frequency and capacitance), REL, HOLD, Hz/DUTY and
+  RESET, and an input ENTX that turns the serial output on while it is held.
+  Of these the stock firmware drives SELECT and one more, bit 7 of register
+  A (G: RESET). Bits 0 and 5 of register A may be two more of them (G); they
+  were not tried.
+- The frame is the LCD table, as below. Byte 14 is a symbol the maker of the
+  meter chooses; it is `8` in every frame seen.
+- The chip beeps by itself at a key, and in continuity below 50 ohm. It
+  turns itself off after 30 minutes, but not while the serial output is on.
+- In AC V the RANGE key is the way to AC mV, which the stock firmware does
+  not have.
+
 ## Serial data, CS7721 to MCU (C)
 
 - USART2, RX only, PA3 floating input, 2400 baud 8N1 (`0x0802a498`,
@@ -78,7 +106,11 @@ move together: the input path (G: relays or analog switches; the two-step
 writes 50..100 ms apart look like latching relays or a make-before-break
 order).
 
-Functions and what they write (C). "A4321" is bits 4..1 of register A.
+Functions and what they write (C). "A4321" is bits 4..1 of register A. The
+order is: the code, a wait, the first write of register B, a wait, the
+second, a wait; for resistance, continuity and diode the second code and a
+wait after that, then SELECT. The A and mA functions wait for 750 ms and
+then look at byte 1 of the last frame for AC or DC.
 
 | Function | Code | A4321 | Register B | Delays | After |
 | --- | --- | --- | --- | --- | --- |
@@ -122,3 +154,33 @@ four low), then USART2 (`0x0802a498`).
 The MCU's buzzer (TIM8, see [power.md](power.md)) is used for key clicks only: its two functions have one
 caller each, in the key scan (C). The continuity tone must be the CS7721's own
 buzzer output (G; datasheet: 2.7 kHz driver).
+
+## This firmware
+
+`src/dmm.rs` does the above: the same writes in the same order with the same
+waits, the pulse of bit 7 and the wave on PB15 when the multimeter is
+entered. Other than the stock firmware it
+
+- takes a byte into a frame only if its high nibble is the number it has
+  there;
+- waits for a frame that came after a current function was set before it
+  decides on SELECT;
+- starts the chip anew, pulse and function, when no frame came for 2 s, three
+  times at the most;
+- holds PB15 low while the multimeter is off (the compare value is the whole
+  period, as in the stock firmware; which level that is there was not read).
+
+The scope is stopped while the multimeter is on. So far it is entered and
+set over SCPI only, see [scpi.md](scpi.md), and the frames are printed on
+the console as `[dmm ..]` with what they show.
+
+Seen on a device (a 2C72, processor of kind 3), with nothing at the inputs:
+frames come at once after the multimeter is entered, and every one of the
+eleven functions comes up with its unit and its flags, as the frames of the
+stock firmware in [uart-2c72.log](uart-2c72.log) have them: `0.000 V DC
+AUTO`, `V AC AUTO`, `mV DC` without `AUTO`, `OL Ohm AUTO`, `OL Ohm` with the
+continuity flag, `OL V` with the diode flag, `0.000 nF AUTO`, `A` and `mA`
+as DC, and as AC after the one press of SELECT. No byte was out of step.
+The scope ran again after the multimeter was left. Not seen yet: a reading
+of something known, the beep in continuity, whether the pulse of bit 7 is
+needed, the level of PB15 while the multimeter is off.

@@ -14,8 +14,9 @@
 
 use core::fmt::{self, Write};
 
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Instant, Timer};
 
+use crate::dmm::{self, Function};
 use crate::fpga::{self, Coupling, Refused, Remote, Slope, State, Sweep};
 use crate::ui;
 use crate::{buzzer, keys, lcd, timebase, usb};
@@ -76,7 +77,7 @@ const ESR_COMMAND_ERROR: u8 = 0x20;
 const STB_ERRORS: u8 = 0x04;
 const STB_EVENTS: u8 = 0x20;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Cmd {
     Idn,
     Rst,
@@ -124,11 +125,21 @@ enum Cmd {
     Storage,
     Stack,
     Persistence,
+    /// The scope or the multimeter.
+    Mode,
+    /// A function of the multimeter.
+    Configure(Function),
+    Function,
+    /// The reading of the multimeter that is here.
+    Measure,
+    /// The next one.
+    Read,
+    Packet,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 53] = [
+const COMMANDS: [(&str, Cmd); 71] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -182,7 +193,49 @@ const COMMANDS: [(&str, Cmd); 53] = [
     ("SYSTem:STACk", Cmd::Stack),
     ("CALibrate:ZERO:CLEar", Cmd::ZeroClear),
     ("AUToscale", Cmd::AutoScale),
+    ("SYSTem:MODE", Cmd::Mode),
+    ("CONFigure:VOLTage:DC", Cmd::Configure(Function::DcV)),
+    ("CONFigure:VOLTage:AC", Cmd::Configure(Function::AcV)),
+    ("CONFigure:MVOLtage:DC", Cmd::Configure(Function::DcMv)),
+    ("CONFigure:MVOLtage", Cmd::Configure(Function::DcMv)),
+    ("CONFigure:RESistance", Cmd::Configure(Function::Resistance)),
+    ("CONFigure:CONTinuity", Cmd::Configure(Function::Continuity)),
+    ("CONFigure:DIODe", Cmd::Configure(Function::Diode)),
+    ("CONFigure:CAPacitance", Cmd::Configure(Function::Capacitance)),
+    ("CONFigure:CURRent:DC", Cmd::Configure(Function::DcA)),
+    ("CONFigure:CURRent:AC", Cmd::Configure(Function::AcA)),
+    ("CONFigure:MCURrent:DC", Cmd::Configure(Function::DcMa)),
+    ("CONFigure:MCURrent:AC", Cmd::Configure(Function::AcMa)),
+    ("FUNCtion", Cmd::Function),
+    ("MEASure", Cmd::Measure),
+    ("FETCh", Cmd::Measure),
+    ("READ", Cmd::Read),
+    ("SYSTem:DMM:PACKet", Cmd::Packet),
 ];
+
+/// A function of the multimeter as `FUNC?` names it: the header of its
+/// `CONF` command, in the short form.
+fn function_name(function: Function) -> &'static str {
+    match function {
+        Function::DcV => "VOLT:DC",
+        Function::AcV => "VOLT:AC",
+        Function::DcMv => "MVOL:DC",
+        Function::Resistance => "RES",
+        Function::Continuity => "CONT",
+        Function::Diode => "DIOD",
+        Function::Capacitance => "CAP",
+        Function::DcA => "CURR:DC",
+        Function::AcA => "CURR:AC",
+        Function::DcMa => "MCUR:DC",
+        Function::AcMa => "MCUR:AC",
+    }
+}
+
+/// How long `READ?` waits for a new reading. The chip sends three a
+/// second.
+const READ_WAIT: Duration = Duration::from_secs(2);
+/// What SCPI has for a reading that is more than the range holds.
+const OVERLOAD: &str = "9.9e+37";
 
 /// Units and their powers of ten. `M` is milli but for Hz, as in SCPI.
 const TIME: [(&str, i32); 5] = [("S", 0), ("MS", -3), ("US", -6), ("NS", -9), ("PS", -12)];
@@ -422,6 +475,14 @@ async fn remote(remote: Remote) -> Result<(), i16> {
     })
 }
 
+/// Has `dmm::task` do something, and waits for it: a function takes up
+/// to 2 s to be set.
+async fn meter(command: dmm::Command) {
+    dmm::ANSWER.reset();
+    dmm::COMMANDS.send(command).await;
+    dmm::ANSWER.wait().await;
+}
+
 /// A reply before it is sent. What does not fit is dropped; none is as
 /// long.
 struct Out {
@@ -570,6 +631,8 @@ impl Scpi {
                 self.wave_source = 0;
                 self.wave_start = 1;
                 self.wave_stop = fpga::DEPTH;
+                meter(dmm::Command::On(false)).await;
+                meter(dmm::Command::Function(Function::DcV)).await;
                 remote(Remote::Reset).await?;
             }
             (Cmd::Cls, false) => {
@@ -985,6 +1048,58 @@ impl Scpi {
             (Cmd::Zero, false) => remote(Remote::ZeroCalibration).await?,
             (Cmd::ZeroClear, false) => remote(Remote::ZeroClear).await?,
             (Cmd::AutoScale, false) => remote(Remote::AutoSet).await?,
+            (Cmd::Mode, false) => {
+                let arg = value()?;
+                let on = if keyword("SCOPe", arg).is_some() {
+                    false
+                } else if keyword("DMM", arg).is_some() {
+                    true
+                } else {
+                    return Err(ILLEGAL_VALUE);
+                };
+                meter(dmm::Command::On(on)).await;
+            }
+            (Cmd::Mode, true) => {
+                let name = if dmm::status().on { "DMM" } else { "SCOP" };
+                let _ = self.answer().write_str(name);
+            }
+            (Cmd::Configure(function), false) => meter(dmm::Command::Function(function)).await,
+            (Cmd::Function, true) => {
+                let _ = self
+                    .answer()
+                    .write_str(function_name(dmm::status().function));
+            }
+            (Cmd::Measure | Cmd::Read, true) => {
+                let mut meter = dmm::status();
+                if cmd == Cmd::Read {
+                    let (session, frames) = (usb::session(), meter.frames);
+                    let until = Instant::now() + READ_WAIT;
+                    while meter.frames == frames
+                        && Instant::now() < until
+                        && usb::session() == session
+                    {
+                        Timer::after(WAIT_PERIOD).await;
+                        meter = dmm::status();
+                    }
+                    if meter.frames == frames {
+                        return Err(NO_DATA);
+                    }
+                }
+                let reading = meter.reading.ok_or(NO_DATA)?;
+                let _ = match reading.value() {
+                    Some((value, exponent)) => {
+                        write!(self.answer(), "{}", Sci(i64::from(value), exponent))
+                    }
+                    None => self.answer().write_str(OVERLOAD),
+                };
+            }
+            (Cmd::Packet, true) => {
+                let frame = dmm::status().frame.ok_or(NO_DATA)?;
+                let out = self.answer();
+                for byte in frame {
+                    let _ = write!(out, "{:02X}", byte);
+                }
+            }
             (Cmd::Beeper, false) => buzzer::set_sound(on_off(value()?)?),
             (Cmd::Beeper, true) => {
                 let _ = write!(self.answer(), "{}", u8::from(buzzer::sound()));

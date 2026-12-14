@@ -1,0 +1,760 @@
+//! The multimeter: a CS7721, a meter chip of the FS9721-LP3 kind that
+//! measures by itself. See `docs/dmm.md`.
+//!
+//! The processor chooses the function of the chip and "presses" its keys
+//! through two shift registers, which switch the input path too, and
+//! reads the segments of the LCD the chip would drive from its serial
+//! output: USART2, PA3, 2400 baud, 14 bytes a frame, about three frames
+//! a second. Nothing is sent to the chip. While the multimeter is on, a
+//! square wave of TIM1 is on PB15, which the stock firmware has there
+//! then; what it feeds is not known.
+//!
+//! The order of the writes and the waits between them are those of the
+//! stock firmware, function by function: what the outputs of the second
+//! register switch is not known, so nothing else is written to it.
+
+use core::cell::{Cell, RefCell};
+use core::fmt;
+use core::sync::atomic::{AtomicU32, Ordering};
+
+use embassy_futures::select::{Either, select};
+use embassy_stm32::Peri;
+use embassy_stm32::gpio::{AfType, Flex, Level, Output, OutputType, Speed};
+use embassy_stm32::interrupt;
+use embassy_stm32::interrupt::{InterruptExt, Priority};
+use embassy_stm32::pac;
+use embassy_stm32::peripherals::{PA3, PB0, PB15, PC4, PE0, PE6, USART2};
+use embassy_stm32::usart::{Config, UartRx};
+use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Timer, with_timeout};
+
+use crate::fpga;
+use crate::println;
+
+/// Bytes of a frame. The high nibble of each is its number, from 1.
+pub const FRAME: usize = 14;
+pub type Frame = [u8; FRAME];
+
+/// Without a frame for this long the chip is started anew. It sends
+/// three a second.
+const SILENCE: Duration = Duration::from_millis(2000);
+/// How often in a row it is started anew before it is left alone.
+const RESTARTS: u8 = 3;
+/// How long the frame is waited for that tells whether a current
+/// function is at AC or DC.
+const FRESH: Duration = Duration::from_millis(1500);
+
+/// Register A: the function code of the chip, its `SELECT` key and the
+/// key or reset that is pulsed when the multimeter is entered, both low
+/// active. Bits 0 and 5 are never changed.
+const A_FUNCTION: u8 = 0x1e;
+const A_SELECT: u8 = 0x40;
+const A_ENTER: u8 = 0x80;
+/// Register B: the input path. Bit 0 is never changed.
+const B_PATH: u8 = 0xfe;
+
+/// The compare value of the stock firmware for the wave, of its period
+/// of 651.
+const WAVE_HALF: u32 = 300;
+const WAVE_PERIOD: u32 = 651;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Function {
+    DcV,
+    AcV,
+    DcMv,
+    Resistance,
+    Continuity,
+    Diode,
+    Capacitance,
+    DcA,
+    AcA,
+    DcMa,
+    AcMa,
+}
+
+/// What setting a function is made of.
+#[derive(Clone, Copy)]
+enum Step {
+    /// The function code, bits 4 to 1 of register A.
+    A(u8),
+    /// The input path, bits 7 to 1 of register B.
+    B(u8),
+    /// In ms.
+    Wait(u16),
+    /// A press of the `SELECT` key of the chip.
+    Select,
+}
+
+impl Function {
+    pub fn name(self) -> &'static str {
+        match self {
+            Function::DcV => "DC V",
+            Function::AcV => "AC V",
+            Function::DcMv => "DC mV",
+            Function::Resistance => "Resistance",
+            Function::Continuity => "Continuity",
+            Function::Diode => "Diode",
+            Function::Capacitance => "Capacitance",
+            Function::DcA => "DC A",
+            Function::AcA => "AC A",
+            Function::DcMa => "DC mA",
+            Function::AcMa => "AC mA",
+        }
+    }
+
+    /// As the stock firmware sets it, see "Mode selection" in
+    /// `docs/dmm.md`: `0x0802a9b4` and the functions around it.
+    fn steps(self) -> &'static [Step] {
+        use Step::{A, B, Select, Wait};
+        match self {
+            Function::DcV => &[A(0x14), Wait(50), B(0xce), Wait(50), B(0xc0), Wait(50)],
+            Function::AcV => &[A(0x12), Wait(50), B(0xce), Wait(100), B(0xc0), Wait(50)],
+            Function::DcMv => &[A(0x16), Wait(50), B(0xce), Wait(100), B(0x3e), Wait(50)],
+            Function::Resistance => &[
+                A(0x0e),
+                Wait(300),
+                B(0x30),
+                Wait(100),
+                B(0x3e),
+                Wait(50),
+                A(0x1a),
+                Wait(50),
+            ],
+            Function::Continuity => &[
+                A(0x0e),
+                Wait(300),
+                B(0x30),
+                Wait(100),
+                B(0x3e),
+                Wait(50),
+                A(0x1a),
+                Wait(50),
+                Select,
+                Wait(100),
+                Select,
+            ],
+            Function::Diode => &[
+                A(0x0e),
+                Wait(300),
+                B(0x30),
+                Wait(100),
+                B(0x3e),
+                Wait(50),
+                A(0x1a),
+                Wait(50),
+                Select,
+            ],
+            Function::Capacitance => &[A(0x0e), Wait(100), B(0x30), Wait(100), B(0x3e), Wait(100)],
+            // The input path stays as it is for the current.
+            Function::DcA | Function::AcA => &[A(0x10), Wait(750)],
+            Function::DcMa | Function::AcMa => &[A(0x1c), Wait(750)],
+        }
+    }
+
+    /// Whether it is to be AC, for the functions where the `SELECT` key
+    /// of the chip chooses between AC and DC.
+    fn selects_ac(self) -> Option<bool> {
+        match self {
+            Function::DcA | Function::DcMa => Some(false),
+            Function::AcA | Function::AcMa => Some(true),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Unit {
+    None,
+    Volt,
+    Ampere,
+    Ohm,
+    Farad,
+    Hertz,
+    Percent,
+}
+
+impl Unit {
+    pub fn name(self) -> &'static str {
+        match self {
+            Unit::None => "",
+            Unit::Volt => "V",
+            Unit::Ampere => "A",
+            Unit::Ohm => "Ohm",
+            Unit::Farad => "F",
+            Unit::Hertz => "Hz",
+            Unit::Percent => "%",
+        }
+    }
+}
+
+/// What a frame shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Reading {
+    /// The four digits as a number; `None` if they show `L`, which is
+    /// more than the range holds or an open input.
+    pub digits: Option<u16>,
+    pub negative: bool,
+    /// How many of the digits are behind the decimal point.
+    pub decimals: u8,
+    /// The power of ten of the prefix of the unit: -9 for n to 6 for M.
+    pub prefix: i8,
+    pub unit: Unit,
+    pub ac: bool,
+    pub dc: bool,
+    /// The chip chooses the range.
+    pub auto: bool,
+    pub diode: bool,
+    pub continuity: bool,
+    /// The supply of the chip is low, by its own measure.
+    pub low_battery: bool,
+}
+
+/// A digit from its seven segments, as the stock firmware knows them
+/// (`0x0802815c`); 10 is `L`, 11 a digit that is blank.
+fn digit(first: u8, second: u8) -> Option<u8> {
+    Some(match first & 7 | (second & 0x0f) << 4 {
+        0xd7 => 0,
+        0x50 => 1,
+        0xb5 => 2,
+        0xf1 => 3,
+        0x72 => 4,
+        0xe3 => 5,
+        0xe7 => 6,
+        0x51 => 7,
+        0xf7 => 8,
+        0xf3 => 9,
+        0x86 => 10,
+        0x00 => 11,
+        _ => return None,
+    })
+}
+
+impl Reading {
+    /// `None` if a digit is none the chip shows.
+    pub fn parse(frame: &Frame) -> Option<Self> {
+        let mut value = 0;
+        let mut overload = false;
+        let mut decimals = 0;
+        for n in 0..4 {
+            let first = frame[1 + 2 * n];
+            match digit(first, frame[2 + 2 * n])? {
+                10 => overload = true,
+                11 => value *= 10,
+                d => value = value * 10 + u16::from(d),
+            }
+            // The point is before the digit that has it.
+            if n != 0 && first & 8 != 0 {
+                decimals = 4 - n as u8;
+            }
+        }
+        let bit = |byte: usize, bit: u8| frame[byte] & 1 << bit != 0;
+        let prefix = if bit(9, 2) {
+            -9
+        } else if bit(9, 3) {
+            -6
+        } else if bit(10, 3) {
+            -3
+        } else if bit(9, 1) {
+            3
+        } else if bit(10, 1) {
+            6
+        } else {
+            0
+        };
+        let unit = if bit(12, 2) {
+            Unit::Volt
+        } else if bit(12, 3) {
+            Unit::Ampere
+        } else if bit(11, 2) {
+            Unit::Ohm
+        } else if bit(11, 3) {
+            Unit::Farad
+        } else if bit(12, 1) {
+            Unit::Hertz
+        } else if bit(10, 2) {
+            Unit::Percent
+        } else {
+            Unit::None
+        };
+        Some(Self {
+            digits: (!overload).then_some(value),
+            negative: bit(1, 3),
+            decimals,
+            prefix,
+            unit,
+            ac: bit(0, 3),
+            dc: bit(0, 2),
+            auto: bit(0, 1),
+            diode: bit(9, 0),
+            continuity: bit(10, 0),
+            low_battery: bit(12, 0),
+        })
+    }
+
+    /// The reading as a whole number of a power of ten of the unit
+    /// without a prefix: the number and the power. `None` if the digits
+    /// show `L`.
+    pub fn value(&self) -> Option<(i32, i32)> {
+        let digits = i32::from(self.digits?);
+        Some((
+            if self.negative { -digits } else { digits },
+            i32::from(self.prefix) - i32::from(self.decimals),
+        ))
+    }
+
+    pub fn prefix_name(&self) -> &'static str {
+        match self.prefix {
+            -9 => "n",
+            -6 => "u",
+            -3 => "m",
+            3 => "k",
+            6 => "M",
+            _ => "",
+        }
+    }
+}
+
+/// The bytes of a frame as the log of the stock firmware in `docs/` has
+/// them: " 17 27 3d".
+struct Hex<'a>(&'a Frame);
+
+impl fmt::Display for Hex<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, " {:02x}", byte))
+    }
+}
+
+/// As on the display of a meter: "-0.123 mV DC AUTO".
+impl fmt::Display for Reading {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.negative {
+            f.write_str("-")?;
+        }
+        match self.digits {
+            None => f.write_str("OL")?,
+            Some(digits) if self.decimals == 0 => write!(f, "{}", digits)?,
+            Some(digits) => {
+                let scale = 10u16.pow(u32::from(self.decimals));
+                write!(
+                    f,
+                    "{}.{:0width$}",
+                    digits / scale,
+                    digits % scale,
+                    width = usize::from(self.decimals)
+                )?;
+            }
+        }
+        write!(f, " {}{}", self.prefix_name(), self.unit.name())?;
+        for (on, name) in [
+            (self.ac, " AC"),
+            (self.dc, " DC"),
+            (self.auto, " AUTO"),
+            (self.diode, " diode"),
+            (self.continuity, " continuity"),
+            (self.low_battery, " low battery"),
+        ] {
+            if on {
+                f.write_str(name)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub enum Command {
+    /// Enters the multimeter, which stops the scope, or leaves it.
+    On(bool),
+    /// Applied at once if the multimeter is on, and when it is entered
+    /// if not.
+    Function(Function),
+}
+
+pub static COMMANDS: Channel<CriticalSectionRawMutex, Command, 2> = Channel::new();
+/// Set when a command is done. One asks at a time.
+pub static ANSWER: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// What the multimeter is set to and what it shows, for the remote
+/// control.
+#[derive(Clone, Copy)]
+pub struct Status {
+    pub on: bool,
+    pub function: Function,
+    /// The last frame, `None` if there was none since the function was
+    /// set or for `SILENCE`.
+    pub frame: Option<Frame>,
+    /// What that frame shows, `None` if it has a digit that is none.
+    pub reading: Option<Reading>,
+    /// Frames since the start.
+    pub frames: u32,
+}
+
+static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::new(Status {
+    on: false,
+    function: Function::DcV,
+    frame: None,
+    reading: None,
+    frames: 0,
+}));
+
+pub fn status() -> Status {
+    STATUS.lock(|s| s.get())
+}
+
+/// The frame that is being received.
+struct Receiver {
+    bytes: Frame,
+    len: usize,
+}
+
+static RECEIVER: Mutex<CriticalSectionRawMutex, RefCell<Receiver>> =
+    Mutex::new(RefCell::new(Receiver {
+        bytes: [0; FRAME],
+        len: 0,
+    }));
+/// The last complete frame, for the task.
+static FRAMES: Signal<CriticalSectionRawMutex, Frame> = Signal::new();
+/// Bytes that were not the next of their frame, and bytes with a
+/// framing or a noise error.
+static OUT_OF_STEP: AtomicU32 = AtomicU32::new(0);
+
+/// A byte of the chip. It is taken into the frame if its high nibble is
+/// the number it has there, so a byte that was lost drops the frame, and
+/// the next one begins with the byte that says 1.
+#[interrupt]
+fn USART2() {
+    let usart = pac::USART2;
+    // Reading the status and then the data takes the errors away too.
+    let status = usart.sr().read();
+    let byte = usart.dr().read().dr() as u8;
+    RECEIVER.lock(|receiver| {
+        let mut receiver = receiver.borrow_mut();
+        if status.fe() || status.ne() {
+            OUT_OF_STEP.fetch_add(1, Ordering::Relaxed);
+            receiver.len = 0;
+            return;
+        }
+        if !status.rxne() {
+            return;
+        }
+        if usize::from(byte >> 4) != receiver.len + 1 {
+            OUT_OF_STEP.fetch_add(1, Ordering::Relaxed);
+            receiver.len = 0;
+            if byte >> 4 != 1 {
+                return;
+            }
+        }
+        let at = receiver.len;
+        receiver.bytes[at] = byte;
+        receiver.len += 1;
+        if receiver.len == FRAME {
+            receiver.len = 0;
+            FRAMES.signal(receiver.bytes);
+        }
+    });
+}
+
+pub struct Pins {
+    pub usart: Peri<'static, USART2>,
+    pub rx: Peri<'static, PA3>,
+    /// The two shift registers: data and clock of both, and a latch
+    /// each.
+    pub data: Peri<'static, PE0>,
+    pub clock: Peri<'static, PC4>,
+    pub latch_a: Peri<'static, PE6>,
+    pub latch_b: Peri<'static, PB0>,
+    /// Channel 3N of TIM1, which `lcd` has running for the backlight.
+    pub wave: Peri<'static, PB15>,
+}
+
+struct Dmm {
+    data: Output<'static>,
+    clock: Output<'static>,
+    latch_a: Output<'static>,
+    latch_b: Output<'static>,
+    /// What the registers hold, or will after the first write.
+    a: u8,
+    b: u8,
+    on: bool,
+    function: Function,
+    /// The last frame, for the console to print only those that differ.
+    last: Option<Frame>,
+    /// How often in a row the chip was started anew for want of frames.
+    restarts: u8,
+    /// Frames with a digit that is none, since the start.
+    bad: u32,
+}
+
+/// Puts the wave on PB15 or holds the pin low. The timer runs for the
+/// backlight, with the period of the stock firmware.
+fn wave(on: bool) {
+    let timer = pac::TIM1;
+    let period = u32::from(timer.arr().read().arr()) + 1;
+    // A compare value of the whole period is an output that stands.
+    let compare = if on {
+        period * WAVE_HALF / WAVE_PERIOD
+    } else {
+        period
+    };
+    timer.ccr(2).write(|w| w.set_ccr(compare as u16));
+}
+
+impl Dmm {
+    fn new(pins: Pins) -> Self {
+        let mut config = Config::default();
+        config.baudrate = 2400;
+        // The only error is a baud rate that cannot be made.
+        let uart = UartRx::new_blocking(pins.usart, pins.rx, config).unwrap();
+        // Only its set-up is used: dropping it would undo that.
+        core::mem::forget(uart);
+        // Below the keys and USB, above the console: a byte takes 4 ms.
+        interrupt::USART2.set_priority(Priority::P10);
+        interrupt::USART2.unpend();
+        pac::USART2.cr1().modify(|w| w.set_rxneie(true));
+        // SAFETY: the handler above is all that runs in it.
+        unsafe { interrupt::USART2.enable() };
+
+        // Channel 3 as a PWM whose complementary output alone is on,
+        // standing until the multimeter is entered.
+        let timer = pac::TIM1;
+        wave(false);
+        timer.ccmr_output(1).modify(|w| {
+            w.set_ocm(0, pac::timer::vals::Ocm::PWM_MODE1);
+            w.set_ocpe(0, true);
+        });
+        timer.ccer().modify(|w| w.set_ccne(2, true));
+        timer.bdtr().modify(|w| w.set_moe(true));
+        let mut pin = Flex::new(pins.wave);
+        pin.set_as_af_unchecked(AfType::output(OutputType::PushPull, Speed::Medium));
+        // Dropping it would make the pin an input.
+        core::mem::forget(pin);
+
+        Self {
+            // All four low, as the stock firmware has them at start.
+            data: Output::new(pins.data, Level::Low, Speed::Low),
+            clock: Output::new(pins.clock, Level::Low, Speed::Low),
+            latch_a: Output::new(pins.latch_a, Level::Low, Speed::Low),
+            latch_b: Output::new(pins.latch_b, Level::Low, Speed::Low),
+            a: 0xff,
+            b: 0xff,
+            on: false,
+            function: Function::DcV,
+            last: None,
+            restarts: 0,
+            bad: 0,
+        }
+    }
+
+    /// Eight bits into both registers, the first bit sent the highest,
+    /// with the times of the stock firmware (`0x0802a308`). Longer ones,
+    /// when another task runs in between, do no harm.
+    async fn shift(&mut self, value: u8) {
+        for n in (0..8).rev() {
+            self.data.set_level((value & 1 << n != 0).into());
+            self.clock.set_low();
+            Timer::after_micros(100).await;
+            self.clock.set_high();
+            Timer::after_micros(100).await;
+        }
+    }
+
+    async fn write_a(&mut self) {
+        self.shift(self.a).await;
+        latch(&mut self.latch_a).await;
+    }
+
+    async fn write_b(&mut self) {
+        self.shift(self.b).await;
+        latch(&mut self.latch_b).await;
+    }
+
+    /// A key of the chip, low active: `high` ms up, `low` ms down.
+    async fn press(&mut self, key: u8, high: u64, low: u64) {
+        self.a |= key;
+        self.write_a().await;
+        Timer::after_millis(high).await;
+        self.a &= !key;
+        self.write_a().await;
+        Timer::after_millis(low).await;
+        self.a |= key;
+        self.write_a().await;
+        Timer::after_millis(high).await;
+    }
+
+    /// A frame that began after this was called, if one comes.
+    async fn fresh(&mut self) -> Option<Frame> {
+        FRAMES.reset();
+        with_timeout(FRESH, FRAMES.wait()).await.ok()
+    }
+
+    /// Sets the function, and drops what was read before.
+    async fn set_function(&mut self) {
+        println!("dmm: {}", self.function.name());
+        self.forget();
+        for &step in self.function.steps() {
+            match step {
+                Step::A(code) => {
+                    self.a = self.a & !A_FUNCTION | code;
+                    self.write_a().await;
+                }
+                Step::B(path) => {
+                    self.b = self.b & !B_PATH | path;
+                    self.write_b().await;
+                }
+                Step::Wait(ms) => Timer::after_millis(u64::from(ms)).await,
+                Step::Select => self.press(A_SELECT, 50, 100).await,
+            }
+        }
+        // The current is AC or DC as it was left: the `SELECT` key
+        // changes it. The stock firmware looks at the last frame it has;
+        // here it is one that came after the function was set.
+        if let Some(ac) = self.function.selects_ac() {
+            match self.fresh().await {
+                Some(frame) => {
+                    let (is_ac, is_dc) = (frame[0] & 8 != 0, frame[0] & 4 != 0);
+                    if ac && is_dc || !ac && is_ac {
+                        println!("dmm: SELECT, for {}", if ac { "AC" } else { "DC" });
+                        self.press(A_SELECT, 50, 100).await;
+                    }
+                }
+                None => println!("dmm: no frame to tell AC from DC by"),
+            }
+        }
+        self.forget();
+    }
+
+    /// Drops the frame that is here and what it showed.
+    fn forget(&mut self) {
+        FRAMES.reset();
+        self.last = None;
+        STATUS.lock(|s| {
+            s.set(Status {
+                on: self.on,
+                function: self.function,
+                frame: None,
+                reading: None,
+                ..s.get()
+            })
+        });
+    }
+
+    /// What the stock firmware does when the multimeter is entered
+    /// (`0x08036780`), from the pulse on: the pulse, a wait, the
+    /// function.
+    async fn start(&mut self) {
+        self.press(A_ENTER, 50, 50).await;
+        Timer::after_millis(300).await;
+        self.set_function().await;
+    }
+
+    async fn command(&mut self, command: Command) {
+        match command {
+            Command::On(true) if !self.on => {
+                println!("dmm: on");
+                self.on = true;
+                self.restarts = 0;
+                fpga::COMMANDS.send(fpga::Command::Suspend(true)).await;
+                wave(true);
+                Timer::after_millis(300).await;
+                self.start().await;
+            }
+            Command::On(false) if self.on => {
+                println!(
+                    "dmm: off, {} bytes out of step, {} frames with a digit that is none",
+                    OUT_OF_STEP.load(Ordering::Relaxed),
+                    self.bad
+                );
+                self.on = false;
+                wave(false);
+                self.forget();
+                fpga::COMMANDS.send(fpga::Command::Suspend(false)).await;
+            }
+            Command::On(_) => {}
+            Command::Function(function) => {
+                self.function = function;
+                self.restarts = 0;
+                if self.on {
+                    self.set_function().await;
+                } else {
+                    self.forget();
+                }
+            }
+        }
+    }
+
+    fn frame(&mut self, frame: Frame) {
+        self.restarts = 0;
+        let reading = Reading::parse(&frame);
+        if reading.is_none() {
+            self.bad += 1;
+        }
+        if self.last != Some(frame) {
+            self.last = Some(frame);
+            match reading {
+                Some(reading) => println!("[dmm{}] {}", Hex(&frame), reading),
+                None => println!("[dmm{}] a digit that is none", Hex(&frame)),
+            }
+        }
+        STATUS.lock(|s| {
+            let was = s.get();
+            s.set(Status {
+                on: self.on,
+                function: self.function,
+                frame: Some(frame),
+                reading,
+                frames: was.frames.wrapping_add(1),
+            })
+        });
+    }
+
+    /// No frame came for `SILENCE`.
+    async fn silent(&mut self) {
+        self.forget();
+        if self.restarts >= RESTARTS {
+            return;
+        }
+        self.restarts += 1;
+        println!(
+            "dmm: no frame for {} ms, started anew ({} of {})",
+            SILENCE.as_millis(),
+            self.restarts,
+            RESTARTS
+        );
+        self.start().await;
+    }
+}
+
+/// The pulse that has a register take what was shifted in.
+async fn latch(pin: &mut Output<'static>) {
+    pin.set_low();
+    Timer::after_micros(200).await;
+    pin.set_high();
+    Timer::after_micros(200).await;
+    pin.set_low();
+}
+
+/// Enters and leaves the multimeter, sets its function and takes the
+/// frames of the chip. Does not return.
+#[embassy_executor::task]
+pub async fn task(pins: Pins) {
+    let mut dmm = Dmm::new(pins);
+    loop {
+        if !dmm.on {
+            let command = COMMANDS.receive().await;
+            dmm.command(command).await;
+            ANSWER.signal(());
+            continue;
+        }
+        match select(COMMANDS.receive(), with_timeout(SILENCE, FRAMES.wait())).await {
+            Either::First(command) => {
+                dmm.command(command).await;
+                ANSWER.signal(());
+            }
+            Either::Second(Ok(frame)) => dmm.frame(frame),
+            Either::Second(Err(_)) => dmm.silent().await,
+        }
+    }
+}

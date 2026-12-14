@@ -6,6 +6,16 @@ seen on a device, and write what was seen where it belongs in `docs/`.
 
 ## Not tried on a device
 
+The multimeter (`src/dmm.rs`; `SYST:MODE DMM`, `CONF:...`, `MEAS?`,
+`READ?`, `SYST:DMM:PACK?`) was run with nothing at its inputs: every
+function comes up with its unit, AC and DC of the current functions as
+asked, and the scope runs again after `SYST:MODE SCOP`. Not tried:
+something known at the input, in any function; the beep of the chip in
+continuity; whether frames come without the pulse of bit 7 of register
+A; what PB15 is at while the multimeter is off; a chip that stops
+sending, which is started anew. The screen does not show the
+multimeter yet, and the factors of the current ranges are not applied.
+
 The vertical position of a channel (`Up` and `Down` after `Channel`,
 `CHAN<n>:OFFS`):
 

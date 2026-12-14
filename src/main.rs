@@ -10,6 +10,7 @@ mod battery;
 mod buzzer;
 mod calibration;
 mod console;
+mod dmm;
 mod fpga;
 mod keys;
 mod lcd;
@@ -175,6 +176,20 @@ async fn main(spawner: Spawner) {
             config: fpga_config,
             led_run: Output::new(p.PE5, Level::Low, Speed::Low),
             led_stop: Output::new(p.PE3, Level::High, Speed::Low),
+        })
+        .unwrap(),
+    );
+
+    // After the LCD, whose timer has the wave of the multimeter.
+    spawner.spawn(
+        dmm::task(dmm::Pins {
+            usart: p.USART2,
+            rx: p.PA3,
+            data: p.PE0,
+            clock: p.PC4,
+            latch_a: p.PE6,
+            latch_b: p.PB0,
+            wave: p.PB15,
         })
         .unwrap(),
     );

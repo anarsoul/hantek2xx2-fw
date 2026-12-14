@@ -722,6 +722,9 @@ pub enum Command {
     ZeroCalibration,
     /// The `Auto` key, see `Fpga::auto_set`.
     AutoSet,
+    /// The multimeter is entered, which stops the scope, or left, after
+    /// which the scope runs again if it did before.
+    Suspend(bool),
 }
 
 pub enum TriggerChange {
@@ -2251,6 +2254,10 @@ pub async fn task(pins: Pins) {
     led_stop.set_low();
     led_run.set_high();
     println!("scope: running");
+    // The multimeter is on, and whether the scope ran when it was
+    // entered.
+    let mut suspended = false;
+    let mut resume = false;
 
     let mut status = None;
     let mut last: Option<Capture> = None;
@@ -2286,6 +2293,26 @@ pub async fn task(pins: Pins) {
                     };
                     run(&mut fpga, &mut led_run, &mut led_stop, running).await;
                 }
+                // The LEDs are as in the stock firmware: the multimeter
+                // measures, so the one of the run is on.
+                Command::Suspend(true) if !suspended => {
+                    suspended = true;
+                    resume = running;
+                    running = false;
+                    state = State::Stopped;
+                    led_stop.set_low();
+                    led_run.set_high();
+                    println!("scope: stopped for the multimeter");
+                }
+                Command::Suspend(false) if suspended => {
+                    suspended = false;
+                    if resume && !running {
+                        running = true;
+                        state = State::Waiting;
+                    }
+                    run(&mut fpga, &mut led_run, &mut led_stop, running).await;
+                }
+                Command::Suspend(_) => {}
                 Command::ZeroCalibration => {
                     zero(&mut fpga, &mut samples, running).await;
                     held = None;

@@ -214,11 +214,44 @@ saves a capture as CSV:
     tools/scpi.py '*IDN?' 'TIM:SCAL 1e-3' 'TIM:SCAL?'
     tools/scpi.py SING '*OPC?' --csv capture.csv
 
+## Multimeter
+
+The names are those of OpenOSC. The screen does not show the multimeter
+yet: it is used over SCPI only.
+
+| Command | What it does |
+| --- | --- |
+| `SYST:MODE SCOPe\|DMM` | Selects the oscilloscope or the multimeter. The oscilloscope stops while the multimeter is selected. The USB connection stays open. |
+| `SYST:MODE?` | Answers `SCOP` or `DMM`. |
+| `CONF:VOLT:DC`, `CONF:VOLT:AC` | Selects DC or AC voltage. |
+| `CONF:MVOL:DC` | Selects DC voltage up to 400 mV. |
+| `CONF:RES`, `CONF:CONT`, `CONF:DIOD`, `CONF:CAP` | Selects resistance, continuity, the diode test or capacitance. |
+| `CONF:CURR:DC`, `CONF:CURR:AC` | Selects DC or AC current at the `A` input. |
+| `CONF:MCUR:DC`, `CONF:MCUR:AC` | Selects DC or AC current at the `mA` input. |
+| `FUNC?` | Answers the function as in its command: `VOLT:DC`, `MVOL:DC`, `RES`, `CURR:AC`. |
+| `MEAS?`, `FETC?` | Answers the last reading in V, A, ohm or F, for example `1.234e+00`. Answers `9.9e+37` if the reading is over the range, which an open input is in resistance, continuity and the diode test. |
+| `READ?` | Waits for the next reading, 2 s at the most, and answers it. |
+| `SYST:DMM:PACK?` | Answers the last frame of the multimeter chip, 14 bytes as 28 hexadecimal digits. |
+
+A function takes up to 2 s to be set, and the reply to the next query
+comes after that. The multimeter chooses the range by itself. A function
+that is selected in the oscilloscope mode is set when the multimeter is
+selected. `MEAS?`, `READ?` and `SYST:DMM:PACK?` give error `-230` if there
+is no reading: in the oscilloscope mode, or before the first one after a
+function was selected. `*RST` selects the oscilloscope and DC voltage.
+
+The multimeter chip sends about three readings a second.
+
+> **The USB port is not isolated from the multimeter inputs either.** Do
+> not measure a circuit that has another ground potential with the cable
+> connected.
+
 ## Not there yet
 
 `TFORce`, `TRIG:POS`,
-`SYST:REM`, measurements, `WAV:POIN`, and
-everything of the multimeter and the generator. They answer `-113`.
+`SYST:REM`, measurements, `WAV:POIN`, `AUTO`, `RANGE`, `SYST:DMM:HOLD`,
+`SYST:DMM:REL` and the other commands of the multimeter, and
+everything of the generator. They answer `-113`.
 
 ## How it is made
 
