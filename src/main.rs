@@ -15,6 +15,7 @@ mod keys;
 mod lcd;
 mod mcu;
 mod power;
+mod timebase;
 mod ufm;
 mod ui;
 mod usb;

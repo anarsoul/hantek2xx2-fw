@@ -1,11 +1,12 @@
 //! The link to the FPGA: SPI1 and the chip select of its registers, PA4,
 //! and the scope that is made with it. See `docs/fpga.md`.
 //!
-//! What can be set is in `Settings`: which channels are on, and V/div and
-//! coupling of each. The rest is fixed: 1 ms/div, trigger on the rising
-//! edge of channel 1, or of channel 2 if that alone is on,
-//! auto sweep, and the generator putting out the test signal of the
-//! models without one, 1 kHz square. Of the calibration the offset of the
+//! What can be set is in `Settings`: which channels are on, V/div and
+//! coupling of each, the time base, and the frequency of the test signal.
+//! The rest is fixed: trigger on the rising edge of channel 1, or of
+//! channel 2 if that alone is on, auto sweep, and the generator putting
+//! out the test signal of the models without one, a square wave, at
+//! 1 kHz as they have it or faster. Of the calibration the offset of the
 //! middle and the gain are used, see `docs/calibration.md`.
 //!
 //! The other chip select, PB4, is the configuration port, which can erase
@@ -28,6 +29,7 @@ use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Instant, Ticker, Timer};
 
 use crate::calibration::Calibration;
+use crate::timebase;
 use crate::ufm;
 use crate::ui::{EVENTS, Event};
 use crate::{print, println};
@@ -81,8 +83,16 @@ const TRIGGER_HYSTERESIS: u8 = 10;
 /// generator on a model without one: a square wave of 1 kHz, 1.0 V, offset
 /// 1.0 V. See "The generator" in `docs/fpga.md` for the formulas.
 ///
+/// The frequencies it can be set to, in Hz and as text. The stock one,
+/// and two for looking at the time bases that are too fast for it. Not
+/// 10 MHz: the output is a quarter of its size there, see "The
+/// generator" in `docs/fpga.md`.
+const TEST_SIGNALS: [(u32, &str); 3] =
+    [(1_000, "1 kHz"), (100_000, "100 kHz"), (1_000_000, "1 MHz")];
 /// Phase increment: frequency * 2^32 / 250 MHz.
-const GEN_FREQUENCY_1KHZ: u32 = (1000u64 * (1 << 32) / 250_000_000) as u32;
+const fn gen_frequency(hz: u32) -> u32 {
+    (hz as u64 * (1 << 32) / 250_000_000) as u32
+}
 /// Amplitude: volts / 2.5 * 32767.
 const GEN_AMPLITUDE_1V: u16 = 13107;
 /// Offset: 32767 less volts / 2.5 * 32767. With the amplitude above the
@@ -148,8 +158,9 @@ const GAIN_ONE: i32 = 1 << GAIN_BITS;
 /// How often a read that was not answered is tried, in all.
 const ATTEMPTS: u32 = 3;
 
-/// Columns of the trace on the screen: 12 divisions of 25. At 1 ms/div
-/// there are 100 samples to a division, 4 to a column.
+/// Columns of the trace on the screen: 12 divisions of 25. At the time
+/// bases that can be set there are 100 samples to a division, 4 to a
+/// column.
 pub const COLUMNS: usize = 300;
 const SAMPLES_PER_COLUMN: usize = 4;
 
@@ -243,10 +254,15 @@ struct Layout {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
     pub channels: [Input; 2],
+    /// Time base, as `timebase` counts them: 16 is 1 ms/div.
+    pub timebase: u8,
+    /// Which of `TEST_SIGNALS` the generator puts out.
+    pub test_signal: u8,
 }
 
 impl Settings {
-    /// The settings at start: channel 1 alone, DC, 500 mV/div.
+    /// The settings at start: channel 1 alone, DC, 500 mV/div, 1 ms/div,
+    /// the test signal at 1 kHz.
     pub const START: Self = Self {
         channels: [
             Input {
@@ -260,7 +276,19 @@ impl Settings {
                 scale: 5,
             },
         ],
+        timebase: timebase::START,
+        test_signal: 0,
     };
+
+    /// The test signal in Hz, and its frequency as text: "1 kHz".
+    fn test_signal(&self) -> (u32, &'static str) {
+        TEST_SIGNALS[usize::from(self.test_signal).min(TEST_SIGNALS.len() - 1)]
+    }
+
+    /// The frequency of the test signal as text: "1 kHz".
+    pub fn test_signal_name(&self) -> &'static str {
+        self.test_signal().1
+    }
 
     /// The channel mode of the calibration: 0 with one channel on, 1 with
     /// both.
@@ -285,8 +313,8 @@ impl Settings {
         usize::from(!self.channels[0].on)
     }
 
-    /// The acquisition mode register at 1 ms/div: the channels that are
-    /// on.
+    /// The acquisition mode register: the channels that are on. Its
+    /// other bits are for time bases faster than `timebase::FASTEST`.
     fn mode_register(&self) -> u8 {
         u8::from(self.channels[0].on) << 2 | u8::from(self.channels[1].on) << 3
     }
@@ -301,6 +329,10 @@ pub enum Command {
     Coupling { channel: usize },
     /// Turns a channel on or off. Not off if the other is off.
     Enable { channel: usize },
+    /// The next time base: the slower or the faster.
+    Timebase { slower: bool },
+    /// The next frequency of the test signal, round again after the last.
+    TestSignal,
 }
 
 pub static COMMANDS: Channel<CriticalSectionRawMutex, Command, 4> = Channel::new();
@@ -361,6 +393,11 @@ pub struct Capture {
     /// on a straight line between that sample and the one before it;
     /// counted as `edge` is. 0 if there is no edge.
     pub crossing: i8,
+    /// The mean distance of the rising edges through the trigger level
+    /// in the whole capture, in tenths of a sample. `None` with fewer than
+    /// two edges. With the test signal on the input it tells whether the
+    /// sample rate is what the time base should give.
+    pub period: Option<u16>,
 }
 
 struct Fpga {
@@ -559,7 +596,8 @@ impl Fpga {
     /// Sets the generator to the test signal. Its output is turned on by
     /// the trigger and control register, after this.
     fn test_signal(&mut self) {
-        self.write(REG_GEN_FREQUENCY, &GEN_FREQUENCY_1KHZ.to_le_bytes());
+        let frequency = gen_frequency(self.settings.test_signal().0);
+        self.write(REG_GEN_FREQUENCY, &frequency.to_le_bytes());
         self.write(REG_GEN_AMPLITUDE, &GEN_AMPLITUDE_1V.to_le_bytes());
         self.write(REG_GEN_OFFSET, &GEN_OFFSET_1V.to_le_bytes());
         // One period of a square wave, 16 bits a sample, high byte first,
@@ -583,27 +621,45 @@ impl Fpga {
         Timer::after(RELAY_REST).await;
     }
 
-    /// The whole set-up, in the order of the stock firmware's run. See
-    /// "Run and stop" in `docs/fpga.md`.
-    async fn set_up(&mut self) {
-        // 500 MHz / 50 / 100: 100 kS/s, which is 1 ms/div.
-        self.send(&[CLOCK[0], CLOCK[1], 49]);
+    /// Sets the sample rate of the time base, as the stock firmware does:
+    /// the divider of the clock, a wait, the divider of the sample clock,
+    /// the acquisition mode.
+    async fn set_timebase(&mut self) {
+        let timebase = self.settings.timebase;
+        self.send(&[CLOCK[0], CLOCK[1], timebase::clock(timebase)]);
         Timer::after(CLOCK_SETTLE).await;
-        self.write(REG_DIVIDER, &99u32.to_le_bytes());
+        self.write(REG_DIVIDER, &timebase::divider(timebase).to_le_bytes());
         // The channels that are on, not interleaved.
         self.write(REG_MODE, &[self.settings.mode_register()]);
+    }
 
-        self.input_stage(0, REG_CH1).await;
-        self.input_stage(1, REG_CH2).await;
-
-        self.test_signal();
-        // Rising edge, and the test signal on.
+    /// Writes the trigger and control register: the channel the trigger
+    /// is on, rising edge, and the test signal on.
+    fn write_trigger(&mut self) {
         let source = if self.settings.trigger_channel() == 0 {
             TRIGGER_CH1
         } else {
             0
         };
         self.write(REG_TRIGGER, &[source | GENERATOR_ON]);
+    }
+
+    /// Sets the generator anew and turns its output on again, as the
+    /// stock firmware does after any change of it.
+    fn set_test_signal(&mut self) {
+        self.test_signal();
+        self.write_trigger();
+    }
+
+    /// The whole set-up, in the order of the stock firmware's run. See
+    /// "Run and stop" in `docs/fpga.md`.
+    async fn set_up(&mut self) {
+        self.set_timebase().await;
+
+        self.input_stage(0, REG_CH1).await;
+        self.input_stage(1, REG_CH2).await;
+
+        self.set_test_signal();
         self.write(
             REG_LEVEL,
             &[
@@ -704,11 +760,34 @@ impl Fpga {
             }
         });
         let from_pre = |i: usize| (i as i32 - i32::from(PRE)) as i8;
+
+        // Every rising edge of the capture: one is counted when a sample
+        // is at the level or above after one was below the hysteresis.
+        let mut armed = false;
+        let mut first = 0;
+        let mut last = 0;
+        let mut edges = 0;
+        for i in 0..DEPTH {
+            let s = at(i);
+            if s < TRIGGER_LEVEL - TRIGGER_HYSTERESIS {
+                armed = true;
+            } else if armed && s >= TRIGGER_LEVEL {
+                armed = false;
+                if edges == 0 {
+                    first = i;
+                }
+                last = i;
+                edges += 1;
+            }
+        }
+        let period = (edges >= 2).then(|| ((last - first) * 10 / (edges - 1)) as u16);
+
         self.counters.captures += 1;
         Some(Capture {
             settings,
             edge: edge.map(from_pre),
             crossing: from_pre(crossing),
+            period,
             channels,
         })
     }
@@ -913,6 +992,39 @@ pub async fn task(pins: Pins) {
                     }
                     EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
+                Command::Timebase { slower } => {
+                    let old = fpga.settings.timebase;
+                    let new = if slower {
+                        (old + 1).min(timebase::SLOWEST)
+                    } else {
+                        old.saturating_sub(1).max(timebase::FASTEST)
+                    };
+                    if new == old {
+                        continue;
+                    }
+                    fpga.settings.timebase = new;
+                    println!(
+                        "scope: {}/div, {}, clock divider {}, sample divider {}",
+                        timebase::name(new),
+                        timebase::rate(new),
+                        timebase::clock(new),
+                        timebase::divider(new)
+                    );
+                    if running {
+                        fpga.set_timebase().await;
+                        fpga.start();
+                    }
+                    EVENTS.send(Event::Settings(fpga.settings)).await;
+                }
+                Command::TestSignal => {
+                    fpga.settings.test_signal =
+                        (fpga.settings.test_signal + 1) % TEST_SIGNALS.len() as u8;
+                    println!("scope: test signal {}", fpga.settings.test_signal_name());
+                    // The generator is not part of an acquisition: it is
+                    // set while stopped too, and nothing is started anew.
+                    fpga.set_test_signal();
+                    EVENTS.send(Event::Settings(fpga.settings)).await;
+                }
             }
         }
 
@@ -962,6 +1074,15 @@ pub async fn task(pins: Pins) {
                                 stats.mean
                             );
                         }
+                    }
+                    if let Some(p) = l.period {
+                        let period = timebase::sample_period(l.settings.timebase);
+                        print!(
+                            " period {}.{} samples, {} ns,",
+                            p / 10,
+                            p % 10,
+                            u64::from(p) * period / 10
+                        );
                     }
                     println!(
                         " edge {}..{} ({} without); {} transfers, {} unanswered, {} failed",

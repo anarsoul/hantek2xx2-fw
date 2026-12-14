@@ -19,6 +19,7 @@ use crate::fpga;
 use crate::keys;
 use crate::lcd::Lcd;
 use crate::mcu::Mcu;
+use crate::timebase;
 
 #[derive(Clone, Copy)]
 pub enum Event {
@@ -203,6 +204,47 @@ fn draw_channel(
     }
 }
 
+/// What the arrow keys and the function keys act on. The `Channel` and
+/// `Time` keys choose it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    Channel(usize),
+    Time,
+}
+
+/// The line of what the keys act on.
+fn draw_focus(
+    lcd: &mut Lcd,
+    settings: &fpga::Settings,
+    capture: Option<&fpga::Capture>,
+    focus: Focus,
+) {
+    match focus {
+        Focus::Channel(channel) => draw_channel(lcd, settings, capture, channel),
+        Focus::Time => draw_line(
+            lcd,
+            6,
+            Rgb565::WHITE,
+            format_args!("Time base: Up slower, Down faster"),
+        ),
+    }
+}
+
+/// The line of the time base, its sample rate, and the test signal.
+fn draw_timebase(lcd: &mut Lcd, settings: &fpga::Settings) {
+    draw_line(
+        lcd,
+        3,
+        Rgb565::WHITE,
+        format_args!(
+            "{}/div {} Test {}",
+            timebase::name(settings.timebase),
+            timebase::rate(settings.timebase),
+            settings.test_signal_name()
+        ),
+    );
+}
+
 /// Draws the screen and keeps it up to date. Does not return.
 pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let _ = lcd.clear(BACKGROUND);
@@ -219,13 +261,14 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         format_args!("MCU: {:?}, j_id {}", mcu.kind, mcu.j_id),
     );
     draw_line(&mut lcd, 2, Rgb565::WHITE, format_args!("Battery: ..."));
-    draw_line(&mut lcd, 3, Rgb565::WHITE, format_args!("Key: none yet"));
     draw_line(&mut lcd, 4, Rgb565::WHITE, format_args!("FPGA: ..."));
     let mut settings = fpga::Settings::START;
     let mut capture = None;
-    // The channel the keys act on.
+    draw_timebase(&mut lcd, &settings);
+    // The channel the keys act on, or did before the time base.
     let mut channel = 0;
-    draw_channel(&mut lcd, &settings, None, channel);
+    let mut focus = Focus::Channel(channel);
+    draw_focus(&mut lcd, &settings, None, focus);
     let _ = lcd.fill_solid(
         &Rectangle::new(
             Point::new(TRACE_LEFT, TRACE_TOP),
@@ -298,41 +341,51 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             Event::Capture(c) => {
                 draw_trace(&mut lcd, &mut shown);
                 capture = Some(c);
-                draw_channel(&mut lcd, &settings, capture.as_ref(), channel);
+                if focus != Focus::Time {
+                    draw_focus(&mut lcd, &settings, capture.as_ref(), focus);
+                }
             }
             Event::Settings(s) => {
                 settings = s;
-                draw_channel(&mut lcd, &settings, capture.as_ref(), channel);
+                draw_timebase(&mut lcd, &settings);
+                draw_focus(&mut lcd, &settings, capture.as_ref(), focus);
             }
+            // Keys are printed on the console by the scan.
             Event::Key { key, down } => {
-                draw_line(
-                    &mut lcd,
-                    3,
-                    Rgb565::WHITE,
-                    format_args!(
-                        "Key: {} {}, code {}",
-                        keys::name(key),
-                        if down { "down" } else { "up" },
-                        key + 1,
-                    ),
-                );
-                if down && keys::name(key) == "Channel" {
-                    channel = 1 - channel;
-                    draw_channel(&mut lcd, &settings, capture.as_ref(), channel);
+                let name = keys::name(key);
+                if down {
+                    let new = match (name, focus) {
+                        // `Channel` again is the other channel.
+                        ("Channel", Focus::Channel(_)) => {
+                            channel = 1 - channel;
+                            Focus::Channel(channel)
+                        }
+                        ("Channel", _) => Focus::Channel(channel),
+                        ("Time", _) => Focus::Time,
+                        _ => focus,
+                    };
+                    if new != focus {
+                        focus = new;
+                        draw_focus(&mut lcd, &settings, capture.as_ref(), focus);
+                    }
                 }
-                // As in the stock firmware: `Right` is the coarser V/div.
-                let command = match keys::name(key) {
-                    "Run/Stop" => Some(fpga::Command::RunStop),
-                    "Right" => Some(fpga::Command::Scale {
+                // As in the stock firmware: `Right` is the coarser V/div,
+                // `Up` the slower time base.
+                let command = match (name, focus) {
+                    ("Run/Stop", _) => Some(fpga::Command::RunStop),
+                    ("AWG", _) => Some(fpga::Command::TestSignal),
+                    ("Right", Focus::Channel(channel)) => Some(fpga::Command::Scale {
                         channel,
                         coarser: true,
                     }),
-                    "Left" => Some(fpga::Command::Scale {
+                    ("Left", Focus::Channel(channel)) => Some(fpga::Command::Scale {
                         channel,
                         coarser: false,
                     }),
-                    "F1" => Some(fpga::Command::Coupling { channel }),
-                    "F2" => Some(fpga::Command::Enable { channel }),
+                    ("F1", Focus::Channel(channel)) => Some(fpga::Command::Coupling { channel }),
+                    ("F2", Focus::Channel(channel)) => Some(fpga::Command::Enable { channel }),
+                    ("Up", Focus::Time) => Some(fpga::Command::Timebase { slower: true }),
+                    ("Down", Focus::Time) => Some(fpga::Command::Timebase { slower: false }),
                     _ => None,
                 };
                 if let Some(command) = command.filter(|_| down) {

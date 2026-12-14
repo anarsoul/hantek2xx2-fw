@@ -233,6 +233,40 @@ word at `0x2000ca4c+0` is 2: `c8 07` stays 4 from index 6 on and register 0f
 grows instead (9 at 10 us, up to 499999999). The rates are the same. **[C]**
 Mode 2 is X-Y, by the `Mode` item of the Timebase menu (Y-T, Roll, X-Y).
 
+Seen on a device, a 2C72, with the open firmware, channel 1 alone, auto
+sweep, `pre` and `bak` 1536, register 0e `04`, and the generator as the
+signal: the mean distance of the rising edges in a capture, in samples.
+
+| Index | Time/div | `c8 07` | reg 0f | Signal | Distance | So the rate is |
+| --- | --- | --- | --- | --- | --- | --- |
+| 7 | 1 us | 4 | 0 | 10 MHz | 9.9 to 10.5 | 100 MS/s |
+| 9 | 5 us | 4 | 4 | 100 kHz | 200.0 | 20 MS/s |
+| 9 | 5 us | 4 | 4 | 10 MHz | 2.0 | 20 MS/s |
+| 15 | 500 us | 49 | 49 | 1 kHz | 200.0 | 200 kS/s |
+| 16 | 1 ms | 49 | 99 | 1 kHz | 100.0 | 100 kS/s |
+
+So the formula holds for both values of `c8 07` that were tried, and a
+change of the time base while the scope runs needs no more than `c8 07`,
+50 ms, register 0f, register 0e and the start by register 17: no capture
+was dropped in some 6000, over every index from 7 to 18. The indexes not
+in the table were set too and gave captures, but the signal did not reach
+the trigger level then, so nothing was measured.
+
+The edge that triggered is at sample `pre` or one before at 100 kS/s and
+200 kS/s; at 20 MS/s it is at `pre` or up to two before, at 100 MS/s
+with 10 MHz one or two before.
+
+Captures a second, read whole and started again at once: 17 at 1 ms/div
+without a trigger and 21 to 25 with one, a capture being 31 ms long there; 90 to
+100 from 10 us/div down, with a trigger or without, which is what the
+reading takes. But 7 to 10 a second at 1 us to 5 us/div with a signal that
+only just reached the level, 100 kHz going up to 180 with the level at
+180 and the high threshold at 190: every one of these captures had its
+edge at the trigger, and the status read `28` between them, state 2 with
+bit 5. **[G]** Bit 5 is "the low threshold and the level were passed, the
+high one not yet", and the auto sweep waits longer then than with no edge
+at all.
+
 **Register 17 [C]** (`0x08010320`, `0x08010382`, `0x080103d8`, `0x0801ef8a`):
 bit 0 is the sweep, 1 for auto and 0 for normal, left as it was for single; bit 1
 is set while the mode word at `0x2000ca4c+0` is 1 (roll). `0x08010320`
@@ -591,6 +625,14 @@ amplitude is the peak, not peak-to-peak, a positive offset takes the code
 down from 32767, and the output works without PC0 driven. With the
 trigger level at 180 the status has bit 0 set, and 25 captures a second
 come at 1 ms/div.
+
+Seen on the same device: the frequency word alone sets the frequency, to
+what the formula says: 100 kHz and 10 MHz were measured with the scope
+itself, see the sample rate above. The stock sequence was used for the
+change, the three registers, the table, then register 02. The output is
+0 V to 2 V at 100 kHz as at 1 kHz. At 10 MHz the square wave is some
+0.45 V peak-to-peak around 1 V, 164 to 187 at 500 mV/div: the output
+stage does not pass it. **[G]** Its bandwidth is a few MHz.
 
 ### The table (`0x08019ca6`) (C)
 
