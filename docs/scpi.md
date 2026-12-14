@@ -54,6 +54,7 @@ answers `NAN`. Read the queue with `SYST:ERR?` until it answers
 | `-224` | The value is not one of those allowed. |
 | `-230` | There is no capture to read. |
 | `-340` | The zero calibration failed: an input was not at 0 V. |
+| `100` | `AUT` found no signal on a channel that is on. |
 | `-350` | The error queue was full; errors were lost. |
 
 The keys of the scope work during remote control. A setting changed with
@@ -109,6 +110,7 @@ the port and open it again, then send `STOP`.
 | Command | |
 | --- | --- |
 | `RUN`, `STOP` | Start or stop the acquisition, as the `Run/Stop` key does. |
+| `AUT` | Find V/div, the vertical position, the time base and the trigger for the signals at the inputs, and run (`AUToscale`, the `Auto` key). It takes up to 4 s, under 2 s with a signal of 1.5 MHz (seen on a device); the next reply comes when it is finished. A channel without a signal keeps its settings. If no channel that is on has a signal, nothing is changed and the error is `100`. |
 | `SING` | Set the sweep to single and start. The scope stops after one triggered capture. |
 | `TRIG:STAT?` | `STOP`, `WAIT` (running, no capture for a while), `TD` (the last capture was triggered), `AUTO` (the last capture was taken without a trigger) or `RUN` (roll mode). |
 | `ACQ:SRAT?` | Sample rate of each channel in Sa/s. |
@@ -208,7 +210,7 @@ saves a capture as CSV:
 
 ## Not there yet
 
-`TFORce`, `AUToscale`, `TRIG:POS`,
+`TFORce`, `TRIG:POS`,
 `SYST:REM`, measurements, `WAV:POIN`, and
 everything of the multimeter and the generator. They answer `-113`.
 

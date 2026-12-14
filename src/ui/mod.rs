@@ -286,7 +286,7 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
     let state = if view.answered {
         let colour = match view.state {
             fpga::State::Stopped => ERROR,
-            fpga::State::Waiting | fpga::State::Calibrating => TRIGGER,
+            fpga::State::Waiting | fpga::State::Calibrating | fpga::State::Searching => TRIGGER,
             _ => GOOD,
         };
         plain(Label::of(format_args!("{}", view.state.name())), colour)
@@ -869,6 +869,8 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 let command = match name {
                     "Run/Stop" => Some(Command::RunStop),
                     "AWG" => Some(Command::TestSignal),
+                    // The traces are not shown with the list open.
+                    "Auto" if menu.is_none() => Some(Command::AutoSet),
                     "Multi" => {
                         measure_set = (measure_set + 1) % MEASURE_SETS;
                         MEASURE_SET.store(measure_set, Ordering::Relaxed);

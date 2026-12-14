@@ -41,6 +41,8 @@ const TOO_MUCH_DATA: i16 = -223;
 const ILLEGAL_VALUE: i16 = -224;
 const NO_DATA: i16 = -230;
 const CALIBRATION_FAILED: i16 = -340;
+/// Of this device, as the positive ones are.
+const NO_SIGNAL: i16 = 100;
 const QUEUE_OVERFLOW: i16 = -350;
 
 /// The text of an error, as the SCPI standard has it.
@@ -59,6 +61,7 @@ fn message(code: i16) -> &'static str {
         ILLEGAL_VALUE => "Illegal parameter value",
         NO_DATA => "Data corrupt or stale",
         CALIBRATION_FAILED => "Calibration failed",
+        NO_SIGNAL => "No signal found",
         QUEUE_OVERFLOW => "Queue overflow",
         _ => "Error",
     }
@@ -116,12 +119,13 @@ enum Cmd {
     Beeper,
     Zero,
     ZeroClear,
+    AutoScale,
     Storage,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 49] = [
+const COMMANDS: [(&str, Cmd); 50] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -171,6 +175,7 @@ const COMMANDS: [(&str, Cmd); 49] = [
     ("CALibrate:ZERO", Cmd::Zero),
     ("SYSTem:STORage", Cmd::Storage),
     ("CALibrate:ZERO:CLEar", Cmd::ZeroClear),
+    ("AUToscale", Cmd::AutoScale),
 ];
 
 /// Units and their powers of ten. `M` is milli but for Hz, as in SCPI.
@@ -407,6 +412,7 @@ async fn remote(remote: Remote) -> Result<(), i16> {
         Refused::Conflict => CONFLICT,
         Refused::NoData => NO_DATA,
         Refused::Failed => CALIBRATION_FAILED,
+        Refused::NoSignal => NO_SIGNAL,
     })
 }
 
@@ -607,7 +613,7 @@ impl Scpi {
                     State::Auto => "AUTO",
                     State::Triggered => "TD",
                     State::Roll => "RUN",
-                    State::Calibrating => "WAIT",
+                    State::Calibrating | State::Searching => "WAIT",
                 });
             }
             (Cmd::Display, false) => {
@@ -926,6 +932,7 @@ impl Scpi {
             (Cmd::Storage, true) => crate::storage::describe(&mut self.answer()),
             (Cmd::Zero, false) => remote(Remote::ZeroCalibration).await?,
             (Cmd::ZeroClear, false) => remote(Remote::ZeroClear).await?,
+            (Cmd::AutoScale, false) => remote(Remote::AutoSet).await?,
             (Cmd::Beeper, false) => buzzer::set_sound(on_off(value()?)?),
             (Cmd::Beeper, true) => {
                 let _ = write!(self.answer(), "{}", u8::from(buzzer::sound()));

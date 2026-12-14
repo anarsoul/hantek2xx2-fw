@@ -139,8 +139,9 @@ order is not the one this file had at first.
 7. Done: the measurements, two lines in a box, three sets on the
    multi-function key. Not done: messages in a box; nothing has one to
    show yet but the empty battery.
-8. Done: DMA and the second strip buffer. Done: the settings saved at power off. Later: DMM and AWG
-   screens, `Auto`.
+8. Done: DMA and the second strip buffer. Done: the settings saved at power off. Done: `Auto`, which
+   sets V/div, position, time base and trigger by the signal. Later:
+   DMM and AWG screens.
 
 The offset of a channel (Up / Down in its focus) was done before the
 status bar, when it was asked for.

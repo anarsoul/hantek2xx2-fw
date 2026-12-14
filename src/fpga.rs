@@ -217,6 +217,28 @@ const ZERO_PASSES: usize = 3;
 /// of a grounded input: nothing is corrected by it.
 const ZERO_FAR: i32 = 150;
 
+/// The auto set looks for the levels at this time base, 2 ms/div: a
+/// capture of 61 ms, which has a whole period of 17 Hz and more.
+const AUTO_LEVELS_AT: u8 = 17;
+/// And for the period at these, the fastest first, so that the first
+/// that has two edges in a capture samples the signal fast enough: 8 ns
+/// a sample or 4, then 100 ns, 1 us, 10 us, 100 us and 500 us, which is
+/// a capture of 1.5 s.
+const AUTO_SEARCH: [u8; 6] = [5, 10, 13, 16, 19, 21];
+/// Captures at the most until V/div stays as it is.
+const AUTO_PASSES: usize = 6;
+/// How many counts of the screen a signal may take, with one channel on
+/// and with both: six divisions and three.
+const AUTO_HEIGHT: [i32; 2] = [150, 75];
+/// Where the middle of the signal of each channel is put, in counts
+/// above the middle of the screen, with one channel on and with both:
+/// channel 1 two divisions up then and channel 2 two down.
+const AUTO_MIDDLE: [[i32; 2]; 2] = [[0, 0], [50, -50]];
+/// Counts that a signal is taken to be larger than it was measured.
+const AUTO_MARGIN: i32 = 3;
+/// A signal is one that takes this many counts at the V/div found.
+const AUTO_SIGNAL: i32 = 12;
+
 /// The sample of a trace at the middle of the screen, where 0 V is with
 /// a channel at position 0.
 pub const MIDDLE: i32 = 128;
@@ -431,6 +453,8 @@ pub enum State {
     Roll,
     /// The zero calibration runs.
     Calibrating,
+    /// The auto set runs.
+    Searching,
 }
 
 impl State {
@@ -442,6 +466,7 @@ impl State {
             State::Triggered => "Trig'd",
             State::Roll => "Roll",
             State::Calibrating => "Cal",
+            State::Searching => "Search",
         }
     }
 }
@@ -665,6 +690,8 @@ pub enum Command {
     PositionMiddle,
     /// The zero calibration, see `Fpga::calibrate_zero`.
     ZeroCalibration,
+    /// The `Auto` key, see `Fpga::auto_set`.
+    AutoSet,
 }
 
 pub enum TriggerChange {
@@ -739,6 +766,8 @@ pub enum Remote {
     ZeroCalibration,
     /// Drops what the zero calibration found, in the flash too.
     ZeroClear,
+    /// The auto set; refused if no channel that is on has a signal.
+    AutoSet,
     /// Puts the samples of a channel of the capture that is held into
     /// `WAVEFORM`.
     Waveform {
@@ -753,6 +782,8 @@ pub enum Refused {
     Conflict,
     /// The zero calibration did not find 0 V at an input.
     Failed,
+    /// The auto set found no signal.
+    NoSignal,
     /// There is no capture, or not of that channel.
     NoData,
 }
@@ -1006,7 +1037,7 @@ impl Fpga {
     }
 
     /// One acquisition with what is set, and its capture. `None` if none
-    /// came in a second.
+    /// came in a second more than its samples take.
     async fn single(&mut self, samples: &mut [u8; MEMORY]) -> Option<Capture> {
         self.start();
         Timer::after(START_HEARD).await;
@@ -1015,13 +1046,186 @@ impl Fpga {
         if self.status()? & STATUS_COMPLETE != 0 {
             self.start();
         }
-        for _ in 0..50 {
+        let patience = self.settings.capture_time() + Duration::from_secs(1);
+        let since = Instant::now();
+        while since.elapsed() < patience {
             Timer::after(START_HEARD).await;
             if self.status()? & STATUS_COMPLETE != 0 {
                 return self.capture(samples);
             }
         }
         None
+    }
+
+    /// The auto set: finds V/div and the position of every channel that
+    /// is on, the time base and the trigger for the signals at the
+    /// inputs, and makes them the settings. It does not use the extremes
+    /// of register `0c` as the stock firmware does, the order of which is
+    /// a guess, but captures.
+    ///
+    /// V/div first, from the coarsest: the finest at which the signal
+    /// takes no more than `AUTO_HEIGHT` with its middle at `AUTO_MIDDLE`
+    /// and 0 V on the screen, measured again at what was found until it
+    /// stays. Then the time base, with the trigger half way up the
+    /// signal: the fastest of `AUTO_SEARCH` at which a capture has a
+    /// period tells it, and the time base is the fastest that shows
+    /// three periods. A channel without a signal is left as it was, and
+    /// so is the time base if no period was found.
+    ///
+    /// False, and the settings as they were, if no channel has a signal
+    /// or a capture did not come. The caller sets the scope up after it
+    /// in any case.
+    async fn auto_set(&mut self, samples: &mut [u8; MEMORY]) -> bool {
+        let keep = self.settings;
+        let mode = keep.mode();
+        let mut settings = keep;
+        settings.timebase = AUTO_LEVELS_AT;
+        settings.roll = false;
+        settings.position = 0;
+        settings.trigger.sweep = Sweep::Auto;
+        // No trigger is needed for the levels, and none comes while the
+        // level is not at the signal.
+        settings.trigger.force = true;
+        for (ch, input) in settings.channels.iter_mut().enumerate() {
+            input.scale = SCALES as u8 - 1;
+            input.position = AUTO_MIDDLE[mode][ch] as i8;
+        }
+        println!("scope: auto set");
+
+        // The least and the greatest of each channel in mV at the input,
+        // and the finest V/div to try: one that was too fine once is not
+        // tried again, so that it ends.
+        let mut found: [Option<(i32, i32)>; 2] = [None; 2];
+        let mut least = [0usize; 2];
+        for _ in 0..AUTO_PASSES {
+            self.settings = settings;
+            self.set_up().await;
+            Timer::after(OFFSET_SETTLE).await;
+            let Some(capture) = self.single(samples).await else {
+                println!("scope: auto set: no capture");
+                self.settings = keep;
+                return false;
+            };
+            let mut settled = true;
+            for ch in 0..2 {
+                let (Some(levels), Some(stats)) = (capture.levels[ch], capture.channels[ch]) else {
+                    continue;
+                };
+                let input = &mut settings.channels[ch];
+                let now = usize::from(input.scale);
+                let mv = SCALE_MV[now];
+                // Levels are in tenths of a count, 25 counts a division.
+                let (lo, hi) = (levels.min * mv / 250, levels.max * mv / 250);
+                found[ch] = Some((lo, hi));
+                // Beyond the ADC: larger than what was measured.
+                if stats.min == 0 || stats.max == 255 {
+                    least[ch] = (now + 1).min(SCALES - 1);
+                }
+                let height = hi - lo + AUTO_MARGIN * mv / 25;
+                let middle = (lo + hi) / 2;
+                let place = |scale: usize| AUTO_MIDDLE[mode][ch] - middle * 25 / SCALE_MV[scale];
+                let scale = (least[ch]..SCALES)
+                    .find(|&scale| {
+                        height * 25 <= AUTO_HEIGHT[mode] * SCALE_MV[scale]
+                            && place(scale).abs() <= i32::from(VERTICAL_LIMIT)
+                    })
+                    .unwrap_or(SCALES - 1);
+                if scale > now {
+                    least[ch] = scale;
+                }
+                settled &= scale == now;
+                input.scale = scale as u8;
+                input.position =
+                    place(scale).clamp(i32::from(-VERTICAL_LIMIT), i32::from(VERTICAL_LIMIT)) as i8;
+                println!(
+                    "scope: auto set: CH{} at {}/div {} to {} mV, to {}/div, position {}",
+                    ch + 1,
+                    Input {
+                        scale: now as u8,
+                        ..*input
+                    }
+                    .scale_name(),
+                    lo,
+                    hi,
+                    input.scale_name(),
+                    input.position
+                );
+            }
+            if settled {
+                break;
+            }
+        }
+
+        // Which channels have a signal. The others stay as they were.
+        let mut signal = [false; 2];
+        for ch in 0..2 {
+            let input = &mut settings.channels[ch];
+            let counts = found[ch].map_or(0, |(lo, hi)| {
+                (hi - lo) * 25 / SCALE_MV[usize::from(input.scale)]
+            });
+            signal[ch] = input.on && counts >= AUTO_SIGNAL;
+            if !signal[ch] {
+                *input = keep.channels[ch];
+            }
+        }
+        let source = match (signal[keep.trigger_channel()], signal) {
+            (true, _) => keep.trigger_channel(),
+            (false, [true, _]) => 0,
+            (false, [_, true]) => 1,
+            _ => {
+                println!("scope: auto set: no signal");
+                self.settings = keep;
+                return false;
+            }
+        };
+        settings.trigger.source = source as u8;
+        // Half way up the signal, in counts of the screen.
+        if let Some((lo, hi)) = found[source] {
+            let input = &settings.channels[source];
+            let level =
+                i32::from(input.position) + (lo + hi) / 2 * 25 / SCALE_MV[usize::from(input.scale)];
+            settings.trigger.level =
+                level.clamp(i32::from(-LEVEL_LIMIT), i32::from(LEVEL_LIMIT)) as i8;
+        }
+
+        // The period in ps.
+        let mut period = None;
+        for (n, timebase) in AUTO_SEARCH.into_iter().enumerate() {
+            settings.timebase = timebase;
+            self.settings = settings;
+            if n == 0 {
+                self.set_up().await;
+                Timer::after(OFFSET_SETTLE).await;
+            } else {
+                self.set_timebase().await;
+            }
+            let Some(capture) = self.single(samples).await else {
+                break;
+            };
+            if let Some(samples) = capture.period {
+                period = Some(u64::from(samples) * settings.sample_period() / 10);
+                break;
+            }
+        }
+        let last = timebase::SCAN_FROM - 1;
+        settings.timebase = match period {
+            // Twelve divisions are three periods and more, up to 7.5.
+            Some(period) => (0..last)
+                .find(|&t| timebase::per_division(t) * 4000 >= period)
+                .unwrap_or(last),
+            None if keep.timebase <= last => keep.timebase,
+            None => timebase::START,
+        };
+        settings.trigger.force = false;
+        println!(
+            "scope: auto set: trigger on CH{} at {}, period {:?} ps, {}/div",
+            source + 1,
+            settings.trigger.level,
+            period,
+            timebase::name(settings.timebase)
+        );
+        self.settings = settings;
+        true
     }
 
     /// The zero calibration: with both inputs at 0 V, as with the probes
@@ -1812,6 +2016,27 @@ async fn zero(fpga: &mut Fpga, samples: &mut [u8; MEMORY], running: bool) -> boo
     ok
 }
 
+/// Does the auto set and runs, or goes on as before if it found no
+/// signal: tells the screen that it searches and what is set after it,
+/// and drops the keys pressed meanwhile.
+async fn auto_set(
+    fpga: &mut Fpga,
+    samples: &mut [u8; MEMORY],
+    led_run: &mut Output<'static>,
+    led_stop: &mut Output<'static>,
+    running: &mut bool,
+) -> bool {
+    EVENTS.send(Event::State(State::Searching)).await;
+    let ok = fpga.auto_set(samples).await;
+    if ok {
+        *running = true;
+    }
+    run(fpga, led_run, led_stop, *running).await;
+    while COMMANDS.try_receive().is_ok() {}
+    EVENTS.send(Event::Settings(fpga.settings)).await;
+    ok
+}
+
 /// A capture as columns of the screen, with the correction and with
 /// the sample `crossing` after where the trigger should be as the first
 /// of the column `position` right of the middle. A roll has its newest
@@ -1995,6 +2220,24 @@ pub async fn task(pins: Pins) {
                     heard = Instant::now();
                     state_sent.0 = State::Calibrating;
                 }
+                Command::AutoSet => {
+                    auto_set(
+                        &mut fpga,
+                        &mut samples,
+                        &mut led_run,
+                        &mut led_stop,
+                        &mut running,
+                    )
+                    .await;
+                    state = if running {
+                        State::Waiting
+                    } else {
+                        State::Stopped
+                    };
+                    held = None;
+                    heard = Instant::now();
+                    state_sent.0 = State::Searching;
+                }
                 Command::Remote(remote) => {
                     let old = fpga.settings;
                     let mut new = old;
@@ -2100,6 +2343,27 @@ pub async fn task(pins: Pins) {
                             heard = Instant::now();
                             state_sent.0 = State::Calibrating;
                             if ok { Ok(()) } else { Err(Refused::Failed) }
+                        }
+                        Remote::AutoSet => {
+                            let ok = auto_set(
+                                &mut fpga,
+                                &mut samples,
+                                &mut led_run,
+                                &mut led_stop,
+                                &mut running,
+                            )
+                            .await;
+                            state = if running {
+                                State::Waiting
+                            } else {
+                                State::Stopped
+                            };
+                            // Set already, and told to the screen.
+                            new = fpga.settings;
+                            held = None;
+                            heard = Instant::now();
+                            state_sent.0 = State::Searching;
+                            if ok { Ok(()) } else { Err(Refused::NoSignal) }
                         }
                     };
                     if result.is_ok() {

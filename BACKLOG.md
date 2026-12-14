@@ -15,6 +15,18 @@ The vertical position of a channel (`Up` and `Down` after `Channel`,
 - A device without `bias_up` and `bias_dn`: `OFFSET_SPAN` is from one
   2C72, and its second half a guess.
 
+The auto set (`Auto`, `AUT`) was run with one signal only, a PDM
+stream of 4 Mbit/s, 0 to 4.3 V, through a 10X probe on CH1. Not tried:
+
+- Slow signals, the test signal of 1 kHz and that of 1 Hz, which is
+  too slow: the time base is to stay. A small signal, AC coupling, a
+  signal on CH2 or on both channels.
+- Nothing on the screen says that no signal was found: there is no
+  message box yet.
+- While it searches the traces of before stay on the screen, with
+  `Search` in the status bar only. Show a message in a box over them
+  once there is one, as the stock firmware does with `Autosetting...`.
+
 Time base and trigger:
 
 - The check of `bak` at the slow time bases (`Fpga::wrong_post`): a
