@@ -124,8 +124,10 @@ PC1 high, PB7 low, and the battery at 4.17 V by the formula of kind 3
 pulled both pins change within a second, PC1 to low and PB7 to high, and
 the input falls to `adc = 3590`: 4.07 V by the formula, 3.97 V after the
 0.103 V the stock firmware takes off on battery power. So PC1 is
-external power, and PB7 follows it as a charging output would. PB7 at the
-end of a charge with the cable still in was not looked at, and the
+external power, and PB7 follows it as a charging output would. Seen
+later on the same device, on USB with the battery at 4.15 V: PB7 high and
+steady over ten seconds, as at the end of a charge; that the charge had
+ended was not checked otherwise. The
 voltage was not compared with a voltmeter, so whether taking 0.103 V off
 makes it more or less right is not known.
 

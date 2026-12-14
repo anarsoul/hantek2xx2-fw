@@ -7,7 +7,8 @@ use embedded_graphics::primitives::Rectangle;
 
 use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, draw_label};
 use super::theme::{
-    BAR, CELL, CELL_WIDTH, LABELS_HEIGHT, LABELS_TOP, STATUS_HEIGHT, STATUS_TOP, TEXT, TEXT_DIM,
+    BAR, CELL, CELL_WIDTH, CHANNEL_COLOURS, ERROR, LABELS_HEIGHT, LABELS_TOP, STATUS_HEIGHT,
+    STATUS_TOP, TEXT, TEXT_DIM,
 };
 use crate::lcd::{self, Lcd};
 
@@ -28,6 +29,28 @@ const FIELD_TOP: i32 = STATUS_TOP + 2;
 pub const TRIGGER_CHARS: usize = PLACES[TRIGGER].1;
 /// Characters that fit in the label of a function key.
 const CELL_CHARS: usize = 13;
+
+/// The segments of the battery icon.
+pub const BATTERY_SEGMENTS: u8 = 4;
+/// The body of the icon, in the middle of its field; the tip is right of
+/// it.
+const BODY_WIDTH: i32 = 23;
+const BODY_HEIGHT: i32 = 10;
+const TIP_WIDTH: i32 = 2;
+const TIP_HEIGHT: i32 = 4;
+const SEGMENT_WIDTH: i32 = 4;
+/// The plus of a battery that is charged.
+const CHARGING: Rgb565 = CHANNEL_COLOURS[0];
+
+/// What the battery icon shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Battery {
+    /// Segments that are filled, `BATTERY_SEGMENTS` at the most.
+    pub level: u8,
+    /// Nearly empty: the icon is red.
+    pub low: bool,
+    pub charging: bool,
+}
 
 /// A field of the status bar.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,6 +73,7 @@ pub struct Cell {
 /// What is on the screen of both.
 pub struct Bars {
     fields: [Option<Field>; FIELDS],
+    battery: Option<Battery>,
     /// The outer `None` is a cell that was not drawn yet.
     cells: [Option<Option<Cell>>; 4],
 }
@@ -70,6 +94,7 @@ impl Bars {
         fill(lcd, 0, LABELS_TOP, width, LABELS_HEIGHT, BAR);
         Self {
             fields: [None; FIELDS],
+            battery: None,
             cells: [None; 4],
         }
     }
@@ -98,6 +123,39 @@ impl Bars {
             fill(lcd, left, top + height - 1, width, 1, colour);
             fill(lcd, left, top, 1, height, colour);
             fill(lcd, left + width - 1, top, 1, height, colour);
+        }
+    }
+
+    /// Makes the field of the battery show `battery` as an icon: an
+    /// outline with a segment for every quarter of the charge, and a plus
+    /// over it while the battery is charged.
+    pub fn battery(&mut self, lcd: &mut Lcd, battery: Battery) {
+        if self.battery.replace(battery) == Some(battery) {
+            return;
+        }
+        let (x, chars) = PLACES[BATTERY];
+        let width = chars as i32 * CHAR_WIDTH;
+        fill(lcd, x, FIELD_TOP, width, CHAR_HEIGHT, BAR);
+
+        let colour = if battery.low { ERROR } else { TEXT };
+        let left = x + (width - BODY_WIDTH - TIP_WIDTH) / 2;
+        let top = FIELD_TOP + (CHAR_HEIGHT - BODY_HEIGHT) / 2;
+        fill(lcd, left, top, BODY_WIDTH, BODY_HEIGHT, colour);
+        fill(lcd, left + 1, top + 1, BODY_WIDTH - 2, BODY_HEIGHT - 2, BAR);
+        let tip = top + (BODY_HEIGHT - TIP_HEIGHT) / 2;
+        fill(lcd, left + BODY_WIDTH, tip, TIP_WIDTH, TIP_HEIGHT, colour);
+        for n in 0..i32::from(battery.level.min(BATTERY_SEGMENTS)) {
+            let x = left + 2 + n * (SEGMENT_WIDTH + 1);
+            fill(lcd, x, top + 2, SEGMENT_WIDTH, BODY_HEIGHT - 4, colour);
+        }
+        if battery.charging {
+            // With the bar's colour around it, so that it is seen over
+            // the segments.
+            let (x, y) = (left + BODY_WIDTH / 2, top + BODY_HEIGHT / 2);
+            fill(lcd, x - 3, y - 2, 8, 4, BAR);
+            fill(lcd, x - 1, y - 4, 4, 8, BAR);
+            fill(lcd, x - 2, y - 1, 6, 2, CHARGING);
+            fill(lcd, x, y - 3, 2, 6, CHARGING);
         }
     }
 

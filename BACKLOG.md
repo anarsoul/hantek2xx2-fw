@@ -37,6 +37,17 @@ for a signal...`, `No signal was found.` and that it is gone after
   the settings list open too, which it closes. It needs a battery
   that is empty.
 
+The battery icon in the status bar. Seen on a device: the outline with
+four segments at 4.15 V on external power, without a plus while PB7
+was high (the battery was full), and with the plus, steady, once the
+battery was used a little and the charger connected again. Not seen:
+
+- Fewer segments. The steps of the segments are a guess.
+- The red icon below 3.3 V, which needs a battery that is nearly
+  empty.
+- Without a battery the charger's status toggles, so the plus is
+  expected to blink then.
+
 Time base and trigger:
 
 - The check of `bak` at the slow time bases (`Fpga::wrong_post`): a

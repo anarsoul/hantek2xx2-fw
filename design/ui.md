@@ -38,8 +38,9 @@ count y from the bottom.
 
 - Status bar, left to right: Run/Stop (green RUN, red STOP, amber
   WAIT/TRIG'D in Normal/Single), CH1 scale and coupling, CH2 scale,
-  time/div, trigger (source, slope, level), battery (and a USB mark when
-  the host has control). The field the arrows act on has an outline.
+  time/div, trigger (source, slope, level), battery as an icon with
+  four segments and a yellow plus over it while it is charged (and a USB
+  mark when the host has control). The field the arrows act on has an outline.
 - Grid: dotted lines for divisions, solid centre lines, a frame. Markers:
   each channel's ground level on the left edge in its colour, trigger
   level on the right edge, trigger position on the top edge.

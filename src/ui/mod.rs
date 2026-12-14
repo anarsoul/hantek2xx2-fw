@@ -125,6 +125,25 @@ const REPEAT_PERIOD_FASTER: Duration = Duration::from_millis(50);
 /// turns the device off a little lower.
 const BATTERY_LOW: u32 = 3300;
 
+/// The voltages in mV from which the battery icon has one segment more.
+/// They are among the steps the stock firmware compares the voltage with;
+/// which of its steps draws what was not read.
+const BATTERY_STEPS: [u32; bars::BATTERY_SEGMENTS as usize] = [3400, 3600, 3750, 3900];
+/// How far above a step the voltage has to be for a segment more than is
+/// shown, so that a voltage at a step does not make one blink.
+const BATTERY_HYSTERESIS: u32 = 30;
+
+/// The segments of the battery icon for a voltage, `shown` being those
+/// it has now.
+fn battery_level(mv: u32, shown: Option<u8>) -> u8 {
+    let above = |mv: u32| BATTERY_STEPS.iter().filter(|&&step| mv >= step).count() as u8;
+    let level = above(mv);
+    match shown {
+        Some(shown) if level > shown => above(mv.saturating_sub(BATTERY_HYSTERESIS)).max(shown),
+        _ => level,
+    }
+}
+
 /// What the arrow keys and the function keys act on. The `Channel`,
 /// `Time` and `Trig` keys choose it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -283,6 +302,8 @@ struct View {
     focus: Focus,
     /// In mV, and whether it is charged.
     battery: Option<(u32, bool, bool)>,
+    /// The segments of the battery icon.
+    battery_level: u8,
 }
 
 /// Brings the status bar and the labels of the function keys up to date.
@@ -345,23 +366,16 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         outlined: view.focus == Focus::Trigger,
     };
     bars.field(lcd, bars::TRIGGER, trigger);
-    let battery = match view.battery {
-        Some((mv, external, charging)) => {
-            let colour = if charging {
-                GOOD
-            } else if mv < BATTERY_LOW && !external {
-                ERROR
-            } else {
-                TEXT
-            };
-            plain(
-                Label::of(format_args!("{}.{:02} V", mv / 1000, mv % 1000 / 10)),
-                colour,
-            )
-        }
-        None => plain(Label::new(), TEXT),
-    };
-    bars.field(lcd, bars::BATTERY, battery);
+    if let Some((mv, external, charging)) = view.battery {
+        bars.battery(
+            lcd,
+            bars::Battery {
+                level: view.battery_level,
+                low: mv < BATTERY_LOW && !external,
+                charging,
+            },
+        );
+    }
 
     for (n, key) in function_keys(view.focus, settings).into_iter().enumerate() {
         bars.cell(lcd, n, key.map(|(cell, _)| cell));
@@ -692,6 +706,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         answered: true,
         focus: Focus::Channel(channel),
         battery: None,
+        battery_level: 0,
     };
     let mut bars = Bars::new(&mut lcd);
     draw_bars(&mut lcd, &mut bars, &view, &settings);
@@ -831,6 +846,8 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 external,
                 charging,
             } => {
+                let shown = view.battery.map(|_| view.battery_level);
+                view.battery_level = battery_level(mv, shown);
                 view.battery = Some((mv, external, charging));
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
