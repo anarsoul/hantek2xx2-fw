@@ -32,6 +32,8 @@ There are no tests: `cargo test` cannot build for this `no_std` target. The scri
 - The bootloader jumps to `0x08005000` if the first word looks like a stack pointer, and leaves VTOR at `0x08000000`; the `set-vtor` feature of cortex-m-rt puts it right. Nothing the bootloader set up (clocks, SysTick, USART1) is relied on.
 - `src/main.rs` sets the clocks as the stock firmware does (8 MHz HSE, 72 MHz), turns JTAG off to free PB4, and holds pins by keeping their `Output` alive: dropping an embassy `Output` turns the pin back into an input, which for PE1 means power off.
 - `src/console.rs`: `print!`/`println!` on USART1 (PA9, 115200), where the stock firmware and the bootloader print too. Writes block with interrupts masked; not for fast paths. A serial adapter on PA9 is the main debugging tool.
+- `src/power.rs`: the power key (3 s hold), `off()` and the reason of the last reset, printed at start. Standby needs `DBG_STANDBY` clear, which embassy sets unless `enable_debug_during_sleep` is false, and no interrupt left pending.
+- `src/battery.rs`: the battery voltage once a second, ADC1 channel 15 against the internal reference, printed on the console; turns the device off below 3.1 V on battery power. The threshold is a guess, see `docs/power.md`.
 - `src/mcu.rs`: tells the four makes of processor apart the way the stock firmware does (`j_id`). Clones behave differently in places, see `docs/clones.md`.
 - Timer use is constrained by the board: TIM1 (backlight, multimeter wave), TIM4 and TIM8 (buzzer) are taken, so embassy's time driver is on TIM2.
 

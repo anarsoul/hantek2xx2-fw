@@ -21,10 +21,18 @@ use crate::println;
 const HOLD: Duration = Duration::from_millis(3000);
 const POLL: Duration = Duration::from_millis(20);
 
+/// Words of the interrupt registers of the NVIC that the 60 interrupts
+/// of this processor take.
+const IRQ_WORDS: usize = 2;
+
 /// Turns the device off. Does not return: the next thing the processor
 /// runs is the bootloader.
 pub fn off() -> ! {
     cortex_m::interrupt::disable();
+
+    // With this bit set standby keeps the core running and ends in a
+    // reset. `main` leaves it clear; this is for a panic before that.
+    pac::DBGMCU.cr().modify(|w| w.set_dbg_standby(false));
 
     // The stock firmware does this for two of the four kinds of processor;
     // it does no harm on the others. See `docs/clones.md`.
@@ -41,12 +49,56 @@ pub fn off() -> ! {
         w.set_pdds(pac::pwr::vals::Pdds::STANDBY_MODE);
     });
     // SAFETY: interrupts are off and nothing runs after this.
-    unsafe { cortex_m::Peripherals::steal() }
-        .SCB
-        .set_sleepdeep();
+    let mut core = unsafe { cortex_m::Peripherals::steal() };
+    core.SYST.disable_interrupt();
+    core.SCB.set_sleepdeep();
     loop {
+        // A pending interrupt makes `wfi` return at once, masked or not,
+        // and the processor never gets to standby. So none may be left
+        // enabled or pending.
+        // SAFETY: nothing uses an interrupt any more.
+        unsafe {
+            for n in 0..IRQ_WORDS {
+                core.NVIC.icer[n].write(u32::MAX);
+                core.NVIC.icpr[n].write(u32::MAX);
+            }
+        }
+        cortex_m::peripheral::SCB::clear_pendst();
+        cortex_m::peripheral::SCB::clear_pendsv();
         cortex_m::asm::wfi();
     }
+}
+
+/// Prints why the processor started: the flags of `RCC_CSR` and
+/// `PWR_CSR`, as far as the bootloader left them. `standby` means the
+/// device was off and the power key turned it on.
+pub fn print_reset_cause() {
+    let rcc = pac::RCC.csr().read();
+    pac::RCC.apb1enr().modify(|w| w.set_pwren(true));
+    let pwr = pac::PWR.csr().read();
+
+    println!(
+        "reset: RCC_CSR = {:#010x}, PWR_CSR = {:#06x}:{}{}{}{}{}{}{}{}",
+        rcc.0,
+        pwr.0,
+        if rcc.pinrstf() { " pin" } else { "" },
+        if rcc.porrstf() { " power-on" } else { "" },
+        if rcc.sftrstf() { " software" } else { "" },
+        if rcc.iwdgrstf() { " iwdg" } else { "" },
+        if rcc.wwdgrstf() { " wwdg" } else { "" },
+        if rcc.lpwrrstf() { " low-power" } else { "" },
+        if pwr.sbf() { " standby" } else { "" },
+        if pwr.wuf() { " wake-up" } else { "" },
+    );
+
+    pac::RCC.csr().modify(|w| w.set_rmvf(true));
+    // The stock firmware turns the wake-up pin off at start too: PA0 is
+    // read as an ordinary input while the device is on.
+    pac::PWR.csr().modify(|w| w.set_ewup(false));
+    pac::PWR.cr().modify(|w| {
+        w.set_cwuf(true);
+        w.set_csbf(true);
+    });
 }
 
 /// Turns the device off when the power key is held.

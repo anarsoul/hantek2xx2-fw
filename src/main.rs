@@ -6,6 +6,7 @@
 #![no_std]
 #![no_main]
 
+mod battery;
 mod console;
 mod mcu;
 mod power;
@@ -14,8 +15,8 @@ use embassy_executor::Spawner;
 use embassy_stm32::Config;
 use embassy_stm32::gpio::{Level, Output, Speed, SwjCfg};
 use embassy_stm32::rcc::{
-    ADCPrescaler, AHBPrescaler, APBPrescaler, Hse, HseMode, Pll, PllMul, PllPreDiv, PllSource,
-    Sysclk,
+    ADCPrescaler, AHBPrescaler, APBPrescaler, Hse, HseMode, LsConfig, Pll, PllMul, PllPreDiv,
+    PllSource, Sysclk,
 };
 use embassy_stm32::time::Hertz;
 use embassy_time::Timer;
@@ -39,8 +40,16 @@ fn config() -> Config {
     config.rcc.apb1_pre = APBPrescaler::DIV2;
     config.rcc.apb2_pre = APBPrescaler::DIV1;
     config.rcc.adc_pre = ADCPrescaler::DIV8;
+    // Neither the RTC nor the watchdog is used, so embassy is not to turn
+    // the LSI on. It is on all the same when this firmware starts; who
+    // turns it on is not known.
+    config.rcc.ls = LsConfig::off();
     // JTAG off, SWD kept: frees PB4 for the FPGA.
     config.swj = SwjCfg::SwdOnly;
+    // Leaves DBG_STANDBY clear, as the stock firmware does. With it set
+    // standby is not the real thing: the core keeps its supply, and the
+    // device restarted where it should have turned off.
+    config.enable_debug_during_sleep = false;
     config
 }
 
@@ -65,8 +74,21 @@ async fn main(spawner: Spawner) {
 
     let mcu = mcu::detect();
     println!("j_id = {}: {:?}", mcu.j_id, mcu.kind);
+    power::print_reset_cause();
 
     spawner.spawn(power::key_task(p.PA0).unwrap());
+    spawner.spawn(
+        battery::task(
+            battery::Pins {
+                adc: p.ADC1,
+                battery: p.PC5,
+                external: p.PC1,
+                charging: p.PB7,
+            },
+            mcu.kind,
+        )
+        .unwrap(),
+    );
 
     // The two LEDs of the Run/Stop key. A heartbeat until there is
     // something to run or stop.

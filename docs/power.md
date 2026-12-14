@@ -51,6 +51,21 @@ was tried on a device unless it says so.
 - Backlight dimming (`0x08013830`, time table next to it, 30 s and 60 s
   entries): backlight to 30, both LEDs off; any key restores.
 
+Seen on a device of kind 3 with this firmware:
+
+- Standby by the sequence above turns the device off with the power key
+  still held, and the key turns it on again. After that `PWR_CSR` reads
+  `0x000b` (WUF, SBF and bit 3, which ST does not define) and no reset
+  flag is set in `RCC_CSR`.
+- With `DBG_STANDBY` set in `DBGMCU_CR` the same sequence restarted the
+  device at once instead. The stock firmware never writes that register.
+  It was the only thing changed together with masking and clearing every
+  interrupt in the NVIC before `wfi`, so which of the two did it was not
+  told apart.
+- `RCC_CSR` reads 3 at the start of the application, after a wake-up from
+  standby too: the LSI is on and ready, though nothing in the application
+  turned it on.
+
 ## Pins of this area
 
 | Pin | Dir | Use | |
@@ -99,7 +114,15 @@ ending it: it does not compare the battery voltage with anything while
 external power is there, and has no timer for it. **[G]** So a charger
 chip does it by itself, also while the processor is in standby and all
 its pins float.
-Not tried on a device: the unit at hand had no battery in it.
+Not tried with the stock firmware: the unit at hand had no battery in it
+then.
+
+Seen on a device of kind 3 with this firmware, a battery in and on USB:
+PC1 high, PB7 low, and the battery at 4.17 V by the formula of kind 3
+(`adc = 3680, ref = 1058`), steady over many seconds. That fits PC1 as
+external power and PB7 as charging, but the other state of either pin
+(no cable, charge finished) was not looked at, and the voltage was not
+compared with a voltmeter.
 
 What the firmware does with the four pins (set up at `0x0801f8a8`):
 
