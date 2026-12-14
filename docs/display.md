@@ -145,6 +145,13 @@ panel, and the picture is as with writes of the processor. A redraw of
 all 16 strips takes 14.0 ms with two strips, one composed while the
 other is sent, against 18 ms without the DMA.
 
+That is the time of the DMA, 0.9 ms for a strip: what is composed
+meanwhile must take less, or it adds to it. Seen on a device: the two
+lines of the measurements, every character drawn pixel by pixel with
+its background into each of the six strips of their box, made a redraw
+28.5 ms; with only the characters that are in the strip, and of them
+only the strokes, it is 14.5 ms.
+
 ## Colours
 
 RGB565. **[C]** `0x528a` grey, the background of bars, menus and messages;

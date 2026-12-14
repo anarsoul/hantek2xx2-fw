@@ -6,7 +6,7 @@ use embassy_time::{Duration, Instant};
 use embedded_graphics::pixelcolor::Rgb565;
 
 use super::strip::{self, Strip};
-use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, draw_label, draw_text};
+use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, draw_strokes};
 use super::theme::{
     AREA_HEIGHT, AREA_TOP, BACKGROUND, BAR, CHANNEL_COLOURS, DIVISION, DOTS, GRID_DOTS, GRID_LEFT,
     GRID_LINES, GRID_WIDTH, TEXT, TEXT_DIM, TRIGGER, ZERO_Y,
@@ -190,6 +190,20 @@ fn figure(strip: &mut Strip, xy: &fpga::Xy, colour: Rgb565) {
     }
 }
 
+/// A text of ASCII at `x`, `y`, the top left, in a box that was filled
+/// before: the characters that are in the strip, and of them the
+/// strokes. Seen on a device: with every character of the measurements
+/// drawn into each of their six strips, pixel by pixel with the
+/// background, a redraw of all strips took 28 ms and not 14 ms.
+fn text(strip: &mut Strip, (x, y): (i32, i32), text: &str, colour: Rgb565) {
+    let columns = strip.columns();
+    let first = (columns.start - x).max(0) / CHAR_WIDTH;
+    let end = ((columns.end - x + CHAR_WIDTH - 1).max(0) / CHAR_WIDTH).min(text.len() as i32);
+    if let Some(part) = text.get(first as usize..end.max(first) as usize) {
+        draw_strokes(strip, (x + first * CHAR_WIDTH, y), part, colour);
+    }
+}
+
 /// The measurements: two lines in a box at the bottom left of the grid,
 /// in the colour of the channel they are of.
 pub const MEASURE_LINES: usize = 2;
@@ -210,8 +224,9 @@ fn measurements(strip: &mut Strip, (lines, channel): &([Label; MEASURE_LINES], u
     }
     for (n, line) in lines.iter().enumerate() {
         let place = (MEASURE_LEFT + 2, MEASURE_TOP + 1 + n as i32 * CHAR_HEIGHT);
-        let colour = CHANNEL_COLOURS[*channel];
-        draw_label(strip, place, MEASURE_CHARS, line, false, colour, BAR);
+        let line = line.as_str();
+        let line = line.get(..MEASURE_CHARS).unwrap_or(line);
+        text(strip, place, line, CHANNEL_COLOURS[*channel]);
     }
 }
 
@@ -253,7 +268,7 @@ fn message_box(strip: &mut Strip, message: &Message) {
     for (n, line) in message.iter().enumerate() {
         let x = left + (width - line.len() as i32 * CHAR_WIDTH) / 2;
         let y = top + MESSAGE_PAD.1 + n as i32 * CHAR_HEIGHT;
-        draw_text(strip, (x, y), line, TEXT, BAR);
+        text(strip, (x, y), line, TEXT);
     }
 }
 

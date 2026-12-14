@@ -36,6 +36,11 @@ impl Label {
         self.len
     }
 
+    /// The characters, which are of ASCII.
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.text[..self.len]).unwrap_or("")
+    }
+
     pub fn of(args: fmt::Arguments) -> Self {
         let mut label = Self::new();
         let _ = label.write_fmt(args);
@@ -83,19 +88,18 @@ pub fn draw_label<D: DrawTarget<Color = Rgb565>>(
     let _ = Text::with_baseline(text, Point::new(x, y), style, Baseline::Top).draw(lcd);
 }
 
-/// Draws a text of any length at `x`, `y`, the top left, over what was
-/// there.
-pub fn draw_text<D: DrawTarget<Color = Rgb565>>(
+/// Draws a text at `x`, `y`, the top left, and leaves what is between
+/// the strokes as it was: for a place that was filled before, where the
+/// strokes are a fifth of the pixels.
+pub fn draw_strokes<D: DrawTarget<Color = Rgb565>>(
     lcd: &mut D,
     (x, y): (i32, i32),
     text: &str,
     colour: Rgb565,
-    background: Rgb565,
 ) {
     let style = MonoTextStyleBuilder::new()
         .font(&FONT_6X12)
         .text_color(colour)
-        .background_color(background)
         .build();
     // Neither the LCD nor a strip can fail.
     let _ = Text::with_baseline(text, Point::new(x, y), style, Baseline::Top).draw(lcd);

@@ -20,6 +20,11 @@ two square waves, which is a rectangle with its diagonals, at
 200 us/div and at 100 ms/div, and the mode was there again after the
 device was off. Not tried: a figure of two sine waves.
 
+The text of a message in the middle of the traces is drawn as that of
+the measurements is since the redraw was made faster: the characters
+that are in the strip, without their background. The measurements were
+seen so; a message was not.
+
 The auto set (`Auto`, `AUT`) was run with one signal only, a PDM
 stream of 4 Mbit/s, 0 to 4.3 V, through a 10X probe on CH1. Not tried:
 
