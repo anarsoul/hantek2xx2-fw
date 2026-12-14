@@ -237,11 +237,18 @@ impl Lcd {
     }
 }
 
+/// The most pixels of an area that is drawn in one window: more than a
+/// character of the largest font used.
+const AREA_PIXELS: usize = 256;
+
 /// For embedded-graphics, whose coordinates are the usual ones: (0, 0) is
-/// the top left and y goes down. Filled rectangles are fast. Everything
-/// else, text included, goes pixel by pixel with a window of its own for
-/// each, a dozen bus writes a pixel: the panel takes its pixels column by
-/// column and embedded-graphics hands them out row by row.
+/// the top left and y goes down. Filled rectangles are fast, and so are
+/// areas of up to `AREA_PIXELS` pixels that are wholly on the screen,
+/// which is how text with a background comes, a character at a time: the
+/// panel takes its pixels column by column and embedded-graphics hands
+/// them out row by row, so they are put in order first. Everything else
+/// goes pixel by pixel with a window of its own for each, a dozen bus
+/// writes a pixel.
 impl OriginDimensions for Lcd {
     fn size(&self) -> Size {
         Size::new(WIDTH as u32, HEIGHT as u32)
@@ -261,6 +268,40 @@ impl DrawTarget for Lcd {
                 let (x, y) = (point.x as u16, HEIGHT - 1 - point.y as u16);
                 self.set_window(x, y, x, y);
                 data(colour.into_storage());
+            }
+        }
+        Ok(())
+    }
+
+    fn fill_contiguous<I>(&mut self, area: &Rectangle, colours: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Self::Color>,
+    {
+        let (width, height) = (area.size.width as usize, area.size.height as usize);
+        let bottom_right = area.bottom_right();
+        let Some(bottom_right) = bottom_right.filter(|_| {
+            width * height <= AREA_PIXELS && area.intersection(&self.bounding_box()) == *area
+        }) else {
+            return self.draw_iter(
+                area.points()
+                    .zip(colours)
+                    .map(|(point, colour)| Pixel(point, colour)),
+            );
+        };
+        let mut pixels = [0u16; AREA_PIXELS];
+        for (pixel, colour) in pixels[..width * height].iter_mut().zip(colours) {
+            *pixel = colour.into_storage();
+        }
+        self.set_window(
+            area.top_left.x as u16,
+            HEIGHT - 1 - bottom_right.y as u16,
+            bottom_right.x as u16,
+            HEIGHT - 1 - area.top_left.y as u16,
+        );
+        // Column by column, each from the bottom.
+        for column in 0..width {
+            for row in (0..height).rev() {
+                data(pixels[row * width + column]);
             }
         }
         Ok(())

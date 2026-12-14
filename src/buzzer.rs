@@ -19,6 +19,10 @@ const BEEP: Duration = Duration::from_millis(40);
 static BEEP_NOW: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 /// Starts a short beep. One asked for while another sounds follows it.
+///
+/// The task that ends it runs in the main executor, with the screen and
+/// the scope, and that on purpose: a beep that is longer than the others
+/// tells that something kept the executor for too long.
 pub fn beep() {
     BEEP_NOW.signal(());
 }
