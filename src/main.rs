@@ -1,0 +1,79 @@
+//! Open firmware for the Hantek 2C42, 2C72, 2D42 and 2D72.
+//!
+//! Started by Hantek's bootloader at `0x08005000`, see `memory.x` and
+//! `docs/bootloader.md`. What is known of the hardware is in `docs/`.
+
+#![no_std]
+#![no_main]
+
+mod console;
+mod mcu;
+mod power;
+
+use embassy_executor::Spawner;
+use embassy_stm32::Config;
+use embassy_stm32::gpio::{Level, Output, Speed, SwjCfg};
+use embassy_stm32::rcc::{
+    ADCPrescaler, AHBPrescaler, APBPrescaler, Hse, HseMode, Pll, PllMul, PllPreDiv, PllSource,
+    Sysclk,
+};
+use embassy_stm32::time::Hertz;
+use embassy_time::Timer;
+
+/// The clocks of the stock firmware, see "The clock" in `docs/README.md`:
+/// an 8 MHz crystal, PLL times 9, SYSCLK, HCLK and PCLK2 72 MHz, PCLK1
+/// 36 MHz, the ADC 9 MHz.
+fn config() -> Config {
+    let mut config = Config::default();
+    config.rcc.hse = Some(Hse {
+        freq: Hertz::mhz(8),
+        mode: HseMode::Oscillator,
+    });
+    config.rcc.pll = Some(Pll {
+        src: PllSource::HSE,
+        prediv: PllPreDiv::DIV1,
+        mul: PllMul::MUL9,
+    });
+    config.rcc.sys = Sysclk::PLL1_P;
+    config.rcc.ahb_pre = AHBPrescaler::DIV1;
+    config.rcc.apb1_pre = APBPrescaler::DIV2;
+    config.rcc.apb2_pre = APBPrescaler::DIV1;
+    config.rcc.adc_pre = ADCPrescaler::DIV8;
+    // JTAG off, SWD kept: frees PB4 for the FPGA.
+    config.swj = SwjCfg::SwdOnly;
+    config
+}
+
+#[embassy_executor::main]
+async fn main(spawner: Spawner) {
+    let p = embassy_stm32::init(config());
+
+    // Keeps the supply of the board on. Dropping an `Output` turns the pin
+    // back into an input, so every pin here is held until `main` ends,
+    // which it does not.
+    let _supply = Output::new(p.PE1, Level::High, Speed::Low);
+
+    // Both chip selects of the FPGA, low active. PB4 is its configuration
+    // port, which can erase the FPGA for good: see "Read this first" in
+    // `docs/README.md`.
+    let _fpga_cs = Output::new(p.PA4, Level::High, Speed::VeryHigh);
+    let _fpga_config_cs = Output::new(p.PB4, Level::High, Speed::VeryHigh);
+
+    console::init(p.USART1, p.PA9);
+    println!();
+    println!("hantek2xx2-fw {}", env!("CARGO_PKG_VERSION"));
+
+    let mcu = mcu::detect();
+    println!("j_id = {}: {:?}", mcu.j_id, mcu.kind);
+
+    spawner.spawn(power::key_task(p.PA0).unwrap());
+
+    // The two LEDs of the Run/Stop key. A heartbeat until there is
+    // something to run or stop.
+    let mut led_run = Output::new(p.PE5, Level::High, Speed::Low);
+    let _led_stop = Output::new(p.PE3, Level::Low, Speed::Low);
+    loop {
+        Timer::after_millis(500).await;
+        led_run.toggle();
+    }
+}
