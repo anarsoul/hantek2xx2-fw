@@ -176,6 +176,15 @@ const ATTEMPTS: u32 = 3;
 pub const COLUMNS: usize = 300;
 const SAMPLES_PER_COLUMN: usize = 4;
 
+/// How far from the middle of the screen the trigger can be put, in
+/// columns: nine divisions either way. The screen is a part of the
+/// capture, which is 30 divisions long with the trigger in its middle,
+/// so nothing is written to the FPGA for it. The stock firmware shows
+/// the middle of the capture and changes `pre` and `bak` instead.
+const POSITION_LIMIT: i16 = 225;
+/// What a key moves the trigger by: a division.
+const POSITION_STEP: i16 = 25;
+
 /// A column of a trace with nothing in it: the least sample above the
 /// greatest.
 pub const NO_COLUMN: (u8, u8) = (255, 0);
@@ -364,6 +373,9 @@ pub struct Settings {
     /// Which of `TEST_SIGNALS` the generator puts out.
     pub test_signal: u8,
     pub trigger: Trigger,
+    /// Where the trigger is on the screen, in columns right of the
+    /// middle: `-POSITION_LIMIT` to `POSITION_LIMIT`.
+    pub position: i16,
 }
 
 impl Settings {
@@ -392,6 +404,7 @@ impl Settings {
             level: 50,
             force: false,
         },
+        position: 0,
     };
 
     /// The test signal in Hz, and its frequency as text: "1 kHz".
@@ -485,6 +498,10 @@ pub enum Command {
     TestSignal,
     /// A change of the trigger.
     Trigger(TriggerChange),
+    /// The trigger a division to the right or to the left on the screen.
+    Position { right: bool },
+    /// The trigger to the middle of the screen.
+    PositionMiddle,
 }
 
 pub enum TriggerChange {
@@ -1018,7 +1035,7 @@ fn corrected(sample: u8, correction: Correction) -> u8 {
 
 /// A capture as columns of the screen, with the correction and with
 /// the sample `crossing` after where the trigger should be as the first
-/// of the column right of the middle.
+/// of the column `position` right of the middle.
 ///
 /// The edge that triggered is not at a fixed sample: it falls on `PRE` or
 /// one before, as it comes against the sample clock (seen on a device).
@@ -1027,9 +1044,16 @@ fn corrected(sample: u8, correction: Correction) -> u8 {
 /// has an edge every 12.5 columns, so with the rising ones at a border
 /// the falling ones are in the middle of a column, and neither changes
 /// its column for a sample more or less.
-fn to_trace(samples: &[u8; MEMORY], capture: &Capture, corrections: [Correction; 2]) {
-    let middle = (i32::from(PRE) + i32::from(capture.crossing)) as usize;
-    let first = middle - COLUMNS * SAMPLES_PER_COLUMN / 2;
+fn to_trace(
+    samples: &[u8; MEMORY],
+    capture: &Capture,
+    corrections: [Correction; 2],
+    position: i16,
+) {
+    let trigger = i32::from(PRE) + i32::from(capture.crossing);
+    let position = i32::from(position.clamp(-POSITION_LIMIT, POSITION_LIMIT));
+    // Within the capture by `POSITION_LIMIT`, with the sample before it.
+    let first = (trigger - (COLUMNS as i32 / 2 + position) * SAMPLES_PER_COLUMN as i32) as usize;
     TRACE.lock(|trace| {
         let mut trace = trace.borrow_mut();
         for (ch, columns) in trace.iter_mut().enumerate() {
@@ -1107,6 +1131,8 @@ pub async fn task(pins: Pins) {
     let mut ticker = Ticker::every(Duration::from_millis(5));
     let mut status = None;
     let mut last: Option<Capture> = None;
+    // The capture that `samples` holds, if it is a good one.
+    let mut held: Option<Capture> = None;
     let mut state = State::Waiting;
     // What the screen was told, and when.
     let mut state_sent = (State::Stopped, Instant::now());
@@ -1243,6 +1269,32 @@ pub async fn task(pins: Pins) {
                     fpga.set_test_signal();
                     EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
+                Command::Position { .. } | Command::PositionMiddle => {
+                    let old = fpga.settings.position;
+                    let new = match command {
+                        Command::Position { right: true } => old + POSITION_STEP,
+                        Command::Position { right: false } => old - POSITION_STEP,
+                        _ => 0,
+                    }
+                    .clamp(-POSITION_LIMIT, POSITION_LIMIT);
+                    if new == old {
+                        continue;
+                    }
+                    fpga.settings.position = new;
+                    println!("scope: trigger {} columns right of the middle", new);
+                    EVENTS.send(Event::Settings(fpga.settings)).await;
+                    // Nothing for the FPGA: the capture that is here is
+                    // shown anew, which works while stopped too.
+                    if let Some(capture) = held {
+                        to_trace(
+                            &samples,
+                            &capture,
+                            [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
+                            new,
+                        );
+                        EVENTS.send(Event::Capture(capture)).await;
+                    }
+                }
                 Command::Trigger(change) => {
                     let channel = fpga.settings.trigger_channel();
                     let correction = fpga.correction(&fpga.settings, channel);
@@ -1299,6 +1351,7 @@ pub async fn task(pins: Pins) {
             if status.is_some_and(|s| s & STATUS_COMPLETE != 0) {
                 let triggered = status.is_some_and(|s| s & STATUS_TRIGGERED != 0);
                 let capture = fpga.capture(&mut samples);
+                held = capture;
                 // A single sweep ends with its capture, if that is good.
                 let done = capture.is_some_and(|c| c.settings.trigger.sweep == Sweep::Single);
                 if done {
@@ -1331,6 +1384,7 @@ pub async fn task(pins: Pins) {
                             &samples,
                             &capture,
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
+                            fpga.settings.position,
                         );
                         if done {
                             EVENTS.send(Event::Capture(capture)).await;

@@ -248,6 +248,27 @@ fn draw_level(lcd: &mut Lcd, settings: &fpga::Settings) {
     );
 }
 
+/// The mark of where the trigger is in time, above the trace, at the
+/// edge if it is off the screen.
+fn draw_position(lcd: &mut Lcd, settings: &fpga::Settings) {
+    let _ = lcd.fill_solid(
+        &Rectangle::new(
+            Point::new(TRACE_LEFT, TRACE_TOP - 4),
+            Size::new(fpga::COLUMNS as u32, 3),
+        ),
+        BACKGROUND,
+    );
+    let column = (fpga::COLUMNS as i32 / 2 + i32::from(settings.position))
+        .clamp(2, fpga::COLUMNS as i32 - 3);
+    let _ = lcd.fill_solid(
+        &Rectangle::new(
+            Point::new(TRACE_LEFT + column - 2, TRACE_TOP - 4),
+            Size::new(5, 3),
+        ),
+        CHANNEL_COLOURS[settings.trigger_channel()],
+    );
+}
+
 /// The line of what the scope is doing and of how the reads of the FPGA
 /// went.
 fn draw_status(lcd: &mut Lcd, state: fpga::State, status: Option<(Option<u8>, fpga::Counters)>) {
@@ -288,12 +309,27 @@ fn draw_focus(
 ) {
     match focus {
         Focus::Channel(channel) => draw_channel(lcd, settings, capture, channel),
-        Focus::Time => draw_line(
-            lcd,
-            6,
-            Rgb565::WHITE,
-            format_args!("Time base: Up slower, Down faster"),
-        ),
+        Focus::Time => {
+            let divisions = settings.position / 25;
+            match divisions {
+                0 => draw_line(
+                    lcd,
+                    6,
+                    Rgb565::WHITE,
+                    format_args!("Trigger position: center"),
+                ),
+                _ => draw_line(
+                    lcd,
+                    6,
+                    Rgb565::WHITE,
+                    format_args!(
+                        "Trigger position: {} div {}",
+                        divisions.abs(),
+                        if divisions < 0 { "left" } else { "right" }
+                    ),
+                ),
+            }
+        }
         Focus::Trigger => draw_line(
             lcd,
             6,
@@ -346,6 +382,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let mut capture = None;
     draw_timebase(&mut lcd, &settings);
     draw_level(&mut lcd, &settings);
+    draw_position(&mut lcd, &settings);
     let mut state = fpga::State::Waiting;
     let mut status = None;
     draw_status(&mut lcd, state, status);
@@ -430,6 +467,11 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 {
                     draw_level(&mut lcd, &s);
                 }
+                if (s.position, s.trigger_channel())
+                    != (settings.position, settings.trigger_channel())
+                {
+                    draw_position(&mut lcd, &s);
+                }
                 settings = s;
                 draw_focus(&mut lcd, &settings, capture.as_ref(), focus);
             }
@@ -470,6 +512,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     ("F2", Focus::Channel(channel)) => Some(fpga::Command::Enable { channel }),
                     ("Up", Focus::Time) => Some(fpga::Command::Timebase { slower: true }),
                     ("Down", Focus::Time) => Some(fpga::Command::Timebase { slower: false }),
+                    ("Right", Focus::Time) => Some(fpga::Command::Position { right: true }),
+                    ("Left", Focus::Time) => Some(fpga::Command::Position { right: false }),
+                    ("Enter", Focus::Time) => Some(fpga::Command::PositionMiddle),
                     (key, Focus::Trigger) => match key {
                         "Up" => Some(TriggerChange::Level { up: true }),
                         "Down" => Some(TriggerChange::Level { up: false }),
