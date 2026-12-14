@@ -1228,18 +1228,29 @@ impl Fpga {
         true
     }
 
-    /// The zero calibration: with both inputs at 0 V, as with the probes
-    /// shorted, it puts the mean of a capture at the middle for every
-    /// V/div, with each channel alone and with both, by adding to the
-    /// offset DAC value of the calibration. What it adds is kept in RAM
+    /// The zero calibration of the channels that are on: with their
+    /// inputs at 0 V, as with the probes shorted, it puts the mean of a
+    /// capture at the middle for every V/div, with the channel alone and
+    /// with both on, by adding to the offset DAC value of the
+    /// calibration. A channel that is off is turned on for the captures
+    /// with both, but nothing is found for it and its input may be
+    /// anything, so that one probe is enough. What it adds is kept in RAM
     /// until the device is turned off; the calibration in the UFM is not
     /// touched. False if a capture did not come or an input was not at
     /// 0 V; what was found for the others is kept.
     async fn calibrate_zero(&mut self, samples: &mut [u8; MEMORY]) -> bool {
         let keep = self.settings;
+        let chosen = keep.channels.map(|c| c.on);
         let mut all = true;
-        println!("scope: zero calibration");
+        println!(
+            "scope: zero calibration of CH1 {} CH2 {}",
+            chosen[0], chosen[1]
+        );
         for on in [[true, false], [false, true], [true, true]] {
+            // Alone only those that are calibrated.
+            if on != [true, true] && on != chosen && chosen != [true, true] {
+                continue;
+            }
             for scale in 0..SCALES as u8 {
                 let mut settings = Settings::START;
                 settings.test_signal = keep.test_signal;
@@ -1260,7 +1271,7 @@ impl Fpga {
                         all = false;
                         break;
                     };
-                    for ch in 0..2 {
+                    for ch in (0..2).filter(|&ch| chosen[ch]) {
                         let Some(levels) = capture.levels[ch] else {
                             continue;
                         };

@@ -77,13 +77,16 @@ a key is what a query answers afterwards.
 | `DISP:DATA?` | The screen as a block: `#9`, the number of bytes as 9 digits, a BMP file, LF. |
 | `DISP:BRIG <percent>` | Backlight brightness, 10 to 100 in steps of 10. Another value is rounded to the nearest step. |
 | `SYST:BEEP:STAT ON\|OFF` | Turn the key sound on or off. |
-| `CAL:ZERO` | Run the zero calibration. Short both inputs to ground first. It takes about 20 s; the next reply comes when it is finished. An input that is not at 0 V gives `-340`. |
+| `CAL:ZERO` | Run the zero calibration of the channels that are on. Short their inputs to ground first. It takes about 20 s with both channels on and less with one; the next reply comes when it is finished. An input that is not at 0 V gives `-340`. |
 | `CAL:ZERO:CLE` | Discard the corrections of the zero calibration. |
 | `SYST:STOR?` | The four flash pages that hold the settings (the first two) and the zero calibration: `blank`, `foreign` (not written by this firmware and left alone), or the page's sequence number and the bytes used, as `3:412`. |
 
-The zero calibration sets every V/div, with each channel alone and with
+The zero calibration sets every V/div, with the channel alone and with
 both channels on, and corrects the offset so that 0 V is at the channel's
-zero mark. The relays click while it runs. The corrections are saved and
+zero mark. It does so for the channels that are on when it is started,
+and keeps the corrections of a channel that is off, so one probe is
+enough: calibrate one channel, then the other. The relays click while
+it runs. The corrections are saved and
 are used again after the scope was turned off.
 
 The settings are saved when the scope is turned off with the power key,

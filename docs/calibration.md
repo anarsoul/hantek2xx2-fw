@@ -146,7 +146,11 @@ and with both on:
 The open firmware has a zero calibration of its own for it
 (`Fpga::calibrate_zero`): with the inputs at 0 V it adds to `bias_zero`,
 for each of these 30 settings, what brings the mean to 128, and keeps
-that in RAM. The record of the UFM is not written.
+that in RAM. The record of the UFM is not written. It does so for the
+channels that are on when it is started: one that is off is turned on
+for the settings with both, and nothing is found for it. Seen on a
+device with channel 2 on alone: 11 s, channel 2 within 0.1 counts
+afterwards and channel 1 as it was, within 0.5.
 
 Seen on that device, with the same on the inputs: it takes 18 s, adds
 between -155 and +40 to the offset DAC values, and leaves half a count

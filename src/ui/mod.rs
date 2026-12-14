@@ -469,12 +469,12 @@ const SEARCHING: scope::Message = ["Searching for a signal...", ""];
 const NO_SIGNAL: scope::Message = ["No signal was found.", "Check the probe and the input."];
 const CALIBRATING: scope::Message = [
     "The zero calibration is running.",
-    "Keep both inputs shorted.",
+    "Keep the inputs shorted to ground.",
 ];
 const CALIBRATED: scope::Message = ["The zero calibration is done.", ""];
 const NOT_CALIBRATED: scope::Message = [
     "The zero calibration failed.",
-    "Short both inputs and repeat it.",
+    "Short the inputs to ground first.",
 ];
 const BATTERY_EMPTY: scope::Message = ["The battery is empty.", "Connect the charger."];
 

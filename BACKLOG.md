@@ -22,12 +22,12 @@ stream of 4 Mbit/s, 0 to 4.3 V, through a 10X probe on CH1. Not tried:
   too slow: the time base is to stay. A small signal, AC coupling, a
   signal on CH2 or on both channels.
 
-The messages in a box over the traces, nothing of which was run:
+The messages in a box over the traces. Seen on a device: `Searching
+for a signal...`, `No signal was found.` and that it is gone after
+3 s, `The zero calibration is done.`. Not tried:
 
-- `Searching for a signal...` while the auto set runs, and `No signal
-  was found.` for 3 s after it, or until a key.
-- Those of the zero calibration, which are seen only with the settings
-  list closed: start it with `CAL:ZERO`.
+- A key that takes a message away, and the messages of a zero
+  calibration that runs or failed.
 - `The battery is empty.` for 3 s before the device turns off, with
   the settings list open too, which it closes. It needs a battery
   that is empty.
