@@ -122,6 +122,9 @@ chosen goes to the other one. Look at the outline in the status bar of
 a picture, or at `CHAN1:...?` and `CHAN2:...?` after the key, before
 taking a key for one that acted on CH1.
 
+Do not ask for the screen or a capture while `SYST:LOG ON` is in force:
+a line of the console gets into the block. Send `SYST:LOG OFF` first.
+
 ## The console
 
 What the firmware prints (`println!`) goes to USART1, which only a

@@ -95,6 +95,8 @@ impl Strip {
         left < self.x + WIDTH && right > self.x
     }
 
+    /// Has the DMA send the strip, which goes on after this returns:
+    /// the strip is to be left alone until another one was sent.
     pub fn send(&self, lcd: &mut Lcd) {
         lcd.blit(
             self.x as u16,

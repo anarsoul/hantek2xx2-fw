@@ -139,6 +139,12 @@ DMA2 channel 1 is set up once at `0x0800c150` with `0x60020000` as its
 peripheral address. The screen clear is two fills of `0x9600` words from
 `0x2000cc76`, which holds the colour.
 
+Seen on a device (2C72, processor of kind 3) with the open firmware:
+DMA2 channel 1 with `CCR = 0x5591` sends a strip of 4000 pixels to the
+panel, and the picture is as with writes of the processor. A redraw of
+all 16 strips takes 14.0 ms with two strips, one composed while the
+other is sent, against 18 ms without the DMA.
+
 ## Colours
 
 RGB565. **[C]** `0x528a` grey, the background of bars, menus and messages;

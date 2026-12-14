@@ -10,6 +10,7 @@ use embassy_stm32::Peri;
 
 use embassy_stm32::gpio::{AfType, AfioRemap, AnyPin, Flex, Level, Output, OutputType, Speed};
 use embassy_stm32::pac;
+use embassy_stm32::pac::bdma::regs::{Cr as DmaCr, Ndtr};
 use embassy_stm32::pac::fsmc::regs::{Bcr, Btr};
 use embassy_stm32::peripherals::{PA8, PB9, PD3, TIM1};
 use embassy_stm32::time::Hertz;
@@ -81,6 +82,17 @@ const INIT_OTHER: &[u8] = &[
     0x2b, 4, 0x00, 0x00, 0x00, 0xef, //
 ];
 
+/// DMA2 channel 1 sends composed areas to the panel, as in the stock
+/// firmware ("DMA" in `docs/display.md`), with its control register but
+/// for the enable bit: memory to memory, 16 bits on both sides, the
+/// address of the memory counted up and that of the panel not.
+const DMA_CHANNEL: usize = 0;
+const DMA_CONTROL: u32 = 0x5590;
+const DMA_ENABLE: u32 = 0x0001;
+/// Reads of its counter before a transfer is given up: tens of ms, and
+/// one takes a millisecond.
+const DMA_PATIENCE: u32 = 200_000;
+
 const SLEEP_OUT: u8 = 0x11;
 const DISPLAY_ON: u8 = 0x29;
 const COLUMN_ADDRESS: u8 = 0x2a;
@@ -114,6 +126,8 @@ pub struct Lcd {
     reset: Output<'static>,
     _supply: Output<'static>,
     backlight: SimplePwm<'static, TIM1>,
+    /// The DMA did not finish a transfer once.
+    dma_stuck: bool,
 }
 
 fn command(value: u8) {
@@ -147,7 +161,13 @@ impl Lcd {
             pin.set_as_af_unchecked(AfType::output(OutputType::PushPull, Speed::VeryHigh));
             pin
         });
-        pac::RCC.ahbenr().modify(|w| w.set_fsmcen(true));
+        pac::RCC.ahbenr().modify(|w| {
+            w.set_fsmcen(true);
+            w.set_dma2en(true);
+        });
+        let dma = pac::DMA2.ch(DMA_CHANNEL);
+        dma.cr().write_value(DmaCr(DMA_CONTROL));
+        dma.par().write_value(DATA as u32);
         // The values of the stock firmware. BTR first: BCR enables the
         // bank. SRAM, 16 bits, writes allowed.
         pac::FSMC.btr(0).write_value(Btr(TIMING));
@@ -170,6 +190,7 @@ impl Lcd {
                 Hertz(BACKLIGHT_HZ),
                 CountingMode::EdgeAlignedUp,
             ),
+            dma_stuck: false,
         };
 
         lcd.reset_pulse().await;
@@ -226,21 +247,34 @@ impl Lcd {
     /// Writes an area that was composed elsewhere. `top` is from the top
     /// of the screen; `pixels` are in the order of the panel: column by
     /// column from the left, each from the bottom upwards. Nothing is
-    /// drawn if the area is not wholly on the screen or the pixels are
-    /// not as many as it has.
+    /// drawn if the area is not wholly on the screen, or the pixels are
+    /// not as many as it has, or more than the DMA counts.
+    ///
+    /// The DMA sends them, and goes on after this has returned: the
+    /// pixels are to be left as they are until something else was drawn,
+    /// which waits for it. A wrong picture is all that comes of it if
+    /// they are not.
     pub fn blit(&mut self, x: u16, top: u16, width: u16, height: u16, pixels: &[u16]) {
         if width == 0
             || height == 0
             || x + width > WIDTH
             || top + height > HEIGHT
             || pixels.len() != width as usize * height as usize
+            || pixels.len() > 0xffff
         {
             return;
         }
         self.set_window(x, HEIGHT - top - height, x + width - 1, HEIGHT - 1 - top);
-        for &pixel in pixels {
-            data(pixel);
+        if self.dma_stuck {
+            for &pixel in pixels {
+                data(pixel);
+            }
+            return;
         }
+        let dma = pac::DMA2.ch(DMA_CHANNEL);
+        dma.mar().write_value(pixels.as_ptr() as u32);
+        dma.ndtr().write_value(Ndtr(pixels.len() as u32));
+        dma.cr().write_value(DmaCr(DMA_CONTROL | DMA_ENABLE));
     }
 
     /// Reads a row of the screen, `y` from the top, out of the memory of
@@ -255,6 +289,8 @@ impl Lcd {
         if y >= HEIGHT {
             return;
         }
+        // Before the timing changes under it.
+        self.wait();
         pac::FSMC.btr(0).write_value(Btr(TIMING_MEMORY_READ));
         for (x, pixel) in (0..WIDTH).zip(pixels.iter_mut()) {
             self.set_window(x, HEIGHT - 1 - y, x, HEIGHT - 1 - y);
@@ -266,9 +302,33 @@ impl Lcd {
         pac::FSMC.btr(0).write_value(Btr(TIMING));
     }
 
+    /// Waits until the DMA has sent what `blit` gave it, and turns it
+    /// off. Everything that writes to the panel begins with this, by
+    /// way of `set_window`: a write in between would get into the area
+    /// that is being sent. A millisecond at the most.
+    ///
+    /// A DMA that does not come to an end, which was not seen, is not
+    /// waited for longer than `DMA_PATIENCE` and not used again: the
+    /// processor writes the pixels itself from then on.
+    fn wait(&mut self) {
+        let dma = pac::DMA2.ch(DMA_CHANNEL);
+        if dma.cr().read().0 & DMA_ENABLE != 0 {
+            let mut left = DMA_PATIENCE;
+            while dma.ndtr().read().0 & 0xffff != 0 && left != 0 {
+                left -= 1;
+            }
+            dma.cr().write_value(DmaCr(DMA_CONTROL));
+            if left == 0 {
+                self.dma_stuck = true;
+                println!("LCD: the DMA did not finish, not used any more");
+            }
+        }
+    }
+
     /// Makes what is written next fill x0 to x1 and y0 to y1, both ends
     /// included, column by column from the left, each from y0 upwards.
     fn set_window(&mut self, x0: u16, y0: u16, x1: u16, y1: u16) {
+        self.wait();
         command(PAGE_ADDRESS);
         for v in [x0 >> 8, x0 & 0xff, x1 >> 8, x1 & 0xff] {
             data(v);

@@ -170,7 +170,10 @@ pub struct Redraw {
 }
 
 pub struct Scope {
-    strip: Strip,
+    /// Two: one is composed while the DMA sends the other.
+    strips: [Strip; 2],
+    /// The one to compose next.
+    next: usize,
     /// What is on the screen.
     shown: fpga::Trace,
     marks: Option<Marks>,
@@ -180,7 +183,8 @@ pub struct Scope {
 impl Scope {
     pub const fn new() -> Self {
         Self {
-            strip: Strip::new(),
+            strips: [Strip::new(), Strip::new()],
+            next: 0,
             shown: [[fpga::NO_COLUMN; fpga::COLUMNS]; 2],
             marks: None,
             measured: None,
@@ -231,16 +235,19 @@ impl Scope {
             for ch in 0..2 {
                 self.shown[ch][columns.clone()].copy_from_slice(&new[ch][columns.clone()]);
             }
-            self.strip.start(x, BACKGROUND);
-            grid(&mut self.strip);
+            // Not the one that was sent last: the DMA may still be at it.
+            let strip = &mut self.strips[self.next];
+            self.next = 1 - self.next;
+            strip.start(x, BACKGROUND);
+            grid(strip);
             for ch in [1 - marks.front, marks.front] {
-                trace(&mut self.strip, &new[ch], CHANNEL_COLOURS[ch]);
+                trace(strip, &new[ch], CHANNEL_COLOURS[ch]);
             }
-            marks.draw(&mut self.strip);
+            marks.draw(strip);
             if let Some(measured) = &self.measured {
-                measurements(&mut self.strip, measured);
+                measurements(strip, measured);
             }
-            self.strip.send(lcd);
+            strip.send(lcd);
             redraw.strips += 1;
             redraw.busy += start.elapsed();
             yield_now().await;
