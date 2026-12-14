@@ -193,6 +193,11 @@ impl Scope {
 
     /// Has the next `draw` draw every strip: something else was drawn
     /// over them.
+    /// The measurements that are shown.
+    pub fn measured(&self) -> Measurements {
+        self.measured
+    }
+
     pub fn invalidate(&mut self) {
         self.marks = None;
     }

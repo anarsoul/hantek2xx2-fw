@@ -459,10 +459,70 @@ fn act(name: &str, focus: Focus, menu: &mut Option<Menu>, lcd: &mut Lcd) -> Opti
 /// The sets of measurements the multi-function key goes through; none
 /// at first.
 pub const MEASURE_SETS: u8 = 4;
+/// The measurements follow the captures no faster than this.
+const MEASURE_PERIOD: Duration = Duration::from_millis(500);
 
 /// The two lines of measurements of a channel in a capture, by the set
 /// chosen. The frequency and the period are those of the channel the
 /// trigger is on, which is where `fpga` counts the edges.
+/// The levels and the period of the captures that came since the
+/// measurements were shown last, summed up for their means.
+struct Average {
+    /// The last of them. One taken with other settings begins anew:
+    /// counts of another V/div do not add up.
+    last: Option<fpga::Capture>,
+    /// By channel: the sums of `Levels` and how many there were.
+    levels: [([i64; 3], i64); 2],
+    period: (u32, u32),
+}
+
+impl Average {
+    fn new() -> Self {
+        Self {
+            last: None,
+            levels: [([0; 3], 0); 2],
+            period: (0, 0),
+        }
+    }
+
+    fn add(&mut self, capture: &fpga::Capture) {
+        if self
+            .last
+            .is_some_and(|last| last.settings != capture.settings)
+        {
+            *self = Self::new();
+        }
+        self.last = Some(*capture);
+        for (sums, levels) in self.levels.iter_mut().zip(capture.levels) {
+            if let Some(l) = levels {
+                for (sum, level) in sums.0.iter_mut().zip([l.min, l.max, l.mean]) {
+                    *sum += i64::from(level);
+                }
+                sums.1 += 1;
+            }
+        }
+        if let Some(period) = capture.period {
+            self.period.0 += u32::from(period);
+            self.period.1 += 1;
+        }
+    }
+
+    /// The last capture with the means in the place of its own levels
+    /// and period, and a new beginning. `None` if none came.
+    fn take(&mut self) -> Option<fpga::Capture> {
+        let mut capture = self.last?;
+        capture.levels = self.levels.map(|(sums, n)| {
+            (n > 0).then(|| {
+                let [min, max, mean] = sums.map(|sum| (sum / n) as i32);
+                fpga::Levels { min, max, mean }
+            })
+        });
+        capture.period = (self.period.1 > 0).then(|| (self.period.0 / self.period.1) as u16);
+        *self = Self::new();
+        Some(capture)
+    }
+}
+
 fn measure(
     set: u8,
     channel: usize,
@@ -609,7 +669,6 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     };
     let mut bars = Bars::new(&mut lcd);
     draw_bars(&mut lcd, &mut bars, &view, &settings);
-    let mut capture: Option<fpga::Capture> = None;
     let mut measure_set = saved.map_or(0, |s| s.measure);
     MEASURE_SET.store(measure_set, Ordering::Relaxed);
     let mut scope = Scope::new();
@@ -620,10 +679,15 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 &mut lcd,
                 &settings,
                 channel,
-                measure(measure_set, channel, capture.as_ref(), &settings),
+                measure(measure_set, channel, None, &settings),
             )
             .await,
     );
+    // The captures since the measurements were made last, when that
+    // was, and what they were made of: a capture with the means in it.
+    let mut average = Average::new();
+    let mut measured_at = Instant::now();
+    let mut measured_of: Option<fpga::Capture> = None;
     let mut held: Option<Held> = None;
     let mut info = Info {
         mcu,
@@ -705,21 +769,32 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             Event::State(new) => {
                 view.state = new;
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
+                // Of the captures that came since the last ones, which
+                // stay when stopped.
+                if let Some(mean) = average.take()
+                    && menu.is_none()
+                {
+                    measured_of = Some(mean);
+                    measured_at = Instant::now();
+                    let measured = measure(measure_set, channel, measured_of.as_ref(), &settings);
+                    redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
+                }
             }
             // The list is where the traces are while it is open.
             Event::Capture(new) => {
-                capture = Some(new);
+                average.add(&new);
                 if menu.is_none() {
-                    redraws.add(
-                        scope
-                            .draw(
-                                &mut lcd,
-                                &settings,
-                                channel,
-                                measure(measure_set, channel, capture.as_ref(), &settings),
-                            )
-                            .await,
-                    );
+                    // Numbers that change ten times a second cannot be
+                    // read, and take time to draw: the mean of the
+                    // captures of half a second is shown.
+                    let measured = if measured_at.elapsed() >= MEASURE_PERIOD {
+                        measured_at = Instant::now();
+                        measured_of = average.take();
+                        measure(measure_set, channel, measured_of.as_ref(), &settings)
+                    } else {
+                        scope.measured()
+                    };
+                    redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
                 }
             }
             Event::Settings(new) => {
@@ -733,7 +808,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                                 &mut lcd,
                                 &settings,
                                 channel,
-                                measure(measure_set, channel, capture.as_ref(), &settings),
+                                measure(measure_set, channel, measured_of.as_ref(), &settings),
                             )
                             .await,
                     );
@@ -785,7 +860,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                                     &mut lcd,
                                     &settings,
                                     channel,
-                                    measure(measure_set, channel, capture.as_ref(), &settings),
+                                    measure(measure_set, channel, measured_of.as_ref(), &settings),
                                 )
                                 .await,
                         );
@@ -799,7 +874,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         MEASURE_SET.store(measure_set, Ordering::Relaxed);
                         if menu.is_none() {
                             let measured =
-                                measure(measure_set, channel, capture.as_ref(), &settings);
+                                measure(measure_set, channel, measured_of.as_ref(), &settings);
                             redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
                         }
                         None
