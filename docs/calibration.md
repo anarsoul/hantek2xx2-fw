@@ -155,8 +155,49 @@ Writing the UFM (`0x08015690`): read the whole record, replace the part,
 then `74 08 00 00` (enable), poll busy, `0e 08 00 00` (erase UFM), poll
 busy, 50 ms, enable again, `47` (address to UFM), 50 ms, 48 times
 `c9 00 00 01` plus 16 bytes with a poll of busy after each, `26 00 00`
-(disable), 8 times `ff`. Reading: `74 08 00 00`, poll, `47 00 00 00`,
-`ca 10 00 31` and the pages, `26 00 00`, `ff` times 8.
+(disable), 8 times `ff`.
+
+### Reading the UFM (`0x080157e8`)
+
+Every frame has PB4 low from its first byte to its last (`0x08018072`
+writes `BRR`, `0x0801806c` `BSRR`, both with bit 4 of port B). **[C]**,
+all of it:
+
+1. `74 08 00 00` (`0x0801eb6c`): enable, transparent, so the FPGA goes on
+   working.
+2. Status (`0x0801ea06`): `3c 00 00 00`, then four bytes read with `00`
+   sent, the first the highest. While bit 12, busy, is set: a frame of 8
+   times `ff` (`0x0801ed74`), the text `MachXO2->BUSY`, and the status
+   again. No limit.
+3. `47 00 00 00` (`0x0801eaaa`): address to the start of the UFM.
+4. One frame (`0x0801ec5c`): `ca 10 00 31`, read 49 pages; 16 bytes read
+   and dropped, the dummy page; then 768 bytes read, `00` sent for each,
+   of which the first 760 are kept.
+5. `26 00 00` (`0x0801e9dc`): disable. Then 8 times `ff`.
+
+`src/ufm.rs` does the same, with a limit of 100 status reads 1 ms apart,
+and keeps all 768 bytes.
+
+Seen on a device, a 2C72, with `src/ufm.rs`: three starts gave the same
+768 bytes, the status was not busy, and the record decodes with the
+layout above:
+
+- The three flags at 756 to 758 are 1. Bytes 760 to 767 are `9c c6 00 20`
+  twice, an address in RAM: what was behind the record on the stack of
+  the firmware that wrote it.
+- `CaliResult` is the same as the copy at `0x0806f000` in the dumps of
+  this unit, as far as that was decoded above: `bias_zero[0][0]`, the tail.
+- `volt_cali_data`, which no dump of the MCU's flash of this unit has:
+  1.0361 for the scales 0 to 4 and 1.0566 for 5 to 9 of channel 1 alone,
+  1.0313 and 1.0566 for channel 2 alone, 1.0625 and 1.0771, 1.0625 and
+  1.0869 with both on. Eight numbers again, as on the 2D72.
+- `dds_cali_flag` 0, with 1.0 and 0.0 as the factors: the C models have
+  no generator to calibrate. `A_Cal_Factor` 1.0986, which is the factor
+  seen in [uart-2c72.md](uart-2c72.md). `DCMA_Cal_Factor` and
+  `ACMA_Cal_Factor` 1.0, the flag between them `ff`.
+- Bytes that are padding of the structures are `ff` in places
+  (`01 ff ff ff` for a flag), and the serial number is followed by zeros
+  and then `ff`.
 
 The calibration uses no signal: it moves the trace with the offset DAC and
 looks at the ADC. The inputs are to be left open or shorted: a signal on

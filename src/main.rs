@@ -8,12 +8,14 @@
 
 mod battery;
 mod buzzer;
+mod calibration;
 mod console;
 mod fpga;
 mod keys;
 mod lcd;
 mod mcu;
 mod power;
+mod ufm;
 mod ui;
 
 use embassy_executor::Spawner;
@@ -67,9 +69,11 @@ async fn main(spawner: Spawner) {
 
     // Chip select of the FPGA's configuration port, low active, which can
     // erase the FPGA for good: see "Read this first" in `docs/README.md`.
-    // Held high here and given to nobody. The other chip select, PA4, is
-    // set high too until `fpga::task` takes it, further down.
-    let _fpga_config_cs = Output::new(p.PB4, Level::High, Speed::VeryHigh);
+    // Set high here, before anything else, and given to `ufm::Port`,
+    // which can only read the calibration with it. The other chip
+    // select, PA4, is set high too until `fpga::task` takes both,
+    // further down.
+    let fpga_config = ufm::Port::new(Output::new(p.PB4, Level::High, Speed::VeryHigh));
     let fpga_cs = Output::new(p.PA4, Level::High, Speed::VeryHigh);
 
     console::init(p.USART1, p.PA9);
@@ -145,6 +149,7 @@ async fn main(spawner: Spawner) {
             miso: p.PA6,
             mosi: p.PA7,
             cs: fpga_cs,
+            config: fpga_config,
             led_run: Output::new(p.PE5, Level::Low, Speed::Low),
             led_stop: Output::new(p.PE3, Level::High, Speed::Low),
         })

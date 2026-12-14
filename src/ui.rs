@@ -14,6 +14,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::{Baseline, Text};
 
+use crate::calibration::Serial;
 use crate::fpga;
 use crate::keys;
 use crate::lcd::Lcd;
@@ -28,8 +29,12 @@ pub enum Event {
         external: bool,
         charging: bool,
     },
-    /// The version the FPGA gave at start, `None` if it did not answer.
-    FpgaVersion(Option<[u8; 8]>),
+    /// The version the FPGA gave at start, `None` if it did not answer,
+    /// and the serial number from its UFM, `None` if there is none.
+    Fpga {
+        version: Option<[u8; 8]>,
+        serial: Option<Serial>,
+    },
     /// The status of the FPGA, `None` if it did not answer, and how the
     /// reads went so far.
     FpgaStatus {
@@ -195,14 +200,26 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 ),
             ),
             // Byte 6 is what the stock firmware shows as `FPGA : V07`.
-            Event::FpgaVersion(Some(v)) => draw_line(
-                &mut lcd,
-                4,
-                Rgb565::GREEN,
-                format_args!("FPGA: V{:02x}", v[6]),
-            ),
-            Event::FpgaVersion(None) => {
-                draw_line(&mut lcd, 4, Rgb565::RED, format_args!("FPGA: no answer"))
+            Event::Fpga { version, serial } => {
+                let serial = serial.as_ref().map_or("none", Serial::as_str);
+                match version {
+                    Some(v) => draw_line(
+                        &mut lcd,
+                        4,
+                        if serial == "none" {
+                            Rgb565::RED
+                        } else {
+                            Rgb565::GREEN
+                        },
+                        format_args!("FPGA: V{:02x}, S/N {}", v[6], serial),
+                    ),
+                    None => draw_line(
+                        &mut lcd,
+                        4,
+                        Rgb565::RED,
+                        format_args!("FPGA: no answer, S/N {}", serial),
+                    ),
+                }
             }
             Event::FpgaStatus { status, counters } => match status {
                 Some(s) => draw_line(

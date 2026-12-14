@@ -4,11 +4,12 @@
 //! One fixed set-up so far: channel 1 alone, DC, 500 mV/div, 1 ms/div,
 //! trigger on its rising edge, auto sweep, and the generator putting out
 //! the test signal of the models without one, 1 kHz square.
-//! Nothing is calibrated: the offset is a number from another device.
+//! Of the calibration only the offset of the middle is used.
 //!
 //! The other chip select, PB4, is the configuration port, which can erase
-//! the FPGA. It is not known here: `main` holds it high. See "Not erasing
-//! the FPGA" in `docs/fpga.md`.
+//! the FPGA. It is in `ufm::Port`, which reads the calibration with it
+//! and can do nothing else; this module lends it the SPI once, at start.
+//! See "Not erasing the FPGA" in `docs/fpga.md`.
 
 use core::cell::RefCell;
 
@@ -24,7 +25,9 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Instant, Ticker, Timer};
 
+use crate::calibration::Calibration;
 use crate::println;
+use crate::ufm;
 use crate::ui::{EVENTS, Event};
 
 /// First bytes of the frames, see "Framing on PA4" in `docs/fpga.md`.
@@ -107,9 +110,12 @@ const PRE: u16 = 1536;
 const POST: u16 = 1536;
 const DEPTH: usize = (PRE + POST) as usize;
 
+/// Index of 500 mV/div in the tables of the calibration.
+const SCALE_500MV: usize = 5;
+
 /// Offset DAC value that puts the trace of channel 1 at the middle at
 /// 500 mV/div on the one 2C72 whose calibration was read, see
-/// `docs/calibration.md`. Not of this device.
+/// `docs/calibration.md`. Used if this device gives none.
 const OFFSET_MIDDLE: u16 = 33400;
 
 /// How often a read that was not answered is tried, in all.
@@ -142,6 +148,8 @@ pub struct Pins {
     pub mosi: Peri<'static, PA7>,
     /// Chip select of the registers, low active. Comes high from `main`.
     pub cs: Output<'static>,
+    /// The configuration port, with its chip select PB4.
+    pub config: ufm::Port,
     /// The two LEDs of the `Run/Stop` key: PE5 on while running, PE3 on
     /// while stopped.
     pub led_run: Output<'static>,
@@ -185,6 +193,8 @@ struct Fpga {
     spi: Spi<'static, Blocking, Master>,
     cs: Output<'static>,
     counters: Counters,
+    /// Offset DAC values for the middle of the two channels.
+    offsets: [u16; 2],
 }
 
 impl Fpga {
@@ -202,6 +212,32 @@ impl Fpga {
             spi: Spi::new_blocking(spi, sck, mosi, miso, config),
             cs,
             counters: Counters::default(),
+            offsets: [OFFSET_MIDDLE; 2],
+        }
+    }
+
+    /// Reads the UFM through the configuration port, again if that
+    /// fails. Between two frames of the registers, so PA4 is high.
+    async fn calibration(&mut self, config: &mut ufm::Port) -> Result<Calibration, ufm::Error> {
+        let mut record = [0; ufm::SIZE];
+        let mut result = Ok(());
+        for _ in 0..ATTEMPTS {
+            self.cs.set_high();
+            result = config.read(&mut self.spi, &mut record).await;
+            if result.is_ok() {
+                break;
+            }
+        }
+        result.map(|()| Calibration::new(record))
+    }
+
+    /// Takes from the calibration what the fixed set-up needs: the
+    /// offsets of the middle with one channel on, at 500 mV/div.
+    fn calibrate(&mut self, calibration: &Calibration) {
+        for (ch, offset) in self.offsets.iter_mut().enumerate() {
+            if let Some(bias) = calibration.bias_zero(0, ch, SCALE_500MV) {
+                *offset = bias;
+            }
         }
     }
 
@@ -358,8 +394,8 @@ impl Fpga {
         );
         self.write(REG_PRE, &PRE.to_le_bytes());
         self.write(REG_POST, &POST.to_le_bytes());
-        self.write(REG_CH1_OFFSET, &OFFSET_MIDDLE.to_le_bytes());
-        self.write(REG_CH2_OFFSET, &OFFSET_MIDDLE.to_le_bytes());
+        self.write(REG_CH1_OFFSET, &self.offsets[0].to_le_bytes());
+        self.write(REG_CH2_OFFSET, &self.offsets[1].to_le_bytes());
     }
 
     /// Starts an acquisition, auto sweep. A guess of `docs/fpga.md` that
@@ -466,14 +502,30 @@ pub async fn task(pins: Pins) {
     let mut fpga = Fpga::new(pins.spi, pins.sck, pins.mosi, pins.miso, pins.cs);
     let mut led_run = pins.led_run;
     let mut led_stop = pins.led_stop;
+    // Held for good: dropping it would turn PB4 into an input.
+    let mut config = pins.config;
     let mut samples = [0u8; DEPTH];
+
+    // First, as in the stock firmware.
+    let serial = match fpga.calibration(&mut config).await {
+        Ok(calibration) => {
+            calibration.print();
+            fpga.calibrate(&calibration);
+            calibration.serial()
+        }
+        Err(e) => {
+            println!("calibration: not read from the UFM: {:?}", e);
+            None
+        }
+    };
+    println!("scope: offsets {} {}", fpga.offsets[0], fpga.offsets[1]);
 
     let version = fpga.version();
     match version {
         Some(v) => println!("FPGA version: {:02x?}", v),
         None => println!("FPGA version: no answer"),
     }
-    EVENTS.send(Event::FpgaVersion(version)).await;
+    EVENTS.send(Event::Fpga { version, serial }).await;
     match fpga.status() {
         Some(s) => println!("FPGA status at start: {:02x}", s),
         None => println!("FPGA status at start: no answer"),
