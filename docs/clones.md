@@ -113,6 +113,23 @@ voltage a lithium cell has. It was not compared with a voltmeter.
 set-up, the flash wait states, USB, SPI, the ADC's sample time, the
 timers and the FSMC timing are the same for every kind.
 
+## Seen on a device and not in the stock firmware
+
+Kind 3, with this firmware:
+
+- **EOC of the ADC is not cleared by writing 0 to it.** With `ADC_SR`
+  written as 0 before each start, every conversion gave the result of the
+  one before: the battery read as the reference and the reverse. With
+  `ADC_DR` read before the start instead, and 20 us waited after it, the
+  results are right. The stock firmware, ST's library, never writes the
+  flag: it starts, waits for EOC and reads the result.
+- embassy's driver of the ADC (embassy-stm32 0.6.0) gave about one
+  reading in ten with some conversions of the two channels exchanged. Why
+  was not found, and whether it does so on a processor from ST was not
+  tried.
+- `PWR_CSR` has bit 3 set after a wake-up from standby, a bit ST does not
+  define. See [power.md](power.md).
+
 ## The bootloader
 
 Was not read for this. It is ST's example with a start by Hantek, and the
