@@ -154,11 +154,35 @@ in the register, not a pulse, so what it drives is not a latching relay.
 | 5 | Set for the time of the min/max measurement of the auto set (`0x0801efb4` around `0x08034984`) |
 | 6 | Generator output on (`0x08019b54`) |
 
+Seen on a device, a 2C72, with the open firmware, the test signal of
+1 kHz on channel 1 at 1 ms/div, the level in the middle of it:
+
+- `49`, falling, and `51`, both: 25 captures a second as with `41`, and
+  each has an edge of the kind asked for at sample `pre` or one before.
+  So bits 3 and 4 are as read from the code.
+- Bit 2, `45`, in a normal sweep (register `17` 0): 25 captures a second
+  with the signal, but with the edge anywhere, and the status has bit 0
+  clear when they are complete; 25 a second without a signal too, where
+  `41` gives none. Each time the bit was cleared the captures stopped,
+  each time it was set they came again. So bit 2 makes the FPGA capture
+  without a trigger. **[G]** It is the `Force` item of the trigger menu.
+- `50`, the trigger on channel 2 with both channels on and nothing on
+  channel 2, auto sweep: captures without an edge, 15 a second, while
+  channel 1 had the test signal. So bit 0 does choose the channel. A
+  trigger on a signal on channel 2 was not tried.
+
 **Register 03 [C]** (`0x0801ef36`): with `L = level - 128` as a byte, where
 level is the trigger level in screen units, -100 to 100, negated if the
 channel is inverted: the three bytes are `L - 10`, `L`, `L + 10`. So the level
 is in ADC counts around 128 and the hysteresis is 10 counts each way.
 `0x0801ef70` writes it with other distances (USB, `0x080320d4`).
+
+Seen on a device with the open firmware: the level can be set anywhere,
+and a signal of 16 counts peak-to-peak, less than the 20 between the two
+thresholds, triggers now and then at best, with the edge up to 15
+samples from `pre`. The open firmware writes the level in ADC counts, the
+level on the screen divided by the gain of the calibration, which the
+stock firmware does not do.
 
 **Registers 06 and 08 [C]** (`0x0800fdaa`): the numbers of samples before and
 after the trigger, computed from the depth and the horizontal position by
@@ -263,9 +287,12 @@ reading takes. But 7 to 10 a second at 1 us to 5 us/div with a signal that
 only just reached the level, 100 kHz going up to 180 with the level at
 180 and the high threshold at 190: every one of these captures had its
 edge at the trigger, and the status read `28` between them, state 2 with
-bit 5. **[G]** Bit 5 is "the low threshold and the level were passed, the
-high one not yet", and the auto sweep waits longer then than with no edge
-at all.
+bit 5, which is what a normal sweep that waits for its trigger reads
+(below). So an auto sweep does not always go on without a trigger.
+**[G]** It waits some 1500 sample periods for one, which is the 18 ms
+that a capture without a trigger takes longer than one with a trigger at
+1 ms/div, and a signal that passes one of the thresholds starts the wait
+anew.
 
 **Register 17 [C]** (`0x08010320`, `0x08010382`, `0x080103d8`, `0x0801ef8a`):
 bit 0 is the sweep, 1 for auto and 0 for normal, left as it was for single; bit 1
@@ -273,6 +300,14 @@ is set while the mode word at `0x2000ca4c+0` is 1 (roll). `0x08010320`
 writes this register after every change of a setting and at the end of the
 run function: **[G]** the write is what makes the FPGA start a new
 acquisition.
+
+Seen on a device with the open firmware: with 0 written, a normal sweep,
+no capture comes while the signal does not pass the level, for as long
+as was waited, ten seconds and more, and the status reads `28` all the time: state 2 and
+bit 5. With the signal there they come as in an auto sweep, 25 a second
+at 1 ms/div. A single sweep, which the open firmware does as a normal
+one that it does not start again, stops with its capture (seen on the
+device, not in a log).
 
 ### Registers read
 
@@ -291,6 +326,7 @@ Status, register 00:
 | 0 | Triggered: drives the trigger mark on the screen (`0x08006786`) | C |
 | 1 | The capture is complete | C |
 | 2 to 4 | State of the acquisition, a number. In scan mode nothing is read below 3 and nothing at 5 and above | C that it is so used, G what the states are |
+| 5 | Set, with state 2, while a sweep waits for its trigger (seen on a device, `28`). Seen in other states too, `2c`, `2d`, `32`, `33`, most with both channels on | Meaning not found |
 | 6 | Read once at start-up, 10 ms after the generator bit of register 02 was written; if 0 the generator is given its defaults | C, meaning not found |
 
 `0xff` is taken for "no capture" everywhere: that is the FPGA not answering

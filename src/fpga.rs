@@ -2,10 +2,9 @@
 //! and the scope that is made with it. See `docs/fpga.md`.
 //!
 //! What can be set is in `Settings`: which channels are on, V/div and
-//! coupling of each, the time base, and the frequency of the test signal.
-//! The rest is fixed: trigger on the rising edge of channel 1, or of
-//! channel 2 if that alone is on, auto sweep, and the generator putting
-//! out the test signal of the models without one, a square wave, at
+//! coupling of each, the time base, the frequency of the test signal,
+//! and the trigger: its channel, slope, sweep and level. The generator
+//! puts out the test signal of the models without one, a square wave, at
 //! 1 kHz as they have it or faster. Of the calibration the offset of the
 //! middle and the gain are used, see `docs/calibration.md`.
 //!
@@ -62,22 +61,33 @@ const REG_STATUS: u8 = 0x00;
 const REG_END: u8 = 0x03;
 const REG_VERSION: u8 = 0x05;
 
-/// Bit of the status: the capture is complete.
+/// Bits of the status: the capture was triggered, and it is complete.
+const STATUS_TRIGGERED: u8 = 0x01;
 const STATUS_COMPLETE: u8 = 0x02;
 
-/// Bits of the trigger and control register: the trigger is on channel
-/// 1, not 2, and the output of the generator is on. Rising edge is no
-/// bit.
+/// Bits of the trigger and control register, see "Register 02" in
+/// `docs/fpga.md`: the trigger is on channel 1, not 2; the edge, none of
+/// the two for the rising one; the output of the generator is on.
 const TRIGGER_CH1: u8 = 0x01;
+const TRIGGER_FALLING: u8 = 0x08;
+const TRIGGER_EITHER: u8 = 0x10;
 const GENERATOR_ON: u8 = 0x40;
+/// A bit the stock firmware sets from an item of its trigger menu and in
+/// its self-calibration. It makes the FPGA capture without a trigger,
+/// seen on a device; a guess that the item is `Force`.
+const TRIGGER_FORCE: u8 = 0x04;
 
-/// Trigger level in ADC counts: some 1 V above the middle at 500 mV/div,
-/// half way up the test signal. The same at every V/div so far: at 5 and
-/// 10 V/div the test signal is smaller than the hysteresis and does not
-/// trigger.
-const TRIGGER_LEVEL: u8 = 180;
-/// Counts each way of the level, as the stock firmware has it.
+/// Counts each way of the trigger level, as the stock firmware has it.
 const TRIGGER_HYSTERESIS: u8 = 10;
+/// The trigger level is this far from the middle of the screen at most,
+/// in counts of the screen, 25 to a division: four divisions, as in the
+/// stock firmware.
+const LEVEL_LIMIT: i8 = 100;
+/// What a key changes the level by: a fifth of a division.
+const LEVEL_STEP: i8 = 5;
+/// A sweep that gave no capture for this long, besides the time a
+/// capture takes, is waiting for its trigger.
+const PATIENCE: Duration = Duration::from_millis(300);
 
 /// The test signal, which is what the stock firmware makes of the
 /// generator on a model without one: a square wave of 1 kHz, 1.0 V, offset
@@ -106,6 +116,8 @@ pub const SCALES: usize = 10;
 const SCALE_NAMES: [&str; SCALES] = [
     "10 mV", "20 mV", "50 mV", "100 mV", "200 mV", "500 mV", "1 V", "2 V", "5 V", "10 V",
 ];
+/// The same in mV.
+const SCALE_MV: [i32; SCALES] = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
 /// The first scale that is on the high relay coil: 500 mV/div.
 const SCALE_HIGH: usize = 5;
 
@@ -242,6 +254,99 @@ impl Input {
     }
 }
 
+/// The edge the trigger is on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Slope {
+    Rising,
+    Falling,
+    Either,
+}
+
+impl Slope {
+    pub fn name(self) -> &'static str {
+        match self {
+            Slope::Rising => "Rising",
+            Slope::Falling => "Falling",
+            Slope::Either => "Either",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Slope::Rising => Slope::Falling,
+            Slope::Falling => Slope::Either,
+            Slope::Either => Slope::Rising,
+        }
+    }
+}
+
+/// What the scope does when no trigger comes, and after a capture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Sweep {
+    /// Captures without a trigger too.
+    Auto,
+    /// Waits for a trigger.
+    Normal,
+    /// Waits for a trigger, and stops after the capture.
+    Single,
+}
+
+impl Sweep {
+    pub fn name(self) -> &'static str {
+        match self {
+            Sweep::Auto => "Auto",
+            Sweep::Normal => "Normal",
+            Sweep::Single => "Single",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Sweep::Auto => Sweep::Normal,
+            Sweep::Normal => Sweep::Single,
+            Sweep::Single => Sweep::Auto,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Trigger {
+    /// The channel wanted, 0 or 1. If it is off the trigger is on the
+    /// other: `Settings::trigger_channel` tells.
+    pub source: u8,
+    pub slope: Slope,
+    pub sweep: Sweep,
+    /// The level on the screen, in its counts from the middle, 25 to a
+    /// division: `-LEVEL_LIMIT` to `LEVEL_LIMIT`. It stays where it is on
+    /// the screen when V/div changes.
+    pub level: i8,
+    /// `TRIGGER_FORCE` is set.
+    pub force: bool,
+}
+
+/// What the scope is doing, for the screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Stopped,
+    /// Running, and no capture came for a while.
+    Waiting,
+    /// The last capture was taken without a trigger, in an auto sweep.
+    Auto,
+    /// The last capture was triggered.
+    Triggered,
+}
+
+impl State {
+    pub fn name(self) -> &'static str {
+        match self {
+            State::Stopped => "Stop",
+            State::Waiting => "Wait",
+            State::Auto => "Auto",
+            State::Triggered => "Trig'd",
+        }
+    }
+}
+
 /// Where the samples of one channel are among the bytes of a capture:
 /// the first, and every which one after it.
 #[derive(Clone, Copy)]
@@ -258,11 +363,13 @@ pub struct Settings {
     pub timebase: u8,
     /// Which of `TEST_SIGNALS` the generator puts out.
     pub test_signal: u8,
+    pub trigger: Trigger,
 }
 
 impl Settings {
     /// The settings at start: channel 1 alone, DC, 500 mV/div, 1 ms/div,
-    /// the test signal at 1 kHz.
+    /// the test signal at 1 kHz, and the trigger on its rising edge half
+    /// way up, at 1 V, auto sweep.
     pub const START: Self = Self {
         channels: [
             Input {
@@ -278,6 +385,13 @@ impl Settings {
         ],
         timebase: timebase::START,
         test_signal: 0,
+        trigger: Trigger {
+            source: 0,
+            slope: Slope::Rising,
+            sweep: Sweep::Auto,
+            level: 50,
+            force: false,
+        },
     };
 
     /// The test signal in Hz, and its frequency as text: "1 kHz".
@@ -308,9 +422,45 @@ impl Settings {
         }
     }
 
-    /// The channel the trigger is on: channel 1 if it is on.
-    fn trigger_channel(&self) -> usize {
-        usize::from(!self.channels[0].on)
+    /// The channel the trigger is on: the one wanted if it is on, the
+    /// other if not.
+    pub fn trigger_channel(&self) -> usize {
+        let wanted = usize::from(self.trigger.source).min(1);
+        if self.channels[wanted].on {
+            wanted
+        } else {
+            1 - wanted
+        }
+    }
+
+    /// The trigger level in mV at the input, by the V/div of the channel
+    /// the trigger is on, with 0 V at the middle of the screen.
+    pub fn trigger_level_mv(&self) -> i32 {
+        let scale = usize::from(self.channels[self.trigger_channel()].scale).min(SCALES - 1);
+        i32::from(self.trigger.level) * SCALE_MV[scale] / 25
+    }
+
+    /// The trigger and control register: the channel and the edge of the
+    /// trigger, and the test signal on.
+    fn trigger_register(&self) -> u8 {
+        let source = if self.trigger_channel() == 0 {
+            TRIGGER_CH1
+        } else {
+            0
+        };
+        let slope = match self.trigger.slope {
+            Slope::Rising => 0,
+            Slope::Falling => TRIGGER_FALLING,
+            Slope::Either => TRIGGER_EITHER,
+        };
+        let force = if self.trigger.force { TRIGGER_FORCE } else { 0 };
+        source | slope | force | GENERATOR_ON
+    }
+
+    /// How long a capture takes at the least: its samples at the sample
+    /// rate.
+    fn capture_time(&self) -> Duration {
+        Duration::from_micros(DEPTH as u64 * timebase::sample_period(self.timebase) / 1000)
     }
 
     /// The acquisition mode register: the channels that are on. Its
@@ -333,6 +483,24 @@ pub enum Command {
     Timebase { slower: bool },
     /// The next frequency of the test signal, round again after the last.
     TestSignal,
+    /// A change of the trigger.
+    Trigger(TriggerChange),
+}
+
+pub enum TriggerChange {
+    /// The other channel, if it is on.
+    Source,
+    /// The next slope: rising, falling, either and round again.
+    Slope,
+    /// The next sweep: auto, normal, single and round again.
+    Sweep,
+    /// The level a step up or down.
+    Level { up: bool },
+    /// The level half way between the least and the greatest sample of
+    /// the last capture.
+    Middle,
+    /// `TRIGGER_FORCE` on or off.
+    Force,
 }
 
 pub static COMMANDS: Channel<CriticalSectionRawMutex, Command, 4> = Channel::new();
@@ -385,9 +553,10 @@ pub struct Capture {
     pub settings: Settings,
     /// Of each channel that was on.
     pub channels: [Option<Stats>; 2],
-    /// The first sample at or above the trigger level after one below it,
-    /// the nearest to where the trigger should be and within 16 samples
-    /// of it, counted from there. `None` if there is no such edge.
+    /// The first sample past the trigger level on an edge of the slope
+    /// set, the nearest to where the trigger should be and within 16
+    /// samples of it, counted from there. `None` if there is no such
+    /// edge.
     pub edge: Option<i8>,
     /// The sample nearest to where the signal crossed the trigger level,
     /// on a straight line between that sample and the one before it;
@@ -633,15 +802,43 @@ impl Fpga {
         self.write(REG_MODE, &[self.settings.mode_register()]);
     }
 
-    /// Writes the trigger and control register: the channel the trigger
-    /// is on, rising edge, and the test signal on.
+    /// Writes the trigger and control register.
     fn write_trigger(&mut self) {
-        let source = if self.settings.trigger_channel() == 0 {
-            TRIGGER_CH1
-        } else {
-            0
-        };
-        self.write(REG_TRIGGER, &[source | GENERATOR_ON]);
+        self.write(REG_TRIGGER, &[self.settings.trigger_register()]);
+    }
+
+    /// The trigger level of `settings` as the FPGA is to have it, in ADC
+    /// counts: what the correction of the channel the trigger is on makes
+    /// the level on the screen of. The stock firmware writes the level of
+    /// the screen as it is, which with a gain of 1.08 is a third of a
+    /// division off at the top. Kept far enough from 0 and 255 for the
+    /// hysteresis.
+    fn trigger_level(&self, settings: &Settings) -> u8 {
+        let correction = self.correction(settings, settings.trigger_channel());
+        let from_middle = i32::from(settings.trigger.level) * GAIN_ONE / correction.gain;
+        (MIDDLE + from_middle - correction.shift).clamp(
+            i32::from(TRIGGER_HYSTERESIS),
+            255 - i32::from(TRIGGER_HYSTERESIS),
+        ) as u8
+    }
+
+    /// Writes the trigger level with its two thresholds.
+    fn write_level(&mut self) {
+        let level = self.trigger_level(&self.settings);
+        self.write(
+            REG_LEVEL,
+            &[
+                level - TRIGGER_HYSTERESIS,
+                level,
+                level + TRIGGER_HYSTERESIS,
+            ],
+        );
+    }
+
+    /// Sets what a change of the trigger changes.
+    fn set_trigger(&mut self) {
+        self.write_trigger();
+        self.write_level();
     }
 
     /// Sets the generator anew and turns its output on again, as the
@@ -660,14 +857,7 @@ impl Fpga {
         self.input_stage(1, REG_CH2).await;
 
         self.set_test_signal();
-        self.write(
-            REG_LEVEL,
-            &[
-                TRIGGER_LEVEL - TRIGGER_HYSTERESIS,
-                TRIGGER_LEVEL,
-                TRIGGER_LEVEL + TRIGGER_HYSTERESIS,
-            ],
-        );
+        self.write_level();
         self.write(REG_PRE, &PRE.to_le_bytes());
         self.write(REG_POST, &POST.to_le_bytes());
         self.write_offsets();
@@ -675,17 +865,21 @@ impl Fpga {
 
     /// Sets what a new V/div or coupling of a channel changes, as the
     /// stock firmware does: the input stage with its relay pulse, and the
-    /// offset.
+    /// offset. The trigger level too: it is in ADC counts, which the gain
+    /// of another V/div makes others.
     async fn set_input(&mut self, ch: usize) {
         self.input_stage(ch, [REG_CH1, REG_CH2][ch]).await;
         self.write_offsets();
+        self.write_level();
     }
 
-    /// Starts an acquisition, auto sweep. A guess of `docs/fpga.md` that
-    /// it is this write that does it.
+    /// Starts an acquisition: 1 for an auto sweep, 0 for one that waits
+    /// for its trigger. A guess of `docs/fpga.md` that it is this write
+    /// that does it.
     fn start(&mut self) {
         self.started = self.settings;
-        self.write(REG_START, &[0x01]);
+        let auto = self.settings.trigger.sweep == Sweep::Auto;
+        self.write(REG_START, &[u8::from(auto)]);
     }
 
     /// Reads the capture that the status says is complete. `None` if the
@@ -693,6 +887,7 @@ impl Fpga {
     /// gives.
     fn capture(&mut self, samples: &mut [u8; MEMORY]) -> Option<Capture> {
         let settings = self.started;
+        let level = self.trigger_level(&settings);
         let Some(end) = self.end() else {
             self.counters.dropped += 1;
             return None;
@@ -746,14 +941,26 @@ impl Fpga {
         let layout = settings.layout(settings.trigger_channel())?;
         let at = |i: usize| samples[layout.first + i * layout.step];
         let pre = usize::from(PRE);
+        let slope = settings.trigger.slope;
+        let crosses = |i: usize| {
+            let (before, after) = (at(i - 1), at(i));
+            let rising = before < level && after >= level;
+            let falling = before > level && after <= level;
+            match slope {
+                Slope::Rising => rising,
+                Slope::Falling => falling,
+                Slope::Either => rising || falling,
+            }
+        };
         let edge = (pre - 16..pre + 16)
-            .filter(|&i| at(i - 1) < TRIGGER_LEVEL && at(i) >= TRIGGER_LEVEL)
+            .filter(|&i| crosses(i))
             .min_by_key(|&i| i.abs_diff(pre));
         let crossing = edge.map_or(pre, |i| {
-            let below = TRIGGER_LEVEL - at(i - 1);
-            let step = at(i) - at(i - 1);
-            // Less than half way up the step: nearer to the sample before.
-            if u16::from(below) * 2 < u16::from(step) {
+            let to_level = level.abs_diff(at(i - 1));
+            let step = at(i).abs_diff(at(i - 1));
+            // Less than half way along the step: nearer to the sample
+            // before.
+            if u16::from(to_level) * 2 < u16::from(step) {
                 i - 1
             } else {
                 i
@@ -769,9 +976,9 @@ impl Fpga {
         let mut edges = 0;
         for i in 0..DEPTH {
             let s = at(i);
-            if s < TRIGGER_LEVEL - TRIGGER_HYSTERESIS {
+            if s < level - TRIGGER_HYSTERESIS {
                 armed = true;
-            } else if armed && s >= TRIGGER_LEVEL {
+            } else if armed && s >= level {
                 armed = false;
                 if edges == 0 {
                     first = i;
@@ -899,7 +1106,12 @@ pub async fn task(pins: Pins) {
 
     let mut ticker = Ticker::every(Duration::from_millis(5));
     let mut status = None;
-    let mut last = None;
+    let mut last: Option<Capture> = None;
+    let mut state = State::Waiting;
+    // What the screen was told, and when.
+    let mut state_sent = (State::Stopped, Instant::now());
+    // When the last capture came, or a command.
+    let mut heard = Instant::now();
     let mut shown = Instant::now();
     let mut reported = Instant::now();
     // Where the edge was in the captures since the last report: the
@@ -909,9 +1121,15 @@ pub async fn task(pins: Pins) {
         ticker.next().await;
 
         while let Ok(command) = COMMANDS.try_receive() {
+            heard = Instant::now();
             match command {
                 Command::RunStop => {
                     running = !running;
+                    state = if running {
+                        State::Waiting
+                    } else {
+                        State::Stopped
+                    };
                     if running {
                         // The relays too, as the stock firmware does on a
                         // run.
@@ -1025,34 +1243,114 @@ pub async fn task(pins: Pins) {
                     fpga.set_test_signal();
                     EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
+                Command::Trigger(change) => {
+                    let channel = fpga.settings.trigger_channel();
+                    let correction = fpga.correction(&fpga.settings, channel);
+                    let other_on = fpga.settings.channels[1 - channel].on;
+                    let trigger = &mut fpga.settings.trigger;
+                    match change {
+                        TriggerChange::Source if other_on => trigger.source = 1 - channel as u8,
+                        TriggerChange::Source => {
+                            println!(
+                                "scope: trigger stays on CH{}, the other is off",
+                                channel + 1
+                            );
+                            continue;
+                        }
+                        TriggerChange::Slope => trigger.slope = trigger.slope.next(),
+                        TriggerChange::Sweep => trigger.sweep = trigger.sweep.next(),
+                        TriggerChange::Level { up } => {
+                            let step = if up { LEVEL_STEP } else { -LEVEL_STEP };
+                            trigger.level = (trigger.level + step).clamp(-LEVEL_LIMIT, LEVEL_LIMIT);
+                        }
+                        TriggerChange::Middle => {
+                            let Some(stats) = last.and_then(|l| l.channels[channel]) else {
+                                continue;
+                            };
+                            let middle = ((u16::from(stats.min) + u16::from(stats.max)) / 2) as u8;
+                            let level = i32::from(corrected(middle, correction)) - MIDDLE;
+                            trigger.level =
+                                level.clamp(i32::from(-LEVEL_LIMIT), i32::from(LEVEL_LIMIT)) as i8;
+                        }
+                        TriggerChange::Force => trigger.force = !trigger.force,
+                    }
+                    let trigger = fpga.settings.trigger;
+                    println!(
+                        "scope: trigger on CH{}, {}, {}, level {} = {} mV = {} counts, register 02 {:02x}",
+                        fpga.settings.trigger_channel() + 1,
+                        trigger.slope.name(),
+                        trigger.sweep.name(),
+                        trigger.level,
+                        fpga.settings.trigger_level_mv(),
+                        fpga.trigger_level(&fpga.settings),
+                        fpga.settings.trigger_register()
+                    );
+                    if running {
+                        fpga.set_trigger();
+                        fpga.start();
+                    }
+                    EVENTS.send(Event::Settings(fpga.settings)).await;
+                }
             }
         }
 
         if running {
             status = fpga.status();
             if status.is_some_and(|s| s & STATUS_COMPLETE != 0) {
+                let triggered = status.is_some_and(|s| s & STATUS_TRIGGERED != 0);
                 let capture = fpga.capture(&mut samples);
-                // Not the whole restart of the stock firmware: no relay
-                // pulses, as when it runs on its own screen.
-                fpga.start();
+                // A single sweep ends with its capture, if that is good.
+                let done = capture.is_some_and(|c| c.settings.trigger.sweep == Sweep::Single);
+                if done {
+                    running = false;
+                    led_run.set_low();
+                    led_stop.set_high();
+                    println!("scope: stopped after a single sweep");
+                } else {
+                    // Not the whole restart of the stock firmware: no
+                    // relay pulses, as when it runs on its own screen.
+                    fpga.start();
+                }
                 if let Some(capture) = capture {
                     last = Some(capture);
+                    heard = Instant::now();
+                    state = if done {
+                        State::Stopped
+                    } else if triggered {
+                        State::Triggered
+                    } else {
+                        State::Auto
+                    };
                     match capture.edge {
                         Some(e) => edges = (edges.0.min(e), edges.1.max(e), edges.2),
                         None => edges.2 += 1,
                     }
-                    if shown.elapsed() >= SCREEN_PERIOD {
+                    if done || shown.elapsed() >= SCREEN_PERIOD {
                         shown = Instant::now();
                         to_trace(
                             &samples,
                             &capture,
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                         );
-                        // The screen can do without one if it is busy.
-                        let _ = EVENTS.try_send(Event::Capture(capture));
+                        if done {
+                            EVENTS.send(Event::Capture(capture)).await;
+                        } else {
+                            // The screen can do without one if it is busy.
+                            let _ = EVENTS.try_send(Event::Capture(capture));
+                        }
                     }
                 }
+            } else if heard.elapsed() >= fpga.started.capture_time() + PATIENCE {
+                state = State::Waiting;
             }
+        }
+        // Not more often than captures: with a signal that triggers now
+        // and then the state changes with every one.
+        if state != state_sent.0
+            && (state == State::Stopped || state_sent.1.elapsed() >= SCREEN_PERIOD)
+            && EVENTS.try_send(Event::State(state)).is_ok()
+        {
+            state_sent = (state, Instant::now());
         }
 
         if reported.elapsed() >= Duration::from_secs(1) {

@@ -15,7 +15,7 @@ use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::{Baseline, Text};
 
 use crate::calibration::Serial;
-use crate::fpga;
+use crate::fpga::{self, TriggerChange};
 use crate::keys;
 use crate::lcd::Lcd;
 use crate::mcu::Mcu;
@@ -46,6 +46,8 @@ pub enum Event {
     Capture(fpga::Capture),
     /// A setting of the scope was changed.
     Settings(fpga::Settings),
+    /// What the scope is doing changed.
+    State(fpga::State),
 }
 
 /// Events for the screen. A sender waits when it is full.
@@ -210,6 +212,71 @@ fn draw_channel(
 enum Focus {
     Channel(usize),
     Time,
+    Trigger,
+}
+
+/// A voltage in mV, shown as "1.00 V" or "-240 mV".
+struct Volts(i32);
+
+impl fmt::Display for Volts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mv = self.0.unsigned_abs();
+        if mv < 1000 {
+            return write!(f, "{} mV", self.0);
+        }
+        let sign = if self.0 < 0 { "-" } else { "" };
+        write!(f, "{}{}.{:02} V", sign, mv / 1000, mv % 1000 / 10)
+    }
+}
+
+/// The mark of the trigger level, left of the trace, in the colour of
+/// the channel the trigger is on.
+fn draw_level(lcd: &mut Lcd, settings: &fpga::Settings) {
+    let width = (TRACE_LEFT - 1) as u32;
+    let _ = lcd.fill_solid(
+        &Rectangle::new(
+            Point::new(0, TRACE_TOP),
+            Size::new(width, TRACE_HEIGHT as u32),
+        ),
+        BACKGROUND,
+    );
+    let y = trace_y((128 + i32::from(settings.trigger.level)).clamp(0, 255) as u8);
+    let top = (y - 1).clamp(TRACE_TOP, TRACE_TOP + TRACE_HEIGHT - 3);
+    let _ = lcd.fill_solid(
+        &Rectangle::new(Point::new(2, top), Size::new(width - 2, 3)),
+        CHANNEL_COLOURS[settings.trigger_channel()],
+    );
+}
+
+/// The line of what the scope is doing and of how the reads of the FPGA
+/// went.
+fn draw_status(lcd: &mut Lcd, state: fpga::State, status: Option<(Option<u8>, fpga::Counters)>) {
+    match status {
+        Some((Some(s), counters)) => draw_line(
+            lcd,
+            5,
+            Rgb565::WHITE,
+            format_args!(
+                "{} St {:02x} na {} drop {}",
+                state.name(),
+                s,
+                counters.unanswered,
+                counters.dropped
+            ),
+        ),
+        Some((None, counters)) => draw_line(
+            lcd,
+            5,
+            Rgb565::RED,
+            format_args!(
+                "{} St -- na {} drop {}",
+                state.name(),
+                counters.unanswered,
+                counters.dropped
+            ),
+        ),
+        None => draw_line(lcd, 5, Rgb565::WHITE, format_args!("{}", state.name())),
+    }
 }
 
 /// The line of what the keys act on.
@@ -226,6 +293,19 @@ fn draw_focus(
             6,
             Rgb565::WHITE,
             format_args!("Time base: Up slower, Down faster"),
+        ),
+        Focus::Trigger => draw_line(
+            lcd,
+            6,
+            CHANNEL_COLOURS[settings.trigger_channel()],
+            format_args!(
+                "Trig CH{} {} {}{} {}",
+                settings.trigger_channel() + 1,
+                settings.trigger.slope.name(),
+                settings.trigger.sweep.name(),
+                if settings.trigger.force { "+F" } else { "" },
+                Volts(settings.trigger_level_mv())
+            ),
         ),
     }
 }
@@ -265,6 +345,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let mut settings = fpga::Settings::START;
     let mut capture = None;
     draw_timebase(&mut lcd, &settings);
+    draw_level(&mut lcd, &settings);
+    let mut state = fpga::State::Waiting;
+    let mut status = None;
+    draw_status(&mut lcd, state, status);
     // The channel the keys act on, or did before the time base.
     let mut channel = 0;
     let mut focus = Focus::Channel(channel);
@@ -318,36 +402,35 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     ),
                 }
             }
-            Event::FpgaStatus { status, counters } => match status {
-                Some(s) => draw_line(
-                    &mut lcd,
-                    5,
-                    Rgb565::WHITE,
-                    format_args!(
-                        "St {:02x} rd {} na {} drop {}",
-                        s, counters.transfers, counters.unanswered, counters.dropped
-                    ),
-                ),
-                None => draw_line(
-                    &mut lcd,
-                    5,
-                    Rgb565::RED,
-                    format_args!(
-                        "St -- rd {} na {} drop {}",
-                        counters.transfers, counters.unanswered, counters.dropped
-                    ),
-                ),
-            },
+            Event::FpgaStatus {
+                status: answer,
+                counters,
+            } => {
+                status = Some((answer, counters));
+                draw_status(&mut lcd, state, status);
+            }
+            Event::State(new) => {
+                state = new;
+                draw_status(&mut lcd, state, status);
+            }
             Event::Capture(c) => {
                 draw_trace(&mut lcd, &mut shown);
                 capture = Some(c);
-                if focus != Focus::Time {
+                if matches!(focus, Focus::Channel(_)) {
                     draw_focus(&mut lcd, &settings, capture.as_ref(), focus);
                 }
             }
             Event::Settings(s) => {
+                // Only what changed: a line of text takes a while.
+                if (s.timebase, s.test_signal) != (settings.timebase, settings.test_signal) {
+                    draw_timebase(&mut lcd, &s);
+                }
+                if (s.trigger.level, s.trigger_channel())
+                    != (settings.trigger.level, settings.trigger_channel())
+                {
+                    draw_level(&mut lcd, &s);
+                }
                 settings = s;
-                draw_timebase(&mut lcd, &settings);
                 draw_focus(&mut lcd, &settings, capture.as_ref(), focus);
             }
             // Keys are printed on the console by the scan.
@@ -362,6 +445,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         }
                         ("Channel", _) => Focus::Channel(channel),
                         ("Time", _) => Focus::Time,
+                        ("Trig", _) => Focus::Trigger,
                         _ => focus,
                     };
                     if new != focus {
@@ -386,6 +470,17 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     ("F2", Focus::Channel(channel)) => Some(fpga::Command::Enable { channel }),
                     ("Up", Focus::Time) => Some(fpga::Command::Timebase { slower: true }),
                     ("Down", Focus::Time) => Some(fpga::Command::Timebase { slower: false }),
+                    (key, Focus::Trigger) => match key {
+                        "Up" => Some(TriggerChange::Level { up: true }),
+                        "Down" => Some(TriggerChange::Level { up: false }),
+                        "Enter" => Some(TriggerChange::Middle),
+                        "F1" => Some(TriggerChange::Source),
+                        "F2" => Some(TriggerChange::Slope),
+                        "F3" => Some(TriggerChange::Sweep),
+                        "F4" => Some(TriggerChange::Force),
+                        _ => None,
+                    }
+                    .map(fpga::Command::Trigger),
                     _ => None,
                 };
                 if let Some(command) = command.filter(|_| down) {
