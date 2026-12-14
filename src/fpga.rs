@@ -1,9 +1,9 @@
 //! The link to the FPGA: SPI1 and the chip select of its registers, PA4,
 //! and the scope that is made with it. See `docs/fpga.md`.
 //!
-//! What can be set is in `Settings`: V/div and coupling of channel 1 so
-//! far. The rest is fixed: channel 1 alone, 1 ms/div, trigger on its
-//! rising edge,
+//! What can be set is in `Settings`: which channels are on, and V/div and
+//! coupling of each. The rest is fixed: 1 ms/div, trigger on the rising
+//! edge of channel 1, or of channel 2 if that alone is on,
 //! auto sweep, and the generator putting out the test signal of the
 //! models without one, 1 kHz square. Of the calibration the offset of the
 //! middle and the gain are used, see `docs/calibration.md`.
@@ -28,9 +28,9 @@ use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Instant, Ticker, Timer};
 
 use crate::calibration::Calibration;
-use crate::println;
 use crate::ufm;
 use crate::ui::{EVENTS, Event};
+use crate::{print, println};
 
 /// First bytes of the frames, see "Framing on PA4" in `docs/fpga.md`.
 const WRITE: u8 = 0xa8;
@@ -64,7 +64,8 @@ const REG_VERSION: u8 = 0x05;
 const STATUS_COMPLETE: u8 = 0x02;
 
 /// Bits of the trigger and control register: the trigger is on channel
-/// 1, and the output of the generator is on. Rising edge is no bit.
+/// 1, not 2, and the output of the generator is on. Rising edge is no
+/// bit.
 const TRIGGER_CH1: u8 = 0x01;
 const GENERATOR_ON: u8 = 0x40;
 
@@ -152,10 +153,17 @@ const ATTEMPTS: u32 = 3;
 pub const COLUMNS: usize = 300;
 const SAMPLES_PER_COLUMN: usize = 4;
 
-/// The least and the greatest sample of every column of the last capture
-/// sent to the screen, around the trigger.
-pub static TRACE: Mutex<CriticalSectionRawMutex, RefCell<[(u8, u8); COLUMNS]>> =
-    Mutex::new(RefCell::new([(0, 0); COLUMNS]));
+/// A column of a trace with nothing in it: the least sample above the
+/// greatest.
+pub const NO_COLUMN: (u8, u8) = (255, 0);
+
+/// The least and the greatest sample of every column, for each channel.
+pub type Trace = [[(u8, u8); COLUMNS]; 2];
+
+/// The last capture sent to the screen, around the trigger. `NO_COLUMN`
+/// all over for a channel that was off.
+pub static TRACE: Mutex<CriticalSectionRawMutex, RefCell<Trace>> =
+    Mutex::new(RefCell::new([[NO_COLUMN; COLUMNS]; 2]));
 
 /// At most this often is a capture sent to the screen.
 const SCREEN_PERIOD: Duration = Duration::from_millis(100);
@@ -223,6 +231,14 @@ impl Input {
     }
 }
 
+/// Where the samples of one channel are among the bytes of a capture:
+/// the first, and every which one after it.
+#[derive(Clone, Copy)]
+struct Layout {
+    first: usize,
+    step: usize,
+}
+
 /// What can be set of the scope.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -252,6 +268,23 @@ impl Settings {
         usize::from(self.channels.iter().all(|c| c.on))
     }
 
+    /// Where the samples of a channel are in a capture taken with these
+    /// settings. `None` if the channel is off.
+    fn layout(&self, ch: usize) -> Option<Layout> {
+        if !self.channels[ch].on {
+            None
+        } else if self.mode() == 1 {
+            Some(Layout { first: ch, step: 2 })
+        } else {
+            Some(Layout { first: 0, step: 1 })
+        }
+    }
+
+    /// The channel the trigger is on: channel 1 if it is on.
+    fn trigger_channel(&self) -> usize {
+        usize::from(!self.channels[0].on)
+    }
+
     /// The acquisition mode register at 1 ms/div: the channels that are
     /// on.
     fn mode_register(&self) -> u8 {
@@ -266,6 +299,8 @@ pub enum Command {
     Scale { channel: usize, coarser: bool },
     /// The next coupling of a channel: DC, AC, GND and round again.
     Coupling { channel: usize },
+    /// Turns a channel on or off. Not off if the other is off.
+    Enable { channel: usize },
 }
 
 pub static COMMANDS: Channel<CriticalSectionRawMutex, Command, 4> = Channel::new();
@@ -302,15 +337,22 @@ pub struct Counters {
     pub dropped: u32,
 }
 
+/// The samples of one channel in a capture, as the FPGA gave them,
+/// without the correction.
+#[derive(Clone, Copy)]
+pub struct Stats {
+    pub min: u8,
+    pub max: u8,
+    pub mean: u8,
+}
+
 /// What is known of a capture besides its samples.
 #[derive(Clone, Copy)]
 pub struct Capture {
     /// What was set when the acquisition was started.
     pub settings: Settings,
-    /// Of the samples as the FPGA gave them, without the gain correction.
-    pub min: u8,
-    pub max: u8,
-    pub mean: u8,
+    /// Of each channel that was on.
+    pub channels: [Option<Stats>; 2],
     /// The first sample at or above the trigger level after one below it,
     /// the nearest to where the trigger should be and within 16 samples
     /// of it, counted from there. `None` if there is no such edge.
@@ -555,8 +597,13 @@ impl Fpga {
         self.input_stage(1, REG_CH2).await;
 
         self.test_signal();
-        // Trigger on channel 1, rising edge, and the test signal on.
-        self.write(REG_TRIGGER, &[TRIGGER_CH1 | GENERATOR_ON]);
+        // Rising edge, and the test signal on.
+        let source = if self.settings.trigger_channel() == 0 {
+            TRIGGER_CH1
+        } else {
+            0
+        };
+        self.write(REG_TRIGGER, &[source | GENERATOR_ON]);
         self.write(
             REG_LEVEL,
             &[
@@ -588,45 +635,67 @@ impl Fpga {
     /// Reads the capture that the status says is complete. `None` if the
     /// FPGA gave no end address or the samples are not what one channel
     /// gives.
-    fn capture(&mut self, samples: &mut [u8; DEPTH]) -> Option<Capture> {
+    fn capture(&mut self, samples: &mut [u8; MEMORY]) -> Option<Capture> {
+        let settings = self.started;
         let Some(end) = self.end() else {
             self.counters.dropped += 1;
             return None;
         };
         // One channel: every byte is a sample, and the capture is the
-        // last `DEPTH` bytes before the end.
-        let start = (usize::from(end) * 2 + MEMORY - DEPTH) % MEMORY;
+        // last `DEPTH` bytes before the end. Both: the whole ring, which
+        // begins where it ends, channel 1 at the even addresses.
+        let both = settings.mode() == 1;
+        let bytes = if both { MEMORY } else { DEPTH };
+        let start = (usize::from(end) * 2 + MEMORY - bytes) % MEMORY;
+        let samples = &mut samples[..bytes];
         self.samples(start as u16, samples);
 
         // A capture the FPGA took of both channels in turn while one was
         // off, see "A write may not be heard either" in `docs/quirks.md`.
-        let (even, odd) = samples
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .fold((true, true), |(e, o), pair| {
-                (e && pair[0] == 0, o && pair[1] == 0)
-            });
-        if even || odd {
-            self.counters.dropped += 1;
-            return None;
+        if !both {
+            let (even, odd) = samples
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .fold((true, true), |(e, o), pair| {
+                    (e && pair[0] == 0, o && pair[1] == 0)
+                });
+            if even || odd {
+                self.counters.dropped += 1;
+                return None;
+            }
         }
 
-        let mut min = u8::MAX;
-        let mut max = u8::MIN;
-        let mut sum = 0u32;
-        for &s in samples.iter() {
-            min = min.min(s);
-            max = max.max(s);
-            sum += u32::from(s);
+        let mut channels = [None; 2];
+        for (ch, stats) in channels.iter_mut().enumerate() {
+            let Some(layout) = settings.layout(ch) else {
+                continue;
+            };
+            let mut min = u8::MAX;
+            let mut max = u8::MIN;
+            let mut sum = 0u32;
+            for &s in samples.iter().skip(layout.first).step_by(layout.step) {
+                min = min.min(s);
+                max = max.max(s);
+                sum += u32::from(s);
+            }
+            *stats = Some(Stats {
+                min,
+                max,
+                mean: (sum / DEPTH as u32) as u8,
+            });
         }
+
+        // The channel the trigger is on is on, so it has a layout.
+        let layout = settings.layout(settings.trigger_channel())?;
+        let at = |i: usize| samples[layout.first + i * layout.step];
         let pre = usize::from(PRE);
         let edge = (pre - 16..pre + 16)
-            .filter(|&i| samples[i - 1] < TRIGGER_LEVEL && samples[i] >= TRIGGER_LEVEL)
+            .filter(|&i| at(i - 1) < TRIGGER_LEVEL && at(i) >= TRIGGER_LEVEL)
             .min_by_key(|&i| i.abs_diff(pre));
         let crossing = edge.map_or(pre, |i| {
-            let below = TRIGGER_LEVEL - samples[i - 1];
-            let step = samples[i] - samples[i - 1];
+            let below = TRIGGER_LEVEL - at(i - 1);
+            let step = at(i) - at(i - 1);
             // Less than half way up the step: nearer to the sample before.
             if u16::from(below) * 2 < u16::from(step) {
                 i - 1
@@ -637,12 +706,10 @@ impl Fpga {
         let from_pre = |i: usize| (i as i32 - i32::from(PRE)) as i8;
         self.counters.captures += 1;
         Some(Capture {
-            settings: self.started,
+            settings,
             edge: edge.map(from_pre),
             crossing: from_pre(crossing),
-            min,
-            max,
-            mean: (sum / DEPTH as u32) as u8,
+            channels,
         })
     }
 }
@@ -674,21 +741,30 @@ fn corrected(sample: u8, correction: Correction) -> u8 {
 /// has an edge every 12.5 columns, so with the rising ones at a border
 /// the falling ones are in the middle of a column, and neither changes
 /// its column for a sample more or less.
-fn to_trace(samples: &[u8; DEPTH], crossing: i8, correction: Correction) {
-    let middle = (i32::from(PRE) + i32::from(crossing)) as usize;
+fn to_trace(samples: &[u8; MEMORY], capture: &Capture, corrections: [Correction; 2]) {
+    let middle = (i32::from(PRE) + i32::from(capture.crossing)) as usize;
     let first = middle - COLUMNS * SAMPLES_PER_COLUMN / 2;
     TRACE.lock(|trace| {
         let mut trace = trace.borrow_mut();
-        for (n, column) in trace.iter_mut().enumerate() {
-            // With the last sample of the column before, so that the
-            // trace is one line: a step between two columns would leave
-            // a gap otherwise, and an edge would be drawn or not as it
-            // falls.
-            let from = first + n * SAMPLES_PER_COLUMN;
-            let chunk = &samples[from - 1..from + SAMPLES_PER_COLUMN];
-            let min = chunk.iter().copied().min().unwrap_or(0);
-            let max = chunk.iter().copied().max().unwrap_or(0);
-            *column = (corrected(min, correction), corrected(max, correction));
+        for (ch, columns) in trace.iter_mut().enumerate() {
+            let Some(layout) = capture.settings.layout(ch) else {
+                *columns = [NO_COLUMN; COLUMNS];
+                continue;
+            };
+            for (n, column) in columns.iter_mut().enumerate() {
+                // With the last sample of the column before, so that the
+                // trace is one line: a step between two columns would
+                // leave a gap otherwise, and an edge would be drawn or
+                // not as it falls.
+                let from = first + n * SAMPLES_PER_COLUMN;
+                let (min, max) = (from - 1..from + SAMPLES_PER_COLUMN)
+                    .map(|i| samples[layout.first + i * layout.step])
+                    .fold((u8::MAX, u8::MIN), |(lo, hi), s| (lo.min(s), hi.max(s)));
+                *column = (
+                    corrected(min, corrections[ch]),
+                    corrected(max, corrections[ch]),
+                );
+            }
         }
     });
 }
@@ -702,7 +778,7 @@ pub async fn task(pins: Pins) {
     let mut led_stop = pins.led_stop;
     // Held for good: dropping it would turn PB4 into an input.
     let mut config = pins.config;
-    let mut samples = [0u8; DEPTH];
+    let mut samples = [0u8; MEMORY];
 
     // First, as in the stock firmware.
     let serial = match fpga.read_calibration(&mut config).await {
@@ -813,6 +889,30 @@ pub async fn task(pins: Pins) {
                     }
                     EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
+                Command::Enable { channel } => {
+                    let on = !fpga.settings.channels[channel].on;
+                    if !on && !fpga.settings.channels[1 - channel].on {
+                        println!("scope: CH{} stays on, the other is off", channel + 1);
+                        continue;
+                    }
+                    fpga.settings.channels[channel].on = on;
+                    println!(
+                        "scope: CH{} {}, mode register {:02x}, trigger on CH{}, offsets {} {}",
+                        channel + 1,
+                        if on { "on" } else { "off" },
+                        fpga.settings.mode_register(),
+                        fpga.settings.trigger_channel() + 1,
+                        fpga.offset(0),
+                        fpga.offset(1)
+                    );
+                    // All of it: the offsets and gains of both channels
+                    // are others with two channels on.
+                    if running {
+                        fpga.set_up().await;
+                        fpga.start();
+                    }
+                    EVENTS.send(Event::Settings(fpga.settings)).await;
+                }
             }
         }
 
@@ -833,8 +933,8 @@ pub async fn task(pins: Pins) {
                         shown = Instant::now();
                         to_trace(
                             &samples,
-                            capture.crossing,
-                            fpga.correction(&capture.settings, 0),
+                            &capture,
+                            [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                         );
                         // The screen can do without one if it is busy.
                         let _ = EVENTS.try_send(Event::Capture(capture));
@@ -847,21 +947,27 @@ pub async fn task(pins: Pins) {
             reported = Instant::now();
             let c = fpga.counters;
             match (status, last) {
-                (Some(s), Some(l)) => println!(
-                    "scope: status {:02x}, {} captures, {} dropped, min {} max {} mean {}, edge {}..{} ({} without); {} transfers, {} unanswered, {} failed",
-                    s,
-                    c.captures,
-                    c.dropped,
-                    l.min,
-                    l.max,
-                    l.mean,
-                    edges.0,
-                    edges.1,
-                    edges.2,
-                    c.transfers,
-                    c.unanswered,
-                    c.failed
-                ),
+                (Some(s), Some(l)) => {
+                    print!(
+                        "scope: status {:02x}, {} captures, {} dropped,",
+                        s, c.captures, c.dropped
+                    );
+                    for (ch, stats) in l.channels.iter().enumerate() {
+                        if let Some(stats) = stats {
+                            print!(
+                                " CH{} {}..{} mean {},",
+                                ch + 1,
+                                stats.min,
+                                stats.max,
+                                stats.mean
+                            );
+                        }
+                    }
+                    println!(
+                        " edge {}..{} ({} without); {} transfers, {} unanswered, {} failed",
+                        edges.0, edges.1, edges.2, c.transfers, c.unanswered, c.failed
+                    );
+                }
                 _ => println!(
                     "scope: status {:02x?}, no capture; {} transfers, {} unanswered, {} failed",
                     status, c.transfers, c.unanswered, c.failed

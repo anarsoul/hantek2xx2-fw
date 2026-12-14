@@ -68,37 +68,53 @@ fn trace_y(sample: u8) -> i32 {
     TRACE_TOP + (255 - i32::from(sample)) * (TRACE_HEIGHT - 1) / 255
 }
 
-/// A column of the trace area with nothing in it: the least sample above
-/// the greatest.
-const NO_COLUMN: (u8, u8) = (255, 0);
+/// The colours of the two channels.
+const CHANNEL_COLOURS: [Rgb565; 2] = [Rgb565::YELLOW, Rgb565::new(16, 45, 29)];
 
-/// Draws the trace over the one on the screen, `shown`. Only the columns
+/// Draws the traces over those on the screen, `shown`. Only the columns
 /// that differ are drawn, and each from top to bottom once, so that
-/// nothing is seen black in between.
-fn draw_trace(lcd: &mut Lcd, shown: &mut [(u8, u8); fpga::COLUMNS]) {
+/// nothing is seen black in between. Channel 2 is drawn over channel 1.
+fn draw_trace(lcd: &mut Lcd, shown: &mut fpga::Trace) {
     let trace = fpga::TRACE.lock(|t| *t.borrow());
     let bottom_edge = TRACE_TOP + TRACE_HEIGHT;
-    for (x, (new, old)) in trace.iter().zip(shown.iter_mut()).enumerate() {
-        if new == old {
+    for x in 0..fpga::COLUMNS {
+        let new = [trace[0][x], trace[1][x]];
+        if new == [shown[0][x], shown[1][x]] {
             continue;
         }
-        *old = *new;
-        let x = TRACE_LEFT + x as i32;
-        let top = trace_y(new.1);
-        let bottom = trace_y(new.0) + 1;
-        let parts = [
-            (TRACE_TOP, top, TRACE_BACKGROUND),
-            (top, bottom, Rgb565::YELLOW),
-            (bottom, bottom_edge, TRACE_BACKGROUND),
+        shown[0][x] = new[0];
+        shown[1][x] = new[1];
+        // The rows each channel takes; none if the first is not above
+        // the second, as for a channel that is off.
+        let rows = new.map(|(min, max)| (trace_y(max), trace_y(min) + 1));
+        let mut cuts = [
+            TRACE_TOP,
+            rows[0].0,
+            rows[0].1,
+            rows[1].0,
+            rows[1].1,
+            bottom_edge,
         ];
-        for (from, to, colour) in parts {
-            if to > from {
-                // The LCD cannot fail.
-                let _ = lcd.fill_solid(
-                    &Rectangle::new(Point::new(x, from), Size::new(1, (to - from) as u32)),
-                    colour,
-                );
+        cuts.sort_unstable();
+        let x = TRACE_LEFT + x as i32;
+        for pair in cuts.windows(2) {
+            let (from, to) = (pair[0].max(TRACE_TOP), pair[1].min(bottom_edge));
+            if to <= from {
+                continue;
             }
+            let within = |ch: usize| from >= rows[ch].0 && from < rows[ch].1;
+            let colour = if within(1) {
+                CHANNEL_COLOURS[1]
+            } else if within(0) {
+                CHANNEL_COLOURS[0]
+            } else {
+                TRACE_BACKGROUND
+            };
+            // The LCD cannot fail.
+            let _ = lcd.fill_solid(
+                &Rectangle::new(Point::new(x, from), Size::new(1, (to - from) as u32)),
+                colour,
+            );
         }
     }
 }
@@ -150,26 +166,39 @@ fn draw_line(lcd: &mut Lcd, row: i32, colour: Rgb565, args: fmt::Arguments) {
     let _ = Text::with_baseline(line.padded(), position, style, Baseline::Top).draw(lcd);
 }
 
-/// The line of channel 1: its V/div and coupling as they are set, and the
-/// last capture. No "/div": the line is full without it.
-fn draw_channel(lcd: &mut Lcd, settings: &fpga::Settings, capture: Option<&fpga::Capture>) {
-    let scale = settings.channels[0].scale_name();
-    let coupling = settings.channels[0].coupling.name();
-    match capture {
-        Some(c) => draw_line(
+/// The line of the channel the keys act on: its V/div and coupling as
+/// they are set, and the last capture. No "/div": the line is full
+/// without it.
+fn draw_channel(
+    lcd: &mut Lcd,
+    settings: &fpga::Settings,
+    capture: Option<&fpga::Capture>,
+    channel: usize,
+) {
+    let input = &settings.channels[channel];
+    let n = channel + 1;
+    let colour = CHANNEL_COLOURS[channel];
+    if !input.on {
+        draw_line(lcd, 6, colour, format_args!("CH{} off", n));
+        return;
+    }
+    let scale = input.scale_name();
+    let coupling = input.coupling.name();
+    match capture.and_then(|c| c.channels[channel]) {
+        Some(s) => draw_line(
             lcd,
             6,
-            Rgb565::YELLOW,
+            colour,
             format_args!(
-                "CH1 {} {}: {}..{}, mean {}",
-                scale, coupling, c.min, c.max, c.mean
+                "CH{} {} {}: {}..{}, mean {}",
+                n, scale, coupling, s.min, s.max, s.mean
             ),
         ),
         None => draw_line(
             lcd,
             6,
-            Rgb565::WHITE,
-            format_args!("CH1 {} {}: no capture yet", scale, coupling),
+            colour,
+            format_args!("CH{} {} {}: no capture yet", n, scale, coupling),
         ),
     }
 }
@@ -194,7 +223,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     draw_line(&mut lcd, 4, Rgb565::WHITE, format_args!("FPGA: ..."));
     let mut settings = fpga::Settings::START;
     let mut capture = None;
-    draw_channel(&mut lcd, &settings, None);
+    // The channel the keys act on.
+    let mut channel = 0;
+    draw_channel(&mut lcd, &settings, None, channel);
     let _ = lcd.fill_solid(
         &Rectangle::new(
             Point::new(TRACE_LEFT, TRACE_TOP),
@@ -203,7 +234,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         TRACE_BACKGROUND,
     );
 
-    let mut shown = [NO_COLUMN; fpga::COLUMNS];
+    let mut shown = [[fpga::NO_COLUMN; fpga::COLUMNS]; 2];
     loop {
         match EVENTS.receive().await {
             Event::Battery {
@@ -267,11 +298,11 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             Event::Capture(c) => {
                 draw_trace(&mut lcd, &mut shown);
                 capture = Some(c);
-                draw_channel(&mut lcd, &settings, capture.as_ref());
+                draw_channel(&mut lcd, &settings, capture.as_ref(), channel);
             }
             Event::Settings(s) => {
                 settings = s;
-                draw_channel(&mut lcd, &settings, capture.as_ref());
+                draw_channel(&mut lcd, &settings, capture.as_ref(), channel);
             }
             Event::Key { key, down } => {
                 draw_line(
@@ -285,18 +316,23 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         key + 1,
                     ),
                 );
+                if down && keys::name(key) == "Channel" {
+                    channel = 1 - channel;
+                    draw_channel(&mut lcd, &settings, capture.as_ref(), channel);
+                }
                 // As in the stock firmware: `Right` is the coarser V/div.
                 let command = match keys::name(key) {
                     "Run/Stop" => Some(fpga::Command::RunStop),
                     "Right" => Some(fpga::Command::Scale {
-                        channel: 0,
+                        channel,
                         coarser: true,
                     }),
                     "Left" => Some(fpga::Command::Scale {
-                        channel: 0,
+                        channel,
                         coarser: false,
                     }),
-                    "F1" => Some(fpga::Command::Coupling { channel: 0 }),
+                    "F1" => Some(fpga::Command::Coupling { channel }),
+                    "F2" => Some(fpga::Command::Enable { channel }),
                     _ => None,
                 };
                 if let Some(command) = command.filter(|_| down) {

@@ -97,17 +97,27 @@ the scale as the offset. The samples as they come from the FPGA:
 | --- | --- | --- | --- |
 | 500 mV | 128, 129 | 225, 226 | 100 counts |
 | 1 V | 128 | 177 | 50 |
+| 2 V, both channels on | 128, 129 | 154, 155 | 25 |
 | 5 V | 128 | 139, 140 | 10 |
 | 10 V | 128 | 135, 136 | 5 |
 | 20 mV to 200 mV | 127 to 135 | 255 | off the top |
 | 10 mV | 115 | 255 | off the top |
+| 100 mV, both channels on, probe at 10x | 126 to 130 | 178 to 181 | 50 |
+| 50 mV, the same | 125 to 132 | 226 to 231 | 100 |
+| 200 mV, the same | 128, 129 | 154, 155 | 25 |
 
 So the gain codes and the coil of the scales from 500 mV up are right, a
 division is a little under 25 counts before the gain correction (97 counts
 for 2 V at 500 mV/div, times the 1.0566 of this unit: 102), and 0 V is at
-128. Of the scales below 500 mV it shows only that 2 V is off the top and
-0 V near the middle. 2 V/div was passed through and not read. The greatest
-values at 5 and 10 V/div have the noise in them. A relay is heard on the
+128. Of the scales below 500 mV the test signal as it is shows only that
+2 V is off the top and 0 V near the middle. With the probe at 10x, 0.2 V
+at the input, 50, 100 and 200 mV/div show it at the size expected, so
+the low coil and the gain codes of those three are right too; 10 and
+20 mV/div were not tried with a signal that fits. At 50 mV/div the low
+level is some 3 counts above the middle, 6 mV at the input; whether that
+is the offset or the signal was not found out. 2 V/div was read in a later run, with channel 2 on
+too and the gain of that mode, 1.0771. The greatest values from 2 V/div up
+have the noise in them, some 3 counts. A relay is heard on the
 step between 200 mV and 500 mV, either way, and on no other step: the two
 coils are those of one relay, which stays where the last pulse put it, and
 the other steps are done by the gain code alone.
@@ -278,6 +288,18 @@ channel 1 and channel 2 in turn, channel 1 at the even addresses. With one
 channel on, every byte is that channel. The depth is 3072 or 6144 samples,
 table at `0x20001b70`, index at `0x2000ca4c+12`; with both channels on the
 index is forced to 0 (`0x0800f518`). **[C]**
+
+Seen on a device, a 2C72, with the open firmware at 1 ms/div, register 0e
+`0c`, `pre` and `bak` 1536, the test signal on channel 1 and nothing on
+channel 2: the 6144 bytes read from the address `2 * E` on have channel 1
+at the even places, 128 to 225, and channel 2 at the odd ones, 129 to 132.
+The first sample of channel 1 at or above the trigger level is its sample
+1536 in every capture, not 1535 now and then as with one channel. So `pre`
+and `bak` count samples of each channel, 22 captures a second came, and
+none was in another layout after the channel was turned on once. The
+status had bit 5 set in many reads, `33` and `2d`, more often than with
+one channel. 0 V is at 128 with both channels on as well, and a grounded
+channel 2 reads 14 to 16, near the 128 less 111 of `ch2 gnd`.
 
 Register 03 gives the end, `E`, in pairs: the byte address of the end is
 `2 * E`. A value above 3072 is refused by the display path ("bad end

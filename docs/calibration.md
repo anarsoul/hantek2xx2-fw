@@ -113,6 +113,9 @@ position of the channel, `g = volt_cali_data[m][ch][v]`:
     one channel on:   y = (raw - pos - 128) * g + pos + 128
     both channels on: y = (raw - pos - 100) * g + pos + 100
 
+Seen on a device with both channels on at 500 mV/div, position 0: 0 V
+reads 128, as with one channel. Where the 100 comes from is not known.
+
 then, with one channel on and the time base index below 7 (interleaved
 sampling), `CaliResult[492 + 4 * ch]` is added to every second sample:
 which ones is told by the flag at `488 + ch` and by whether the start
