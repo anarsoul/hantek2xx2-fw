@@ -3,24 +3,25 @@
 //! One loop owns the LCD. The other tasks send it what happened and never
 //! draw themselves.
 
+use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Instant};
-use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::Rectangle;
+use embassy_time::{Duration, Instant, Timer};
 
+mod bars;
 mod scope;
 mod strip;
 mod text;
 mod theme;
 
+use bars::{Bars, Cell, Field};
 use scope::Scope;
-use text::{Volts, draw_line};
-use theme::{AREA_TOP, BAR, CHANNEL_COLOURS, ERROR, LABELS_HEIGHT, LABELS_TOP, STATUS_TOP, TEXT};
+use text::{Label, Volts};
+use theme::{CHANNEL_COLOURS, ERROR, GOOD, TEXT, TEXT_DIM, TRIGGER};
 
 use crate::calibration::Serial;
-use crate::fpga::{self, TriggerChange};
+use crate::fpga::{self, Command, TriggerChange};
 use crate::keys;
 use crate::lcd::{self, Lcd};
 use crate::mcu::Mcu;
@@ -28,8 +29,7 @@ use crate::println;
 use crate::timebase;
 use crate::usb;
 
-// Not all of it is on the screen until the status bar and `Sys Info`
-// are there.
+// Not all of it is on the screen until `Sys Info` is there.
 #[allow(dead_code)]
 #[derive(Clone, Copy)]
 pub enum Event {
@@ -69,49 +69,20 @@ pub static SCREEN_SENT: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// Events for the screen. A sender waits when it is full.
 pub static EVENTS: Channel<CriticalSectionRawMutex, Event, 8> = Channel::new();
 
-/// The line below the traces, in the middle of what the labels of the
-/// function keys will take.
-const FOCUS_TOP: i32 = LABELS_TOP + 4;
+/// A held arrow key acts again after this long,
+const REPEAT_AFTER: Duration = Duration::from_millis(400);
+/// then this often,
+const REPEAT_PERIOD: Duration = Duration::from_millis(120);
+/// and this often once it was held for `REPEAT_FASTER_AFTER`.
+const REPEAT_FASTER_AFTER: Duration = Duration::from_secs(2);
+const REPEAT_PERIOD_FASTER: Duration = Duration::from_millis(50);
 
-/// The line of the channel the keys act on: its V/div and coupling as
-/// they are set, and the last capture. No "/div": the line is full
-/// without it.
-fn draw_channel(
-    lcd: &mut Lcd,
-    settings: &fpga::Settings,
-    capture: Option<&fpga::Capture>,
-    channel: usize,
-) {
-    let input = &settings.channels[channel];
-    let n = channel + 1;
-    let colour = CHANNEL_COLOURS[channel];
-    if !input.on {
-        draw_line(lcd, FOCUS_TOP, colour, format_args!("CH{} off", n));
-        return;
-    }
-    let scale = input.scale_name();
-    let coupling = input.coupling.name();
-    match capture.and_then(|c| c.channels[channel]) {
-        Some(s) => draw_line(
-            lcd,
-            FOCUS_TOP,
-            colour,
-            format_args!(
-                "CH{} {} {}: {}..{}, mean {}",
-                n, scale, coupling, s.min, s.max, s.mean
-            ),
-        ),
-        None => draw_line(
-            lcd,
-            FOCUS_TOP,
-            colour,
-            format_args!("CH{} {} {}: no capture yet", n, scale, coupling),
-        ),
-    }
-}
+/// The battery is shown as empty below this, in mV. See `battery`, which
+/// turns the device off a little lower.
+const BATTERY_LOW: u32 = 3300;
 
-/// What the arrow keys and the function keys act on. The `Channel` and
-/// `Time` keys choose it.
+/// What the arrow keys and the function keys act on. The `Channel`,
+/// `Time` and `Trig` keys choose it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Focus {
     Channel(usize),
@@ -119,74 +90,231 @@ enum Focus {
     Trigger,
 }
 
-/// The line of what the keys act on.
-fn draw_focus(
-    lcd: &mut Lcd,
-    settings: &fpga::Settings,
-    capture: Option<&fpga::Capture>,
-    focus: Focus,
-) {
+/// What an arrow key or `Enter` does. As in the stock firmware: an arrow
+/// moves a thing the way it points, and the other two change the scale:
+/// `Right` is the coarser V/div, `Up` the slower time base.
+fn arrow(name: &str, focus: Focus) -> Option<Command> {
+    Some(match (name, focus) {
+        ("Right", Focus::Channel(channel)) => Command::Scale {
+            channel,
+            coarser: true,
+        },
+        ("Left", Focus::Channel(channel)) => Command::Scale {
+            channel,
+            coarser: false,
+        },
+        ("Up", Focus::Channel(channel)) => Command::Vertical { channel, up: true },
+        ("Down", Focus::Channel(channel)) => Command::Vertical { channel, up: false },
+        ("Enter", Focus::Channel(channel)) => Command::VerticalMiddle { channel },
+        ("Up", Focus::Time) => Command::Timebase { slower: true },
+        ("Down", Focus::Time) => Command::Timebase { slower: false },
+        ("Right", Focus::Time) => Command::Position { right: true },
+        ("Left", Focus::Time) => Command::Position { right: false },
+        ("Enter", Focus::Time) => Command::PositionMiddle,
+        ("Up", Focus::Trigger) => Command::Trigger(TriggerChange::Level { up: true }),
+        ("Down", Focus::Trigger) => Command::Trigger(TriggerChange::Level { up: false }),
+        ("Enter", Focus::Trigger) => Command::Trigger(TriggerChange::Middle),
+        _ => return None,
+    })
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { "On" } else { "Off" }
+}
+
+/// The function keys `F1` to `F4`: the label of each and what a press
+/// does, by what the keys act on. A label without a command only shows
+/// a value.
+fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Option<Command>)>; 4] {
+    let cell = |name, value: &str, colour, command| {
+        let value = Label::of(format_args!("{}", value));
+        Some((
+            Cell {
+                name,
+                value,
+                colour,
+            },
+            command,
+        ))
+    };
     match focus {
-        Focus::Channel(channel) => draw_channel(lcd, settings, capture, channel),
-        Focus::Time => {
-            let divisions = settings.position / 25;
-            let roll = if settings.roll { ", Roll" } else { "" };
-            match divisions {
-                0 => draw_line(
-                    lcd,
-                    FOCUS_TOP,
-                    TEXT,
-                    format_args!("Trig position: center{}", roll),
+        Focus::Channel(channel) => {
+            let input = &settings.channels[channel];
+            let colour = CHANNEL_COLOURS[channel];
+            [
+                cell(
+                    "Coupling",
+                    input.coupling.name(),
+                    colour,
+                    Some(Command::Coupling { channel }),
                 ),
-                _ => draw_line(
-                    lcd,
-                    FOCUS_TOP,
-                    TEXT,
-                    format_args!(
-                        "Trig position: {} div {}{}",
-                        divisions.abs(),
-                        if divisions < 0 { "left" } else { "right" },
-                        roll
-                    ),
+                cell(
+                    ["CH1", "CH2"][channel],
+                    on_off(input.on),
+                    colour,
+                    Some(Command::Enable { channel }),
                 ),
-            }
+                None,
+                None,
+            ]
         }
-        Focus::Trigger => draw_line(
-            lcd,
-            FOCUS_TOP,
-            CHANNEL_COLOURS[settings.trigger_channel()],
-            format_args!(
-                "Trig CH{} {} {}{} {}",
-                settings.trigger_channel() + 1,
-                settings.trigger.slope.name(),
-                settings.trigger.sweep.name(),
-                if settings.trigger.force { "+F" } else { "" },
-                Volts(settings.trigger_level_mv())
-            ),
-        ),
+        Focus::Time => {
+            let rate = timebase::rate(settings.timebase, settings.interleaved());
+            let rate = Label::of(format_args!("{}", rate));
+            [
+                cell(
+                    "Mode",
+                    if settings.roll { "Roll" } else { "Y-T" },
+                    TEXT,
+                    Some(Command::Roll),
+                ),
+                cell(
+                    "Test signal",
+                    settings.test_signal_name(),
+                    TEXT,
+                    Some(Command::TestSignal),
+                ),
+                None,
+                Some((
+                    Cell {
+                        name: "Sample rate",
+                        value: rate,
+                        colour: TEXT_DIM,
+                    },
+                    None,
+                )),
+            ]
+        }
+        Focus::Trigger => {
+            let trigger = &settings.trigger;
+            let source = settings.trigger_channel();
+            let change = |change| Some(Command::Trigger(change));
+            [
+                cell(
+                    "Source",
+                    ["CH1", "CH2"][source],
+                    CHANNEL_COLOURS[source],
+                    change(TriggerChange::Source),
+                ),
+                cell(
+                    "Slope",
+                    trigger.slope.name(),
+                    TEXT,
+                    change(TriggerChange::Slope),
+                ),
+                cell(
+                    "Sweep",
+                    trigger.sweep.name(),
+                    TEXT,
+                    change(TriggerChange::Sweep),
+                ),
+                cell(
+                    "Force",
+                    on_off(trigger.force),
+                    TEXT,
+                    change(TriggerChange::Force),
+                ),
+            ]
+        }
     }
 }
 
-/// The line above the traces: what the scope is doing, the time base,
-/// its sample rate and the frequency of the test signal. No "/div": the
-/// line is full without it.
-fn draw_status(lcd: &mut Lcd, state: fpga::State, settings: &fpga::Settings, answered: bool) {
-    if !answered {
-        draw_line(lcd, STATUS_TOP, ERROR, format_args!("FPGA: no answer"));
-        return;
+/// What the bars show, besides the settings.
+struct View {
+    state: fpga::State,
+    /// The FPGA gave its version at start.
+    answered: bool,
+    focus: Focus,
+    /// In mV, and whether it is charged.
+    battery: Option<(u32, bool, bool)>,
+}
+
+/// Brings the status bar and the labels of the function keys up to date.
+fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Settings) {
+    let plain = |text: Label, colour| Field {
+        text,
+        colour,
+        outlined: false,
+    };
+    let state = if view.answered {
+        let colour = match view.state {
+            fpga::State::Stopped => ERROR,
+            fpga::State::Waiting => TRIGGER,
+            _ => GOOD,
+        };
+        plain(Label::of(format_args!("{}", view.state.name())), colour)
+    } else {
+        plain(Label::of(format_args!("No FPGA")), ERROR)
+    };
+    bars.field(lcd, bars::STATE, state);
+    for (channel, input) in settings.channels.iter().enumerate() {
+        let text = if input.on {
+            Label::of(format_args!(
+                "{} {}",
+                input.scale_name(),
+                input.coupling.name()
+            ))
+        } else {
+            Label::of(format_args!("Off"))
+        };
+        let field = Field {
+            text,
+            colour: CHANNEL_COLOURS[channel],
+            outlined: view.focus == Focus::Channel(channel),
+        };
+        bars.field(lcd, [bars::CH1, bars::CH2][channel], field);
     }
-    draw_line(
-        lcd,
-        STATUS_TOP,
-        TEXT,
-        format_args!(
-            "{} {} {} {}",
-            state.name(),
-            timebase::name(settings.timebase),
-            timebase::rate(settings.timebase, settings.interleaved()),
-            settings.test_signal_name()
-        ),
-    );
+    let time = Field {
+        text: Label::of(format_args!("{}", timebase::name(settings.timebase))),
+        colour: TEXT,
+        outlined: view.focus == Focus::Time,
+    };
+    bars.field(lcd, bars::TIME, time);
+    // The edge as a stroke, and the level in the colour of its channel.
+    let slope = match settings.trigger.slope {
+        fpga::Slope::Rising => '/',
+        fpga::Slope::Falling => '\\',
+        fpga::Slope::Either => 'X',
+    };
+    let trigger = Field {
+        text: Label::of(format_args!(
+            "{} {}",
+            slope,
+            Volts(settings.trigger_level_mv())
+        )),
+        colour: CHANNEL_COLOURS[settings.trigger_channel()],
+        outlined: view.focus == Focus::Trigger,
+    };
+    bars.field(lcd, bars::TRIGGER, trigger);
+    let battery = match view.battery {
+        Some((mv, external, charging)) => {
+            let colour = if charging {
+                GOOD
+            } else if mv < BATTERY_LOW && !external {
+                ERROR
+            } else {
+                TEXT
+            };
+            plain(
+                Label::of(format_args!("{}.{:02} V", mv / 1000, mv % 1000 / 10)),
+                colour,
+            )
+        }
+        None => plain(Label::new(), TEXT),
+    };
+    bars.field(lcd, bars::BATTERY, battery);
+
+    for (n, key) in function_keys(view.focus, settings).into_iter().enumerate() {
+        bars.cell(lcd, n, key.map(|(cell, _)| cell));
+    }
+}
+
+/// An arrow key that is held down.
+struct Held {
+    key: u8,
+    since: Instant,
+    /// When it acts again.
+    again: Instant,
 }
 
 /// How the redraws of the traces went since the last line on the
@@ -239,37 +367,53 @@ impl Redraws {
 
 /// Draws the screen and keeps it up to date. Does not return.
 pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
-    // What the lines on the screen had before is on the console.
     println!(
         "hantek2xx2-fw {}, MCU: {:?}, j_id {}",
         env!("CARGO_PKG_VERSION"),
         mcu.kind,
         mcu.j_id
     );
-    for (top, height) in [(STATUS_TOP, AREA_TOP), (LABELS_TOP, LABELS_HEIGHT)] {
-        let _ = lcd.fill_solid(
-            &Rectangle::new(
-                Point::new(0, top),
-                Size::new(u32::from(lcd::WIDTH), height as u32),
-            ),
-            BAR,
-        );
-    }
     let mut settings = fpga::Settings::START;
-    let mut capture = None;
-    let mut state = fpga::State::Waiting;
-    let mut answered = true;
-    draw_status(&mut lcd, state, &settings, answered);
     // The channel the keys act on, or did before the time base.
     let mut channel = 0;
-    let mut focus = Focus::Channel(channel);
-    draw_focus(&mut lcd, &settings, None, focus);
+    let mut view = View {
+        state: fpga::State::Waiting,
+        answered: true,
+        focus: Focus::Channel(channel),
+        battery: None,
+    };
+    let mut bars = Bars::new(&mut lcd);
+    draw_bars(&mut lcd, &mut bars, &view, &settings);
     let mut scope = Scope::new();
     let mut redraws = Redraws::new();
     redraws.add(scope.draw(&mut lcd, &settings, channel).await);
+    let mut held: Option<Held> = None;
 
     loop {
-        match EVENTS.receive().await {
+        let event = match &held {
+            Some(held) => match select(EVENTS.receive(), Timer::at(held.again)).await {
+                Either::First(event) => Some(event),
+                Either::Second(()) => None,
+            },
+            None => Some(EVENTS.receive().await),
+        };
+        let Some(event) = event else {
+            // The held key again, and sooner the longer it is held.
+            if let Some(held) = &mut held {
+                if let Some(command) = arrow(keys::name(held.key), view.focus) {
+                    // Lost if four are waiting already.
+                    let _ = fpga::COMMANDS.try_send(command);
+                }
+                held.again = Instant::now()
+                    + if held.since.elapsed() < REPEAT_FASTER_AFTER {
+                        REPEAT_PERIOD
+                    } else {
+                        REPEAT_PERIOD_FASTER
+                    };
+            }
+            continue;
+        };
+        match event {
             // The rows of a BMP file, which `scpi` sent the header of:
             // from the bottom, the low byte of a pixel first. Nothing
             // else is drawn meanwhile, and no key is heard.
@@ -289,107 +433,84 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 }
                 SCREEN_SENT.signal(());
             }
-            // On the console; the screen gets them with the status bar.
-            Event::Battery { .. } | Event::FpgaStatus { .. } => {}
+            // On the console; `Sys Info` is to show them.
+            Event::FpgaStatus { .. } => {}
+            Event::Battery {
+                mv,
+                external,
+                charging,
+            } => {
+                view.battery = Some((mv, external, charging));
+                draw_bars(&mut lcd, &mut bars, &view, &settings);
+            }
             Event::Fpga { version, .. } => {
-                answered = version.is_some();
-                draw_status(&mut lcd, state, &settings, answered);
+                view.answered = version.is_some();
+                draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
             Event::State(new) => {
-                state = new;
-                draw_status(&mut lcd, state, &settings, answered);
+                view.state = new;
+                draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
-            Event::Capture(c) => {
+            Event::Capture(_) => {
                 redraws.add(scope.draw(&mut lcd, &settings, channel).await);
-                capture = Some(c);
-                if matches!(focus, Focus::Channel(_)) {
-                    draw_focus(&mut lcd, &settings, capture.as_ref(), focus);
-                }
             }
-            Event::Settings(s) => {
-                // Only what changed: a line of text takes a while.
-                if (s.timebase, s.test_signal, s.interleaved())
-                    != (
-                        settings.timebase,
-                        settings.test_signal,
-                        settings.interleaved(),
-                    )
-                {
-                    draw_status(&mut lcd, state, &s, answered);
-                }
-                settings = s;
+            Event::Settings(new) => {
+                settings = new;
+                draw_bars(&mut lcd, &mut bars, &view, &settings);
                 // The marks, if they are others now.
                 redraws.add(scope.draw(&mut lcd, &settings, channel).await);
-                draw_focus(&mut lcd, &settings, capture.as_ref(), focus);
             }
             // Keys are printed on the console by the scan.
             Event::Key { key, down } => {
                 let name = keys::name(key);
-                if down {
-                    let new = match (name, focus) {
-                        // `Channel` again is the other channel.
-                        ("Channel", Focus::Channel(_)) => {
-                            channel = 1 - channel;
-                            Focus::Channel(channel)
-                        }
-                        ("Channel", _) => Focus::Channel(channel),
-                        ("Time", _) => Focus::Time,
-                        ("Trig", _) => Focus::Trigger,
-                        _ => focus,
-                    };
-                    if new != focus {
-                        focus = new;
-                        draw_focus(&mut lcd, &settings, capture.as_ref(), focus);
-                        // The channel the keys act on is drawn over the
-                        // other.
-                        redraws.add(scope.draw(&mut lcd, &settings, channel).await);
+                if !down {
+                    if held.as_ref().is_some_and(|held| held.key == key) {
+                        held = None;
                     }
+                    continue;
                 }
-                // As in the stock firmware: `Right` is the coarser V/div,
-                // `Up` the slower time base, and `Up` and `Down` move a
-                // channel.
-                let command = match (name, focus) {
-                    ("Run/Stop", _) => Some(fpga::Command::RunStop),
-                    ("AWG", _) => Some(fpga::Command::TestSignal),
-                    ("Right", Focus::Channel(channel)) => Some(fpga::Command::Scale {
-                        channel,
-                        coarser: true,
-                    }),
-                    ("Left", Focus::Channel(channel)) => Some(fpga::Command::Scale {
-                        channel,
-                        coarser: false,
-                    }),
-                    ("Up", Focus::Channel(channel)) => {
-                        Some(fpga::Command::Vertical { channel, up: true })
+                held = None;
+                let focus = match (name, view.focus) {
+                    // `Channel` again is the other channel.
+                    ("Channel", Focus::Channel(_)) => {
+                        channel = 1 - channel;
+                        Focus::Channel(channel)
                     }
-                    ("Down", Focus::Channel(channel)) => {
-                        Some(fpga::Command::Vertical { channel, up: false })
-                    }
-                    ("Enter", Focus::Channel(channel)) => {
-                        Some(fpga::Command::VerticalMiddle { channel })
-                    }
-                    ("F1", Focus::Channel(channel)) => Some(fpga::Command::Coupling { channel }),
-                    ("F2", Focus::Channel(channel)) => Some(fpga::Command::Enable { channel }),
-                    ("Up", Focus::Time) => Some(fpga::Command::Timebase { slower: true }),
-                    ("Down", Focus::Time) => Some(fpga::Command::Timebase { slower: false }),
-                    ("Right", Focus::Time) => Some(fpga::Command::Position { right: true }),
-                    ("Left", Focus::Time) => Some(fpga::Command::Position { right: false }),
-                    ("Enter", Focus::Time) => Some(fpga::Command::PositionMiddle),
-                    ("F1", Focus::Time) => Some(fpga::Command::Roll),
-                    (key, Focus::Trigger) => match key {
-                        "Up" => Some(TriggerChange::Level { up: true }),
-                        "Down" => Some(TriggerChange::Level { up: false }),
-                        "Enter" => Some(TriggerChange::Middle),
-                        "F1" => Some(TriggerChange::Source),
-                        "F2" => Some(TriggerChange::Slope),
-                        "F3" => Some(TriggerChange::Sweep),
-                        "F4" => Some(TriggerChange::Force),
-                        _ => None,
-                    }
-                    .map(fpga::Command::Trigger),
-                    _ => None,
+                    ("Channel", _) => Focus::Channel(channel),
+                    ("Time", _) => Focus::Time,
+                    ("Trig", _) => Focus::Trigger,
+                    (_, focus) => focus,
                 };
-                if let Some(command) = command.filter(|_| down) {
+                if focus != view.focus {
+                    view.focus = focus;
+                    draw_bars(&mut lcd, &mut bars, &view, &settings);
+                    // The channel the keys act on is drawn over the
+                    // other.
+                    redraws.add(scope.draw(&mut lcd, &settings, channel).await);
+                }
+                let command = match name {
+                    "Run/Stop" => Some(Command::RunStop),
+                    "AWG" => Some(Command::TestSignal),
+                    "F1" | "F2" | "F3" | "F4" => {
+                        let n = usize::from(name.as_bytes()[1] - b'1');
+                        function_keys(view.focus, &settings)
+                            .into_iter()
+                            .nth(n)
+                            .flatten()
+                            .and_then(|(_, command)| command)
+                    }
+                    "Up" | "Down" | "Left" | "Right" => {
+                        let now = Instant::now();
+                        held = Some(Held {
+                            key,
+                            since: now,
+                            again: now + REPEAT_AFTER,
+                        });
+                        arrow(name, view.focus)
+                    }
+                    _ => arrow(name, view.focus),
+                };
+                if let Some(command) = command {
                     // Lost if four are waiting already.
                     let _ = fpga::COMMANDS.try_send(command);
                 }

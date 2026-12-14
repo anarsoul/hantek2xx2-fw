@@ -125,14 +125,14 @@ order is not the one this file had at first.
 1. Done: `src/ui/` in modules, the colours and places in `theme.rs`.
 2. Done: the strip renderer (`strip.rs`, `scope.rs`) with the grid, the
    traces and the marks; the redraw time on the console.
-3. `SYST:KEY` and `DISP:DATA?` in the remote control: a key pressed and
+3. Done: `SYST:KEY` and `DISP:DATA?` in the remote control: a key pressed and
    the screen read from the command line, so that what follows can be
    tried without anyone at the device.
-4. Status bar and F-key label strip with change-only redraw. What the
-   first screens printed (processor, FPGA version, serial number,
-   counters) goes to `Sys Info`.
-5. The cells of `F1`–`F4` from a table by focus, each with its value;
-   held arrows repeat.
+4. Done: status bar and F-key label strip with change-only redraw.
+   What the first screens printed (processor, FPGA version, serial
+   number, counters) is to go to `Sys Info`.
+5. Done: the cells of `F1`–`F4` from a table by focus, each with its
+   value; held arrows repeat, faster the longer they are held.
 6. Settings list behind `Menu`: backlight, sound, test signal,
    `Sys Info`. Each with a command of the remote control.
 7. Messages in a box, and the measurements.

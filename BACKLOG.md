@@ -12,7 +12,6 @@ The vertical position of a channel (`Up` and `Down` after `Channel`,
 - V/div other than 500 mV, 1 V and 2 V: the test signal of 2 V does
   not fit the finer ones and is a few counts at the coarser.
 - A signal on CH2 moved; it was moved with nothing connected.
-- The keys; it was set with `CHAN<n>:OFFS`.
 - A device without `bias_up` and `bias_dn`: `OFFSET_SPAN` is from one
   2C72, and its second half a guess.
 
@@ -43,6 +42,10 @@ Time base and trigger:
   sampling, and its correction from the calibration.
 
 The screen (`src/ui/`):
+
+- Right after `*RST` with a channel turned on, one capture was drawn
+  with CH1 two divisions lower than it is and no CH2; the next ones
+  were right. Not looked into.
 
 - How it looks to the eye: whether anything flickers, whether the dots
   of the grid can be seen and the two channels told apart. Only the

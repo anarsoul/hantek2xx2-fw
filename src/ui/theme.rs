@@ -16,6 +16,12 @@ pub const BACKGROUND: Rgb565 = Rgb565::BLACK;
 /// Behind the text above and below the traces.
 pub const BAR: Rgb565 = rgb(0x1c, 0x1c, 0x1c);
 pub const TEXT: Rgb565 = rgb(0xd1, 0xd1, 0xd1);
+/// The names of the function keys' labels, above their values.
+pub const TEXT_DIM: Rgb565 = rgb(0x9a, 0x9a, 0x9a);
+/// Behind the label of a function key.
+pub const CELL: Rgb565 = rgb(0x2c, 0x2c, 0x2c);
+/// Running and triggered.
+pub const GOOD: Rgb565 = rgb(0x40, 0xd0, 0x40);
 pub const ERROR: Rgb565 = Rgb565::RED;
 /// The two channels: yellow, as in the stock firmware, and blue.
 pub const CHANNEL_COLOURS: [Rgb565; 2] = [rgb(0xff, 0xff, 0x00), rgb(0x40, 0x90, 0xff)];
@@ -26,13 +32,14 @@ pub const GRID_DOTS: Rgb565 = rgb(0x3a, 0x3a, 0x3a);
 /// The frame and the two lines through the middle.
 pub const GRID_LINES: Rgb565 = rgb(0x5e, 0x5e, 0x5e);
 
-/// The line of text above the traces, and that below them.
+/// The status bar above the traces, and the labels of the function keys
+/// below them.
 pub const STATUS_TOP: i32 = 0;
+pub const STATUS_HEIGHT: i32 = 16;
 pub const LABELS_TOP: i32 = 216;
 pub const LABELS_HEIGHT: i32 = 24;
-/// Where a line of text begins, and the characters that fit in it.
-pub const TEXT_LEFT: i32 = 6;
-pub const TEXT_COLUMNS: usize = 34;
+/// The label of a function key: four across the screen, above the keys.
+pub const CELL_WIDTH: i32 = 80;
 
 /// The area that is drawn in strips: the whole width of the screen, with
 /// the grid in it and the marks left and right of the grid.
