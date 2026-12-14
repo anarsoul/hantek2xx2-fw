@@ -136,3 +136,53 @@ capture of CH1 read with `tools/scpi.py --csv` were run on a device:
   The way meant: more commands here first, then a change of the panel
   (a fork or a pull request) that knows these IDs and this `*IDN?`. Not
   the IDs and the name of OpenOSC in this firmware.
+- Captures sent as fast as they are taken, for a program on the host
+  that shows them as `hanteker_gui` does. Read from the code, nothing
+  measured:
+  - What to reach: the patched stock firmware sends 26 to 36 captures
+    of 1200 bytes a second and 15 to 18 of 6000 bytes, in remote
+    control, and 12 to 14 of 1200 bytes with its screen on
+    (`firmware/README.md` in `hanteker`).
+  - The acquisition is not what limits it: a capture is started again
+    with register `17` alone, without the relay pulses, and a pass of
+    `fpga::task` is the 5 ms of `POLL`, the read and the time of the
+    samples. A guess of 40 to 60 captures a second at the fast time
+    bases, of which the screen takes ten.
+  - `WAV:PRE?` and `WAV:DATA?` are what limits it. Each goes through
+    `fpga::COMMANDS`, which the task looks at once in a pass, and
+    copies the 3072 samples anew; that is two round trips for a
+    channel. The two channels are copied from the capture that is held
+    when each is asked for, so with the scope running they are of two
+    captures, and the preamble may be of a third. Nothing tells the
+    host that a capture is a new one. The reply goes through the 256
+    bytes of `usb::REPLIES` in packets of 63 bytes, filled by `scpi` in
+    the main executor, which waits for the read of a capture and for
+    the screen. A guess of 10 to 20 captures a second of one channel,
+    half of that of two.
+
+  The way meant:
+  - One query for a frame, `WAV:FRAMe?` or the like, which OpenOSC does
+    not have: a block with a short binary header (the number of the
+    capture, the channels, the time base, V/div, the positions, where
+    the trigger is, the state) and the samples of every channel that is
+    on, of one capture.
+  - It is answered when a capture comes that was not sent yet, or after
+    a time given with it. No samples that are not asked for: a reply
+    stays the answer to a query.
+  - `fpga::task` copies the frame right after a good capture, if one is
+    waited for and the buffer is free; `fpga::WAVEFORM` grows to the
+    6144 bytes of two channels.
+  - The USB task takes the buffer whole and sends its packets one after
+    the other, from its own executor, so that the read of a capture and
+    the screen do not hold them up.
+  - `WAV:STAR` and `WAV:STOP` choose the part of the capture, as now.
+  - Perhaps the traces drawn less often while frames are asked for.
+  - On the host: `hanteker_lib` talks the vendor protocol of the stock
+    firmware, so it needs a second way to a device, a serial port and
+    SCPI, and another conversion of the samples, which come with the
+    correction and 25 counts to a division. Not the vendor protocol in
+    this firmware.
+
+  To measure first, on a device: how many captures a second
+  `fpga::task` takes, and how many bytes a second `usb_driver.rs` sends
+  on a clone, where it never sent more than one capture at a time.
