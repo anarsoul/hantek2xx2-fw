@@ -89,6 +89,25 @@ impl Strip {
             .fill(colour.into_storage());
     }
 
+    /// The pixels of column `x` that have their bit set in `rows`: bit 0
+    /// of the first byte is the top row of the area.
+    pub fn dots(&mut self, x: i32, rows: &[u8; HEIGHT / 8], colour: Rgb565) {
+        let column = x - self.x;
+        if !(0..WIDTH).contains(&column) {
+            return;
+        }
+        // The bottom row is the first pixel of a column.
+        let last = column as usize * HEIGHT + HEIGHT - 1;
+        for (n, &byte) in rows.iter().enumerate() {
+            let mut bits = byte;
+            while bits != 0 {
+                let row = n * 8 + bits.trailing_zeros() as usize;
+                self.pixels[last - row] = colour.into_storage();
+                bits &= bits - 1;
+            }
+        }
+    }
+
     /// Whether any of the columns `left` to `right`, without `right`,
     /// is in the strip.
     pub fn has(&self, left: i32, right: i32) -> bool {

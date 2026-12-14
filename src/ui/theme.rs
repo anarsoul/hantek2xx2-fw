@@ -25,6 +25,9 @@ pub const GOOD: Rgb565 = rgb(0x40, 0xd0, 0x40);
 pub const ERROR: Rgb565 = Rgb565::RED;
 /// The two channels: yellow, as in the stock firmware, and blue.
 pub const CHANNEL_COLOURS: [Rgb565; 2] = [rgb(0xff, 0xff, 0x00), rgb(0x40, 0x90, 0xff)];
+/// What the persistence keeps of a channel: its colour at less than
+/// half the brightness.
+pub const PERSISTENCE_COLOURS: [Rgb565; 2] = [rgb(0x70, 0x70, 0x00), rgb(0x1c, 0x40, 0x70)];
 /// The marks of the trigger.
 pub const TRIGGER: Rgb565 = rgb(0xef, 0x9f, 0x27);
 /// The dots of the divisions.

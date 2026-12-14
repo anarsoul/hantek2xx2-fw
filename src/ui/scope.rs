@@ -9,7 +9,7 @@ use super::strip::{self, Strip};
 use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, draw_strokes};
 use super::theme::{
     AREA_HEIGHT, AREA_TOP, BACKGROUND, BAR, CHANNEL_COLOURS, DIVISION, DOTS, GRID_DOTS, GRID_LEFT,
-    GRID_LINES, GRID_WIDTH, TEXT, TEXT_DIM, TRIGGER, ZERO_Y,
+    GRID_LINES, GRID_WIDTH, PERSISTENCE_COLOURS, TEXT, TEXT_DIM, TRIGGER, ZERO_Y,
 };
 use crate::fpga;
 use crate::lcd::Lcd;
@@ -272,6 +272,99 @@ fn message_box(strip: &mut Strip, message: &Message) {
     }
 }
 
+/// The persistence: how long the traces that were shown stay on the
+/// screen, dimmer, under the one that is shown now. `Some(None)` is for
+/// good.
+pub const PERSISTENCE: [(&str, Option<Option<Duration>>); 4] = [
+    ("Off", None),
+    ("1 s", Some(Some(Duration::from_secs(1)))),
+    ("5 s", Some(Some(Duration::from_secs(5)))),
+    ("Infinite", Some(None)),
+];
+
+/// A bit for every row of a column of the grid, bit 0 of the first
+/// byte for the top row.
+const ROW_BYTES: usize = AREA_HEIGHT as usize / 8;
+
+/// The points where a trace was, of the channel the keys act on: one
+/// channel only, 7500 bytes, since the RAM has 17 KB left for this and
+/// for the stack. A bit and not a count: every point that was hit is as
+/// bright as the others, and all of them go at once when their time is
+/// over.
+struct Afterglow {
+    /// Which of `PERSISTENCE`.
+    mode: u8,
+    rows: [[u8; ROW_BYTES]; fpga::COLUMNS],
+    /// When the first trace got in, if one did.
+    since: Option<Instant>,
+    /// What the traces in it were taken with.
+    of: Option<(fpga::Settings, usize)>,
+}
+
+impl Afterglow {
+    const fn new() -> Self {
+        Self {
+            mode: 0,
+            rows: [[0; ROW_BYTES]; fpga::COLUMNS],
+            since: None,
+            of: None,
+        }
+    }
+
+    fn clear(&mut self) {
+        if self.since.take().is_some() {
+            self.rows.as_flattened_mut().fill(0);
+        }
+    }
+
+    /// Whether it is on with these settings. Not in the X-Y mode, which
+    /// has no columns, nor in the roll, where the trace moves.
+    fn on(&self, settings: &fpga::Settings) -> bool {
+        PERSISTENCE[usize::from(self.mode) % PERSISTENCE.len()]
+            .1
+            .is_some()
+            && !settings.xy
+            && !settings.roll
+    }
+
+    /// Before a redraw: empties it if its time is over or if the traces
+    /// in it are not of these settings and this channel. Tells whether
+    /// it did, which is when every strip is to be drawn.
+    fn begin(&mut self, settings: &fpga::Settings, front: usize) -> bool {
+        let time = PERSISTENCE[usize::from(self.mode) % PERSISTENCE.len()].1;
+        let over = match (time, self.since) {
+            (Some(Some(time)), Some(since)) => since.elapsed() >= time,
+            _ => false,
+        };
+        let other = self.of != Some((*settings, front));
+        self.of = Some((*settings, front));
+        let had = self.since.is_some();
+        if over || other || !self.on(settings) {
+            self.clear();
+        }
+        had && self.since.is_none()
+    }
+
+    /// Adds the line from the least to the greatest sample of a column.
+    fn add(&mut self, column: usize, (min, max): (u8, u8)) {
+        if min > max {
+            return;
+        }
+        let top = (sample_y(i32::from(max)) - AREA_TOP) as usize;
+        let bottom = (sample_y(i32::from(min)) - AREA_TOP) as usize;
+        let Some(rows) = self.rows.get_mut(column) else {
+            return;
+        };
+        for (n, byte) in rows.iter_mut().enumerate().take(bottom / 8 + 1).skip(top / 8) {
+            // The bits of this byte from `top` to `bottom`.
+            let from = top.saturating_sub(n * 8).min(7);
+            let to = (bottom - n * 8).min(7);
+            *byte |= (0xff << from) & (0xff >> (7 - to));
+        }
+        self.since.get_or_insert_with(Instant::now);
+    }
+}
+
 /// How a redraw went.
 #[derive(Clone, Copy)]
 pub struct Redraw {
@@ -296,6 +389,7 @@ pub struct Scope {
     /// The message to show, and the one that is on the screen.
     message: Option<Message>,
     message_shown: Option<Message>,
+    afterglow: Afterglow,
 }
 
 impl Scope {
@@ -312,7 +406,25 @@ impl Scope {
             },
             message: None,
             message_shown: None,
+            afterglow: Afterglow::new(),
         }
+    }
+
+    /// Which of `PERSISTENCE` is set.
+    pub fn persistence(&self) -> u8 {
+        self.afterglow.mode
+    }
+
+    /// Sets the persistence, and begins it anew.
+    pub fn set_persistence(&mut self, mode: u8) {
+        self.afterglow.mode = mode % PERSISTENCE.len() as u8;
+        self.clear_persistence();
+    }
+
+    /// Takes away what the persistence kept, at the next `draw`: for a
+    /// new run.
+    pub fn clear_persistence(&mut self) {
+        self.afterglow.of = None;
     }
 
     /// The measurements that are shown.
@@ -366,7 +478,9 @@ impl Scope {
                 }
                 changed
             });
-        let all = self.marks != Some(marks) || figure_changed;
+        let emptied = self.afterglow.begin(settings, front);
+        let glow = self.afterglow.on(settings);
+        let all = self.marks != Some(marks) || figure_changed || emptied;
         self.marks = Some(marks);
         let mut redraw = Redraw {
             strips: 0,
@@ -399,6 +513,21 @@ impl Scope {
             if settings.xy {
                 figure(strip, &self.xy, CHANNEL_COLOURS[marks.front]);
             } else {
+                if glow {
+                    for column in columns.clone() {
+                        // Only a trace that is another one: the one
+                        // that is drawn again after a setting changed
+                        // was taken before it.
+                        if !same {
+                            self.afterglow.add(column, new[marks.front][column]);
+                        }
+                        strip.dots(
+                            GRID_LEFT + column as i32,
+                            &self.afterglow.rows[column],
+                            PERSISTENCE_COLOURS[marks.front],
+                        );
+                    }
+                }
                 for ch in [1 - marks.front, marks.front] {
                     trace(strip, &new[ch], CHANNEL_COLOURS[ch]);
                 }

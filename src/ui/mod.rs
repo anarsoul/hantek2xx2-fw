@@ -71,6 +71,8 @@ pub enum Event {
     BatteryEmpty,
     /// The remote control sets the backlight, 1 to 10.
     Backlight(u8),
+    /// The remote control set the persistence.
+    Persistence,
     /// The remote control asks for the picture on the screen. It is sent
     /// with `usb::reply`, and `SCREEN_SENT` tells when it is.
     Screen,
@@ -86,15 +88,31 @@ pub const BACKLIGHT_STEPS: u8 = 10;
 /// on, for `storage`.
 static MEASURE_SET: AtomicU8 = AtomicU8::new(0);
 static KEYS_CHANNEL: AtomicU8 = AtomicU8::new(0);
+/// The persistence that is set: which of `PERSISTENCE`.
+static PERSISTENCE_SET: AtomicU8 = AtomicU8::new(0);
+pub use scope::PERSISTENCE;
 
 /// What is saved of the screen: the backlight, 1 to 10, the set of
-/// measurements and the channel the keys act on.
-pub fn saved() -> (u8, u8, u8) {
+/// measurements, the channel the keys act on and the persistence.
+pub fn saved() -> (u8, u8, u8, u8) {
     (
         BACKLIGHT.load(Ordering::Relaxed),
         MEASURE_SET.load(Ordering::Relaxed),
         KEYS_CHANNEL.load(Ordering::Relaxed),
+        persistence(),
     )
+}
+
+/// The persistence that is set: which of `PERSISTENCE`.
+pub fn persistence() -> u8 {
+    PERSISTENCE_SET.load(Ordering::Relaxed)
+}
+
+/// Sets the persistence for the remote control. `persistence` tells it
+/// at once; the screen has it once the loop got the event.
+pub async fn request_persistence(mode: u8) {
+    PERSISTENCE_SET.store(mode % PERSISTENCE.len() as u8, Ordering::Relaxed);
+    EVENTS.send(Event::Persistence).await;
 }
 
 /// The backlight in percent.
@@ -400,6 +418,10 @@ fn menu_values(settings: &fpga::Settings, view: &View, info: &Info) -> [Label; m
     values[menu::BACKLIGHT] = Label::of(format_args!("{} %", backlight()));
     values[menu::SOUND] = Label::of(format_args!("{}", on_off(buzzer::sound())));
     values[menu::TEST_SIGNAL] = Label::of(format_args!("{}", settings.test_signal_name()));
+    values[menu::PERSISTENCE] = Label::of(format_args!(
+        "{}",
+        PERSISTENCE[usize::from(persistence()) % PERSISTENCE.len()].0
+    ));
     values[menu::ZERO] = Label::of(format_args!(
         "{}",
         match (view.state, info.zero) {
@@ -465,6 +487,17 @@ fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
         ("Enter", menu::BACKLIGHT) => set_backlight(lcd, steps % BACKLIGHT_STEPS + 1),
         ("Left" | "Right" | "Enter", menu::SOUND) => buzzer::set_sound(!buzzer::sound()),
         ("Left" | "Right" | "Enter", menu::TEST_SIGNAL) => return Some(Command::TestSignal),
+        ("Left", menu::PERSISTENCE) => {
+            PERSISTENCE_SET.store(persistence().saturating_sub(1), Ordering::Relaxed)
+        }
+        ("Right", menu::PERSISTENCE) => PERSISTENCE_SET.store(
+            (persistence() + 1).min(PERSISTENCE.len() as u8 - 1),
+            Ordering::Relaxed,
+        ),
+        ("Enter", menu::PERSISTENCE) => PERSISTENCE_SET.store(
+            (persistence() + 1) % PERSISTENCE.len() as u8,
+            Ordering::Relaxed,
+        ),
         ("Enter", menu::ZERO) => return Some(Command::ZeroCalibration),
         _ => {}
     }
@@ -712,7 +745,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     draw_bars(&mut lcd, &mut bars, &view, &settings);
     let mut measure_set = saved.map_or(0, |s| s.measure);
     MEASURE_SET.store(measure_set, Ordering::Relaxed);
+    PERSISTENCE_SET.store(saved.map_or(0, |s| s.persistence), Ordering::Relaxed);
     let mut scope = Scope::new();
+    scope.set_persistence(persistence());
     let mut redraws = Redraws::new();
     redraws.add(
         scope
@@ -749,6 +784,15 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     loop {
         if let Some(menu) = &mut menu {
             menu.draw(&mut lcd, &menu_values(&settings, &view, &info));
+        }
+        // The persistence, if the list or the remote control set
+        // another: the next redraw has it.
+        if scope.persistence() != persistence() {
+            scope.set_persistence(persistence());
+            if menu.is_none() {
+                let measured = scope.measured();
+                redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
+            }
         }
         // The message, if it is another one now. Under the list it is
         // drawn when that is closed.
@@ -819,6 +863,8 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 SCREEN_SENT.signal(());
             }
             Event::Backlight(steps) => set_backlight(&mut lcd, steps),
+            // Set at the top of the loop.
+            Event::Persistence => {}
             Event::Calibrated(ok) => {
                 info.zero = Some(ok);
                 let text = if ok { CALIBRATED } else { NOT_CALIBRATED };
@@ -862,6 +908,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     fpga::State::Searching => message = Some((SEARCHING, None)),
                     fpga::State::Calibrating => message = Some((CALIBRATING, None)),
                     _ => {}
+                }
+                // A new run begins without what the last one left.
+                if view.state == fpga::State::Stopped {
+                    scope.clear_persistence();
                 }
                 view.state = new;
                 draw_bars(&mut lcd, &mut bars, &view, &settings);

@@ -76,10 +76,12 @@ a key is what a query answers afterwards.
 | `SYST:KEY <key>[,<ms>]` | Press a key of the front panel and release it after the given time, 0 ms to 10000 ms; at once without a time. `SYST:KEY F1,1200` holds `F1` for 1.2 s. An unknown key gives `-224`. |
 | `DISP:DATA?` | The screen as a block: `#9`, the number of bytes as 9 digits, a BMP file, LF. |
 | `DISP:BRIG <percent>` | Backlight brightness, 10 to 100 in steps of 10. Another value is rounded to the nearest step. |
+| `DISP:PERS OFF\|1\|5\|INF` | Persistence: how long the earlier traces of the selected channel stay on the screen, in seconds, or `INF` to keep them until a setting changes. The query answers `OFF`, `1`, `5` or `INF`. Another time gives `-224`. |
 | `SYST:BEEP:STAT ON\|OFF` | Turn the key sound on or off. |
 | `CAL:ZERO` | Run the zero calibration of the channels that are on. Short their inputs to ground first. It takes about 20 s with both channels on and less with one; the next reply comes when it is finished. An input that is not at 0 V gives `-340`. |
 | `CAL:ZERO:CLE` | Discard the corrections of the zero calibration. |
 | `SYST:STOR?` | The four flash pages that hold the settings (the first two) and the zero calibration: `blank`, `foreign` (not written by this firmware and left alone), or the page's sequence number and the bytes used, as `3:412`. |
+| `SYST:STAC?` | The bytes of the stack that were never used since power-on: what is left of the RAM. |
 
 The zero calibration sets every V/div, with the channel alone and with
 both channels on, and corrects the offset so that 0 V is at the channel's

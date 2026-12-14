@@ -25,6 +25,15 @@ the measurements is since the redraw was made faster: the characters
 that are in the strip, without their background. The measurements were
 seen so; a message was not.
 
+The persistence (`Persistence` in the settings list, `DISP:PERS`) was
+run with a PDM stream on CH1 at 200 ns/div and at 10 us/div: the
+earlier traces are there, dimmer, under the trace; a redraw of all
+strips takes 14.2 ms to 14.4 ms with it, as without; 9.5 KB of the
+stack were never used. Not tried: that it is there again after the
+device was off, the row of the settings list changed with the keys,
+channel 2 as the channel the keys act on, and the slow time bases from
+100 ms/div on, where a trace is shown as it comes.
+
 The auto set (`Auto`, `AUT`) was run with one signal only, a PDM
 stream of 4 Mbit/s, 0 to 4.3 V, through a 10X probe on CH1. Not tried:
 

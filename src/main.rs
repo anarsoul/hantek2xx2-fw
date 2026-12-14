@@ -16,6 +16,7 @@ mod lcd;
 mod mcu;
 mod power;
 mod scpi;
+mod stack;
 mod storage;
 mod timebase;
 mod ufm;
@@ -65,6 +66,7 @@ fn config() -> Config {
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
+    stack::paint();
     let p = embassy_stm32::init(config());
 
     // Keeps the supply of the board on. Dropping an `Output` turns the pin

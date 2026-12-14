@@ -342,13 +342,15 @@ pub struct Saved {
     pub measure: u8,
     /// The channel the keys act on.
     pub channel: u8,
+    /// Which of `ui::PERSISTENCE`.
+    pub persistence: u8,
 }
 
 /// The version of the record of the settings: another one when what
 /// `Saved::bytes` writes changes. A record of another version is not
 /// read, and the settings are those of the start.
-const SETTINGS_VERSION: u8 = 1;
-const SETTINGS_BYTES: usize = 23;
+const SETTINGS_VERSION: u8 = 2;
+const SETTINGS_BYTES: usize = 24;
 const INPUT_BYTES: usize = 5;
 
 impl Saved {
@@ -392,6 +394,7 @@ impl Saved {
             u8::from(self.sound),
             self.measure,
             self.channel,
+            self.persistence,
         ]);
         bytes
     }
@@ -434,6 +437,7 @@ impl Saved {
             sound,
             measure,
             channel,
+            persistence,
         ] = bytes[2 * INPUT_BYTES..]
         else {
             return None;
@@ -454,7 +458,8 @@ impl Saved {
             && position.abs() <= fpga::POSITION_LIMIT
             && (1..=ui::BACKLIGHT_STEPS).contains(&backlight)
             && measure < ui::MEASURE_SETS
-            && channel < 2;
+            && channel < 2
+            && usize::from(persistence) < ui::PERSISTENCE.len();
         good.then_some(())?;
         Some(Self {
             settings: Settings {
@@ -485,6 +490,7 @@ impl Saved {
             sound: flag(sound)?,
             measure,
             channel,
+            persistence,
         })
     }
 }
@@ -582,13 +588,14 @@ pub fn zero_trim() -> Option<ZeroTrim> {
 /// Saves the settings as they are now. For the moment before the device
 /// is turned off; it takes a few ms, and 40 ms more when a page is full.
 pub fn save_settings() {
-    let (backlight, measure, channel) = ui::saved();
+    let (backlight, measure, channel, persistence) = ui::saved();
     let saved = Saved {
         settings: fpga::status().settings,
         backlight,
         sound: buzzer::sound(),
         measure,
         channel,
+        persistence,
     };
     report("settings", save(SETTINGS, SETTINGS_VERSION, &saved.bytes()));
 }

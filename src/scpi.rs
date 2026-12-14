@@ -122,11 +122,13 @@ enum Cmd {
     ZeroClear,
     AutoScale,
     Storage,
+    Stack,
+    Persistence,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 51] = [
+const COMMANDS: [(&str, Cmd); 53] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -172,10 +174,12 @@ const COMMANDS: [(&str, Cmd); 51] = [
     ("SYSTem:KEY", Cmd::Key),
     ("DISPlay:DATA", Cmd::Screen),
     ("DISPlay:BRIGhtness", Cmd::Brightness),
+    ("DISPlay:PERSistence", Cmd::Persistence),
     ("SYSTem:BEEPer:STATe", Cmd::Beeper),
     ("SYSTem:BEEPer", Cmd::Beeper),
     ("CALibrate:ZERO", Cmd::Zero),
     ("SYSTem:STORage", Cmd::Storage),
+    ("SYSTem:STACk", Cmd::Stack),
     ("CALibrate:ZERO:CLEar", Cmd::ZeroClear),
     ("AUToscale", Cmd::AutoScale),
 ];
@@ -951,7 +955,33 @@ impl Scpi {
             (Cmd::Brightness, true) => {
                 let _ = write!(self.answer(), "{}", ui::backlight());
             }
+            // `OFF`, `INF`, or the time in seconds, one that can be set.
+            (Cmd::Persistence, false) => {
+                let arg = value()?;
+                let time = if keyword("OFF", arg).is_some() {
+                    None
+                } else if keyword("INFinite", arg).is_some() {
+                    Some(None)
+                } else {
+                    Some(Some(number(arg, &TIME, -3)?))
+                };
+                let mode = ui::PERSISTENCE
+                    .iter()
+                    .position(|&(_, t)| t.map(|t| t.map(|t| t.as_millis() as i64)) == time)
+                    .ok_or(ILLEGAL_VALUE)?;
+                ui::request_persistence(mode as u8).await;
+            }
+            (Cmd::Persistence, true) => {
+                let _ = match ui::PERSISTENCE[usize::from(ui::persistence())].1 {
+                    None => write!(self.answer(), "OFF"),
+                    Some(None) => write!(self.answer(), "INF"),
+                    Some(Some(time)) => write!(self.answer(), "{}", time.as_secs()),
+                };
+            }
             (Cmd::Storage, true) => crate::storage::describe(&mut self.answer()),
+            (Cmd::Stack, true) => {
+                let _ = write!(self.answer(), "{}", crate::stack::unused());
+            }
             (Cmd::Zero, false) => remote(Remote::ZeroCalibration).await?,
             (Cmd::ZeroClear, false) => remote(Remote::ZeroClear).await?,
             (Cmd::AutoScale, false) => remote(Remote::AutoSet).await?,

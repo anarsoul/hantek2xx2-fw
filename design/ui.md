@@ -98,9 +98,12 @@ Rules:
 - The panel never shows a half-drawn grid, so there is no flicker.
 - Status bar and F-key labels: redraw a field only when its text
   changed. Keep the last drawn strings to compare.
-- Persistence (later): one bit per point and channel, 300 × 200 / 8 =
-  7500 bytes per channel, OR-ed with each capture, cleared on a setting
-  change or after a timeout. Drawn dimmer than the live trace.
+- Persistence: one bit per point, 300 × 200 / 8 = 7500 bytes, OR-ed
+  with each trace that is shown, cleared on a setting change, at a new
+  run or after its time (1 s, 5 s, never). Drawn dimmer than the live
+  trace and under it. One channel only, the one the keys act on: the
+  stack was seen to leave 17 KB of the RAM unused, which two maps would
+  take nearly all of. Not in the X-Y mode nor in the roll.
 - Keep drawing out of the capture path: the UI takes a copy of the last
   capture and settings, draws, then waits for the next.
 - Measure: the time of one full redraw, printed on the debug UART. Aim

@@ -92,13 +92,14 @@ the page is full the other one is erased and taken into use. A page in
 which something follows the records that is not blank, as a write cut
 short leaves it, is taken for full.
 
-The settings, version 1, 23 bytes: for each channel on, coupling (0 DC,
+The settings, version 2, 24 bytes: for each channel on, coupling (0 DC,
 1 AC, 2 GND), V/div (0 to 9), position and probe (0 to 3); then the time
 base, the test signal, the mode (0 Y-T, 1 roll, 2 X-Y), the trigger's channel, slope (0 rising, 1
 falling, 2 either), sweep (0 auto, 1 normal; single is saved as normal),
 level, the trigger's position on the screen (two bytes), the backlight
-(1 to 10), sound, the set of measurements and the channel the keys act
-on.
+(1 to 10), sound, the set of measurements, the channel the keys act
+on and the persistence (0 off, 1 for 1 s, 2 for 5 s, 3 infinite).
+Version 1 was without the last; a record of it is not read.
 
 The zero calibration, version 1, 80 bytes: 40 values of 16 bits, by
 channel mode (alone, both), channel and V/div.
