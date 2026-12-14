@@ -8,6 +8,7 @@
 
 mod battery;
 mod console;
+mod keys;
 mod mcu;
 mod power;
 
@@ -87,6 +88,19 @@ async fn main(spawner: Spawner) {
             },
             mcu.kind,
         )
+        .unwrap(),
+    );
+    spawner.spawn(
+        keys::task(keys::Pins {
+            rows: [
+                p.PD13.into(),
+                p.PD12.into(),
+                p.PC3.into(),
+                p.PB14.into(),
+                p.PB13.into(),
+            ],
+            columns: [p.PB6.into(), p.PB5.into(), p.PC6.into(), p.PB12.into()],
+        })
         .unwrap(),
     );
 

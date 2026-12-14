@@ -1,0 +1,104 @@
+//! The key matrix. See `docs/keys.md`.
+//!
+//! 5 rows by 4 columns. A row is driven low, and a column with a pull-up
+//! reads low where a key of that row is down. Scanned every 20 ms, and a
+//! key counts as down or up once three scans in a row agree, both as in
+//! the stock firmware.
+//!
+//! Two things are not as there. The rows are open drain, so that two keys
+//! of one column do not short a row that is low to one that is high. And
+//! every key is followed by itself, where the stock firmware sees a key
+//! only while it is the only one down.
+
+use embassy_stm32::Peri;
+use embassy_stm32::gpio::{AnyPin, Input, Level, OutputOpenDrain, Pull, Speed};
+use embassy_time::{Duration, Ticker, Timer};
+
+use crate::println;
+
+pub const ROWS: usize = 5;
+pub const COLUMNS: usize = 4;
+
+const SCAN: Duration = Duration::from_millis(20);
+/// Between driving a row and reading the columns, and after letting it
+/// go: the columns rise through a pull-up of some 40 kOhm only.
+const SETTLE: Duration = Duration::from_micros(100);
+
+/// Names of the pins, for the messages.
+const ROW_PINS: [&str; ROWS] = ["PD13", "PD12", "PC3", "PB14", "PB13"];
+const COLUMN_PINS: [&str; COLUMNS] = ["PB6", "PB5", "PC6", "PB12"];
+
+/// By the code of the stock firmware less one: row * 4 + column.
+const NAMES: [&str; ROWS * COLUMNS] = [
+    "F4", "F3", "F2", "F1", //
+    "Menu", "AWG", "DMM", "Scope", //
+    "Enter", "Up", "Left", "Multi", //
+    "Auto", "Right", "Down", "Trig", //
+    "Run/Stop", "Time", "Channel", "(none)",
+];
+
+pub struct Pins {
+    /// PD13, PD12, PC3, PB14, PB13.
+    pub rows: [Peri<'static, AnyPin>; ROWS],
+    /// PB6, PB5, PC6, PB12.
+    pub columns: [Peri<'static, AnyPin>; COLUMNS],
+}
+
+/// One scan: a bit for every key that is down, bit row * 4 + column.
+async fn scan(rows: &mut [OutputOpenDrain<'static>; ROWS], columns: &[Input<'static>]) -> u32 {
+    let mut keys = 0;
+    for (r, row) in rows.iter_mut().enumerate() {
+        row.set_low();
+        Timer::after(SETTLE).await;
+        for (c, column) in columns.iter().enumerate() {
+            if column.is_low() {
+                keys |= 1 << (r * COLUMNS + c);
+            }
+        }
+        row.set_high();
+        Timer::after(SETTLE).await;
+    }
+    keys
+}
+
+/// Scans the keys and prints every one that goes down or up.
+#[embassy_executor::task]
+pub async fn task(pins: Pins) {
+    let mut rows = pins
+        .rows
+        .map(|pin| OutputOpenDrain::new(pin, Level::High, Speed::Low));
+    let columns = pins.columns.map(|pin| Input::new(pin, Pull::Up));
+
+    let mut ticker = Ticker::every(SCAN);
+    let mut last = [0u32; 3];
+    let mut down = 0u32;
+
+    loop {
+        ticker.next().await;
+        last = [last[1], last[2], scan(&mut rows, &columns).await];
+
+        // Down where all three scans say so, up where none does, and as
+        // it was where they differ.
+        let all = last[0] & last[1] & last[2];
+        let any = last[0] | last[1] | last[2];
+        let now = (down | all) & any;
+
+        let changed = now ^ down;
+        down = now;
+        for n in 0..ROWS * COLUMNS {
+            if changed & 1 << n != 0 {
+                println!(
+                    "key {} {}: code {}, row {} ({}), column {} ({}); down = {:#07x}",
+                    NAMES[n],
+                    if now & 1 << n != 0 { "down" } else { "up" },
+                    n + 1,
+                    n / COLUMNS,
+                    ROW_PINS[n / COLUMNS],
+                    n % COLUMNS,
+                    COLUMN_PINS[n % COLUMNS],
+                    now,
+                );
+            }
+        }
+    }
+}

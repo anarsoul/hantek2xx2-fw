@@ -2,7 +2,7 @@
 
 Read from the stock application `2021090901` by disassembly, and by running
 it in an emulator with a model of the LCD, the 1 kHz tick and the key
-matrix. Nothing here was tried on a device.
+matrix. Nothing here was tried on a device unless it says so.
 
 Marks: **[C]** certain, read from the code or seen in the emulation.
 **[G]** guessed. Addresses are of the stock application; those that start
@@ -27,7 +27,14 @@ one key is down, otherwise 0: **no two keys at once**.
 | PB14 | 13 Auto | 14 Right | 15 Down | 16 Trig |
 | PB13 | 17 Run/Stop | 18 Time | 19 Channel | 20 not used |
 
-How sure the names are:
+Seen on a device (2xx2 with a processor of kind 3) with this firmware,
+which scans the same way but with open-drain rows and 100 us between
+driving a row and reading the columns: each of the 19 keys gives the row
+and column of the table, and the names in the table are the ones printed
+on the keys, the four arrows, `Enter` and the multi-function key
+included. Nothing gave code 20. Two keys at once were not tried.
+
+How sure the names were before that:
 
 - **[C]** 4 is F1: the bootloader drives PD13 low and reads PB12
   (`0x08001aa8` in the dump) for its DFU key. 1 to 4 act on the four menu
