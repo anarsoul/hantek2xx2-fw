@@ -116,6 +116,12 @@ setting back, or look at the screen:
 
     tools/scpi.py 'SYST:KEY Time' 'SYST:KEY Up'; sleep 0.2; tools/scpi.py 'TIM:SCAL?'
 
+`*RST` does not change what the keys act on: the screen remembers the
+channel that was chosen last, and `Channel` pressed while a channel is
+chosen goes to the other one. Look at the outline in the status bar of
+a picture, or at `CHAN1:...?` and `CHAN2:...?` after the key, before
+taking a key for one that acted on CH1.
+
 ## The console
 
 What the firmware prints (`println!`) goes to USART1, which only a

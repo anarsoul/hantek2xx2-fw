@@ -145,6 +145,9 @@ order is not the one this file had at first.
 The offset of a channel (Up / Down in its focus) was done before the
 status bar, when it was asked for.
 
+10. Done: the attenuation of the probe, 1X to 1000X, on `F3` of a
+    channel.
+
 9. Done, with the corrections in RAM: zero calibration, an item of
    the settings list. With the
    inputs shorted the firmware goes through every V/div with one

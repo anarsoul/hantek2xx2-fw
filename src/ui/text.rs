@@ -31,6 +31,11 @@ impl Label {
         }
     }
 
+    /// How many characters it has.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
     pub fn of(args: fmt::Arguments) -> Self {
         let mut label = Self::new();
         let _ = label.write_fmt(args);
@@ -116,8 +121,8 @@ impl fmt::Display for Si {
     }
 }
 
-/// A voltage in mV, shown as "1.00 V", "12.5 V" or "-240 mV": seven
-/// characters at the most up to 99 V.
+/// A voltage in mV, shown as "-240 mV", "1.00 V", "12.5 V", "400 V" or
+/// "12.5 kV": eight characters at the most.
 pub struct Volts(pub i32);
 
 impl fmt::Display for Volts {
@@ -127,10 +132,44 @@ impl fmt::Display for Volts {
             return write!(f, "{} mV", self.0);
         }
         let sign = if self.0 < 0 { "-" } else { "" };
-        if mv < 10_000 {
-            write!(f, "{}{}.{:02} V", sign, mv / 1000, mv % 1000 / 10)
+        // In V, or in kV from 1000 V on.
+        let (value, unit) = if mv < 1_000_000 {
+            (mv, "V")
         } else {
-            write!(f, "{}{}.{} V", sign, mv / 1000, mv % 1000 / 100)
+            (mv / 1000, "kV")
+        };
+        match value {
+            0..=9_999 => write!(
+                f,
+                "{}{}.{:02} {}",
+                sign,
+                value / 1000,
+                value % 1000 / 10,
+                unit
+            ),
+            10_000..=99_999 => write!(
+                f,
+                "{}{}.{} {}",
+                sign,
+                value / 1000,
+                value % 1000 / 100,
+                unit
+            ),
+            _ => write!(f, "{}{} {}", sign, value / 1000, unit),
+        }
+    }
+}
+
+/// A V/div in mV, which is 1, 2 or 5 of a power of ten: "500 mV",
+/// "20 V", "10 kV".
+pub struct PerDivision(pub i32);
+
+impl fmt::Display for PerDivision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            ..=999 => write!(f, "{} mV", self.0),
+            1000..=999_999 => write!(f, "{} V", self.0 / 1000),
+            _ => write!(f, "{} kV", self.0 / 1_000_000),
         }
     }
 }

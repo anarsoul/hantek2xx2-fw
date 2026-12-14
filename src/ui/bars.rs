@@ -24,6 +24,8 @@ const FIELDS: usize = 6;
 /// left around each for its outline.
 const PLACES: [(i32, usize); FIELDS] = [(2, 7), (49, 10), (114, 10), (179, 6), (220, 9), (279, 6)];
 const FIELD_TOP: i32 = STATUS_TOP + 2;
+/// Characters of the field of the trigger.
+pub const TRIGGER_CHARS: usize = PLACES[TRIGGER].1;
 /// Characters that fit in the label of a function key.
 const CELL_CHARS: usize = 13;
 

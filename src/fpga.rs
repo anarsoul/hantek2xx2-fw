@@ -152,6 +152,9 @@ const SCALE_NAMES: [&str; SCALES] = [
 ];
 /// The same in mV.
 pub const SCALE_MV: [i32; SCALES] = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
+/// The attenuations of a probe that can be set, as in the stock
+/// firmware: what the voltages of a channel are multiplied by.
+pub const PROBES: [i32; 4] = [1, 10, 100, 1000];
 /// The first scale that is on the high relay coil: 500 mV/div.
 const SCALE_HIGH: usize = 5;
 
@@ -302,10 +305,23 @@ pub struct Input {
     /// Where 0 V is on the screen, in counts above the middle:
     /// `-VERTICAL_LIMIT` to `VERTICAL_LIMIT`.
     pub position: i8,
+    /// The attenuation of the probe, as an index of `PROBES`. It changes
+    /// what the voltages are shown as and nothing in the scope.
+    pub probe: u8,
 }
 
 impl Input {
-    /// V/div as text: "500 mV".
+    /// The attenuation of the probe: 1, 10, 100 or 1000.
+    pub fn probe(&self) -> i32 {
+        PROBES[usize::from(self.probe).min(PROBES.len() - 1)]
+    }
+
+    /// V/div in mV at the tip of the probe.
+    pub fn division_mv(&self) -> i32 {
+        SCALE_MV[usize::from(self.scale).min(SCALES - 1)] * self.probe()
+    }
+
+    /// V/div at the input as text, without the probe: "500 mV".
     pub fn scale_name(&self) -> &'static str {
         SCALE_NAMES[usize::from(self.scale).min(SCALES - 1)]
     }
@@ -466,12 +482,14 @@ impl Settings {
                 coupling: Coupling::Dc,
                 scale: 5,
                 position: 0,
+                probe: 0,
             },
             Input {
                 on: false,
                 coupling: Coupling::Dc,
                 scale: 5,
                 position: 0,
+                probe: 0,
             },
         ],
         timebase: timebase::START,
@@ -526,12 +544,11 @@ impl Settings {
         }
     }
 
-    /// The trigger level in mV at the input, by the V/div and the
-    /// position of the channel the trigger is on.
+    /// The trigger level in mV at the tip of the probe, by the V/div,
+    /// the position and the probe of the channel the trigger is on.
     pub fn trigger_level_mv(&self) -> i32 {
         let input = &self.channels[self.trigger_channel()];
-        let scale = usize::from(input.scale).min(SCALES - 1);
-        (i32::from(self.trigger.level) - i32::from(input.position)) * SCALE_MV[scale] / 25
+        (i32::from(self.trigger.level) - i32::from(input.position)) * input.division_mv() / 25
     }
 
     /// The trigger and control register: the channel and the edge of the
@@ -623,6 +640,9 @@ pub enum Command {
     Scale { channel: usize, coarser: bool },
     /// The next coupling of a channel: DC, AC, GND and round again.
     Coupling { channel: usize },
+    /// The next attenuation of the probe of a channel, round again
+    /// after the last.
+    Probe { channel: usize },
     /// A channel a step up or down on the screen.
     Vertical { channel: usize, up: bool },
     /// A channel to the middle of the screen.
@@ -688,6 +708,12 @@ pub enum Remote {
     Scale {
         channel: usize,
         scale: u8,
+    },
+    /// The attenuation of the probe of a channel, as an index of
+    /// `PROBES`.
+    Probe {
+        channel: usize,
+        probe: u8,
     },
     /// Where 0 V of a channel is, in counts of the screen above the
     /// middle.
@@ -828,9 +854,9 @@ pub struct Levels {
 }
 
 impl Levels {
-    /// A level in mV at the V/div `scale`.
-    pub fn mv(level: i32, scale: u8) -> i32 {
-        level * SCALE_MV[usize::from(scale).min(SCALES - 1)] / 250
+    /// A level in mV at the tip of the probe of `input`.
+    pub fn mv(level: i32, input: &Input) -> i32 {
+        (i64::from(level) * i64::from(input.division_mv()) / 250) as i32
     }
 }
 
@@ -1359,13 +1385,14 @@ impl Fpga {
         } else {
             for ch in 0..2 {
                 // A move alone is the offset and the trigger level,
-                // without the relay.
+                // without the relay, and another probe is nothing.
                 let moved = Input {
                     position: new.channels[ch].position,
+                    probe: new.channels[ch].probe,
                     ..old.channels[ch]
                 };
                 if new.channels[ch] == moved {
-                    if new.channels[ch] != old.channels[ch] {
+                    if new.channels[ch].position != old.channels[ch].position {
                         self.set_position();
                     }
                 } else {
@@ -1987,6 +2014,10 @@ pub async fn task(pins: Pins) {
                             new.channels[channel].scale = scale.min(SCALES as u8 - 1);
                             Ok(())
                         }
+                        Remote::Probe { channel, probe } => {
+                            new.channels[channel].probe = probe.min(PROBES.len() as u8 - 1);
+                            Ok(())
+                        }
                         Remote::Vertical { channel, position } => {
                             new.channels[channel].position =
                                 position.clamp(-VERTICAL_LIMIT, VERTICAL_LIMIT);
@@ -2146,6 +2177,13 @@ pub async fn task(pins: Pins) {
                         fpga.set_input(channel).await;
                         fpga.start();
                     }
+                    EVENTS.send(Event::Settings(fpga.settings)).await;
+                }
+                // Nothing is written: the scope goes on as it is.
+                Command::Probe { channel } => {
+                    let input = &mut fpga.settings.channels[channel];
+                    input.probe = (input.probe + 1) % PROBES.len() as u8;
+                    println!("scope: CH{} probe {}X", channel + 1, input.probe());
                     EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
                 Command::Vertical { channel, .. } | Command::VerticalMiddle { channel } => {

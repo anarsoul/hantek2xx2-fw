@@ -21,7 +21,7 @@ mod theme;
 use bars::{Bars, Cell, Field};
 use menu::Menu;
 use scope::Scope;
-use text::{Label, Si, Volts};
+use text::{Label, PerDivision, Si, Volts};
 use theme::{CHANNEL_COLOURS, ERROR, GOOD, TEXT, TEXT_DIM, TRIGGER};
 
 use crate::buzzer;
@@ -180,7 +180,12 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
                     colour,
                     Some(Command::Enable { channel }),
                 ),
-                None,
+                cell(
+                    "Probe",
+                    ["1X", "10X", "100X", "1000X"][usize::from(input.probe).min(3)],
+                    colour,
+                    Some(Command::Probe { channel }),
+                ),
                 None,
             ]
         }
@@ -278,7 +283,7 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         let text = if input.on {
             Label::of(format_args!(
                 "{} {}",
-                input.scale_name(),
+                PerDivision(input.division_mv()),
                 input.coupling.name()
             ))
         } else {
@@ -303,12 +308,15 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         fpga::Slope::Falling => '\\',
         fpga::Slope::Either => 'X',
     };
+    // Without the space where the field is too short for it: from
+    // -10 kV on.
+    let level = Volts(settings.trigger_level_mv());
+    let mut text = Label::of(format_args!("{} {}", slope, level));
+    if text.len() > bars::TRIGGER_CHARS {
+        text = Label::of(format_args!("{}{}", slope, level));
+    }
     let trigger = Field {
-        text: Label::of(format_args!(
-            "{} {}",
-            slope,
-            Volts(settings.trigger_level_mv())
-        )),
+        text,
         colour: CHANNEL_COLOURS[settings.trigger_channel()],
         outlined: view.focus == Focus::Trigger,
     };
@@ -440,14 +448,27 @@ const MEASURE_SETS: u8 = 4;
 /// The two lines of measurements of a channel in a capture, by the set
 /// chosen. The frequency and the period are those of the channel the
 /// trigger is on, which is where `fpga` counts the edges.
-fn measure(set: u8, channel: usize, capture: Option<&fpga::Capture>) -> scope::Measurements {
+fn measure(
+    set: u8,
+    channel: usize,
+    capture: Option<&fpga::Capture>,
+    settings: &fpga::Settings,
+) -> scope::Measurements {
     if set == 0 {
         return None;
     }
-    let levels = capture.and_then(|c| c.levels[channel].map(|l| (l, c.settings)));
+    // The V/div the capture was taken with, and the probe as it is set
+    // now: a capture that is held is not taken anew for another probe.
+    let levels = capture.and_then(|c| {
+        let input = fpga::Input {
+            probe: settings.channels[channel].probe,
+            ..c.settings.channels[channel]
+        };
+        c.levels[channel].map(|l| (l, input))
+    });
     let volts = |name: &str, level: fn(&fpga::Levels) -> i32| match &levels {
-        Some((l, settings)) => {
-            let mv = fpga::Levels::mv(level(l), settings.channels[channel].scale);
+        Some((l, input)) => {
+            let mv = fpga::Levels::mv(level(l), input);
             Label::of(format_args!("{} {}", name, Volts(mv)))
         }
         None => Label::of(format_args!("{} --", name)),
@@ -577,7 +598,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 &mut lcd,
                 &settings,
                 channel,
-                measure(measure_set, channel, capture.as_ref()),
+                measure(measure_set, channel, capture.as_ref(), &settings),
             )
             .await,
     );
@@ -673,7 +694,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                                 &mut lcd,
                                 &settings,
                                 channel,
-                                measure(measure_set, channel, capture.as_ref()),
+                                measure(measure_set, channel, capture.as_ref(), &settings),
                             )
                             .await,
                     );
@@ -690,7 +711,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                                 &mut lcd,
                                 &settings,
                                 channel,
-                                measure(measure_set, channel, capture.as_ref()),
+                                measure(measure_set, channel, capture.as_ref(), &settings),
                             )
                             .await,
                     );
@@ -741,7 +762,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                                     &mut lcd,
                                     &settings,
                                     channel,
-                                    measure(measure_set, channel, capture.as_ref()),
+                                    measure(measure_set, channel, capture.as_ref(), &settings),
                                 )
                                 .await,
                         );
@@ -753,7 +774,8 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     "Multi" => {
                         measure_set = (measure_set + 1) % MEASURE_SETS;
                         if menu.is_none() {
-                            let measured = measure(measure_set, channel, capture.as_ref());
+                            let measured =
+                                measure(measure_set, channel, capture.as_ref(), &settings);
                             redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
                         }
                         None

@@ -120,7 +120,8 @@ After `SING` the sweep stays single: `RUN` takes one more capture. Send
 | --- | --- |
 | `CHAN<n>:DISP ON\|OFF` | Turn the channel on or off. One channel is always on: turning off the only one gives `-221`. |
 | `CHAN<n>:COUP DC\|AC\|GND` | Coupling. |
-| `CHAN<n>:SCAL <V/div>` | V/div, 10 mV to 10 V in steps of 1, 2, 5. Another value is rounded to the nearest step. |
+| `CHAN<n>:PROB <ratio>` | Probe attenuation: 1, 10, 100 or 1000. Another value gives `-224`. All voltages of the channel are multiplied by it: V/div, vertical position, trigger level, measurements and the waveform preamble. |
+| `CHAN<n>:SCAL <V/div>` | V/div at the probe tip: 10 mV to 10 V in steps of 1, 2, 5 with a 1X probe, 100 mV to 100 V with a 10X probe. Another value is rounded to the nearest step. |
 | `CHAN<n>:OFFS <V>` | Vertical position: the voltage by which 0 V is above the middle of the screen. The range is 4 divisions each way, the step 1/25 of a division. The position is kept in divisions: a new V/div changes the value in V. |
 
 ## Time base
@@ -201,7 +202,7 @@ saves a capture as CSV:
 
 ## Not there yet
 
-`TFORce`, `AUToscale`, `CHAN<n>:PROB`, `TRIG:POS`,
+`TFORce`, `AUToscale`, `TRIG:POS`,
 `SYST:REM`, measurements, `WAV:POIN`, and
 everything of the multimeter and the generator. They answer `-113`.
 
