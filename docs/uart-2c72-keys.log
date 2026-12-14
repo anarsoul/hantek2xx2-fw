@@ -1,0 +1,418 @@
+    0.2 error data!!!!!!!!!!!!!!!
+    0.4 ******BAT_Voltage = 4.044192,ADC_ConvertedValue[0] = 3569, ADC_ConvertedValue[1] = 1059
+    1.4 ******BAT_Voltage = 4.043059,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1059
+    2.2 error data!!!!!!!!!!!!!!!
+    2.4 ******BAT_Voltage = 4.046881,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1058
+    3.4 ******BAT_Voltage = 4.044192,ADC_ConvertedValue[0] = 3569, ADC_ConvertedValue[1] = 1059
+    4.0 error data!!!!!!!!!!!!!!!
+    4.4 ******BAT_Voltage = 4.045326,ADC_ConvertedValue[0] = 3570, ADC_ConvertedValue[1] = 1059 x2
+    6.4 ******BAT_Voltage = 4.043059,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1059
+    7.4 ******BAT_Voltage = 4.046881,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1058
+    8.4 ******BAT_Voltage = 4.045326,ADC_ConvertedValue[0] = 3570, ADC_ConvertedValue[1] = 1059
+    9.0 error data!!!!!!!!!!!!!!!
+    9.4 ******BAT_Voltage = 4.044192,ADC_ConvertedValue[0] = 3569, ADC_ConvertedValue[1] = 1059 x2
+   11.3 bad end address!!!!!!!!!!!!!
+   11.4 ******BAT_Voltage = 4.044192,ADC_ConvertedValue[0] = 3569, ADC_ConvertedValue[1] = 1059
+   12.4 ******BAT_Voltage = 4.043059,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1059 x2
+   14.4 ******BAT_Voltage = 4.036982,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1060
+   15.4 ******BAT_Voltage = 4.048015,ADC_ConvertedValue[0] = 3569, ADC_ConvertedValue[1] = 1058
+   16.4 ******BAT_Voltage = 4.041926,ADC_ConvertedValue[0] = 3567, ADC_ConvertedValue[1] = 1059
+   17.4 ******BAT_Voltage = 4.043059,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1059 x5
+   21.9 bad end address!!!!!!!!!!!!!
+   22.4 ******BAT_Voltage = 4.043059,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1059
+   23.4 ******BAT_Voltage = 4.048015,ADC_ConvertedValue[0] = 3569, ADC_ConvertedValue[1] = 1058
+   24.0 bad end address!!!!!!!!!!!!!
+   24.4 ******BAT_Voltage = 4.043059,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1059
+   25.3 bad end address!!!!!!!!!!!!!
+   25.4 ******BAT_Voltage = 4.041509,ADC_ConvertedValue[0] = 3570, ADC_ConvertedValue[1] = 1060
+   26.4 ******BAT_Voltage = 4.036982,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1060 x2
+   42.8 bootloader start
+   42.8 ++++++++++++++++
+   44.2 LCD_ID=0
+   44.6 called usb_cable_config()
+   44.8 j_id = 1
+   44.8 NumByteToWrite = 768
+   44.8 Serial_Number = XXXXXXXXXXXXXXXX-70,UtilityOtherCaliFlag = 1
+   45.4 dds_cali_data = 1.000000, dds_horiz_cali_data = 0.000000
+   45.4 A_Cal_Factor = 1.098633, DCMA_Cal_Factor = 1.000000, ACMA_Cal_Factor = 1.000000
+   45.4 Serial_Number = XXXXXXXXXXXXXXXX-70
+   46.6 *********sweep = 1
+   46.7 pre = 1136, bak = 1936
+   46.7 dmm_dcma_cali_flag = 1,DCMA_Cal_Factor = 1.000000
+   46.7 dmm_cali_flag = 1,A_Cal_Factor = 1.098633
+   46.7 CaliParam.dds_cali_flag = 0
+   46.7 CaliParam.dds_cali_data = 1.000000
+   46.7 amp_value = 13106
+   46.7 offset = 1.000000
+   46.7 freq = 1000
+   46.7 ******** value  = 17179
+   47.5 DMM_Mea_DCV x2
+   48.2 ******BAT_Voltage = 4.044192,ADC_ConvertedValue[0] = 3569, ADC_ConvertedValue[1] = 1059
+   48.2 ******BAT_Voltage = 4.043059,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1059 [dmm 3]
+   49.1 ******BAT_Voltage = 4.038113,ADC_ConvertedValue[0] = 3567, ADC_ConvertedValue[1] = 1060 [dmm 2]
+   49.8 ******BAT_Voltage = 4.039245,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1060 [dmm 3]
+   50.9 ******BAT_Voltage = 4.043059,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1059 [dmm 3]
+   51.9 +++++++++++++ [dmm 1]
+   52.8 ******BAT_Voltage = 4.043059,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1059 x2
+   54.8 ******BAT_Voltage = 4.040793,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1059
+   55.3 pre = 1136, bak = 1936 x2
+   55.4 restart !!!!!!!!!!!!!!!!
+   55.8 ******BAT_Voltage = 4.047592,ADC_ConvertedValue[0] = 3572, ADC_ConvertedValue[1] = 1059
+   56.3 pre = 2672, bak = 3472
+   56.3 restart !!!!!!!!!!!!!!!!
+   56.8 ******BAT_Voltage = 4.043774,ADC_ConvertedValue[0] = 3572, ADC_ConvertedValue[1] = 1060
+   57.3 pre = 3072, bak = 3072
+   57.3 restart !!!!!!!!!!!!!!!!
+   57.8 ******BAT_Voltage = 4.046459,ADC_ConvertedValue[0] = 3571, ADC_ConvertedValue[1] = 1059
+   58.8 ******BAT_Voltage = 4.043774,ADC_ConvertedValue[0] = 3572, ADC_ConvertedValue[1] = 1060
+   59.8 IDTitle = 97
+   74.8 start = 8059000,end = 80597ff, page_num = 1
+   75.1 start = 805d000,end = 805d7ff, page_num = 1
+   78.7 bootloader start
+   78.7 ++++++++++++++++
+   80.0 LCD_ID=0
+   80.5 called usb_cable_config()
+   80.7 j_id = 1
+   80.7 NumByteToWrite = 768
+   80.7 Serial_Number = XXXXXXXXXXXXXXXX-70,UtilityOtherCaliFlag = 1
+   81.3 dds_cali_data = 1.000000, dds_horiz_cali_data = 0.000000
+   81.3 A_Cal_Factor = 1.098633, DCMA_Cal_Factor = 1.000000, ACMA_Cal_Factor = 1.000000
+   81.3 Serial_Number = XXXXXXXXXXXXXXXX-70
+   82.5 *********sweep = 1
+   82.5 pre = 3072, bak = 3072
+   82.5 dmm_dcma_cali_flag = 1,DCMA_Cal_Factor = 1.000000
+   82.6 dmm_cali_flag = 1,A_Cal_Factor = 1.098633
+   82.6 CaliParam.dds_cali_flag = 0
+   82.6 CaliParam.dds_cali_data = 1.000000
+   82.6 amp_value = 13106
+   82.6 offset = 1.000000
+   82.6 freq = 1000
+   82.6 ******** value  = 17179
+   82.6 ******BAT_Voltage = 4.040678,ADC_ConvertedValue[0] = 3576, ADC_ConvertedValue[1] = 1062
+   82.6 restart !!!!!!!!!!!!!!!!
+   82.8 ******BAT_Voltage = 4.040678,ADC_ConvertedValue[0] = 3576, ADC_ConvertedValue[1] = 1062 x2
+   84.7 ******BAT_Voltage = 4.043355,ADC_ConvertedValue[0] = 3575, ADC_ConvertedValue[1] = 1061
+   85.4 bad end address!!!!!!!!!!!!!
+   85.7 ******BAT_Voltage = 4.040678,ADC_ConvertedValue[0] = 3576, ADC_ConvertedValue[1] = 1062
+   86.7 ******BAT_Voltage = 4.039548,ADC_ConvertedValue[0] = 3575, ADC_ConvertedValue[1] = 1062
+   87.7 ******BAT_Voltage = 4.040678,ADC_ConvertedValue[0] = 3576, ADC_ConvertedValue[1] = 1062 x2
+   89.7 ******BAT_Voltage = 4.044487,ADC_ConvertedValue[0] = 3576, ADC_ConvertedValue[1] = 1061
+   89.8 bad end address!!!!!!!!!!!!!
+   90.7 ******BAT_Voltage = 4.039548,ADC_ConvertedValue[0] = 3575, ADC_ConvertedValue[1] = 1062
+   91.7 ******BAT_Voltage = 4.047170,ADC_ConvertedValue[0] = 3575, ADC_ConvertedValue[1] = 1060
+   92.7 ******BAT_Voltage = 4.039548,ADC_ConvertedValue[0] = 3575, ADC_ConvertedValue[1] = 1062 x2
+   94.7 ******BAT_Voltage = 4.040678,ADC_ConvertedValue[0] = 3576, ADC_ConvertedValue[1] = 1062
+   95.2 bad end address!!!!!!!!!!!!!
+   95.7 ******BAT_Voltage = 4.039548,ADC_ConvertedValue[0] = 3575, ADC_ConvertedValue[1] = 1062
+   96.4 bad end address!!!!!!!!!!!!!
+   96.7 ******BAT_Voltage = 4.043355,ADC_ConvertedValue[0] = 3575, ADC_ConvertedValue[1] = 1061 x2
+   98.7 ******BAT_Voltage = 4.039548,ADC_ConvertedValue[0] = 3575, ADC_ConvertedValue[1] = 1062
+   99.7 ******BAT_Voltage = 4.043355,ADC_ConvertedValue[0] = 3575, ADC_ConvertedValue[1] = 1061
+  100.7 ******BAT_Voltage = 4.042224,ADC_ConvertedValue[0] = 3574, ADC_ConvertedValue[1] = 1061
+  101.7 ******BAT_Voltage = 4.039548,ADC_ConvertedValue[0] = 3575, ADC_ConvertedValue[1] = 1062
+  102.7 ******BAT_Voltage = 4.042224,ADC_ConvertedValue[0] = 3574, ADC_ConvertedValue[1] = 1061 x3
+  105.7 ******BAT_Voltage = 4.043355,ADC_ConvertedValue[0] = 3575, ADC_ConvertedValue[1] = 1061
+  106.5 pre = 3072, bak = 3072
+  106.5 restart !!!!!!!!!!!!!!!!
+  106.7 ******BAT_Voltage = 4.042224,ADC_ConvertedValue[0] = 3574, ADC_ConvertedValue[1] = 1061
+  107.7 ******BAT_Voltage = 4.038418,ADC_ConvertedValue[0] = 3574, ADC_ConvertedValue[1] = 1062
+  108.3 bad end address!!!!!!!!!!!!!
+  108.7 ******BAT_Voltage = 4.039548,ADC_ConvertedValue[0] = 3575, ADC_ConvertedValue[1] = 1062
+  109.1 value = 0
+  109.7 ******BAT_Voltage = 4.038418,ADC_ConvertedValue[0] = 3574, ADC_ConvertedValue[1] = 1062
+  110.7 ******BAT_Voltage = 4.043355,ADC_ConvertedValue[0] = 3575, ADC_ConvertedValue[1] = 1061
+  111.7 pre = 1536, bak = 1536
+  111.8 value = 1
+  111.8 ******BAT_Voltage = 4.037700,ADC_ConvertedValue[0] = 3570, ADC_ConvertedValue[1] = 1061
+  111.8 restart !!!!!!!!!!!!!!!!
+  112.7 ******BAT_Voltage = 4.037700,ADC_ConvertedValue[0] = 3570, ADC_ConvertedValue[1] = 1061 x2
+  114.7 ******BAT_Voltage = 4.038831,ADC_ConvertedValue[0] = 3571, ADC_ConvertedValue[1] = 1061
+  115.1 value = 1
+  115.7 ******BAT_Voltage = 4.037700,ADC_ConvertedValue[0] = 3570, ADC_ConvertedValue[1] = 1061 x2
+  117.2 value = 1
+  117.7 ******BAT_Voltage = 4.033898,ADC_ConvertedValue[0] = 3570, ADC_ConvertedValue[1] = 1062
+  118.7 ******BAT_Voltage = 4.038831,ADC_ConvertedValue[0] = 3571, ADC_ConvertedValue[1] = 1061 x2
+  120.7 ******BAT_Voltage = 4.036570,ADC_ConvertedValue[0] = 3569, ADC_ConvertedValue[1] = 1061
+  121.7 ******BAT_Voltage = 4.037700,ADC_ConvertedValue[0] = 3570, ADC_ConvertedValue[1] = 1061
+  121.8 bad end address!!!!!!!!!!!!!
+  122.7 pre = 1536, bak = 1536
+  122.7 ******BAT_Voltage = 4.030509,ADC_ConvertedValue[0] = 3567, ADC_ConvertedValue[1] = 1062
+  123.7 ******BAT_Voltage = 4.033176,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1061
+  124.7 ******BAT_Voltage = 4.030914,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1061
+  125.4 bad end address!!!!!!!!!!!!!
+  125.7 ******BAT_Voltage = 4.032045,ADC_ConvertedValue[0] = 3565, ADC_ConvertedValue[1] = 1061
+  126.7 ******BAT_Voltage = 4.029378,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1062
+  127.3 error data!!!!!!!!!!!!!!!
+  127.7 ******BAT_Voltage = 4.029378,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1062
+  128.7 ******BAT_Voltage = 4.028248,ADC_ConvertedValue[0] = 3565, ADC_ConvertedValue[1] = 1062
+  129.2 pre = 1536, bak = 1536
+  129.7 ******BAT_Voltage = 4.029378,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1062
+  130.7 ******BAT_Voltage = 4.028248,ADC_ConvertedValue[0] = 3565, ADC_ConvertedValue[1] = 1062
+  131.4 error data!!!!!!!!!!!!!!!
+  131.7 ******BAT_Voltage = 4.032045,ADC_ConvertedValue[0] = 3565, ADC_ConvertedValue[1] = 1061
+  132.7 ******BAT_Voltage = 4.030914,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1061
+  133.7 ******BAT_Voltage = 4.028248,ADC_ConvertedValue[0] = 3565, ADC_ConvertedValue[1] = 1062
+  134.7 ******BAT_Voltage = 4.030914,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1061
+  135.7 ******BAT_Voltage = 4.025989,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1062
+  136.7 ******BAT_Voltage = 4.027119,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1062
+  137.7 ******BAT_Voltage = 4.028248,ADC_ConvertedValue[0] = 3565, ADC_ConvertedValue[1] = 1062
+  138.0 bad end address!!!!!!!!!!!!!
+  138.7 ******BAT_Voltage = 4.032045,ADC_ConvertedValue[0] = 3565, ADC_ConvertedValue[1] = 1061
+  139.7 ******BAT_Voltage = 4.030914,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1061
+  140.7 ******BAT_Voltage = 4.029783,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1061 x2
+  142.7 ******BAT_Voltage = 4.032045,ADC_ConvertedValue[0] = 3565, ADC_ConvertedValue[1] = 1061
+  143.7 ******BAT_Voltage = 4.027119,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1062
+  144.7 ******BAT_Voltage = 4.029783,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1061
+  145.7 ******BAT_Voltage = 4.025989,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1062
+  146.7 ******BAT_Voltage = 4.027119,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1062
+  147.2 pre = 1536, bak = 1536
+  147.7 ******BAT_Voltage = 4.029783,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1061
+  148.7 ******BAT_Voltage = 4.030914,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1061
+  149.7 ******BAT_Voltage = 4.028652,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1061
+  150.7 ******BAT_Voltage = 4.027119,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1062 x2
+  152.7 ******BAT_Voltage = 4.030914,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1061 x4
+  156.7 ******BAT_Voltage = 4.028248,ADC_ConvertedValue[0] = 3565, ADC_ConvertedValue[1] = 1062
+  157.7 ******BAT_Voltage = 4.030914,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1061
+  158.7 ******BAT_Voltage = 4.027119,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1062
+  159.7 ******BAT_Voltage = 4.029783,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1061 x2
+  161.7 ******BAT_Voltage = 4.030914,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1061
+  162.7 ******BAT_Voltage = 4.027119,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1062
+  163.7 ******BAT_Voltage = 4.029783,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1061
+  164.7 ******BAT_Voltage = 4.025989,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1062
+  165.7 ******BAT_Voltage = 4.030914,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1061
+  165.7 Inter.all_len = 35 x2
+  166.7 ******BAT_Voltage = 4.028652,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1061
+  167.7 ******BAT_Voltage = 4.029783,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1061
+  168.7 ******BAT_Voltage = 4.024859,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1062
+  169.7 ******BAT_Voltage = 4.025989,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1062
+  170.7 ******BAT_Voltage = 4.030914,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1061
+  171.7 ******BAT_Voltage = 4.027119,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1062
+  172.7 ******BAT_Voltage = 4.029783,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1061
+  173.7 ******BAT_Voltage = 4.028652,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1061
+  174.7 ******BAT_Voltage = 4.024859,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1062
+  175.7 ******BAT_Voltage = 4.030914,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1061
+  176.7 ******BAT_Voltage = 4.030189,ADC_ConvertedValue[0] = 3560, ADC_ConvertedValue[1] = 1060
+  177.7 ******BAT_Voltage = 4.030914,ADC_ConvertedValue[0] = 3564, ADC_ConvertedValue[1] = 1061
+  178.7 ******BAT_Voltage = 4.029783,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1061
+  179.7 ******BAT_Voltage = 4.027846,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1063
+  180.7 ******BAT_Voltage = 4.029783,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1061
+  181.7 ******BAT_Voltage = 4.025989,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1062
+  182.7 ******BAT_Voltage = 4.028652,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1061
+  183.7 ******BAT_Voltage = 4.025989,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1062
+  184.7 ******BAT_Voltage = 4.027521,ADC_ConvertedValue[0] = 3561, ADC_ConvertedValue[1] = 1061
+  185.7 ******BAT_Voltage = 4.028652,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1061
+  186.7 ******BAT_Voltage = 4.025989,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1062
+  187.7 ******BAT_Voltage = 4.024859,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1062
+  188.7 ******BAT_Voltage = 4.023729,ADC_ConvertedValue[0] = 3561, ADC_ConvertedValue[1] = 1062
+  189.7 ******BAT_Voltage = 4.028652,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1061
+  190.7 ******BAT_Voltage = 4.024859,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1062 x2
+  192.7 ******BAT_Voltage = 4.023729,ADC_ConvertedValue[0] = 3561, ADC_ConvertedValue[1] = 1062
+  193.7 ******BAT_Voltage = 4.024859,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1062
+  194.3 pre = 1536, bak = 1536
+  194.7 ******BAT_Voltage = 4.024859,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1062
+  195.7 ******BAT_Voltage = 4.028652,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1061
+  195.7 Inter.all_len = 35 x2
+  196.7 ******BAT_Voltage = 4.029783,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1061
+  197.7 ******BAT_Voltage = 4.027521,ADC_ConvertedValue[0] = 3561, ADC_ConvertedValue[1] = 1061 x2
+  199.7 ******BAT_Voltage = 4.023729,ADC_ConvertedValue[0] = 3561, ADC_ConvertedValue[1] = 1062
+  200.7 ******BAT_Voltage = 4.024859,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1062
+  201.7 ******BAT_Voltage = 4.027521,ADC_ConvertedValue[0] = 3561, ADC_ConvertedValue[1] = 1061
+  202.7 ******BAT_Voltage = 4.021072,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1063
+  203.7 ******BAT_Voltage = 4.027521,ADC_ConvertedValue[0] = 3561, ADC_ConvertedValue[1] = 1061
+  204.7 ******BAT_Voltage = 4.023729,ADC_ConvertedValue[0] = 3561, ADC_ConvertedValue[1] = 1062
+  205.1 IDTitle = 48
+  205.7 ******BAT_Voltage = 4.022599,ADC_ConvertedValue[0] = 3560, ADC_ConvertedValue[1] = 1062
+  206.2 Serial_Number = XXXXXXXXXXXXXXXX-70
+  206.2 [0] = 2
+  206.2 [1] = 0
+  206.2 [2] = 1
+  206.2 [3] = 9
+  206.2 [4] = 19
+  206.2 [5] = 49
+  206.2 [6] = 7
+  206.2 [7] = 255
+  212.5 ******BAT_Voltage = 4.023729,ADC_ConvertedValue[0] = 3561, ADC_ConvertedValue[1] = 1062
+  212.7 ******BAT_Voltage = 4.022599,ADC_ConvertedValue[0] = 3560, ADC_ConvertedValue[1] = 1062
+  213.7 ******BAT_Voltage = 4.027521,ADC_ConvertedValue[0] = 3561, ADC_ConvertedValue[1] = 1061
+  213.9 pre = 1536, bak = 1536
+  214.7 ******BAT_Voltage = 4.024859,ADC_ConvertedValue[0] = 3562, ADC_ConvertedValue[1] = 1062 x3
+  217.7 ******BAT_Voltage = 4.029783,ADC_ConvertedValue[0] = 3563, ADC_ConvertedValue[1] = 1061
+  218.3 pre = 1536, bak = 1536 x2
+  218.4 restart !!!!!!!!!!!!!!!!
+  218.7 ******BAT_Voltage = 4.029378,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1062
+  218.8 bad end address!!!!!!!!!!!!!
+  219.7 ******BAT_Voltage = 4.034307,ADC_ConvertedValue[0] = 3567, ADC_ConvertedValue[1] = 1061
+  220.2 pre = 1544, bak = 1528
+  220.2 restart !!!!!!!!!!!!!!!!
+  220.2 pre = 1552, bak = 1520
+  220.2 restart !!!!!!!!!!!!!!!!
+  220.3 pre = 1560, bak = 1512
+  220.3 restart !!!!!!!!!!!!!!!!
+  220.3 pre = 1568, bak = 1504
+  220.3 restart !!!!!!!!!!!!!!!!
+  220.3 pre = 1576, bak = 1496
+  220.3 restart !!!!!!!!!!!!!!!!
+  220.4 pre = 1584, bak = 1488
+  220.4 restart !!!!!!!!!!!!!!!!
+  220.4 pre = 1596, bak = 1476
+  220.4 restart !!!!!!!!!!!!!!!!
+  220.4 pre = 1607, bak = 1465
+  220.4 restart !!!!!!!!!!!!!!!!
+  220.5 pre = 1620, bak = 1452
+  220.5 restart !!!!!!!!!!!!!!!!
+  220.5 pre = 1632, bak = 1440
+  220.5 restart !!!!!!!!!!!!!!!!
+  220.5 pre = 1644, bak = 1428
+  220.5 restart !!!!!!!!!!!!!!!!
+  220.6 pre = 1656, bak = 1416
+  220.6 pre = 1672, bak = 1400
+  220.6 restart !!!!!!!!!!!!!!!!
+  220.6 pre = 1688, bak = 1384
+  220.6 restart !!!!!!!!!!!!!!!!
+  220.7 pre = 1704, bak = 1368
+  220.7 ******BAT_Voltage = 4.034307,ADC_ConvertedValue[0] = 3567, ADC_ConvertedValue[1] = 1061
+  220.7 restart !!!!!!!!!!!!!!!!
+  220.7 pre = 1720, bak = 1352
+  220.7 restart !!!!!!!!!!!!!!!!
+  220.8 pre = 1736, bak = 1336
+  220.8 restart !!!!!!!!!!!!!!!!
+  220.8 pre = 1752, bak = 1320
+  220.8 restart !!!!!!!!!!!!!!!!
+  220.8 pre = 1772, bak = 1300
+  220.8 restart !!!!!!!!!!!!!!!!
+  220.8 pre = 1792, bak = 1280
+  220.8 restart !!!!!!!!!!!!!!!!
+  220.9 pre = 1812, bak = 1260
+  220.9 restart !!!!!!!!!!!!!!!!
+  220.9 pre = 1832, bak = 1240
+  220.9 restart !!!!!!!!!!!!!!!!
+  220.9 pre = 1852, bak = 1220
+  221.0 restart !!!!!!!!!!!!!!!!
+  221.0 pre = 1872, bak = 1200
+  221.0 restart !!!!!!!!!!!!!!!!
+  221.0 pre = 1896, bak = 1176
+  221.0 restart !!!!!!!!!!!!!!!!
+  221.1 pre = 1920, bak = 1152
+  221.1 restart !!!!!!!!!!!!!!!!
+  221.1 pre = 1944, bak = 1128
+  221.1 restart !!!!!!!!!!!!!!!!
+  221.1 pre = 1968, bak = 1104
+  221.1 restart !!!!!!!!!!!!!!!!
+  221.2 pre = 1992, bak = 1080
+  221.2 restart !!!!!!!!!!!!!!!!
+  221.2 pre = 2016, bak = 1056
+  221.2 restart !!!!!!!!!!!!!!!!
+  221.7 ******BAT_Voltage = 4.029378,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1062
+  222.3 pre = 2008, bak = 1064
+  222.3 restart !!!!!!!!!!!!!!!!
+  222.3 pre = 1999, bak = 1073
+  222.3 restart !!!!!!!!!!!!!!!!
+  222.3 pre = 1992, bak = 1080
+  222.3 restart !!!!!!!!!!!!!!!!
+  222.4 pre = 1984, bak = 1088
+  222.4 restart !!!!!!!!!!!!!!!!
+  222.4 pre = 1975, bak = 1097
+  222.4 restart !!!!!!!!!!!!!!!!
+  222.4 pre = 1964, bak = 1108
+  222.4 restart !!!!!!!!!!!!!!!!
+  222.5 pre = 1952, bak = 1120
+  222.5 restart !!!!!!!!!!!!!!!!
+  222.5 pre = 1940, bak = 1132
+  222.5 restart !!!!!!!!!!!!!!!!
+  222.6 pre = 1928, bak = 1144
+  222.6 restart !!!!!!!!!!!!!!!!
+  222.6 pre = 1916, bak = 1156
+  222.6 restart !!!!!!!!!!!!!!!!
+  222.6 pre = 1904, bak = 1168
+  222.6 restart !!!!!!!!!!!!!!!!
+  222.7 pre = 1888, bak = 1184
+  222.7 restart !!!!!!!!!!!!!!!!
+  222.7 pre = 1872, bak = 1200
+  222.7 ******BAT_Voltage = 4.033176,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1061
+  222.7 restart !!!!!!!!!!!!!!!!
+  222.7 pre = 1856, bak = 1216
+  222.7 restart !!!!!!!!!!!!!!!!
+  222.8 pre = 1840, bak = 1232
+  222.8 restart !!!!!!!!!!!!!!!!
+  222.8 pre = 1823, bak = 1249
+  222.8 restart !!!!!!!!!!!!!!!!
+  222.8 pre = 1808, bak = 1264
+  222.8 restart !!!!!!!!!!!!!!!!
+  222.9 pre = 1788, bak = 1284
+  222.9 restart !!!!!!!!!!!!!!!!
+  222.9 pre = 1767, bak = 1305
+  222.9 restart !!!!!!!!!!!!!!!!
+  222.9 pre = 1748, bak = 1324
+  222.9 restart !!!!!!!!!!!!!!!!
+  223.0 pre = 1728, bak = 1344
+  223.0 restart !!!!!!!!!!!!!!!!
+  223.0 pre = 1708, bak = 1364
+  223.0 restart !!!!!!!!!!!!!!!!
+  223.0 pre = 1688, bak = 1384
+  223.0 restart !!!!!!!!!!!!!!!!
+  223.1 pre = 1664, bak = 1408
+  223.1 restart !!!!!!!!!!!!!!!!
+  223.1 pre = 1640, bak = 1432
+  223.1 restart !!!!!!!!!!!!!!!!
+  223.1 pre = 1616, bak = 1456
+  223.1 restart !!!!!!!!!!!!!!!!
+  223.2 pre = 1592, bak = 1480
+  223.2 restart !!!!!!!!!!!!!!!!
+  223.2 pre = 1568, bak = 1504
+  223.2 restart !!!!!!!!!!!!!!!!
+  223.2 pre = 1544, bak = 1528
+  223.2 restart !!!!!!!!!!!!!!!!
+  223.3 pre = 1520, bak = 1552
+  223.3 restart !!!!!!!!!!!!!!!!
+  223.3 pre = 1492, bak = 1580
+  223.3 restart !!!!!!!!!!!!!!!!
+  223.3 pre = 1465, bak = 1607
+  223.3 restart !!!!!!!!!!!!!!!!
+  223.4 pre = 1436, bak = 1636
+  223.4 restart !!!!!!!!!!!!!!!!
+  223.4 pre = 1408, bak = 1664
+  223.4 restart !!!!!!!!!!!!!!!!
+  223.4 pre = 1381, bak = 1691
+  223.4 restart !!!!!!!!!!!!!!!!
+  223.5 pre = 1352, bak = 1720
+  223.5 restart !!!!!!!!!!!!!!!!
+  223.5 pre = 1320, bak = 1752
+  223.5 restart !!!!!!!!!!!!!!!!
+  223.5 pre = 1288, bak = 1784
+  223.6 restart !!!!!!!!!!!!!!!!
+  223.6 pre = 1256, bak = 1816
+  223.6 restart !!!!!!!!!!!!!!!!
+  223.6 pre = 1225, bak = 1847
+  223.6 restart !!!!!!!!!!!!!!!!
+  223.6 pre = 1192, bak = 1880
+  223.6 restart !!!!!!!!!!!!!!!!
+  223.7 pre = 1160, bak = 1912
+  223.7 ******BAT_Voltage = 4.034307,ADC_ConvertedValue[0] = 3567, ADC_ConvertedValue[1] = 1061
+  223.7 restart !!!!!!!!!!!!!!!!
+  223.7 pre = 1124, bak = 1948
+  223.7 restart !!!!!!!!!!!!!!!!
+  223.8 pre = 1088, bak = 1984
+  223.8 restart !!!!!!!!!!!!!!!!
+  223.8 pre = 1052, bak = 2020
+  223.8 restart !!!!!!!!!!!!!!!!
+  223.8 pre = 1016, bak = 2056
+  223.8 restart !!!!!!!!!!!!!!!!
+  224.7 ******BAT_Voltage = 4.034307,ADC_ConvertedValue[0] = 3567, ADC_ConvertedValue[1] = 1061
+  224.9 bad end address!!!!!!!!!!!!!
+  225.7 ******BAT_Voltage = 4.031638,ADC_ConvertedValue[0] = 3568, ADC_ConvertedValue[1] = 1062
+  226.7 ******BAT_Voltage = 4.033176,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1061
+  227.7 ******BAT_Voltage = 4.030509,ADC_ConvertedValue[0] = 3567, ADC_ConvertedValue[1] = 1062 x2
+  229.7 ******BAT_Voltage = 4.029378,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1062
+  230.7 ******BAT_Voltage = 4.030509,ADC_ConvertedValue[0] = 3567, ADC_ConvertedValue[1] = 1062
+  231.7 ******BAT_Voltage = 4.029378,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1062
+  232.7 ******BAT_Voltage = 4.030509,ADC_ConvertedValue[0] = 3567, ADC_ConvertedValue[1] = 1062
+  233.7 ******BAT_Voltage = 4.034307,ADC_ConvertedValue[0] = 3567, ADC_ConvertedValue[1] = 1061 x2
+  235.7 ******BAT_Voltage = 4.030509,ADC_ConvertedValue[0] = 3567, ADC_ConvertedValue[1] = 1062 x2
+  237.7 ******BAT_Voltage = 4.029378,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1062 x2
+  239.7 ******BAT_Voltage = 4.033176,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1061
+  240.7 ******BAT_Voltage = 4.029378,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1062
+  241.7 ******BAT_Voltage = 4.033176,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1061
+  242.5 bad end address!!!!!!!!!!!!!
+  242.7 ******BAT_Voltage = 4.028248,ADC_ConvertedValue[0] = 3565, ADC_ConvertedValue[1] = 1062
+  243.7 ******BAT_Voltage = 4.029378,ADC_ConvertedValue[0] = 3566, ADC_ConvertedValue[1] = 1062
+  244.7 ******BAT_Voltage = 4.030509,ADC_ConvertedValue[0] = 3567, ADC_ConvertedValue[1] = 1062

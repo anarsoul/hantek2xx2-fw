@@ -69,11 +69,17 @@ with what was read from the code in every point.
 - `pre` and `bak` follow the horizontal position as [fpga.md](fpga.md)
   now has it, and the test signal's `value` is `freq * 2^32 / 250e6`.
 - In the multimeter's A range the reading is multiplied by `A_Cal_Factor`.
+- With a battery in, `BAT_Voltage = 4.04`: the battery formula of kind 3
+  gives a sensible voltage.
+- In roll mode the firmware prints `restart`, in scan mode `trigger =`.
+- At power off it prints the two pages of flash it writes, `0x08059000`
+  and `0x0805d000`.
 - Within seconds of scope mode the firmware printed `error data` and `bad
   end address`: the FPGA not answering, see [quirks.md](quirks.md).
 
 The log is [uart-2c72.log](uart-2c72.log), with the serial number masked,
 and [uart-2c72.md](uart-2c72.md) tells what was done at each point of it.
+[uart-2c72-keys.log](uart-2c72-keys.log) is a second one, with keys pressed.
 
 ## Read this first
 
@@ -195,7 +201,7 @@ they are after reset, floating inputs. "C" and "G" as above.
 | PB9 | Output, high | Set before the LCD is reset, never cleared: supply of the LCD or of its backlight. | G |
 | PB13, PB14 | Output | Key matrix, rows 4 and 3. | C |
 | PB15 | Alternate | TIM1 channel 3N: 110.6 kHz while the multimeter is on. | C |
-| PC0 | Output | Set high before the first write to the FPGA, and driven with the charger state. | G: charge enable |
+| PC0 | Output | High on external power without a USB host, low with a host. G: charge current. See [power.md](power.md). | C, G |
 | PC1 | Input, pull-down | External power present. | G |
 | PC2 | Output, low | Set up with the charger pins, never changed. | |
 | PC3 | Output | Key matrix, row 2. | C |

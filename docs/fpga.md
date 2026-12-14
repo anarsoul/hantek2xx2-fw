@@ -114,7 +114,18 @@ centre: `pre = 1536 + 4 * (p - 150)` at 1 us/div and slower, and at 500
 ns/div with one channel; `pre = 1536 + 2 * (p - 150)` at 200 ns/div with
 one channel and at 500 ns/div with two, where the samples are fewer than
 the screen has columns. Faster time bases were not tried. The firmware
-prints both as `pre = %d, bak = %d` whenever it writes them.
+prints both as `pre = %d, bak = %d` whenever it writes them. What is
+printed is not always what is written: after the print both are halved
+if `0x0800eafa` returns 1 and the time base index is below 7
+(`0x0800fdee`). **[C]** Both are the horizontal shift plus or less half of
+the depth of the table at `0x20001b70`, so they add up to the depth.
+
+Seen once with the keys, on battery: after channel 2 was turned on to go
+to X-Y, `pre = 2672, bak = 3472`, 1536 more each than before, then `pre =
+3072, bak = 3072`; they add up to 6144. With channel 2 turned off again
+they were 1536 each, and stayed so. Over USB, with both channels on at
+500 ns to 100 us/div, they added up to 3072. What makes the depth 6144,
+the X-Y mode or something else, was not found out.
 
 **Registers 0a and 0c [C]** (`0x0800effc`, `0x0800f244`): see calibration.
 

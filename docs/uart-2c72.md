@@ -57,3 +57,29 @@ after the one before:
 
 `error data` and `bad end address` come up now and then all through the
 scope part: a read of the FPGA that was not answered.
+
+## Keys
+
+[uart-2c72-keys.log](uart-2c72-keys.log) is the same unit, now with a
+battery in, while its keys were pressed. Each line has the time in
+seconds from the start of the recording before it; `[dmm N]` is N frames
+of the multimeter chip in that line; the lines of the calibration, the
+same as in the other log, are left out. Which key was pressed when was
+not written down, so only what the firmware says itself is known:
+
+| Time, s | What the firmware printed | What it tells |
+| --- | --- | --- |
+| all through | `BAT_Voltage` once a second | The battery, see [clones.md](clones.md). Not printed in the multimeter |
+| 27 to 43 | nothing, then `bootloader start` | Off and on again. Nothing is printed on the way down |
+| 47.5 | `DMM_Mea_DCV` | The unit starts in the function it was left in |
+| 51.9 | a line of `+` | Function changed to scope |
+| 55 to 57, 82 to 224 | `restart` after `pre`, `bak` | Roll mode: `restart` is printed by the roll code alone (`0x08012b00`) when it starts over, and `trigger =` of the scan mode is not there. See [fpga.md](fpga.md) |
+| 56.3, 57.3, 82.5 | `pre = 2672, bak = 3472`, `pre = 3072, bak = 3072` | The two add up to 6144, not 3072 as in everything seen before. Channel 2 had been turned on with its key, to go to X-Y |
+| 59.8, 205.1 | `IDTitle = 97`, `IDTitle = 48` | Printed by the menu code (`0x0800d47a`): the number of the item a key of the menu was pressed on |
+| 74.8, 75.1 | `start = 8059000, end = 80597ff, page_num = 1`, then the same of `805d000` | Power off: the settings and the start screen record are written to the processor's flash, see [storage.md](storage.md). Then standby, and 3.6 s later the bootloader again |
+| 109.1 to 117.2 | `value = 0`, `value = 1` | A channel turned off and on (`0x0800d030`). With it off, `pre` and `bak` are back to 1536 each |
+| 165.7, 195.7 | `Inter.all_len = 35` | Not looked at |
+| 206.2 | the serial number, `[0] = 2` to `[7] = 255` | `Sys Info` |
+| 218 to 224 | `pre` up from 1536 to 2016 in steps of 8 growing to 24, then down to 1016 in steps growing to 36, each with `restart` | A key held: the horizontal position, with the step growing as the key stays down. About 30 steps a second |
+
+Most keys print nothing. X-Y printed nothing that names it; the 6144 above may be its mark, see [fpga.md](fpga.md).

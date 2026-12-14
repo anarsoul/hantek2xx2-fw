@@ -96,8 +96,12 @@ reference: 1059 of 4096 at a supply of 3.3 V is 0.85 V, so the reference of
 this chip is indeed near 0.8 V and not 1.2 V. The first number is the
 battery input with nothing connected to it, and the voltage made of it
 means nothing; the firmware does not compare it with its thresholds while
-external power is there. That the formula gives the right voltage with a
-battery in was not checked.
+external power is there.
+
+With a battery in, the same unit printed `BAT_Voltage = 4.044192,
+ADC_ConvertedValue[0] = 3569, ADC_ConvertedValue[1] = 1059`, once a
+second: 3569 / 1059 * 0.8 * 1.5. So the formula for kind 3 gives a
+voltage a lithium cell has. It was not compared with a voltmeter.
 
 ### All kinds: the Sys Info screen
 

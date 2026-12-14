@@ -63,7 +63,7 @@ was tried on a device unless it says so.
 | PC5 | analog | ADC1 channel 15: battery | C |
 | PC1 | in, pull-down | external power (USB) present, high = yes | C read, G meaning |
 | PB7 | in, pull-up | charger status, low = charging | G |
-| PC0 | out | set by `0x0801f934(1)`: charge enable or charge current | G |
+| PC0 | out | high with external power and no USB host, low once a host asked for a descriptor; otherwise the `Sound` setting. G: charge current, see Charging | C, G |
 | PC2 | out, low | set up with the charger pins, never changed | ? |
 | PC15 | out 2 MHz | high while PC1 is high, low otherwise (`0x08034188`, every pass of the USB poll): USB D+ pull-up | G |
 | PE5, PE3 | out | status LED pair | see above |
@@ -90,9 +90,45 @@ used. No watchdog: IWDG and WWDG are never touched.
   value (`0x2000ca90`). Which step draws which icon was not read.
 - Empty: `Power Off After 5s` (`0x08006358`), a counter `0x2000cd16` goes up
   once a pass, at 5 power off (`0x080369a0`).
-- Charging state: `0x0801f97a` debounces PB7 while PC1 is high into
-  `0x20002038`/`0x20002039` (counts to 7 and 8, 100 max). `0x0801fa7e` drives
-  PC0 from `0x2000cd06` and PC1.
+- Charging: see below.
+
+## Charging
+
+**[C]** The firmware does not turn charging on or off and has no part in
+ending it: it does not compare the battery voltage with anything while
+external power is there, and has no timer for it. **[G]** So a charger
+chip does it by itself, also while the processor is in standby and all
+its pins float.
+Not tried on a device: the unit at hand had no battery in it.
+
+What the firmware does with the four pins (set up at `0x0801f8a8`):
+
+- PC1, input: external power is there. Read every pass (`0x0801f95c`)
+  into `0x2000cd05`.
+- PB7, input with pull-up: low while charging. Only for the battery icon:
+  `0x0801f97a`, called from the drawing of the icon (`0x08014b36`), counts
+  its changes while there is external power, and when it changes more
+  than 8 times sets `0x20002039` to 2, which draws another icon. G: the
+  status output of a charger without a battery toggles, so this is "no
+  battery".
+- PC2, output: low from the start, never changed. Do the same.
+- PC0, output, `0x0801f934`, state kept in `0x2000cd07`. `0x0801fa7e`,
+  once a pass of the main loop:
+  - The USB code sets `0x2000cd06` when a host asks for a descriptor
+    (`0x0803b7d8`). While it is set, PC0 is low.
+  - With external power and that flag clear, PC0 is high.
+  - Once external power is gone, the flag is cleared and PC0 is high.
+  So PC0 is high on a charger that is no host, and low on a computer, from
+  its first question until the cable is pulled. G: it chooses the charge
+  current, the higher one where no host limits it to 500 mA.
+  The same pin is also written with the `Sound` setting, `0x2000cd0c`, at
+  start (`0x0801471a`, `0x0801499c`) and when the setting is changed
+  (`0x0802099e`): on battery it stays as that left it. What `Sound` has to
+  do with it is not known; the buzzer is on PC7.
+
+For a new firmware: PC2 low, PC0 low from the moment a USB host
+enumerates the device and high on external power without one. Nothing
+else is needed for the battery to charge, if the guesses above hold.
 
 ## Timers (C)
 
