@@ -1,0 +1,159 @@
+# Processors that are not from ST
+
+Not every unit has an STM32F103VET6 from ST. The stock application looks
+at the start which make of processor it runs on, tells four kinds apart,
+and does five things differently by the kind. All of this is read from the
+code of the application `2021090901`. The 2C72 these notes were made with
+turned out to be of kind 3 itself, see below; kinds 1 and 2 were not seen
+on a device, and which chips the kinds are is partly a guess.
+
+## How the stock firmware tells
+
+`0x080363b8`, called from `0x08036414` early in `main`, before the
+calibration is read. It reads the identification registers of the
+CoreSight ROM table, which every Cortex-M3 has at `0xe00ff000` and which
+name the maker of the chip:
+
+| Address | Register |
+| --- | --- |
+| `0xe00fffd0` | PIDR4: low four bits, the JEP106 continuation code. |
+| `0xe00fffe0` | PIDR0: part number, low byte. |
+| `0xe00fffe4` | PIDR1: high four bits, the low four bits of the JEP106 code. |
+| `0xe00fffe8` | PIDR2: low three bits, bits 4 to 6 of the JEP106 code; bit 3, "a JEP106 code is used". |
+
+If bit 3 of PIDR2 is set, the function makes a number of the maker's code
+the way a JTAG IDCODE holds it:
+
+    id = (PIDR4 & 0x0f) << 8 | (PIDR2 & 7) << 5 | PIDR1 >> 3 | 1
+
+If the bit is clear, the function returns 1 if PIDR2 is `0x05`, PIDR1
+`0x54` and PIDR0 `0xab`, and 0 otherwise.
+
+The number is printed on the debug port as `j_id = %d`, in decimal, and
+turned into the kind, one byte at `0x2000cd15`:
+
+| `j_id` | Kind | Maker by the code | Sys Info shows `PCB :` |
+| --- | --- | --- | --- |
+| `0x41`, 65 | 0 | STMicroelectronics: JEP106 code `0x20`, no continuation. | `1000000001` |
+| `0x477`, 1143 | 1 | ARM: code `0x3b`, continuation 4. A chip whose maker left ARM's own code in the table. Several makers of STM32 copies do. | `2000000001` |
+| `0x7a3`, 1955 | 2 | GigaDevice: code `0x51`, continuation 7. A GD32F103. | `3000000001` |
+| 1 | 3 | No JEP106 code at all, and the three bytes above. Which chip that is was not found. | `4000000001` |
+| Anything else | 0 | The byte is never written and stays 0: an unknown chip is treated as one from ST. | `1000000001` |
+
+So the first digit after `PCB :` in the Sys Info screen of the stock
+firmware tells which kind a unit has, without opening it and without a
+serial adapter. That is the thing to ask a user for who reports a problem.
+
+## What the stock firmware does differently
+
+### Kind 1: interrupts off around the flash
+
+- Reading the flash, `0x0801f700`, which is a plain copy of bytes: `cpsid
+  i` before and `cpsie i` after (`0x0801f70a`, `0x0801f730`).
+- Writing the flash, `0x0801f736`: `cpsid i` before each page is unlocked
+  and erased (`0x0801f850`), `cpsie i` after its last half-word is
+  programmed (`0x0801f83a`).
+
+On the other kinds interrupts stay on throughout. Why kind 1 needs it is
+not in the code. Guessed: on that chip an interrupt taken while the flash
+is being erased or programmed, or even read at the wrong moment, crashed
+or read wrong data, and Hantek masked interrupts until it stopped.
+
+A page write with interrupts off is long: the stock writer waits 1 ms
+after every half-word, so a full page of 2 KB takes more than a second,
+see [storage.md](storage.md). The 1 kHz tick, the key scan, USB and the
+multimeter's serial data all stand still for that time.
+
+### Kinds 1 and 2: the FSMC clock off before standby
+
+Power off, `0x0801f6b6`, is the standby mode of the processor, see
+[power.md](power.md). On kinds 1 and 2 the clock of the FSMC is switched
+off first (`RCC_AHBENR` bit 8, at `0x0801f6c6`). The other kinds go to
+standby with it on.
+
+Why is not in the code. Guessed: those chips did not enter standby, or
+drew current in it, or kept the LCD's bus pins driven, with the FSMC
+running.
+
+### Kind 3: another reference voltage for the battery
+
+The battery voltage is the ratio of two conversions, the battery on
+channel 15 and the internal reference on channel 17, times what the
+reference is taken to be (`0x08014b58`):
+
+    kinds 0, 1, 2:  V = adc15 * 12 / 10 / adc17 * 3 / 2
+    kind 3:         V = adc15 *  8 / 10 / adc17 * 3 / 2
+
+So the internal reference of kind 3 is taken as 0.8 V where ST's is
+1.2 V. With the wrong one the battery reads half as much again too high,
+or a third too low, and the device turns itself off for an empty battery
+or never does.
+
+Seen on a device of kind 3, powered from USB with no battery fitted: the
+firmware printed `BAT_Voltage = 1.374504, ADC_ConvertedValue[0] = 1213,
+ADC_ConvertedValue[1] = 1059`. The second number is the internal
+reference: 1059 of 4096 at a supply of 3.3 V is 0.85 V, so the reference of
+this chip is indeed near 0.8 V and not 1.2 V. The first number is the
+battery input with nothing connected to it, and the voltage made of it
+means nothing; the firmware does not compare it with its thresholds while
+external power is there. That the formula gives the right voltage with a
+battery in was not checked.
+
+### All kinds: the Sys Info screen
+
+`0x08015a6c`, the table above.
+
+### Nothing else
+
+`0x2000cd15` is read in these four functions and nowhere else. The clock
+set-up, the flash wait states, USB, SPI, the ADC's sample time, the
+timers and the FSMC timing are the same for every kind.
+
+## The bootloader
+
+Was not read for this. It is ST's example with a start by Hantek, and the
+2D72 dump holds another build of it than the 2C72 dump. Whether a unit
+with another kind of processor has yet another build is not known. A new
+application does not depend on it beyond what
+[bootloader.md](bootloader.md) says.
+
+## For a new firmware
+
+Do the same test first thing, print the result on the debug port, and
+keep the kind where everything can see it. Then, for what the stock
+firmware treats differently:
+
+- **Flash**: write with interrupts masked on kind 1. Simpler, and safe on
+  all kinds: mask them for every write, but write in pieces, a few
+  half-words at a time, so that nothing stands still for a second. The
+  stock wait of 1 ms after each half-word has no reason in ST's parts,
+  whose flash controller reports when it is done; whether a copy needs
+  some wait is not known, so keep a wait that can be set until a unit of
+  each kind was tried.
+- **Standby**: switch the FSMC clock off before standby on every kind.
+  Nothing is lost by it: the processor starts from reset when it wakes.
+- **Battery**: the reference voltage by the kind, 0.8 V for kind 3.
+- **Sys Info**: show the kind, so that reports can be told apart.
+
+What the stock firmware does not treat differently may still differ, and
+embassy's drivers are written for ST's parts. Known from the makers' own
+papers and from other projects, not from this firmware and not tried
+here:
+
+- The flash of a GD32F103 with more than 256 KB reads without wait states
+  but erases and programs more slowly than ST's, and its upper half has
+  other timing than the lower. Code that waits for the busy flag is not
+  affected; code with fixed timeouts taken from ST's datasheet may give up
+  too early.
+- A GD32 starts its crystal and locks its PLL more slowly. A clock set-up
+  with a short timeout may fail on it.
+- The identification of the device, `DBGMCU_IDCODE` and the flash size at
+  `0x1ffff7e0`, cannot be relied on to say what the chip is. The ROM table
+  test above is what the stock firmware trusts.
+- USB, the ADC's sample-and-hold and the speed of GPIO differ in details
+  that mostly show as timing. Anything that works on an ST part by a
+  small margin is suspect on a copy.
+
+Until a unit of each kind was tried: say in the documentation for users
+that the firmware was run on an ST part only, and have the firmware say
+which kind it found.

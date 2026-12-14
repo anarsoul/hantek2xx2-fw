@@ -1,0 +1,239 @@
+# What goes wrong between the processor and the FPGA
+
+The things about capturing that are not what one would expect, with what
+is known of each, what the patch of `firmware/` does about it, and what a
+new firmware should do. The first part is about the FPGA and concerns any
+firmware. The second is about mistakes of the stock application: a new
+firmware does not inherit them, but a host program that talks to both has
+to know them.
+
+Unlike most of these files, **much of this was seen on a device**: a 2C72,
+with the stock and the patched application, a square wave on channel 1,
+over thousands of captures. Where a line is only read from code or only a
+guess, it says so. [../README.md](../README.md) has the measurements.
+
+The registers and transfers named here are in [fpga.md](fpga.md).
+
+## The FPGA
+
+### 1. One transfer in two hundred is not answered
+
+Asked for anything over SPI, the FPGA now and then takes no notice. Every
+byte read is `0xff`. Seen on the device:
+
+- It is so for every kind of read: a register (`a0`), one byte or two, and
+  the samples (`a4 01`), a thousand bytes or six thousand.
+- About once in two hundred transfers.
+- No waiting before or after the chip select goes low changes it, up to
+  1 ms of it.
+- Asked again, the FPGA answers. The same samples can be read as often as
+  wanted and come out the same.
+
+Not tried: a slower SPI clock than the stock 18 MHz, another SPI mode, a
+gap between the command bytes and the data. Whether the FPGA misses the
+falling edge of the chip select or the first clock is not known. These are
+the first things to try with a firmware of one's own, with a logic
+analyser on the four wires.
+
+What comes of an unanswered read depends on which one it is:
+
+| Read | What the stock firmware makes of `0xff` | Seen as |
+| --- | --- | --- |
+| Status, register `00` | "No capture yet": it tests `0xff` for that. | Nothing; the next poll answers. |
+| End address, register `03` | The screen code checks 0 to 3072, prints `bad end address` and draws nothing. The USB code does not check and reads from where `0xffff` leads. | Over USB: a capture of something old, the same picture each time, one in two hundred. |
+| Samples | Taken as they are. | A capture that is all 255, one in two hundred. |
+
+The stock code that reads samples for the screen (`0x0801cf94`) looks
+for this itself: on a read in which every byte is `0xff` it prints `error
+data` on the debug port. What it then does with the read was not followed. So do roll and scan, see
+[fpga.md](fpga.md). Only the code for USB took what came. On the device,
+with the scope on its screen at 500 ns/div, `error data` came twice in
+four seconds and `bad end address` once in three.
+
+**The patch**: reads the status and, if there is a capture, the end
+address up to three times until it is in range; if it never is, starts the
+scope again and reports no capture. Reads samples again if they are flat
+(one value all over, or the same two in turn with both channels on): the
+same again is a flat line, a difference means the read that was not flat is
+the true one, and two flat reads that differ are settled by a third. With
+that, 8000 captures in a row were all good.
+
+**A new firmware** should wrap every read:
+
+- A register read that is all `0xff` is read again, a few times. For the
+  status `0xff` cannot be told from a status that really is `0xff`, but no
+  such status was seen, and the stock firmware relies on that too.
+- The end address is checked against 0 to 3072 and read again if outside.
+- Samples: `0xff` all over is suspect and read again. A capture that is
+  really a flat line at the top reads the same twice, at the cost of one
+  more read. The check has to be on the raw bytes, before any correction
+  is applied.
+- Count the retries and make the count visible. The patch does, with device
+  read `0x52`; it is how one sees whether a change made things better.
+
+### 2. A write may not be heard either
+
+Not shown, but likely. Writes (`a8`) go the same way as reads, and the
+FPGA has no register to read a written value back from, so a write that
+was not heard is not noticed. Two things seen on the device would be
+explained by it:
+
+- **Captures that count up**: every sample one more than the one before,
+  through all values and round again. They came for a while, one in three
+  hundred, and then not at all for thousands of captures.
+- **Captures with the samples in every second byte**, 0 between them: one
+  in a hundred or two, of a single channel. It is so in the memory of the
+  FPGA: read again, it is the same. That is what a capture looks like
+  when the FPGA takes both channels in turn while one is off, which is what
+  register `0e` chooses. The stock firmware writes `0e` anew at every
+  restart.
+
+That these come from writes that were not heard is a guess. A firmware of
+one's own can test it: write register `0e` twice at each restart and see
+whether the every-second-byte captures go away.
+
+**A new firmware** should in any case:
+
+- Check each capture of a single channel for zeros in every second byte
+  and drop it. `hanteker_gui` does that today, for both firmwares.
+- Write a register again when in doubt: the writes are idempotent, except
+  the two that have side effects, the input stages (relay pulses, below)
+  and register `17`, which starts an acquisition.
+
+### 3. A restart needs the relays pulsed
+
+After a capture is read, the stock firmware starts the scope again with
+the function its Run key uses. That function writes the control bytes of
+both input stages anew, each with its relay coil bit set, 50 ms, then
+without, 50 ms: 200 ms for the two channels, and the reason the stock
+device gives four or five captures a second at best.
+
+Seen on the device, with the patch changing that timing:
+
+- The pulse cannot be left out. Without it the relay clicks and the
+  channel is as if AC coupled: a square wave ends up around the zero line
+  within three restarts.
+- While the scope runs on its own, capture after capture on its screen,
+  there is no restart, no pulse, and the coupling stays as it is.
+- 1 ms of pulse and 1 ms of waiting do, at 46 captures a second. 5 and
+  5 ms were used for the measurements. A pulse with no waiting after it
+  does not do: wrong levels, wrong amplitude, hardly a capture.
+- A channel that is off does not need the pulse.
+
+Why reading a capture makes the pulse necessary was not found. No other
+write of the restart goes to those registers. What the timings would be on
+another unit, at other scales than 50 mV, or with relays that have aged, is
+not known either.
+
+**The patch**: gives the pulse with a timing set over USB (device read
+`0x51`), for the restart only, and leaves out a channel that is off if
+asked to. A control byte that changes is still written the stock way.
+
+**A new firmware** has the chance to find out what the stock restart does
+that upsets the input stage, by leaving the writes of the restart out one
+at a time, and then perhaps needs no pulse at all. Until that is known:
+keep the pulse at every restart, with times that can be set, and do not
+restart more than a capture needs. A firmware that streams captures
+without restarting, as the stock screen does, avoids the matter.
+
+### 4. Reading a capture starts the scope again
+
+In the stock firmware, and so in the protocol as hosts know it: after the
+last packet of a capture went out over USB the scope is started, in
+trigger mode Single too. This is the stock code's doing, not the FPGA's
+(read from code). A new firmware is free to do otherwise, but then
+`hanteker_lib` sees another device than it expects.
+
+### 5. A capture does not say which channels it is of
+
+The sample memory holds bytes. With both channels on they alternate,
+channel 1 at even addresses; with one channel on every byte is that
+channel. Nothing in the memory or in the registers read back says which it
+was when the capture was taken.
+
+- After a channel is turned on or off, some of the next captures are still
+  in the old layout (seen on the device, over USB).
+- While the scope is stopped, turning a channel on or off only takes
+  effect with the next run; the settings read back over USB are those of
+  the capture held.
+
+**A new firmware** knows what it wrote to register `0e` before it started
+each acquisition, and should keep that with the capture instead of looking
+at the current settings when the samples are read. It can then send the
+layout along with the samples, which the stock protocol cannot.
+
+### 6. A capture comes whole or not at all
+
+There is nothing to read while the acquisition runs, in the normal mode:
+the status says "complete" or not. The time is the pre-trigger and
+post-trigger samples at the sample rate, 3072 sample periods with the stock
+settings, which is seconds to minutes at the slow time bases, plus the
+restart. The stock firmware switches to its scan and roll modes from
+100 ms/div on, where it reads the write address while the acquisition
+runs and shows the samples as they come. [fpga.md](fpga.md) has both.
+
+### 7. The interleaved samples do not match
+
+Below 1 us/div with one channel on, the two halves of the AD9288 sample
+the one channel in turn, and they differ by a few counts. The stock
+firmware measures the difference in its self-calibration and adds it to
+every second sample. Without it the trace has a sawtooth of that size on
+it. See [calibration.md](calibration.md).
+
+## The stock application over USB
+
+Read from its code, and each seen on the device. None of this is the
+FPGA's fault; a new firmware just must not copy it.
+
+### 8. A capture is handed out one packet per request
+
+Scope read `0x16` sends 64 bytes and waits to be asked again. Each asking
+waits for the main loop to come round, which also draws the screen: 6000
+bytes took 4.2 s with the screen on. The patch sends the whole capture for
+one request, 35 ms.
+
+### 9. A capture read that is left in the middle corrupts the settings
+
+The stock firmware keeps a position in the capture and does not check a
+request against it. A request for fewer bytes than the position, or for
+none, makes its count of bytes left negative, and up to 192 bytes of
+samples are copied to a reply buffer of 64. Behind that buffer are the
+settings of the generator, the cursors and the trigger, value and limits
+of each menu item, and the firmware saves them to flash. The trigger and
+cursor menus then go wrong until `Recall Default`. It happened to the
+device the patch was made on. The patch puts the position back to the
+start for such a request.
+
+### 10. More than 6144 bytes can be asked for
+
+The buffer holds 6144. The stock code fetches as many bytes as are asked
+for and writes behind it. Not kept from the stock code by the patch.
+
+### 11. The read of the whole memory does not arrive
+
+Scope read `0x17` puts up to 192 packets into the endpoint one after the
+other without waiting for any to be taken. The host gets whatever was
+there when it asked. The patch waits for each packet and ends with an
+empty one.
+
+### 12. A key is lost after each question
+
+The device never tells by itself what was changed with its keys, so a
+host has to ask, and the stock firmware ignores the first key pressed
+after each question. Seen on the device, and the cause is in the code:
+the function that runs USB commands, `0x08034184`, is handed the key the
+main loop has pending. Every command sets a flag, `0x2000cd27`, and at its
+end the function clears the pending key and the flag if the flag is set
+(`0x08034242`). So the first key after any command is dropped, whichever
+key it is. See [keys.md](keys.md).
+
+## For a new firmware, in short
+
+1. Every SPI read of the FPGA goes through one function that knows what a
+   plausible answer is, and asks again.
+2. The settings a capture was taken with are kept with the capture.
+3. Captures are checked before they are shown or sent: end address in
+   range, not all `0xff` unless read twice, not zero in every second byte.
+4. The restart, with its relay pulses, is one function with its times as
+   parameters, so that it can be tried.
+5. Counters for all of the above, readable from outside.

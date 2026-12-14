@@ -1,0 +1,154 @@
+# Power, timers, interrupts, housekeeping
+
+Marks: **C** certain, read from the code. **G** guessed from how the code
+uses it. Addresses are of the stock application `2021090901`. Nothing here
+was tried on a device unless it says so.
+
+## Found on the way
+
+- **Key code 4 is F1** (C): the bootloader drives row PD13 low, the other rows
+  (PD12, PC3, PB14, PB13) high, and reads column PB12 (`0x08001a30`..`0x08001ab4`).
+  Row PD13, column PB12 is code 4 of the application's scan.
+- **PE5 and PE3 are a two colour status LED**, not supplies (C that they are
+  indicators, G which colour): PE5 on and PE3 off when the scope runs
+  (`0x08013454`), the reverse when it is stopped (`0x0801329e`); the same pair
+  for generator output on/off (`0x0801c5dc`/`0x0801c604`); both off while the
+  backlight is dimmed (`0x08013856`); the bootloader blinks them in turn, 1 s
+  each, in DFU mode (`0x08002596`..`0x080025c2`). Set = lit.
+- **The MCU is never without power; "off" is STM32 STANDBY** (C, see Power below).
+- **`0x2000cd15` is the make of the MCU**, from the ROM table, and the
+  firmware behaves differently by it in flash writes, standby and the battery
+  reading. [clones.md](clones.md) has all of it.
+- **Calibration has copies in MCU flash** (C): after the read of the FPGA's
+  UFM (`0x080157e8`), main loads what the UFM did not give from MCU flash:
+  `CaliResult` (0x1f8 bytes, RAM `0x2000b8e0`) from `0x0806f000` if
+  `[0x2000ccdc] != 1` (`0x0801766a`), `CaliParam` (0xec bytes, RAM `0x2000c5e4`)
+  from `0x08059800` if `[0x2000ccdb] != 1` (`0x08014a60`), `CaliParam1` (0x10
+  bytes, RAM `0x2000cb9c`) from `0x0805c000` if `[0x2000ccdd] != 1`
+  (`0x08014ac4`). In this dump `0x08059800` and `0x0805c000` are blank and
+  `0x0806f000` holds data. So the unit data at `0x0806f000` is `CaliResult`.
+  [calibration.md](calibration.md) has the layout and the meaning.
+
+## Power (C unless marked)
+
+- PA0 = power key, active high, input with pull-down. It is the WKUP pin.
+- "Off" is STANDBY: `0x0801f6b6` = (FSMC clock off on MCU kinds 1 and 2), PWR
+  clock on, 20 ms, clear WUF, EWUP on, PDDS + CWUF + SLEEPDEEP, `wfi`. The key
+  wakes the MCU, which starts from reset, bootloader first.
+- PE1 = output, set first thing in main (`0x0801f654`, after EWUP is cleared).
+  The bootloader never sets it and its DFU mode leaves the screen dark, so
+  (G) PE1 switches the supply of everything but the MCU. Standby lets it go.
+- Key hold: the 1 ms interrupt counts PA0 high; after 3001 ms it calls power
+  off directly from the interrupt (`0x0803755a`). A press after a release that
+  lasted 3 samples sets flags for the main loop (`0x2000xxxx` at `0x080374e8`).
+- Power off is also called from the HardFault and MemManage handlers
+  (`0x0803e55e`, `0x0803e566`), after low battery (below), by the auto power
+  off, and from the system information screen.
+- Before a wanted power off the main loop saves the settings
+  (`0x08014788(3)`) and the `0x0805d000` record (`0x08014a22`).
+- Auto power off (`0x080138ca`): setting index at `settings + 0x14`, table at
+  RAM `0x20000228` of 64-bit seconds: 300, 600, 1200, 1800; index 4 = never.
+- Backlight dimming (`0x08013830`, time table next to it, 30 s and 60 s
+  entries): backlight to 30, both LEDs off; any key restores.
+
+## Pins of this area
+
+| Pin | Dir | Use | |
+| --- | --- | --- | --- |
+| PA0 | in, pull-down | power key, WKUP | C |
+| PE1 | out | supply enable for the rest of the board | G |
+| PA8 | AF PP | TIM1_CH1 PWM: backlight | C (level × 60), G that it is the backlight pin |
+| PB15 | AF PP | TIM1_CH3N, 110.6 kHz while the multimeter is on | C |
+| PC7 | AF PP | TIM8_CH2: buzzer | C |
+| PC5 | analog | ADC1 channel 15: battery | C |
+| PC1 | in, pull-down | external power (USB) present, high = yes | C read, G meaning |
+| PB7 | in, pull-up | charger status, low = charging | G |
+| PC0 | out | set by `0x0801f934(1)`: charge enable or charge current | G |
+| PC2 | out, low | set up with the charger pins, never changed | ? |
+| PC15 | out 2 MHz | high while PC1 is high, low otherwise (`0x08034188`, every pass of the USB poll): USB D+ pull-up | G |
+| PE5, PE3 | out | status LED pair | see above |
+| PB8 | out, low | set up with the LEDs, never changed (bootloader too) | ? |
+| PB9 | out, high | set in LCD init (`0x0800c022`) before the reset pulse, never cleared: LCD supply or backlight enable | G |
+| PA9, PA10 | AF PP, floating in | USART1 TX, RX: debug, 115200 8N1 | C |
+| PA3 | floating in | USART2 RX from the CS7721 | C |
+| PE0, PC4, PE6, PB0 | out | shift registers of the multimeter | C |
+
+PC13..PC15 as GPIO: `0x080376dc` turns backup access on, LSE off, tamper pin
+off (`BKP_CR`, `BKP_CSR` = 0). That is the only use of BKP; the RTC is not
+used. No watchdog: IWDG and WWDG are never touched.
+
+## Battery (C)
+
+- ADC1, PCLK2/8 = 9 MHz, single conversions, 71.5 cycles, internal reference
+  on. `0x0801fb86` converts channel 15 then channel 17 (Vrefint);
+  `0x0801fbea` averages 20 of each into `0x2000cc50` and `0x2000cc52`.
+- `V = adc15 * 12 / 10 / adc17 * 3 / 2` (`0x08014ba4`), i.e. Vrefint taken as
+  1.2 V and (G) a divider of 2:3. With MCU kind 3 the 12 is 8. Without
+  external power 0.103 V is taken off. Kept in `0x2000cc54` (float).
+- Level steps compared against: 4.1, 4.0, 3.85, 3.75, 3.6, 3.5, 3.4, 3.3,
+  3.25, 3.2, 3.1 V (`0x08014c32`..`0x08015400`), with hysteresis on the last
+  value (`0x2000ca90`). Which step draws which icon was not read.
+- Empty: `Power Off After 5s` (`0x08006358`), a counter `0x2000cd16` goes up
+  once a pass, at 5 power off (`0x080369a0`).
+- Charging state: `0x0801f97a` debounces PB7 while PC1 is high into
+  `0x20002038`/`0x20002039` (counts to 7 and 8, 100 max). `0x0801fa7e` drives
+  PC0 from `0x2000cd06` and PC1.
+
+## Timers (C)
+
+| Timer | Set up at | Period | Use |
+| --- | --- | --- | --- |
+| SysTick | `0x0800c6d8` | HCLK/8 = 9 MHz, no interrupt | `delay_ms` (load `n * 9000`, at most 1864 ms a call) and `delay_us` (`n * 9`), both busy-wait on COUNTFLAG |
+| TIM1 | `0x08037234` | PSC 0, ARR 650: 110.6 kHz | CH1 (PA8) PWM2, CCR1 = level × 60 (`0x0800c53e`; 600 at start, 30 dimmed). CH3N (PB15) PWM2, CCR3 651 = off, 300 = on |
+| TIM4 | `0x0803743e` | PSC 719, ARR 99: 1 kHz, update interrupt | the tick, see below |
+| TIM8 | `0x08037356` | PSC 719, ARR 32: 3.03 kHz | CH2 (PC7) buzzer: PWM1 with CCR2 = 16 is on (`0x08037400`), forced inactive is off (`0x08037432`) |
+
+TIM2, 3, 5, 6, 7 are named only in `TIM_DeInit`'s table. No DAC, I2C, CAN, SPI2/3.
+
+TIM4 interrupt `0x0803749e`, every 1 ms:
+- counts ms at `[0x08037624]`; every 1000 sets a once-a-second flag;
+- the power key, see Power above;
+- every 20 ms: stops the click (the counter at `[0x08037648]` is set to 60 by
+  a click and loses 20 a scan: about 40 ms of tone), scans the keys
+  (`0x08037918`), keeps three scans; three equal scans make the key. On
+  release it clicks if the sound is on; while held it counts the hold.
+
+## Interrupts (C)
+
+Priority grouping `0x500`: 2 bits preempt, 2 bits sub. Enabled:
+
+| IRQ | Handler | Preempt/sub | What |
+| --- | --- | --- | --- |
+| 19 USB_HP | `0x0803e57a` → `0x0803dbf8` | 2/0 | ST library `CTR_HP` |
+| 20 USB_LP | `0x0803e582` → `0x0803e4d8` | 2/1 | USB |
+| 30 TIM4 | `0x0803749e` | 1/1 | tick, keys, power key |
+| 38 USART2 | `0x0802a2b4` | 1/3 | multimeter byte |
+
+SysTick handler is an empty `bx lr`. HardFault and MemManage power the device
+off. SDIO (`0x0803e58a`) and DMA2_4_5 (`0x0803e592`) have handlers left over
+from ST's SD example; they are never enabled. All others are the default loop.
+
+## Start-up order (main `0x080364ec`) and its delays (C)
+
+vector table to `0x08005000` → PA0/PE1 → priority grouping → SysTick → USART1
+→ LCD init (PB9 high, 100 ms; reset PD3 low 100 ms, high 100 ms, twice, the
+first to read the ID; 120 ms after sleep-out) → 100 ms → TIM1 → CCR3 off →
+LEDs → SPI1/FPGA pins → USB interrupts, clock → 200 ms → PC15/BKP → ADC →
+charger pins → TIM4 → TIM8 → charger pins again → key pins → MCU kind →
+`0x0805d000` record → calibration from the UFM, fallbacks from flash →
+snapshot → settings (`0x08014868(3)`; invalid → `Recall Default Setup`) →
+factors checked → generator presence → LED "running" → shift registers and
+USART2 → mode by `0x2000cb8c` (0 scope, 1 multimeter, 2 generator).
+
+## USART1 debug output
+
+115200 8N1 on PA9, always on, blocking (`0x0802a268` waits for TC). The
+firmware prints a great deal: every calibration value at start, the function
+names of the multimeter (`DMM_Mea_DCV`...), `freq = %d`, `amp_value = %d`,
+`offset = %f`, `******BAT_Voltage = %f,ADC_ConvertedValue[0] = %d...` once a
+battery check, `start = %x,end = %x, page_num = %d` on each flash write,
+`FLASHStatus`, `MachXO2->BUSY`, `bad end address`, `restart`, `Recall Default
+Setup`, `Power Off After 5s`, `j_id`, `LCD_ID`. All of them with addresses:
+they are easy to list with `strings`. A serial adapter on the debug pads shows what the stock
+firmware does while it runs, which is the cheapest way to check anything
+written here on a device.

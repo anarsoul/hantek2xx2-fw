@@ -1,0 +1,185 @@
+# Calibration
+
+Where the device keeps what is its own, how the stock firmware applies it,
+and what can be made anew if it is lost.
+
+Marks: **[C]** certain, read from the code. **[G]** guessed from how a value
+is used. Addresses are of the stock application `2021090901` unless they
+start with `0x2000`, which are its variables. Nothing here was tried on a
+device unless it says so.
+
+## Where it is
+
+In the UFM of the MachXO2, read at every start (`0x080157e8`, from
+`0x08036572`) and written by `0x08015690`. One record of 760 bytes; 768 are
+read, 48 pages of 16 are written. **[C]**
+
+| Offset | Size | RAM | What |
+| --- | --- | --- | --- |
+| 0 | 504 | `0x2000b8e0` | `CaliResult`, what the self-calibration makes |
+| 504 | 236 | `0x2000c5e4` | `CaliParam`, what the factory writes |
+| 740 | 16 | `0x2000cb9c` | Current ranges of the multimeter |
+| 756 | 1 | `0x2000ccdb` | 1 if `CaliParam` was written to the UFM |
+| 757 | 1 | `0x2000ccdc` | 1 if `CaliResult` was written to the UFM |
+| 758 | 1 | `0x2000ccdd` | 1 if the 16 bytes at 740 were written to the UFM |
+
+`CaliResult`, all little endian (the names are those of the debug texts):
+
+| Offset | Type | Name |
+| --- | --- | --- |
+| 0 | int32 [2][2][10] | `bias_zero[chn_mode][ch][volt]`: offset DAC value that puts the trace at position 0 |
+| 160 | int32 [2][2][10] | `bias_up`: the same for position +100 (4 divisions up) |
+| 320 | int32 [2][2][10] | `bias_dn`: the same for position -100 |
+| 480 | int32 | Mean ADC value of channel 1, both channels on, coupling GND, position 0 ("ch1 gnd") |
+| 484 | int32 | The same for channel 2 |
+| 488 | uint8 [2] | Per channel: which half of the interleaved samples gets the correction, 0 or 1 |
+| 492 | int32 [2] | Per channel: the correction, in ADC counts |
+| 500 | uint8 | 1 once the interleave correction was measured |
+
+`chn_mode` is 0 with one channel on and 1 with both; `ch` 0 or 1; `volt` the
+scale index 0 (10 mV) to 9 (10 V).
+
+`CaliParam`:
+
+| Offset | Type | Name |
+| --- | --- | --- |
+| 0 | uint8 | Flag, 1 when the gains were written |
+| 4 | float [2][2][10] | `volt_cali_data[chn_mode][ch][volt]`: gain correction |
+| 164 | uint8 | `dds_cali_flag` |
+| 168 | float | `dds_cali_data`: amplitude factor of the generator |
+| 172 | float | `dds_horiz_cali_data`: offset of the generator, volts |
+| 176 | uint8 | `dmm_cali_flag` |
+| 180 | float | `A_Cal_Factor` |
+| 184 | char [52] | `Serial_Number`, text, 0 at the end |
+
+The 16 bytes: `dmm_dcma_cali_flag` (+0), `DCMA_Cal_Factor` float (+4), a
+flag (+8), `ACMA_Cal_Factor` float (+12).
+
+## The copies in the flash of the MCU
+
+After the UFM is read, each part whose flag is not 1 is read from the MCU's
+flash instead (`0x08036576` to `0x08036596`): **[C]**
+
+| Part | Page | Read by | Written by |
+| --- | --- | --- | --- |
+| `CaliResult`, 504 bytes | `0x0806f000` | `0x0801766a` | `0x0801764e`: at the end of the self-calibration and by USB device setting `0x0b` |
+| `CaliParam`, 236 bytes | `0x08059800` | `0x08014a60` | not found in this version |
+| The 16 bytes | `0x0805c000` | `0x08014ac4` | not found in this version |
+
+So `0x0806f000` is a second copy of `CaliResult` only, used only if the
+UFM says it has none. **A backup of the MCU's flash does not hold the gains,
+the serial number or the factors of the multimeter and the generator of a
+device that keeps them in the UFM**: on the 2C72 dumps `0x08059800` and
+`0x0805c000` are blank.
+
+What the dumps show:
+
+- The five dumps of the one 2C72 have the same `0x0806f000`, and it decodes
+  with the layout above: `bias_zero[0][0]` = 33407, 33983, 35711, 38655,
+  44543, then 33399 ... 44543 for the scales with the attenuator;
+  `bias_up - bias_zero` = 512, 1024, 2560, 5184, 10368, in step with the
+  scales 10, 20, 50, 100, 200 mV. Tail: gnd -116 and -111, interleave flags
+  1 and 0, corrections -6 and 6, valid 1.
+- The two dumps of the 2D72 (the same device, serial `CN19010072001598-70`)
+  have `0x08059800` filled: `volt_cali_data` 1.0537 for the scales 0 to 4
+  and 1.0869 for 5 to 9 of channel 1 alone, 1.0537 and 1.0801 for channel 2
+  alone, 1.0713 and 1.1025, 1.0801 and 1.1182 with both on;
+  `dds_cali_data` 0.8867, `dds_horiz_cali_data` -0.0172, `A_Cal_Factor`
+  1.0732. So the factory measures one gain for each of the two attenuator
+  settings, per channel and channel mode: 8 numbers.
+- Its `0x0806f000` does not fit the layout above: the numbers come in
+  threes (54079, 43775, 33407: up, zero, down). It was written by an older
+  firmware with another layout and is not used any more if the UFM has a
+  `CaliResult`. **[G]**
+
+## How it is applied
+
+Offset DAC (`0x0800effc` channel 1, `0x0800f244` channel 2). With `p` the
+position in screen units, -100 to 100, negated if the channel is inverted
+(`0x2000cc88[ch]`), and `m` = channels on less 1:
+
+    p >= 0:  dac = bias_zero[m][ch][v] + p * (bias_up[m][ch][v] - bias_zero[m][ch][v]) / 100
+    p <  0:  dac = bias_zero[m][ch][v] + p * (bias_zero[m][ch][v] - bias_dn[m][ch][v]) / 100
+
+written as 16 bits to register 0a or 0c. **[C]** The offset is made by the
+FPGA from that number; whether as PWM or as a serial DAC is not visible
+from the MCU. A flag, `0x2000ccde`, would map -100..100 straight to
+0..65535; nothing sets it.
+
+Samples for USB (`0x0801cb50`), `raw` the byte from the FPGA, `pos` the
+position of the channel, `g = volt_cali_data[m][ch][v]`:
+
+    one channel on:   y = (raw - pos - 128) * g + pos + 128
+    both channels on: y = (raw - pos - 100) * g + pos + 100
+
+then, with one channel on and the time base index below 7 (interleaved
+sampling), `CaliResult[492 + 4 * ch]` is added to every second sample:
+which ones is told by the flag at `488 + ch` and by whether the start
+address is even. The result is limited to 0..255. **[C]** The display path
+(`0x0801cf94`) was not read to the end; it uses the same tables.
+
+The trigger level is not corrected: register 03 gets the level as it is.
+
+## The self-calibration (`0x080177fc`)
+
+Started from the Utility menu (`0x08020f58`) and by USB scope setting `0x17`
+(`0x080320b4`). **[C]**, all of it:
+
+1. Run if stopped. Remember both scales and the time base. Time base index
+   7 (1 us). Trigger item +30 to 1. Normal mode. Show `Calibrating`. Both
+   couplings to 1.
+2. For `chn_mode` 0 and 1, for `ch` 0 and 1: turn on channel 1 alone
+   (`0x080175c4`), channel 2 alone (`0x080175f2`) or both (`0x08017620`).
+   For the scale 9 down to 0, if the channel is on, for the targets +100,
+   -100 and 0 in this order:
+   - Binary search for the offset DAC value between 0 and 65535: write it
+     to register 0a or 0c, wait 50 ms, start a capture (`0x08010320`), wait
+     for it, take the mean of 1200 samples (`0x0801460c`), and compare it
+     with the target. Within 2: done. The same value five times in a row:
+     the search starts again with one bound reset.
+   - Store the value in `bias_up`, `bias_dn` or `bias_zero`.
+   - Key code 3 at any time aborts and restores the settings.
+3. Both channels on, coupling GND, positions 0, 50 ms, one capture: the
+   means of the two channels go to offsets 480 and 484.
+4. For each channel alone, time base index 5 (200 ns), coupling 0, 50 ms:
+   read 200 samples from address `2 * E - 1000` (`0x0801347c`,
+   `0x0801ce30`), take the mean of the even and of the odd ones, correct
+   both with the gain, and store the difference and which half is the
+   farther from the position. Then the valid byte at 500.
+5. Write `CaliResult` to the UFM (`0x08015690` with 0) and to
+   `0x0806f000`.
+6. `Calibration Completed`, `Press any key to exit`, unless started from
+   USB. Restore scales and time base.
+
+Writing the UFM (`0x08015690`): read the whole record, replace the part,
+then `74 08 00 00` (enable), poll busy, `0e 08 00 00` (erase UFM), poll
+busy, 50 ms, enable again, `47` (address to UFM), 50 ms, 48 times
+`c9 00 00 01` plus 16 bytes with a poll of busy after each, `26 00 00`
+(disable), 8 times `ff`. Reading: `74 08 00 00`, poll, `47 00 00 00`,
+`ca 10 00 31` and the pages, `26 00 00`, `ff` times 8.
+
+The calibration uses no signal: it moves the trace with the offset DAC and
+looks at the ADC. The inputs are to be left open or shorted: a signal on
+them would spoil the means. **[G]** from what it measures; the menu text
+that tells the user was not looked for.
+
+## What can be rebuilt
+
+- `CaliResult`, all of it, by running the self-calibration. An open
+  firmware needs the same three numbers per scale, channel and channel
+  mode, and can find them the same way.
+- `volt_cali_data`: not rebuilt by the device. The stock firmware takes it
+  from USB, device setting `0x06`, and saves it (`0x08033564`). It is 8
+  different numbers on the device seen, about 1.05 to 1.12, and can be
+  measured again with a known DC voltage on each channel in each attenuator
+  range, one and two channels on. With 1.0 the amplitudes are 5 to 12 % off.
+- Generator factors: device setting `0x07`. Multimeter: `0x08`
+  (`A_Cal_Factor`), `0x0e` (`DCMA_Cal_Factor`), `0x0f` (`ACMA_Cal_Factor`).
+  Each needs a reference to measure against.
+- Serial number: device setting `0x09`. It is printed on the device, and
+  its end, `-70` or `-40`, is what the firmware makes the model from.
+- Device setting `0x0b` writes `CaliResult` values from USB and saves them
+  to `0x0806f000` only.
+
+Before any write to the UFM, or any firmware that might do one, the 768
+bytes of the UFM should be read out and kept: nothing else has them.

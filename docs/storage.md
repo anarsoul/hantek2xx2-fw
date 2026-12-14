@@ -1,0 +1,60 @@
+# What is kept in the flash of the processor
+
+Marks: **C** certain, read from the code. **G** guessed from how the code
+uses it. Addresses are of the stock application `2021090901`. Nothing here
+was tried on a device unless it says so.
+
+## The writer and reader (C)
+
+`0x0801f736(first, last, length, data, [sp] = show progress)`: for each page
+of 2 KB: unlock, clear flags (`0x34`), erase page, then program half-words,
+**with `delay_ms(1)` after every half-word**: a full page takes over a
+second, the 0x1f8 settings record about 0.25 s. Always whole pages from their
+start; nothing is merged with what was there. Interrupts are masked during it
+on MCU kind 1 only. `0x0801f700(address, length, destination)` is a byte copy.
+
+## Map (C for addresses and lengths)
+
+| Address | Length | RAM | What | Written by |
+| --- | --- | --- | --- | --- |
+| `0x0804b000` | 0x50 | `0x2000c6f0` (`settings + 0x20`) | header of the kept capture | `0x080138f8` |
+| `0x0804b800` | up to 0x1800 | `0x20005044` | its samples, channel 1 (length at `settings + 0x58`) | the same, second call |
+| `0x0804d000` | up to 0x1800 | `0x20006844` | its samples, channel 2 (`settings + 0x5a`) | the same |
+| `0x0804e800` | 0x42 | `0x2000c872` | index of the saved waveforms (which slots hold data: `+0x18 + n`) | `0x08013d6e` |
+| `0x0804f000` + n × 0x1800, n = 0..5 | two parts, at `+0` and `+0x800` | | the six saved waveforms ("Save"/"Recall"): `0x0804f000`, `0x08050800`, `0x08052000`, `0x08053800`, `0x08055000`, `0x08056800`; inner layout not read | `0x08013e80`..`0x08013eda` |
+| `0x08058000` | 0x1f8 | `0x2000bad8` | settings, Custom1 | `0x08014788(1)` |
+| `0x08058800` | 0x1f8 | | settings, Custom2 | `0x08014788(2)` |
+| `0x08059000` | 0x1f8 | | settings, current | `0x08014788(3)` |
+| `0x08059800` | 0xec | `0x2000c5e4` | `CaliParam` fallback (blank here) | not found in MCU-flash writers: read only |
+| `0x0805a000`..`0x0805b800` | 4 × 0x400 | `0x2000b2bc` | arbitrary waveforms 1..4 | `0x0801c9a4` |
+| `0x0805c000` | 0x10 | `0x2000cb9c` | `CaliParam1` fallback (blank here) | read only |
+| `0x0805d000` | 0xea | `0x2000c4f8` | start screen record (`StartDisp`, the boot logo text; byte 1 = valid) | `0x08014a22`, at power off |
+| `0x0805d800` | 2 | `0x2000cc86` | generator override, see [fpga.md](fpga.md) | `0x08015540` |
+| `0x0806f000` | 0x1f8 | `0x2000b8e0` | `CaliResult`, see [calibration.md](calibration.md) | `0x08017664` |
+
+The twelve calls of the writer: `0x08013918`, `0x08013962` (kept capture);
+`0x08013d6e`, `0x08013e80`, `0x08013e98`, `0x08013eb2`, `0x08013eda` (saved
+waveforms and their index); `0x0801485e` (settings); `0x08014a38` (start
+record); `0x08015556` (generator override); `0x08017664` (`CaliResult`);
+`0x0801c9e8` (arbitrary waveform).
+
+## The settings record, 0x1f8 bytes (C)
+
+| Offset | Length | From RAM | What |
+| --- | --- | --- | --- |
+| 0 | 1 | | 1 = valid; anything else → defaults at start |
+| 1, 2 | 1, 1 | `0x0800ce24()`, `0x0800ce34()` | two UI state bytes (G: menu ids) |
+| 4 | 0x10 | `0x2000cb8c` | mode (byte 0: 0 scope, 1 multimeter, 2 generator), run state (byte 2) |
+| 0x14 | 0xb8 | `0x2000c6d0` | system settings: backlight level `+8`, auto power off index `+0x14`, kept-capture header `+0x20`, ... |
+| 0xcc | 0x18 | `0x2000ca4c` | (`+6` copied to `0x2000ccd2` at start) |
+| 0xe4 | 0x24 | `0x2000c990` | trigger menu |
+| 0x108 | 2 × 0x4a | `0x2000c788`, `+0x4a` | the two channels (copied as two overlapping blocks of 0x94) |
+| 0x19c | 0x2a | `0x2000c964` | cursors |
+| 0x1c8 | 0x30 | `0x2000c934` | generator settings, see [fpga.md](fpga.md) |
+
+In the dump the generator part at `0x080591c8` is filled with `0x82`: the
+samples of the bad capture read that [../README.md](../README.md) tells of.
+
+Serial number: in `CaliParam + 0xb8` (RAM `0x2000c69c`), from the UFM, or
+from `0x08059800`. Language: within the system settings block; offset not
+read.
