@@ -27,6 +27,8 @@ cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }
 # The bootloader leaves VTOR at 0x08000000: see docs/bootloader.md.
 cortex-m-rt = { version = "0.7.5", features = ["set-vtor"] }
 embedded-graphics = "0.8"
+embassy-usb = { version = "0.6", default-features = false }
+embassy-futures = "0.1"
 
 [profile.dev]
 opt-level = 1

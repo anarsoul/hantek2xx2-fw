@@ -8,7 +8,7 @@ use embassy_stm32::gpio::{Input, Pull};
 use embassy_stm32::pac;
 use embassy_stm32::pac::adc::vals::SampleTime;
 use embassy_stm32::pac::gpio::vals::{CnfIn, Mode};
-use embassy_stm32::peripherals::{ADC1, PB7, PC1, PC5};
+use embassy_stm32::peripherals::{ADC1, PB7, PC5};
 use embassy_stm32::{Peri, rcc};
 use embassy_time::{Duration, Ticker, Timer};
 
@@ -16,6 +16,7 @@ use crate::mcu::Kind;
 use crate::power;
 use crate::println;
 use crate::ui::{EVENTS, Event};
+use crate::usb;
 
 const BATTERY_CHANNEL: u8 = 15;
 const REFERENCE_CHANNEL: u8 = 17;
@@ -139,8 +140,6 @@ pub struct Pins {
     pub adc: Peri<'static, ADC1>,
     /// The battery, through a divider.
     pub battery: Peri<'static, PC5>,
-    /// High with external power.
-    pub external: Peri<'static, PC1>,
     /// Low while the charger charges.
     pub charging: Peri<'static, PB7>,
 }
@@ -149,7 +148,6 @@ pub struct Pins {
 /// turns the device off when the battery is empty.
 #[embassy_executor::task]
 pub async fn task(pins: Pins, kind: Kind) {
-    let external = Input::new(pins.external, Pull::Down);
     let charging = Input::new(pins.charging, Pull::Up);
     let mut adc = Adc::new(pins.adc, pins.battery).await;
 
@@ -167,7 +165,8 @@ pub async fn task(pins: Pins, kind: Kind) {
         let raw_battery = sum_battery / AVERAGE;
         let raw_reference = sum_reference / AVERAGE;
 
-        let on_external = external.is_high();
+        // PC1, which the USB task looks at.
+        let on_external = usb::external_power();
         let mut mv = battery_mv(raw_battery, raw_reference, kind);
         if !on_external {
             mv = mv.saturating_sub(ON_BATTERY_DROP_MV);

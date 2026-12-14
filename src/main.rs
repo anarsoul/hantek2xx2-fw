@@ -17,6 +17,8 @@ mod mcu;
 mod power;
 mod ufm;
 mod ui;
+mod usb;
+mod usb_driver;
 
 use embassy_executor::Spawner;
 use embassy_stm32::Config;
@@ -90,13 +92,21 @@ async fn main(spawner: Spawner) {
             battery::Pins {
                 adc: p.ADC1,
                 battery: p.PC5,
-                external: p.PC1,
                 charging: p.PB7,
             },
             mcu.kind,
         )
         .unwrap(),
     );
+    usb::start(usb::Pins {
+        usb: p.USB,
+        dp: p.PA12,
+        dm: p.PA11,
+        pull_up: p.PC15,
+        external: p.PC1,
+        charge: p.PC0,
+        charge_low: p.PC2,
+    });
     spawner.spawn(buzzer::task(p.TIM8, p.PC7).unwrap());
     spawner.spawn(
         keys::task(keys::Pins {

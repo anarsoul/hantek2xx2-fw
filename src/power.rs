@@ -21,6 +21,7 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Ticker, Timer};
 
 use crate::buzzer;
+use crate::console;
 use crate::console::Emergency;
 use crate::println;
 
@@ -46,6 +47,7 @@ const IRQ_WORDS: usize = 2;
 /// runs is the bootloader.
 pub fn off() -> ! {
     cortex_m::interrupt::disable();
+    console::flush();
 
     // With this bit set standby keeps the core running and ends in a
     // reset. `main` leaves it clear; this is for a panic before that.
@@ -210,12 +212,14 @@ async fn off_task() {
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     cortex_m::interrupt::disable();
+    console::flush();
     let _ = writeln!(Emergency, "\n{info}");
     off()
 }
 
 #[exception]
 unsafe fn HardFault(frame: &ExceptionFrame) -> ! {
+    console::flush();
     let _ = writeln!(Emergency, "\nHardFault, pc = {:#010x}", frame.pc());
     off()
 }

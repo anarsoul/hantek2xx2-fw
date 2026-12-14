@@ -137,6 +137,47 @@ Kind 3, with this firmware:
   well and nothing of this kind; that was not tried.
 - `PWR_CSR` has bit 3 set after a wake-up from standby, a bit ST does not
   define. See [power.md](power.md).
+- **Which chip.** Of the copies compared at
+  [blaatschaap.be](https://www.blaatschaap.be/?p=166) only the HK32F103
+  of Hangshun has no JEP106 code in its ROM table, so kind 3 is most
+  likely an HK32F103VET6. Not checked against the marking of the chip.
+- **USB does not work with embassy's driver** (embassy-stm32 0.6.0), which
+  counts on what ST's part does by itself. `src/usb_driver.rs` is used
+  instead; with it the unit enumerates and the serial port works on a
+  Linux host with xHCI and on one with EHCI (a Pinebook). What was seen,
+  with the registers of the peripheral traced in the interrupt:
+  - With embassy's driver the interrupt came without end with `RESET`
+    set in `ISTR`, the bus idle (`FNR` `9800`), and nothing else ran, not
+    even the task that should have dealt with the reset. With the
+    peripheral suspended (`FSUSP`, `LP_MODE`) or not. Why was not found;
+    the driver here does its part of a reset in the interrupt, clears all
+    of `ISTR` before the interrupts are let in, as ST's library does, and
+    masks the reset interrupt for 2 ms after each.
+  - The endpoint registers hold what they held before when the interrupt
+    of a bus reset comes. Whether the hardware clears them later, as
+    ST's does at once, is not known: the driver makes them zero itself.
+  - At the first interrupt after the peripheral is let out of its forced
+    reset, a write to `EP0R` did not take: it read `0000` after. One
+    tick of 30 us later the same write did.
+  - After the SETUP packet of a request without a data stage
+    (`SET_ADDRESS`), a packet went from endpoint 0 to the host within
+    60 us, before the driver had put one there and with `STAT_TX` reading
+    NAK at the start and at the end of the interrupt of the SETUP packet.
+    The driver's own packet was then never fetched, the address never
+    set, and the host gave up. Hangshun's application note 19,
+    ["HK32F103xC/D/E USB enumeration
+    analysis"](https://mcu.eetrend.com/content/2022/100561458.html), has
+    what seems to be the same thing: the chip sets `STAT_TX` to VALID by
+    itself on a SETUP packet after the address was set. The driver sets
+    the length of that packet to zero at every SETUP packet and takes a
+    packet it did not send for the status stage. Requests with data to
+    the host were not affected.
+  - embassy's driver reads a SETUP packet again and again, without
+    waiting, when its length is not 8; seen as a hang of everything
+    below the task of USB. Not a matter of the chip.
+- The stock firmware never suspends the USB peripheral: its interrupt
+  handler (`0x0803e4d8`) knows `CTR` and `RESET` only, and clears `RESET`
+  by writing `0000fbff` to `ISTR`.
 
 ## The bootloader
 
