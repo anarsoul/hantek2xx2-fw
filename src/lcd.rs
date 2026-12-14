@@ -209,6 +209,26 @@ impl Lcd {
         channel.enable();
     }
 
+    /// Writes an area that was composed elsewhere. `top` is from the top
+    /// of the screen; `pixels` are in the order of the panel: column by
+    /// column from the left, each from the bottom upwards. Nothing is
+    /// drawn if the area is not wholly on the screen or the pixels are
+    /// not as many as it has.
+    pub fn blit(&mut self, x: u16, top: u16, width: u16, height: u16, pixels: &[u16]) {
+        if width == 0
+            || height == 0
+            || x + width > WIDTH
+            || top + height > HEIGHT
+            || pixels.len() != width as usize * height as usize
+        {
+            return;
+        }
+        self.set_window(x, HEIGHT - top - height, x + width - 1, HEIGHT - 1 - top);
+        for &pixel in pixels {
+            data(pixel);
+        }
+    }
+
     /// Makes what is written next fill x0 to x1 and y0 to y1, both ends
     /// included, column by column from the left, each from y0 upwards.
     fn set_window(&mut self, x0: u16, y0: u16, x1: u16, y1: u16) {

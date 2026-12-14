@@ -32,6 +32,18 @@ Time base and trigger:
 - How the two halves of the ADC differ on CH2 with the interleaved
   sampling, and its correction from the calibration.
 
+The screen (`src/ui/`), built and not run at all yet:
+
+- The strip renderer: the grid, the traces at a pixel a count, the
+  marks of 0 V, of the trigger level and of the trigger in time, and
+  that nothing flickers. The console says once a second how long a
+  redraw of all strips took; `design/ui.md` asks for 20 a second.
+- The colours of `design/ui.md` on the panel: whether the dots of the
+  grid can be seen and the two channels told apart.
+- That the keys and the remote control still answer while the traces
+  are redrawn.
+- No marks of the trigger in the roll.
+
 Remote control (`docs/scpi.md`); only `*RST`, `SING`, `*OPC?` and a
 capture of CH1 read with `tools/scpi.py --csv` were run on a device:
 
@@ -59,8 +71,6 @@ capture of CH1 read with `tools/scpi.py --csv` were run on a device:
 - A write of a register other than `06` and `08` that is not heard is
   not found out, see "A write may not be heard either" in
   `docs/quirks.md`.
-- In the roll the marks of the trigger stay on the screen and mean
-  nothing.
 - The line of the console once a second still has `first edge` and
   `even less odd`, which were for finding out the interleaved sampling.
 - OpenOSC Panel (https://fyfar.github.io/openosc-panel/) does not find

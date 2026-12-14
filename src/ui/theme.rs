@@ -1,21 +1,49 @@
 //! The colours and the places of what is on the screen, in the
-//! coordinates of embedded-graphics: y from the top.
+//! coordinates of embedded-graphics: y from the top. See `design/ui.md`.
 
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 
-pub const BACKGROUND: Rgb565 = Rgb565::new(10, 20, 10);
-pub const LEFT: i32 = 6;
-pub const LINE_HEIGHT: i32 = 18;
-/// Characters of the font that fit in a line.
-pub const COLUMNS: usize = 34;
+use crate::fpga;
 
-/// Where the trace is drawn: 12 divisions of 25 pixels across, and the
-/// 256 values of a sample on what is left below the text.
-pub const TRACE_LEFT: i32 = 10;
-pub const TRACE_TOP: i32 = 134;
-pub const TRACE_HEIGHT: i32 = 104;
-pub const TRACE_BACKGROUND: Rgb565 = Rgb565::BLACK;
+/// A colour from its usual three bytes.
+pub const fn rgb(r: u8, g: u8, b: u8) -> Rgb565 {
+    Rgb565::new(r >> 3, g >> 2, b >> 3)
+}
 
-/// The colours of the two channels.
-pub const CHANNEL_COLOURS: [Rgb565; 2] = [Rgb565::YELLOW, Rgb565::new(16, 45, 29)];
+/// Behind the traces.
+pub const BACKGROUND: Rgb565 = Rgb565::BLACK;
+/// Behind the text above and below the traces.
+pub const BAR: Rgb565 = rgb(0x1c, 0x1c, 0x1c);
+pub const TEXT: Rgb565 = rgb(0xd1, 0xd1, 0xd1);
+pub const ERROR: Rgb565 = Rgb565::RED;
+/// The two channels.
+pub const CHANNEL_COLOURS: [Rgb565; 2] = [rgb(0xfa, 0xc7, 0x75), rgb(0x85, 0xb7, 0xeb)];
+/// The marks of the trigger.
+pub const TRIGGER: Rgb565 = rgb(0xef, 0x9f, 0x27);
+/// The dots of the divisions.
+pub const GRID_DOTS: Rgb565 = rgb(0x3a, 0x3a, 0x3a);
+/// The frame and the two lines through the middle.
+pub const GRID_LINES: Rgb565 = rgb(0x5e, 0x5e, 0x5e);
+
+/// The line of text above the traces, and that below them.
+pub const STATUS_TOP: i32 = 0;
+pub const LABELS_TOP: i32 = 216;
+pub const LABELS_HEIGHT: i32 = 24;
+/// Where a line of text begins, and the characters that fit in it.
+pub const TEXT_LEFT: i32 = 6;
+pub const TEXT_COLUMNS: usize = 34;
+
+/// The area that is drawn in strips: the whole width of the screen, with
+/// the grid in it and the marks left and right of the grid.
+pub const AREA_TOP: i32 = 16;
+pub const AREA_HEIGHT: i32 = 200;
+/// The grid: 12 by 8 divisions of 25 pixels. A count of a sample is a
+/// pixel.
+pub const GRID_LEFT: i32 = 10;
+pub const GRID_WIDTH: i32 = fpga::COLUMNS as i32;
+pub const DIVISION: i32 = 25;
+/// Dots of a division line are this far apart.
+pub const DOTS: i32 = 5;
+/// The row of a sample at the middle, `fpga::MIDDLE`, which is 0 V.
+pub const ZERO_Y: i32 = AREA_TOP + AREA_HEIGHT / 2;

@@ -1,0 +1,78 @@
+//! A strip of the screen that is composed in RAM and sent to the panel
+//! whole, so that nothing half drawn is ever seen. See "Rendering" in
+//! `design/ui.md`.
+//!
+//! The screen has no frame buffer: 64 KB of RAM do not hold one. A strip
+//! is 20 columns of the area of the traces, 8000 bytes.
+
+use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::prelude::*;
+
+use super::theme::{AREA_HEIGHT, AREA_TOP};
+use crate::lcd::{self, Lcd};
+
+/// Columns of a strip.
+pub const WIDTH: i32 = 20;
+/// Strips of the screen.
+pub const COUNT: i32 = lcd::WIDTH as i32 / WIDTH;
+
+const HEIGHT: usize = AREA_HEIGHT as usize;
+
+/// The pixels are kept in the order the panel takes them: column by
+/// column from the left, each from the bottom upwards. What is drawn is
+/// given in the coordinates of the screen; what is not in the strip is
+/// left out.
+pub struct Strip {
+    /// The first column, on the screen.
+    x: i32,
+    pixels: [u16; WIDTH as usize * HEIGHT],
+}
+
+impl Strip {
+    pub const fn new() -> Self {
+        Self {
+            x: 0,
+            pixels: [0; WIDTH as usize * HEIGHT],
+        }
+    }
+
+    /// Begins the strip whose first column is `x`, all of one colour.
+    pub fn start(&mut self, x: i32, colour: Rgb565) {
+        self.x = x;
+        self.pixels.fill(colour.into_storage());
+    }
+
+    /// The columns of the screen that are in the strip.
+    pub fn columns(&self) -> core::ops::Range<i32> {
+        self.x..self.x + WIDTH
+    }
+
+    pub fn pixel(&mut self, x: i32, y: i32, colour: Rgb565) {
+        self.line(x, y, y + 1, colour);
+    }
+
+    /// The rows `top` to `bottom`, without `bottom`, of column `x`.
+    pub fn line(&mut self, x: i32, top: i32, bottom: i32, colour: Rgb565) {
+        let column = x - self.x;
+        let (top, bottom) = (
+            (top - AREA_TOP).max(0),
+            (bottom - AREA_TOP).min(AREA_HEIGHT),
+        );
+        if !(0..WIDTH).contains(&column) || top >= bottom {
+            return;
+        }
+        let first = column as usize * HEIGHT;
+        self.pixels[first + HEIGHT - bottom as usize..first + HEIGHT - top as usize]
+            .fill(colour.into_storage());
+    }
+
+    pub fn send(&self, lcd: &mut Lcd) {
+        lcd.blit(
+            self.x as u16,
+            AREA_TOP as u16,
+            WIDTH as u16,
+            AREA_HEIGHT as u16,
+            &self.pixels,
+        );
+    }
+}

@@ -5,25 +5,30 @@
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use embedded_graphics::pixelcolor::Rgb565;
+use embassy_time::{Duration, Instant};
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
+mod scope;
+mod strip;
 mod text;
 mod theme;
-mod trace;
 
+use scope::Scope;
 use text::{Volts, draw_line};
-use theme::{BACKGROUND, CHANNEL_COLOURS, TRACE_BACKGROUND, TRACE_HEIGHT, TRACE_LEFT, TRACE_TOP};
-use trace::{draw_level, draw_position, draw_trace};
+use theme::{AREA_TOP, BAR, CHANNEL_COLOURS, ERROR, LABELS_HEIGHT, LABELS_TOP, STATUS_TOP, TEXT};
 
 use crate::calibration::Serial;
 use crate::fpga::{self, TriggerChange};
 use crate::keys;
-use crate::lcd::Lcd;
+use crate::lcd::{self, Lcd};
 use crate::mcu::Mcu;
+use crate::println;
 use crate::timebase;
 
+// Not all of it is on the screen until the status bar and `Sys Info`
+// are there.
+#[allow(dead_code)]
 #[derive(Clone, Copy)]
 pub enum Event {
     /// A key went down or up.
@@ -56,6 +61,10 @@ pub enum Event {
 /// Events for the screen. A sender waits when it is full.
 pub static EVENTS: Channel<CriticalSectionRawMutex, Event, 8> = Channel::new();
 
+/// The line below the traces, in the middle of what the labels of the
+/// function keys will take.
+const FOCUS_TOP: i32 = LABELS_TOP + 4;
+
 /// The line of the channel the keys act on: its V/div and coupling as
 /// they are set, and the last capture. No "/div": the line is full
 /// without it.
@@ -69,7 +78,7 @@ fn draw_channel(
     let n = channel + 1;
     let colour = CHANNEL_COLOURS[channel];
     if !input.on {
-        draw_line(lcd, 6, colour, format_args!("CH{} off", n));
+        draw_line(lcd, FOCUS_TOP, colour, format_args!("CH{} off", n));
         return;
     }
     let scale = input.scale_name();
@@ -77,7 +86,7 @@ fn draw_channel(
     match capture.and_then(|c| c.channels[channel]) {
         Some(s) => draw_line(
             lcd,
-            6,
+            FOCUS_TOP,
             colour,
             format_args!(
                 "CH{} {} {}: {}..{}, mean {}",
@@ -86,7 +95,7 @@ fn draw_channel(
         ),
         None => draw_line(
             lcd,
-            6,
+            FOCUS_TOP,
             colour,
             format_args!("CH{} {} {}: no capture yet", n, scale, coupling),
         ),
@@ -100,37 +109,6 @@ enum Focus {
     Channel(usize),
     Time,
     Trigger,
-}
-
-/// The line of what the scope is doing and of how the reads of the FPGA
-/// went.
-fn draw_status(lcd: &mut Lcd, state: fpga::State, status: Option<(Option<u8>, fpga::Counters)>) {
-    match status {
-        Some((Some(s), counters)) => draw_line(
-            lcd,
-            5,
-            Rgb565::WHITE,
-            format_args!(
-                "{} St {:02x} na {} drop {}",
-                state.name(),
-                s,
-                counters.unanswered,
-                counters.dropped
-            ),
-        ),
-        Some((None, counters)) => draw_line(
-            lcd,
-            5,
-            Rgb565::RED,
-            format_args!(
-                "{} St -- na {} drop {}",
-                state.name(),
-                counters.unanswered,
-                counters.dropped
-            ),
-        ),
-        None => draw_line(lcd, 5, Rgb565::WHITE, format_args!("{}", state.name())),
-    }
 }
 
 /// The line of what the keys act on.
@@ -148,14 +126,14 @@ fn draw_focus(
             match divisions {
                 0 => draw_line(
                     lcd,
-                    6,
-                    Rgb565::WHITE,
+                    FOCUS_TOP,
+                    TEXT,
                     format_args!("Trig position: center{}", roll),
                 ),
                 _ => draw_line(
                     lcd,
-                    6,
-                    Rgb565::WHITE,
+                    FOCUS_TOP,
+                    TEXT,
                     format_args!(
                         "Trig position: {} div {}{}",
                         divisions.abs(),
@@ -167,7 +145,7 @@ fn draw_focus(
         }
         Focus::Trigger => draw_line(
             lcd,
-            6,
+            FOCUS_TOP,
             CHANNEL_COLOURS[settings.trigger_channel()],
             format_args!(
                 "Trig CH{} {} {}{} {}",
@@ -181,14 +159,21 @@ fn draw_focus(
     }
 }
 
-/// The line of the time base, its sample rate, and the test signal.
-fn draw_timebase(lcd: &mut Lcd, settings: &fpga::Settings) {
+/// The line above the traces: what the scope is doing, the time base,
+/// its sample rate and the frequency of the test signal. No "/div": the
+/// line is full without it.
+fn draw_status(lcd: &mut Lcd, state: fpga::State, settings: &fpga::Settings, answered: bool) {
+    if !answered {
+        draw_line(lcd, STATUS_TOP, ERROR, format_args!("FPGA: no answer"));
+        return;
+    }
     draw_line(
         lcd,
-        3,
-        Rgb565::WHITE,
+        STATUS_TOP,
+        TEXT,
         format_args!(
-            "{}/div {} Test {}",
+            "{} {} {} {}",
+            state.name(),
             timebase::name(settings.timebase),
             timebase::rate(settings.timebase, settings.interleaved()),
             settings.test_signal_name()
@@ -196,97 +181,99 @@ fn draw_timebase(lcd: &mut Lcd, settings: &fpga::Settings) {
     );
 }
 
+/// How the redraws of the traces went since the last line on the
+/// console.
+struct Redraws {
+    since: Instant,
+    count: u32,
+    strips: u32,
+    /// The time the last redraw of all strips took.
+    whole: Option<Duration>,
+}
+
+impl Redraws {
+    fn new() -> Self {
+        Self {
+            since: Instant::now(),
+            count: 0,
+            strips: 0,
+            whole: None,
+        }
+    }
+
+    /// Counts a redraw, and prints once a second.
+    fn add(&mut self, redraw: scope::Redraw) {
+        if redraw.strips == 0 {
+            return;
+        }
+        self.count += 1;
+        self.strips += redraw.strips;
+        if redraw.strips == strip::COUNT as u32 {
+            self.whole = Some(redraw.busy);
+        }
+        if self.since.elapsed() >= Duration::from_secs(1) {
+            match self.whole {
+                Some(whole) => println!(
+                    "screen: {} redraws, {} strips; a whole one took {} us",
+                    self.count,
+                    self.strips,
+                    whole.as_micros()
+                ),
+                None => println!(
+                    "screen: {} redraws, {} strips; none of them whole",
+                    self.count, self.strips
+                ),
+            }
+            *self = Self::new();
+        }
+    }
+}
+
 /// Draws the screen and keeps it up to date. Does not return.
 pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
-    let _ = lcd.clear(BACKGROUND);
-    draw_line(
-        &mut lcd,
-        0,
-        Rgb565::YELLOW,
-        format_args!("hantek2xx2-fw {}", env!("CARGO_PKG_VERSION")),
+    // What the lines on the screen had before is on the console.
+    println!(
+        "hantek2xx2-fw {}, MCU: {:?}, j_id {}",
+        env!("CARGO_PKG_VERSION"),
+        mcu.kind,
+        mcu.j_id
     );
-    draw_line(
-        &mut lcd,
-        1,
-        Rgb565::WHITE,
-        format_args!("MCU: {:?}, j_id {}", mcu.kind, mcu.j_id),
-    );
-    draw_line(&mut lcd, 2, Rgb565::WHITE, format_args!("Battery: ..."));
-    draw_line(&mut lcd, 4, Rgb565::WHITE, format_args!("FPGA: ..."));
+    for (top, height) in [(STATUS_TOP, AREA_TOP), (LABELS_TOP, LABELS_HEIGHT)] {
+        let _ = lcd.fill_solid(
+            &Rectangle::new(
+                Point::new(0, top),
+                Size::new(u32::from(lcd::WIDTH), height as u32),
+            ),
+            BAR,
+        );
+    }
     let mut settings = fpga::Settings::START;
     let mut capture = None;
-    draw_timebase(&mut lcd, &settings);
-    draw_level(&mut lcd, &settings);
-    draw_position(&mut lcd, &settings);
     let mut state = fpga::State::Waiting;
-    let mut status = None;
-    draw_status(&mut lcd, state, status);
+    let mut answered = true;
+    draw_status(&mut lcd, state, &settings, answered);
     // The channel the keys act on, or did before the time base.
     let mut channel = 0;
     let mut focus = Focus::Channel(channel);
     draw_focus(&mut lcd, &settings, None, focus);
-    let _ = lcd.fill_solid(
-        &Rectangle::new(
-            Point::new(TRACE_LEFT, TRACE_TOP),
-            Size::new(fpga::COLUMNS as u32, TRACE_HEIGHT as u32),
-        ),
-        TRACE_BACKGROUND,
-    );
+    let mut scope = Scope::new();
+    let mut redraws = Redraws::new();
+    redraws.add(scope.draw(&mut lcd, &settings, channel).await);
 
-    let mut shown = [[fpga::NO_COLUMN; fpga::COLUMNS]; 2];
     loop {
         match EVENTS.receive().await {
-            Event::Battery {
-                mv,
-                external,
-                charging,
-            } => draw_line(
-                &mut lcd,
-                2,
-                Rgb565::GREEN,
-                format_args!(
-                    "Battery: {}.{:03} V{}{}",
-                    mv / 1000,
-                    mv % 1000,
-                    if external { ", USB" } else { "" },
-                    if charging { ", charging" } else { "" },
-                ),
-            ),
-            // Byte 6 is what the stock firmware shows as `FPGA : V07`.
-            Event::Fpga { version, serial } => {
-                let serial = serial.as_ref().map_or("none", Serial::as_str);
-                match version {
-                    Some(v) => draw_line(
-                        &mut lcd,
-                        4,
-                        if serial == "none" {
-                            Rgb565::RED
-                        } else {
-                            Rgb565::GREEN
-                        },
-                        format_args!("FPGA: V{:02x}, S/N {}", v[6], serial),
-                    ),
-                    None => draw_line(
-                        &mut lcd,
-                        4,
-                        Rgb565::RED,
-                        format_args!("FPGA: no answer, S/N {}", serial),
-                    ),
-                }
-            }
-            Event::FpgaStatus {
-                status: answer,
-                counters,
-            } => {
-                status = Some((answer, counters));
-                draw_status(&mut lcd, state, status);
+            // On the console; the screen gets them with the status bar.
+            Event::Battery { .. } | Event::FpgaStatus { .. } => {}
+            Event::Fpga { version, .. } => {
+                answered = version.is_some();
+                draw_status(&mut lcd, state, &settings, answered);
             }
             Event::State(new) => {
                 state = new;
-                draw_status(&mut lcd, state, status);
+                draw_status(&mut lcd, state, &settings, answered);
             }
             Event::Capture(c) => {
-                draw_trace(&mut lcd, &mut shown);
+                redraws.add(scope.draw(&mut lcd, &settings, channel).await);
                 capture = Some(c);
                 if matches!(focus, Focus::Channel(_)) {
                     draw_focus(&mut lcd, &settings, capture.as_ref(), focus);
@@ -301,19 +288,11 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         settings.interleaved(),
                     )
                 {
-                    draw_timebase(&mut lcd, &s);
-                }
-                if (s.trigger.level, s.trigger_channel())
-                    != (settings.trigger.level, settings.trigger_channel())
-                {
-                    draw_level(&mut lcd, &s);
-                }
-                if (s.position, s.trigger_channel())
-                    != (settings.position, settings.trigger_channel())
-                {
-                    draw_position(&mut lcd, &s);
+                    draw_status(&mut lcd, state, &s, answered);
                 }
                 settings = s;
+                // The marks, if they are others now.
+                redraws.add(scope.draw(&mut lcd, &settings, channel).await);
                 draw_focus(&mut lcd, &settings, capture.as_ref(), focus);
             }
             // Keys are printed on the console by the scan.
@@ -334,6 +313,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     if new != focus {
                         focus = new;
                         draw_focus(&mut lcd, &settings, capture.as_ref(), focus);
+                        // The channel the keys act on is drawn over the
+                        // other.
+                        redraws.add(scope.draw(&mut lcd, &settings, channel).await);
                     }
                 }
                 // As in the stock firmware: `Right` is the coarser V/div,

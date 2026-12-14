@@ -64,10 +64,9 @@ The stock firmware uses paged F-key tables (`docs/menus.md`, "1/5" to
 | `Channel` | Focus on the channel. Pressed again while focused: CH1 ↔ CH2. |
 | `Time` | Focus on the time base. |
 | `Trig` | Focus on the trigger. |
-| Left / Right | The main value of the focus: V/div, time/div, trigger level. |
-| Up / Down | The second value: channel offset, horizontal position, trigger position or holdoff. |
+| Arrows | They move what the focus is about the way they point, and the other pair changes its scale, as in the stock firmware. Channel: Left / Right is V/div (Right the coarser), Up / Down the offset. Time base: Up / Down is time/div (Up the slower), Left / Right the trigger position. Trigger: Up / Down is the level. |
 | Held arrow | Repeat with a growing step, as the stock firmware does. |
-| `Enter` | Reset the second value: offset to 0, position to the centre, level to 50 %. |
+| `Enter` | Reset what the arrows move: offset to 0, trigger position to the centre, trigger level to half way up the signal. |
 | `F1`–`F4` | Options of the focus (channel: coupling, probe, BW limit, invert; time: mode Y-T/Roll/X-Y, depth; trigger: slope, mode, force). A cell cycles its option on each press. "More…" in `F4` pages when there are more than four. |
 | `Menu` | One flat list of settings, Up/Down to move, `Enter` to change, `Menu` to leave. |
 | multi-function | Cycle the set of measurements shown. |
@@ -120,30 +119,39 @@ Rules:
 
 ## Order of work
 
-1. Strip renderer with the grid and a test sine and square in both
-   colours; the redraw time on UART.
-2. Status bar and F-key label strip with change-only redraw.
-3. Focus model and keys, on settings in RAM, no FPGA yet: the screen
-   should behave fully on fake data.
-4. Settings list behind `Menu`.
-5. Connect to real captures once the FPGA path works.
-6. DMM screen, then AWG.
-7. Persistence.
+The captures, the focus and the keys came before the screen did, so the
+order is not the one this file had at first.
+
+1. Done: `src/ui/` in modules, the colours and places in `theme.rs`.
+2. Done: the strip renderer (`strip.rs`, `scope.rs`) with the grid, the
+   traces and the marks; the redraw time on the console.
+3. `SYST:KEY` and `DISP:DATA?` in the remote control: a key pressed and
+   the screen read from the command line, so that what follows can be
+   tried without anyone at the device.
+4. Status bar and F-key label strip with change-only redraw. What the
+   first screens printed (processor, FPGA version, serial number,
+   counters) goes to `Sys Info`.
+5. The cells of `F1`–`F4` from a table by focus, each with its value;
+   held arrows repeat.
+6. Settings list behind `Menu`: backlight, sound, test signal,
+   `Sys Info`. Each with a command of the remote control.
+7. Messages in a box, and the measurements.
+8. Later: DMA and the second strip buffer, persistence, DMM and AWG
+   screens, the offset of a channel, `Auto`.
 
 Every step: try it on the device, say in the commit what was seen on
 the device and what was not, as the rest of the repository does.
 
-## Open questions
+## Decided
 
-- `Enter` resets "the second value", but the list names the trigger
-  level, which is the main value of the trigger focus (Left / Right).
-  Decide whether `Enter` on the trigger resets the level, the position
-  or both.
-- The stock firmware gives the arrows other roles than the table above:
-  in `Timebase` Up/Down change the time base and Left/Right move the
-  horizontal position; in `Trigger` Up and Right raise the level
-  (`docs/keys.md`). The table is the intended design; it is a change for
-  someone used to the stock firmware.
-- The strip buffer of 20 px covers the waveform area only (y 16..216).
-  The markers at x 0..10 and 310..320 are in the first and last strips
-  if the strips span x 0..320 (16 strips).
+- The arrows keep the roles of the stock firmware (the table above),
+  not "Left / Right the main value" as this file had it: they were seen
+  on a device that way, and an arrow that moves a mark moves it the way
+  it points.
+- `Enter` on the trigger puts the level half way up the signal; on the
+  time base it puts the trigger back in the middle.
+- The strips span x 0..320, 16 of them, so the marks left and right of
+  the grid are in the first and the last.
+- The grid is the 300 columns of a trace, x 10..310, with its frame on
+  the first and the last of them, and 200 rows, y 16..216: a count of a
+  sample is a pixel, and the samples 29 to 228 are on the screen.

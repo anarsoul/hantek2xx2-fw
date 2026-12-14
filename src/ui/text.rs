@@ -8,19 +8,19 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::{Baseline, Text};
 
-use super::theme::{BACKGROUND, COLUMNS, LEFT, LINE_HEIGHT};
+use super::theme::{BAR, TEXT_COLUMNS, TEXT_LEFT};
 use crate::lcd::Lcd;
 
 /// A line of text of a fixed length. What does not fit is dropped.
 struct Line {
-    text: [u8; COLUMNS],
+    text: [u8; TEXT_COLUMNS],
     len: usize,
 }
 
 impl Line {
     fn new() -> Self {
         Self {
-            text: [b' '; COLUMNS],
+            text: [b' '; TEXT_COLUMNS],
             len: 0,
         }
     }
@@ -36,7 +36,7 @@ impl Line {
 impl Write for Line {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         for b in s.bytes().filter(u8::is_ascii) {
-            if self.len < COLUMNS {
+            if self.len < TEXT_COLUMNS {
                 self.text[self.len] = b;
                 self.len += 1;
             }
@@ -45,15 +45,17 @@ impl Write for Line {
     }
 }
 
-pub fn draw_line(lcd: &mut Lcd, row: i32, colour: Rgb565, args: fmt::Arguments) {
+/// A line of text whose top is the row `y` of the screen, over what was
+/// there.
+pub fn draw_line(lcd: &mut Lcd, y: i32, colour: Rgb565, args: fmt::Arguments) {
     let mut line = Line::new();
     let _ = line.write_fmt(args);
     let style = MonoTextStyleBuilder::new()
         .font(&FONT_9X15)
         .text_color(colour)
-        .background_color(BACKGROUND)
+        .background_color(BAR)
         .build();
-    let position = Point::new(LEFT, 6 + row * LINE_HEIGHT);
+    let position = Point::new(TEXT_LEFT, y);
     // The LCD cannot fail.
     let _ = Text::with_baseline(line.padded(), position, style, Baseline::Top).draw(lcd);
 }
