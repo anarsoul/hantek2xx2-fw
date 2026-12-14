@@ -2,7 +2,8 @@
 //! and the scope that is made with it. See `docs/fpga.md`.
 //!
 //! One fixed set-up so far: channel 1 alone, DC, 500 mV/div, 1 ms/div,
-//! trigger on its rising edge in the middle of the screen, auto sweep.
+//! trigger on its rising edge, auto sweep, and the generator putting out
+//! the test signal of the models without one, 1 kHz square.
 //! Nothing is calibrated: the offset is a number from another device.
 //!
 //! The other chip select, PB4, is the configuration port, which can erase
@@ -31,6 +32,7 @@ const WRITE: u8 = 0xa8;
 const READ: u8 = 0xa0;
 const READ_SAMPLES: [u8; 2] = [0xa4, 0x01];
 const CLOCK: [u8; 2] = [0xc8, 0x07];
+const WAVE_TABLE: [u8; 2] = [0x50, 0x00];
 
 /// Registers written.
 const REG_CH1: u8 = 0x00;
@@ -44,6 +46,9 @@ const REG_CH2_OFFSET: u8 = 0x0c;
 const REG_MODE: u8 = 0x0e;
 const REG_DIVIDER: u8 = 0x0f;
 const REG_START: u8 = 0x17;
+const REG_GEN_FREQUENCY: u8 = 0x18;
+const REG_GEN_AMPLITUDE: u8 = 0x1c;
+const REG_GEN_OFFSET: u8 = 0x1e;
 
 /// Registers read.
 const REG_STATUS: u8 = 0x00;
@@ -52,6 +57,31 @@ const REG_VERSION: u8 = 0x05;
 
 /// Bit of the status: the capture is complete.
 const STATUS_COMPLETE: u8 = 0x02;
+
+/// Bits of the trigger and control register: the trigger is on channel
+/// 1, and the output of the generator is on. Rising edge is no bit.
+const TRIGGER_CH1: u8 = 0x01;
+const GENERATOR_ON: u8 = 0x40;
+
+/// Trigger level in ADC counts: some 1 V above the middle at 500 mV/div,
+/// half way up the test signal.
+const TRIGGER_LEVEL: u8 = 180;
+/// Counts each way of the level, as the stock firmware has it.
+const TRIGGER_HYSTERESIS: u8 = 10;
+
+/// The test signal, which is what the stock firmware makes of the
+/// generator on a model without one: a square wave of 1 kHz, 1.0 V, offset
+/// 1.0 V. See "The generator" in `docs/fpga.md` for the formulas.
+///
+/// Phase increment: frequency * 2^32 / 250 MHz.
+const GEN_FREQUENCY_1KHZ: u32 = (1000u64 * (1 << 32) / 250_000_000) as u32;
+/// Amplitude: volts / 2.5 * 32767.
+const GEN_AMPLITUDE_1V: u16 = 13107;
+/// Offset: 32767 less volts / 2.5 * 32767. With the amplitude above the
+/// output goes from 0 V to 2 V, seen on a device.
+const GEN_OFFSET_1V: u16 = 32767 - 13107;
+/// Samples of one period.
+const GEN_SAMPLES: usize = 512;
 
 /// Bits of the input stage registers. `STAGE_COIL_HIGH` is the relay coil
 /// of the scales from 500 mV/div up; that of the lower ones is bit 0.
@@ -141,6 +171,14 @@ pub struct Capture {
     pub min: u8,
     pub max: u8,
     pub mean: u8,
+    /// The first sample at or above the trigger level after one below it,
+    /// the nearest to where the trigger should be and within 16 samples
+    /// of it, counted from there. `None` if there is no such edge.
+    pub edge: Option<i8>,
+    /// The sample nearest to where the signal crossed the trigger level,
+    /// on a straight line between that sample and the one before it;
+    /// counted as `edge` is. 0 if there is no edge.
+    pub crossing: i8,
 }
 
 struct Fpga {
@@ -262,6 +300,23 @@ impl Fpga {
         }
     }
 
+    /// Sets the generator to the test signal. Its output is turned on by
+    /// the trigger and control register, after this.
+    fn test_signal(&mut self) {
+        self.write(REG_GEN_FREQUENCY, &GEN_FREQUENCY_1KHZ.to_le_bytes());
+        self.write(REG_GEN_AMPLITUDE, &GEN_AMPLITUDE_1V.to_le_bytes());
+        self.write(REG_GEN_OFFSET, &GEN_OFFSET_1V.to_le_bytes());
+        // One period of a square wave, 16 bits a sample, high byte first,
+        // negated as the stock firmware writes it: the first half high.
+        self.cs.set_low();
+        let _ = self.spi.blocking_write(&WAVE_TABLE);
+        for i in 0..GEN_SAMPLES {
+            let sample: i16 = if i <= GEN_SAMPLES / 2 { -32767 } else { 32767 };
+            let _ = self.spi.blocking_write(&sample.to_be_bytes());
+        }
+        self.cs.set_high();
+    }
+
     /// Writes an input stage register the way the stock firmware does:
     /// with the bit of its relay coil, then without. The relay latches.
     async fn input_stage(&mut self, reg: u8, value: u8, coil: u8) {
@@ -290,10 +345,17 @@ impl Fpga {
         )
         .await;
 
-        // Trigger on channel 1, rising edge.
-        self.write(REG_TRIGGER, &[0x01]);
-        // Level at the middle, 128, with 10 counts of hysteresis each way.
-        self.write(REG_LEVEL, &[118, 128, 138]);
+        self.test_signal();
+        // Trigger on channel 1, rising edge, and the test signal on.
+        self.write(REG_TRIGGER, &[TRIGGER_CH1 | GENERATOR_ON]);
+        self.write(
+            REG_LEVEL,
+            &[
+                TRIGGER_LEVEL - TRIGGER_HYSTERESIS,
+                TRIGGER_LEVEL,
+                TRIGGER_LEVEL + TRIGGER_HYSTERESIS,
+            ],
+        );
         self.write(REG_PRE, &PRE.to_le_bytes());
         self.write(REG_POST, &POST.to_le_bytes());
         self.write(REG_CH1_OFFSET, &OFFSET_MIDDLE.to_le_bytes());
@@ -341,8 +403,25 @@ impl Fpga {
             max = max.max(s);
             sum += u32::from(s);
         }
+        let pre = usize::from(PRE);
+        let edge = (pre - 16..pre + 16)
+            .filter(|&i| samples[i - 1] < TRIGGER_LEVEL && samples[i] >= TRIGGER_LEVEL)
+            .min_by_key(|&i| i.abs_diff(pre));
+        let crossing = edge.map_or(pre, |i| {
+            let below = TRIGGER_LEVEL - samples[i - 1];
+            let step = samples[i] - samples[i - 1];
+            // Less than half way up the step: nearer to the sample before.
+            if u16::from(below) * 2 < u16::from(step) {
+                i - 1
+            } else {
+                i
+            }
+        });
+        let from_pre = |i: usize| (i as i32 - i32::from(PRE)) as i8;
         self.counters.captures += 1;
         Some(Capture {
+            edge: edge.map(from_pre),
+            crossing: from_pre(crossing),
             min,
             max,
             mean: (sum / DEPTH as u32) as u8,
@@ -350,14 +429,29 @@ impl Fpga {
     }
 }
 
-/// The middle of a capture, where the trigger is, as columns of the
-/// screen.
-fn to_trace(samples: &[u8; DEPTH]) {
-    let first = usize::from(PRE) - COLUMNS * SAMPLES_PER_COLUMN / 2;
+/// A capture as columns of the screen, with the sample `crossing` after
+/// where the trigger should be as the first of the column right of the
+/// middle.
+///
+/// The edge that triggered is not at a fixed sample: it falls on `PRE` or
+/// one before, as it comes against the sample clock (seen on a device).
+/// Counting from where the edge was found keeps the trace still. The
+/// crossing is put at the border of two columns: a square wave of 1 kHz
+/// has an edge every 12.5 columns, so with the rising ones at a border
+/// the falling ones are in the middle of a column, and neither changes
+/// its column for a sample more or less.
+fn to_trace(samples: &[u8; DEPTH], crossing: i8) {
+    let middle = (i32::from(PRE) + i32::from(crossing)) as usize;
+    let first = middle - COLUMNS * SAMPLES_PER_COLUMN / 2;
     TRACE.lock(|trace| {
         let mut trace = trace.borrow_mut();
-        let columns = samples[first..].as_chunks::<SAMPLES_PER_COLUMN>().0;
-        for (column, chunk) in trace.iter_mut().zip(columns) {
+        for (n, column) in trace.iter_mut().enumerate() {
+            // With the last sample of the column before, so that the
+            // trace is one line: a step between two columns would leave
+            // a gap otherwise, and an edge would be drawn or not as it
+            // falls.
+            let from = first + n * SAMPLES_PER_COLUMN;
+            let chunk = &samples[from - 1..from + SAMPLES_PER_COLUMN];
             let min = chunk.iter().copied().min().unwrap_or(0);
             let max = chunk.iter().copied().max().unwrap_or(0);
             *column = (min, max);
@@ -397,6 +491,9 @@ pub async fn task(pins: Pins) {
     let mut last = None;
     let mut shown = Instant::now();
     let mut reported = Instant::now();
+    // Where the edge was in the captures since the last report: the
+    // earliest, the latest, and how many had none.
+    let mut edges = (i8::MAX, i8::MIN, 0u32);
     loop {
         ticker.next().await;
 
@@ -425,9 +522,13 @@ pub async fn task(pins: Pins) {
                 fpga.start();
                 if let Some(capture) = capture {
                     last = Some(capture);
+                    match capture.edge {
+                        Some(e) => edges = (edges.0.min(e), edges.1.max(e), edges.2),
+                        None => edges.2 += 1,
+                    }
                     if shown.elapsed() >= SCREEN_PERIOD {
                         shown = Instant::now();
-                        to_trace(&samples);
+                        to_trace(&samples, capture.crossing);
                         // The screen can do without one if it is busy.
                         let _ = EVENTS.try_send(Event::Capture(capture));
                     }
@@ -440,13 +541,16 @@ pub async fn task(pins: Pins) {
             let c = fpga.counters;
             match (status, last) {
                 (Some(s), Some(l)) => println!(
-                    "scope: status {:02x}, {} captures, {} dropped, min {} max {} mean {}; {} transfers, {} unanswered, {} failed",
+                    "scope: status {:02x}, {} captures, {} dropped, min {} max {} mean {}, edge {}..{} ({} without); {} transfers, {} unanswered, {} failed",
                     s,
                     c.captures,
                     c.dropped,
                     l.min,
                     l.max,
                     l.mean,
+                    edges.0,
+                    edges.1,
+                    edges.2,
                     c.transfers,
                     c.unanswered,
                     c.failed
@@ -456,6 +560,7 @@ pub async fn task(pins: Pins) {
                     status, c.transfers, c.unanswered, c.failed
                 ),
             }
+            edges = (i8::MAX, i8::MIN, 0);
             let _ = EVENTS.try_send(Event::FpgaStatus {
                 status,
                 counters: c,

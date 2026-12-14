@@ -120,6 +120,14 @@ if `0x0800eafa` returns 1 and the time base index is below 7
 (`0x0800fdee`). **[C]** Both are the horizontal shift plus or less half of
 the depth of the table at `0x20001b70`, so they add up to the depth.
 
+Seen on a device, a 2C72, with the open firmware, one channel, `pre` and
+`bak` 1536 at 100 kS/s and a square wave of 1 kHz: counted from the start
+of the capture, which is `pre + bak` samples before the end address of
+register 03, the first sample at or above the trigger level is sample
+1536 or 1535, both within any second. So the trigger is where `pre` says,
+to one sample, and which of the two it is changes from capture to
+capture. A trace drawn from a fixed sample jumps by one sample for it.
+
 Seen once with the keys, on battery: after channel 2 was turned on to go
 to X-Y, `pre = 2672, bak = 3472`, 1536 more each than before, then `pre =
 3072, bak = 3072`; they add up to 6144. With channel 2 turned off again
@@ -506,6 +514,16 @@ amplitude and a 16-bit offset.
   `CaliParam + 0xac` (default 0) and the offset: their sum or difference, not
   read. Full scale of both is 2.5 V.
 - `CaliParam + 0xa4` is `dds_cali_flag`; not 1 → defaults (`0x08019b32`).
+
+Seen on a device, a 2C72 (no generator, status bit 6 clear), with the
+open firmware: word 17179, amplitude code 13107 (1.0 V), offset code
+32767 - 13107 (1.0 V), the square table below and bit 6 of register 02
+give a square wave of 1 kHz on the output, which channel 1 at 500 mV/div
+reads as 129 to 226 with its zero at about 132: 0 V to about 2 V. So the
+amplitude is the peak, not peak-to-peak, a positive offset takes the code
+down from 32767, and the output works without PC0 driven. With the
+trigger level at 180 the status has bit 0 set, and 25 captures a second
+come at 1 ms/div.
 
 ### The table (`0x08019ca6`) (C)
 

@@ -61,22 +61,38 @@ fn trace_y(sample: u8) -> i32 {
     TRACE_TOP + (255 - i32::from(sample)) * (TRACE_HEIGHT - 1) / 255
 }
 
-/// Draws the trace over the last one, column by column.
-fn draw_trace(lcd: &mut Lcd) {
+/// A column of the trace area with nothing in it: the least sample above
+/// the greatest.
+const NO_COLUMN: (u8, u8) = (255, 0);
+
+/// Draws the trace over the one on the screen, `shown`. Only the columns
+/// that differ are drawn, and each from top to bottom once, so that
+/// nothing is seen black in between.
+fn draw_trace(lcd: &mut Lcd, shown: &mut [(u8, u8); fpga::COLUMNS]) {
     let trace = fpga::TRACE.lock(|t| *t.borrow());
-    for (x, &(min, max)) in trace.iter().enumerate() {
+    let bottom_edge = TRACE_TOP + TRACE_HEIGHT;
+    for (x, (new, old)) in trace.iter().zip(shown.iter_mut()).enumerate() {
+        if new == old {
+            continue;
+        }
+        *old = *new;
         let x = TRACE_LEFT + x as i32;
-        let top = trace_y(max);
-        let bottom = trace_y(min);
-        // The LCD cannot fail.
-        let _ = lcd.fill_solid(
-            &Rectangle::new(Point::new(x, TRACE_TOP), Size::new(1, TRACE_HEIGHT as u32)),
-            TRACE_BACKGROUND,
-        );
-        let _ = lcd.fill_solid(
-            &Rectangle::new(Point::new(x, top), Size::new(1, (bottom - top + 1) as u32)),
-            Rgb565::YELLOW,
-        );
+        let top = trace_y(new.1);
+        let bottom = trace_y(new.0) + 1;
+        let parts = [
+            (TRACE_TOP, top, TRACE_BACKGROUND),
+            (top, bottom, Rgb565::YELLOW),
+            (bottom, bottom_edge, TRACE_BACKGROUND),
+        ];
+        for (from, to, colour) in parts {
+            if to > from {
+                // The LCD cannot fail.
+                let _ = lcd.fill_solid(
+                    &Rectangle::new(Point::new(x, from), Size::new(1, (to - from) as u32)),
+                    colour,
+                );
+            }
+        }
     }
 }
 
@@ -159,6 +175,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         TRACE_BACKGROUND,
     );
 
+    let mut shown = [NO_COLUMN; fpga::COLUMNS];
     loop {
         match EVENTS.receive().await {
             Event::Battery {
@@ -208,7 +225,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 ),
             },
             Event::Capture(c) => {
-                draw_trace(&mut lcd);
+                draw_trace(&mut lcd, &mut shown);
                 draw_line(
                     &mut lcd,
                     6,
