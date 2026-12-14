@@ -13,6 +13,7 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::{Baseline, Text};
 
+use crate::fpga;
 use crate::keys;
 use crate::lcd::Lcd;
 use crate::mcu::Mcu;
@@ -26,6 +27,14 @@ pub enum Event {
         mv: u32,
         external: bool,
         charging: bool,
+    },
+    /// The version the FPGA gave at start, `None` if it did not answer.
+    FpgaVersion(Option<[u8; 8]>),
+    /// The status of the FPGA, `None` if it did not answer, and how the
+    /// reads went so far.
+    FpgaStatus {
+        status: Option<u8>,
+        counters: fpga::Counters,
     },
 }
 
@@ -102,6 +111,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     );
     draw_line(&mut lcd, 3, Rgb565::WHITE, format_args!("Battery: ..."));
     draw_line(&mut lcd, 5, Rgb565::WHITE, format_args!("Key: none yet"));
+    draw_line(&mut lcd, 8, Rgb565::WHITE, format_args!("FPGA: ..."));
 
     loop {
         match EVENTS.receive().await {
@@ -121,6 +131,42 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     if charging { ", charging" } else { "" },
                 ),
             ),
+            Event::FpgaVersion(Some(v)) => {
+                let mut line = Line::new();
+                let _ = line.write_str("FPGA:");
+                for b in v {
+                    let _ = write!(line, " {:02x}", b);
+                }
+                draw_line(
+                    &mut lcd,
+                    8,
+                    Rgb565::GREEN,
+                    format_args!("{}", line.padded()),
+                );
+            }
+            Event::FpgaVersion(None) => {
+                draw_line(&mut lcd, 8, Rgb565::RED, format_args!("FPGA: no answer"))
+            }
+            Event::FpgaStatus { status, counters } => {
+                match status {
+                    Some(s) => draw_line(
+                        &mut lcd,
+                        9,
+                        Rgb565::WHITE,
+                        format_args!("Status: {:02x}", s),
+                    ),
+                    None => draw_line(&mut lcd, 9, Rgb565::RED, format_args!("Status: no answer")),
+                }
+                draw_line(
+                    &mut lcd,
+                    10,
+                    Rgb565::WHITE,
+                    format_args!(
+                        "Reads: {}, no answer: {}",
+                        counters.transfers, counters.unanswered
+                    ),
+                );
+            }
             Event::Key { key, down, keys } => {
                 draw_line(
                     &mut lcd,

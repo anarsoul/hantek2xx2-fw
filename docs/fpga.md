@@ -184,7 +184,7 @@ acquisition.
 | `00` | 1 | `0x0801e6a4` | `0x2000ccfb` | Status |
 | `01` | 2 | `0x0801e6f4` | `0x2000ccfc..d` | G: address of the trigger ("TriggerAddress" in a debug text). Read in the display and scan paths |
 | `03` | 2 | `0x0801e748` | `0x2000ccfe..f` | Write address of the sample memory in pairs of bytes, 0 to 3072: where the capture ends |
-| `05` | 8 | `0x0801e796` | `0x2000cbf4` | Version of the FPGA, shown as `FPGA :` in Sys Info and sent over USB (`0x080340d6`) |
+| `05` | 8 | `0x0801e796` | `0x2000cbf4` | Version of the FPGA, shown as `FPGA :` in Sys Info and sent over USB (`0x080340d6`). Seen on a device, a 2C72 that shows `FPGA : V07`: `02 00 01 09 13 31 07 00`, so byte 6 is the number shown; what the others are is not known |
 | `0c` | 4 | `0x0801e93c` | four ints, each byte less 128 | Extremes of the two channels as the FPGA saw them, for the auto set (`0x08034500`, "max1/min1/max2/min2"). The order of the four is G |
 
 Status, register 00:
@@ -198,6 +198,13 @@ Status, register 00:
 
 `0xff` is taken for "no capture" everywhere: that is the FPGA not answering
 (see [../README.md](../README.md)).
+
+Seen on a device, a 2C72, with a firmware that writes no register at all
+and leaves PC0 a floating input: the registers answer, and the status
+after power-on is `0x13`: triggered, complete, state 4, bit 6 clear (no
+generator). So the FPGA takes a capture by itself when it comes up, the
+state of a complete capture is 4, not 5 as guessed under "Scan" below,
+and the registers can be read without PC0 driven high.
 
 ## The capture
 

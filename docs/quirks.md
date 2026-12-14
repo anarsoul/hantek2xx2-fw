@@ -29,6 +29,11 @@ byte read is `0xff`. Seen on the device:
 - Asked again, the FPGA answers. The same samples can be read as often as
   wanted and come out the same.
 
+Seen with the open firmware too, on a 2C72, reading only the status
+register ten times a second and writing nothing: 6 transfers of 607 not
+answered, 3 of 434 in another run. So it is not something the stock
+application does, and not a matter of how busy the FPGA is with writes.
+
 Not tried: a slower SPI clock than the stock 18 MHz, another SPI mode, a
 gap between the command bytes and the data. Whether the FPGA misses the
 falling edge of the chip select or the first clock is not known. These are

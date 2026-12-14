@@ -9,6 +9,7 @@
 mod battery;
 mod buzzer;
 mod console;
+mod fpga;
 mod keys;
 mod lcd;
 mod mcu;
@@ -65,11 +66,12 @@ async fn main(spawner: Spawner) {
     // which it does not.
     let _supply = Output::new(p.PE1, Level::High, Speed::Low);
 
-    // Both chip selects of the FPGA, low active. PB4 is its configuration
-    // port, which can erase the FPGA for good: see "Read this first" in
-    // `docs/README.md`.
-    let _fpga_cs = Output::new(p.PA4, Level::High, Speed::VeryHigh);
+    // Chip select of the FPGA's configuration port, low active, which can
+    // erase the FPGA for good: see "Read this first" in `docs/README.md`.
+    // Held high here and given to nobody. The other chip select, PA4, is
+    // set high too until `fpga::task` takes it, further down.
     let _fpga_config_cs = Output::new(p.PB4, Level::High, Speed::VeryHigh);
+    let fpga_cs = Output::new(p.PA4, Level::High, Speed::VeryHigh);
 
     console::init(p.USART1, p.PA9);
     println!();
@@ -136,6 +138,17 @@ async fn main(spawner: Spawner) {
         backlight_timer: p.TIM1,
     })
     .await;
+
+    spawner.spawn(
+        fpga::task(fpga::Pins {
+            spi: p.SPI1,
+            sck: p.PA5,
+            miso: p.PA6,
+            mosi: p.PA7,
+            cs: fpga_cs,
+        })
+        .unwrap(),
+    );
 
     // The two LEDs of the Run/Stop key. A heartbeat until there is
     // something to run or stop.
