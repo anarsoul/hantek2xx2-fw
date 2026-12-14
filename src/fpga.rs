@@ -197,9 +197,21 @@ const OFFSET_MIDDLE: [u16; SCALES] = [
     33407, 33983, 35711, 38655, 44543, 33399, 33967, 35135, 38655, 44543,
 ];
 
-/// The sample of a trace at the middle with one channel on, which the
-/// gain correction leaves where it is.
+/// What the offset DAC value changes by when the trace goes four
+/// divisions up, on that 2C72, by scale: `bias_up` less `bias_zero`.
+/// Those of the first five scales are of its calibration; that the
+/// other five, which are the same gains behind the other relay, have
+/// the same is a guess. Used if this device gives none.
+const OFFSET_SPAN: [u16; SCALES] = [512, 1024, 2560, 5184, 10368, 512, 1024, 2560, 5184, 10368];
+
+/// The sample of a trace at the middle of the screen, where 0 V is with
+/// a channel at position 0.
 pub const MIDDLE: i32 = 128;
+/// The position of a channel is this far from the middle at most, in
+/// counts of the screen: four divisions, as in the stock firmware.
+pub const VERTICAL_LIMIT: i8 = 100;
+/// What a key moves a channel by: a fifth of a division.
+const VERTICAL_STEP: i8 = 5;
 /// Where the samples are with coupling GND, from the middle, on the one
 /// 2C72 whose calibration was read. Used if this device gives none.
 const GND_LEVEL: i32 = -116;
@@ -277,6 +289,9 @@ pub struct Input {
     pub coupling: Coupling,
     /// V/div, 0 (10 mV/div) to 9 (10 V/div).
     pub scale: u8,
+    /// Where 0 V is on the screen, in counts above the middle:
+    /// `-VERTICAL_LIMIT` to `VERTICAL_LIMIT`.
+    pub position: i8,
 }
 
 impl Input {
@@ -437,11 +452,13 @@ impl Settings {
                 on: true,
                 coupling: Coupling::Dc,
                 scale: 5,
+                position: 0,
             },
             Input {
                 on: false,
                 coupling: Coupling::Dc,
                 scale: 5,
+                position: 0,
             },
         ],
         timebase: timebase::START,
@@ -496,11 +513,12 @@ impl Settings {
         }
     }
 
-    /// The trigger level in mV at the input, by the V/div of the channel
-    /// the trigger is on, with 0 V at the middle of the screen.
+    /// The trigger level in mV at the input, by the V/div and the
+    /// position of the channel the trigger is on.
     pub fn trigger_level_mv(&self) -> i32 {
-        let scale = usize::from(self.channels[self.trigger_channel()].scale).min(SCALES - 1);
-        i32::from(self.trigger.level) * SCALE_MV[scale] / 25
+        let input = &self.channels[self.trigger_channel()];
+        let scale = usize::from(input.scale).min(SCALES - 1);
+        (i32::from(self.trigger.level) - i32::from(input.position)) * SCALE_MV[scale] / 25
     }
 
     /// The trigger and control register: the channel and the edge of the
@@ -592,6 +610,10 @@ pub enum Command {
     Scale { channel: usize, coarser: bool },
     /// The next coupling of a channel: DC, AC, GND and round again.
     Coupling { channel: usize },
+    /// A channel a step up or down on the screen.
+    Vertical { channel: usize, up: bool },
+    /// A channel to the middle of the screen.
+    VerticalMiddle { channel: usize },
     /// Turns a channel on or off. Not off if the other is off.
     Enable { channel: usize },
     /// The next time base: the slower or the faster.
@@ -652,6 +674,12 @@ pub enum Remote {
         channel: usize,
         scale: u8,
     },
+    /// Where 0 V of a channel is, in counts of the screen above the
+    /// middle.
+    Vertical {
+        channel: usize,
+        position: i8,
+    },
     /// As `timebase` counts them.
     Timebase(u8),
     /// The trigger on the screen, in columns right of the middle.
@@ -708,7 +736,8 @@ pub fn status() -> Status {
 }
 
 /// The samples of one channel of a capture, with the correction, as they
-/// are shown: `MIDDLE` is 0 V and a division is 25.
+/// are shown: `MIDDLE` and the position of the channel is 0 V and a
+/// division is 25.
 pub struct Waveform {
     pub samples: [u8; DEPTH],
     /// How many of `samples` there are.
@@ -872,13 +901,30 @@ impl Fpga {
         result.map(|()| Calibration::new(record))
     }
 
-    /// Offset DAC value that puts the trace of a channel at the middle.
+    /// Offset DAC value that puts the trace of a channel at its
+    /// position: between that of the middle and that of four divisions
+    /// up or down, as the stock firmware has it, see "How it is applied"
+    /// in `docs/calibration.md`.
     fn offset(&self, ch: usize) -> u16 {
-        let scale = usize::from(self.settings.channels[ch].scale);
-        self.calibration
-            .as_ref()
-            .and_then(|c| c.bias_zero(self.settings.mode(), ch, scale))
-            .unwrap_or(OFFSET_MIDDLE[scale])
+        let input = &self.settings.channels[ch];
+        let scale = usize::from(input.scale);
+        let mode = self.settings.mode();
+        let calibration = self.calibration.as_ref();
+        let zero = calibration
+            .and_then(|c| c.bias_zero(mode, ch, scale))
+            .map_or(i32::from(OFFSET_MIDDLE[scale]), i32::from);
+        let position = i32::from(input.position);
+        let span = if position >= 0 {
+            calibration
+                .and_then(|c| c.bias_up(mode, ch, scale))
+                .map(|up| i32::from(up) - zero)
+        } else {
+            calibration
+                .and_then(|c| c.bias_dn(mode, ch, scale))
+                .map(|dn| zero - i32::from(dn))
+        }
+        .unwrap_or(i32::from(OFFSET_SPAN[scale]));
+        (zero + position * span / i32::from(VERTICAL_LIMIT)).clamp(0, 0xffff) as u16
     }
 
     /// The gain correction of a channel for a capture taken with
@@ -896,8 +942,12 @@ impl Fpga {
     /// taken with `settings`. With coupling GND the samples are far below
     /// the middle, at the level the self-calibration measured (seen on a
     /// device); a guess that the level is kept to put them at the middle.
+    /// They stay there when the offset moves the trace (seen on a
+    /// device), so the position is added to them.
     fn correction(&self, settings: &Settings, ch: usize) -> Correction {
         let interleave = self.interleave(ch).filter(|_| settings.interleaved());
+        let position = i32::from(settings.channels[ch].position);
+        let zero = MIDDLE + position;
         if settings.channels[ch].coupling == Coupling::Gnd {
             let level = self
                 .calibration
@@ -905,13 +955,15 @@ impl Fpga {
                 .and_then(|c| c.gnd(ch))
                 .unwrap_or(GND_LEVEL);
             Correction {
-                shift: -level,
+                shift: position - level,
+                zero,
                 gain: GAIN_ONE,
                 interleave,
             }
         } else {
             Correction {
                 shift: 0,
+                zero,
                 gain: self.gain(settings, ch),
                 interleave,
             }
@@ -1086,8 +1138,9 @@ impl Fpga {
     /// hysteresis.
     fn trigger_level(&self, settings: &Settings) -> u8 {
         let correction = self.correction(settings, settings.trigger_channel());
-        let from_middle = i32::from(settings.trigger.level) * GAIN_ONE / correction.gain;
-        (MIDDLE + from_middle - correction.shift).clamp(
+        let from_zero = (MIDDLE + i32::from(settings.trigger.level) - correction.zero) * GAIN_ONE
+            / correction.gain;
+        (correction.zero + from_zero - correction.shift).clamp(
             i32::from(TRIGGER_HYSTERESIS),
             255 - i32::from(TRIGGER_HYSTERESIS),
         ) as u8
@@ -1142,6 +1195,13 @@ impl Fpga {
         self.write_level();
     }
 
+    /// Sets what a new position of a channel changes: the offset, and
+    /// the trigger level, which stays where it is on the screen.
+    fn set_position(&mut self) {
+        self.write_offsets();
+        self.write_level();
+    }
+
     /// Makes `new` the settings and, while running, writes what is other
     /// in them than before and starts anew, as the keys do for each
     /// setting. While stopped only the generator is written, which is
@@ -1163,7 +1223,17 @@ impl Fpga {
             self.set_up().await;
         } else {
             for ch in 0..2 {
-                if new.channels[ch] != old.channels[ch] {
+                // A move alone is the offset and the trigger level,
+                // without the relay.
+                let moved = Input {
+                    position: new.channels[ch].position,
+                    ..old.channels[ch]
+                };
+                if new.channels[ch] == moved {
+                    if new.channels[ch] != old.channels[ch] {
+                        self.set_position();
+                    }
+                } else {
                     self.set_input(ch).await;
                 }
             }
@@ -1488,10 +1558,12 @@ impl Fpga {
 }
 
 /// What is done to a sample before it is shown: `shift` is added, then
-/// the distance from the middle is multiplied by `gain`, in 1/1024.
+/// the distance from `zero`, where 0 V is, is multiplied by `gain`, in
+/// 1/1024.
 #[derive(Clone, Copy)]
 struct Correction {
     shift: i32,
+    zero: i32,
     gain: i32,
     /// With the interleaved sampling: the half of the samples, 0 or 1,
     /// that does not have something added before all else, the even ones
@@ -1500,11 +1572,10 @@ struct Correction {
 }
 
 /// A sample with the correction. The gain as the stock firmware does it
-/// for one channel with its position at the middle, see "How it is
-/// applied" in `docs/calibration.md`.
+/// for one channel, see "How it is applied" in `docs/calibration.md`.
 fn corrected(sample: i32, correction: Correction) -> u8 {
-    let from_middle = (sample + correction.shift - MIDDLE) * correction.gain;
-    (((from_middle + GAIN_ONE / 2) >> GAIN_BITS) + MIDDLE).clamp(0, 255) as u8
+    let from_zero = (sample + correction.shift - correction.zero) * correction.gain;
+    (((from_zero + GAIN_ONE / 2) >> GAIN_BITS) + correction.zero).clamp(0, 255) as u8
 }
 
 /// The sample `i` of a channel as the FPGA gave it, with what the
@@ -1742,6 +1813,11 @@ pub async fn task(pins: Pins) {
                             new.channels[channel].scale = scale.min(SCALES as u8 - 1);
                             Ok(())
                         }
+                        Remote::Vertical { channel, position } => {
+                            new.channels[channel].position =
+                                position.clamp(-VERTICAL_LIMIT, VERTICAL_LIMIT);
+                            Ok(())
+                        }
                         Remote::Timebase(timebase) => {
                             new.timebase = timebase.min(timebase::SLOWEST);
                             if new.timebase < timebase::SCAN_FROM {
@@ -1889,6 +1965,30 @@ pub async fn task(pins: Pins) {
                         fpga.set_input(channel).await;
                         fpga.start();
                     }
+                    EVENTS.send(Event::Settings(fpga.settings)).await;
+                }
+                Command::Vertical { channel, .. } | Command::VerticalMiddle { channel } => {
+                    let old = fpga.settings.channels[channel].position;
+                    let new = match command {
+                        Command::Vertical { up: true, .. } => old + VERTICAL_STEP,
+                        Command::Vertical { up: false, .. } => old - VERTICAL_STEP,
+                        _ => 0,
+                    }
+                    .clamp(-VERTICAL_LIMIT, VERTICAL_LIMIT);
+                    if new == old {
+                        continue;
+                    }
+                    fpga.settings.channels[channel].position = new;
+                    if running {
+                        fpga.set_position();
+                        fpga.start();
+                    }
+                    println!(
+                        "scope: CH{} {} counts above the middle, offset {}",
+                        channel + 1,
+                        new,
+                        fpga.offset(channel)
+                    );
                     EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
                 Command::Enable { channel } => {

@@ -111,10 +111,24 @@ impl Calibration {
     /// `scale` 0 (10 mV/div) to 9 (10 V/div). `None` if the UFM has no
     /// `CaliResult` or the value is none the DAC takes.
     pub fn bias_zero(&self, mode: usize, ch: usize, scale: usize) -> Option<u16> {
+        self.bias(BIAS_ZERO, mode, ch, scale)
+    }
+
+    /// The same for position +100, four divisions up.
+    pub fn bias_up(&self, mode: usize, ch: usize, scale: usize) -> Option<u16> {
+        self.bias(BIAS_UP, mode, ch, scale)
+    }
+
+    /// The same for position -100.
+    pub fn bias_dn(&self, mode: usize, ch: usize, scale: usize) -> Option<u16> {
+        self.bias(BIAS_DN, mode, ch, scale)
+    }
+
+    fn bias(&self, table: usize, mode: usize, ch: usize, scale: usize) -> Option<u16> {
         if !self.has_result() || mode >= MODES || ch >= CHANNELS || scale >= SCALES {
             return None;
         }
-        let at = RESULT + BIAS_ZERO + 4 * ((mode * CHANNELS + ch) * SCALES + scale);
+        let at = RESULT + table + 4 * ((mode * CHANNELS + ch) * SCALES + scale);
         u16::try_from(self.i32_at(at)).ok()
     }
 

@@ -112,6 +112,7 @@ After `SING` the sweep stays single: `RUN` takes one more capture. Send
 | `CHAN<n>:DISP ON\|OFF` | Turn the channel on or off. One channel is always on: turning off the only one gives `-221`. |
 | `CHAN<n>:COUP DC\|AC\|GND` | Coupling. |
 | `CHAN<n>:SCAL <V/div>` | V/div, 10 mV to 10 V in steps of 1, 2, 5. Another value is rounded to the nearest step. |
+| `CHAN<n>:OFFS <V>` | Vertical position: the voltage by which 0 V is above the middle of the screen. The range is 4 divisions each way, the step 1/25 of a division. The position is kept in divisions: a new V/div changes the value in V. |
 
 ## Time base
 
@@ -127,7 +128,7 @@ After `SING` the sweep stays single: `RUN` takes one more capture. Send
 | `TRIG:SWE AUTO\|NORM\|SING` | Sweep. |
 | `TRIG:EDGE:SOUR CHAN1\|CHAN2` | Trigger channel. A channel that is off gives `-221`. |
 | `TRIG:EDGE:SLOP POS\|NEG\|RFAL` | Rising edge, falling edge or both. |
-| `TRIG:EDGE:LEV <V>` | Trigger level. 0 V is the middle of the screen; the range is 4 divisions each way of the trigger channel's V/div, the step 1/25 of a division. |
+| `TRIG:EDGE:LEV <V>` | Trigger level. The range is 4 divisions each way from the middle of the screen, at the trigger channel's V/div and vertical position; the step 1/25 of a division. |
 
 The level is kept as a position on the screen. It stays there when V/div
 changes, so its voltage changes: set V/div first, then the level.
@@ -149,8 +150,9 @@ point `i`, counted from 0, and its byte `b`:
     voltage = (b - <y origin> - <y reference>) * <y increment>    (V)
 
 The bytes have the gain correction of the calibration, as the trace on
-the screen has. There is no vertical position setting yet: `<y origin>`
-is 0 and `<y reference>` is 128, the middle of the screen.
+the screen has. `<y origin>` is the channel's position in
+counts above the middle of the screen, which `CHAN<n>:OFFS` sets, and
+`<y reference>` is 128, the middle of the screen.
 
 `WAV:PRE?` and `WAV:DATA?` each read the capture that the scope holds at
 that moment. Send `STOP` or use `SING` first to get a preamble and data of
@@ -190,7 +192,7 @@ saves a capture as CSV:
 
 ## Not there yet
 
-`TFORce`, `AUToscale`, `CHAN<n>:OFFS`, `CHAN<n>:PROB`, `TRIG:POS`,
+`TFORce`, `AUToscale`, `CHAN<n>:PROB`, `TRIG:POS`,
 `SYST:REM`, measurements, `WAV:POIN`, and
 everything of the multimeter and the generator. They answer `-113`.
 

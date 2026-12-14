@@ -346,7 +346,8 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     }
                 }
                 // As in the stock firmware: `Right` is the coarser V/div,
-                // `Up` the slower time base.
+                // `Up` the slower time base, and `Up` and `Down` move a
+                // channel.
                 let command = match (name, focus) {
                     ("Run/Stop", _) => Some(fpga::Command::RunStop),
                     ("AWG", _) => Some(fpga::Command::TestSignal),
@@ -358,6 +359,15 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         channel,
                         coarser: false,
                     }),
+                    ("Up", Focus::Channel(channel)) => {
+                        Some(fpga::Command::Vertical { channel, up: true })
+                    }
+                    ("Down", Focus::Channel(channel)) => {
+                        Some(fpga::Command::Vertical { channel, up: false })
+                    }
+                    ("Enter", Focus::Channel(channel)) => {
+                        Some(fpga::Command::VerticalMiddle { channel })
+                    }
                     ("F1", Focus::Channel(channel)) => Some(fpga::Command::Coupling { channel }),
                     ("F2", Focus::Channel(channel)) => Some(fpga::Command::Enable { channel }),
                     ("Up", Focus::Time) => Some(fpga::Command::Timebase { slower: true }),

@@ -116,6 +116,15 @@ position of the channel, `g = volt_cali_data[m][ch][v]`:
 Seen on a device with both channels on at 500 mV/div, position 0: 0 V
 reads 128, as with one channel. Where the 100 comes from is not known.
 
+Seen on a device (a 2C72) with the open firmware, which sets the offset
+DAC by the formula above and applies the gain about 128 + `pos`, with
+one channel on and with both: at 500 mV/div, 1 V/div and 2 V/div the
+test signal reads 0 V to 2 V, within two counts, at every position
+tried from -100 to 100, and the trigger is at its edge. With coupling
+GND the samples do not move with the offset DAC: they stay at the level
+of `ch1 gnd`, so the open firmware adds the position to them to draw
+the line where 0 V is.
+
 then, with one channel on and the time base index below 7 (interleaved
 sampling), `CaliResult[492 + 4 * ch]` is added to every second sample:
 which ones is told by the flag at `488 + ch` and by whether the start

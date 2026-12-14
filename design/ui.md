@@ -137,7 +137,10 @@ order is not the one this file had at first.
    `Sys Info`. Each with a command of the remote control.
 7. Messages in a box, and the measurements.
 8. Later: DMA and the second strip buffer, persistence, DMM and AWG
-   screens, the offset of a channel, `Auto`.
+   screens, `Auto`.
+
+The offset of a channel (Up / Down in its focus) was done before the
+status bar, when it was asked for.
 
 Every step: try it on the device, say in the commit what was seen on
 the device and what was not, as the rest of the repository does.

@@ -29,8 +29,9 @@ fn sample_y(sample: i32) -> i32 {
 /// anew when it changes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Marks {
-    /// The channels that are on: their 0 V is marked left of the grid.
-    on: [bool; 2],
+    /// Where 0 V of each channel is, in counts above the middle; none
+    /// for one that is off. It is marked left of the grid.
+    zero: [Option<i8>; 2],
     /// The channel that is drawn over the other: the one the keys act on.
     front: usize,
     /// The level of the trigger, in counts from the middle, and where it
@@ -42,7 +43,7 @@ struct Marks {
 impl Marks {
     fn of(settings: &fpga::Settings, front: usize) -> Self {
         Self {
-            on: [settings.channels[0].on, settings.channels[1].on],
+            zero: settings.channels.map(|c| c.on.then_some(c.position)),
             front,
             trigger: (!settings.roll).then_some((settings.trigger.level, settings.position)),
         }
@@ -50,12 +51,12 @@ impl Marks {
 
     fn draw(&self, strip: &mut Strip) {
         // 0 V of each channel: a flag left of the grid that points at it.
-        // There is no vertical position yet, so it is the middle.
         for ch in [1 - self.front, self.front] {
-            if self.on[ch] {
+            if let Some(position) = self.zero[ch] {
+                let y = sample_y(fpga::MIDDLE + i32::from(position));
                 for x in 1..GRID_LEFT - 1 {
                     let half = (GRID_LEFT - 2 - x).min(MARK);
-                    strip.line(x, ZERO_Y - half, ZERO_Y + half + 1, CHANNEL_COLOURS[ch]);
+                    strip.line(x, y - half, y + half + 1, CHANNEL_COLOURS[ch]);
                 }
             }
         }

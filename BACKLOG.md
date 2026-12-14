@@ -6,6 +6,16 @@ seen on a device, and write what was seen where it belongs in `docs/`.
 
 ## Not tried on a device
 
+The vertical position of a channel (`Up` and `Down` after `Channel`,
+`CHAN<n>:OFFS`):
+
+- V/div other than 500 mV, 1 V and 2 V: the test signal of 2 V does
+  not fit the finer ones and is a few counts at the coarser.
+- A signal on CH2 moved; it was moved with nothing connected.
+- The keys; it was set with `CHAN<n>:OFFS`.
+- A device without `bias_up` and `bias_dn`: `OFFSET_SPAN` is from one
+  2C72, and its second half a guess.
+
 Time base and trigger:
 
 - The check of `bak` at the slow time bases (`Fpga::wrong_post`): a

@@ -89,6 +89,7 @@ enum Cmd {
     Display,
     Coupling,
     Scale,
+    Offset,
     TimeScale,
     TimeOffset,
     SampleRate,
@@ -112,7 +113,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 41] = [
+const COMMANDS: [(&str, Cmd); 42] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -130,6 +131,7 @@ const COMMANDS: [(&str, Cmd); 41] = [
     ("CHANnel#:DISPlay", Cmd::Display),
     ("CHANnel#:COUPling", Cmd::Coupling),
     ("CHANnel#:SCALe", Cmd::Scale),
+    ("CHANnel#:OFFSet", Cmd::Offset),
     ("TIMebase:SCALe", Cmd::TimeScale),
     ("TIMebase:MAIN:SCALe", Cmd::TimeScale),
     ("TIMebase:OFFSet", Cmd::TimeOffset),
@@ -628,6 +630,30 @@ impl Scpi {
                 let mv = fpga::SCALE_MV[scale.min(fpga::SCALES - 1)];
                 let _ = write!(self.answer(), "{}", Sci(i64::from(mv), -3));
             }
+            // What 0 V is above the middle of the screen, as a voltage
+            // of the channel's V/div: a division is 25 counts.
+            (Cmd::Offset, false) => {
+                let uv = number(value()?, &VOLTS, -6)?;
+                let channel = channel(n)?;
+                let scale = usize::from(settings.channels[channel].scale);
+                let division = i64::from(fpga::SCALE_MV[scale.min(fpga::SCALES - 1)]) * 1000;
+                let limit = i64::from(fpga::VERTICAL_LIMIT);
+                if uv.abs() > (limit + 1) * division / 25 {
+                    return Err(OUT_OF_RANGE);
+                }
+                let position = div_round(uv * 25, division);
+                if position.abs() > limit {
+                    return Err(OUT_OF_RANGE);
+                }
+                let position = position as i8;
+                remote(Remote::Vertical { channel, position }).await?;
+            }
+            (Cmd::Offset, true) => {
+                let input = &settings.channels[channel(n)?];
+                let mv = fpga::SCALE_MV[usize::from(input.scale).min(fpga::SCALES - 1)];
+                let uv = i64::from(input.position) * i64::from(mv) * 40;
+                let _ = write!(self.answer(), "{}", Sci(uv, -6));
+            }
             (Cmd::TimeScale, false) => {
                 let ps = number(value()?, &TIME, -12)?;
                 if ps <= 0 {
@@ -718,16 +744,19 @@ impl Scpi {
                     Slope::Either => "RFAL",
                 });
             }
-            // 0 V is the middle of the screen, and a division 25 counts.
+            // 0 V is the position of the channel above the middle of the
+            // screen, and a division 25 counts.
             (Cmd::Level, false) => {
                 let uv = number(value()?, &VOLTS, -6)?;
-                let scale = usize::from(settings.channels[settings.trigger_channel()].scale);
+                let input = &settings.channels[settings.trigger_channel()];
+                let scale = usize::from(input.scale);
                 let division = i64::from(fpga::SCALE_MV[scale.min(fpga::SCALES - 1)]) * 1000;
                 let limit = i64::from(fpga::LEVEL_LIMIT);
-                if uv.abs() > (limit + 1) * division / 25 {
+                // Far off: the product below is not to overflow.
+                if uv.abs() > 3 * (limit + 1) * division / 25 {
                     return Err(OUT_OF_RANGE);
                 }
-                let level = div_round(uv * 25, division);
+                let level = div_round(uv * 25, division) + i64::from(input.position);
                 if level.abs() > limit {
                     return Err(OUT_OF_RANGE);
                 }
@@ -789,17 +818,19 @@ impl Scpi {
                 let (waveform, range) = self.waveform().await?;
                 let period = waveform.settings.sample_period() as i64;
                 let first = (range.start as i64 - i64::from(waveform.trigger)) * period;
-                let scale = usize::from(waveform.settings.channels[self.wave_source].scale);
+                let input = waveform.settings.channels[self.wave_source];
+                let scale = usize::from(input.scale);
                 // 25 counts to a division: 40 uV for every mV/div.
                 let count = i64::from(fpga::SCALE_MV[scale.min(fpga::SCALES - 1)]) * 40;
                 drop(waveform);
                 let _ = write!(
                     self.answer(),
-                    "0,2,{},1,{},{},0,{},0,{}",
+                    "0,2,{},1,{},{},0,{},{},{}",
                     range.len(),
                     Sci(period, -12),
                     Sci(first, -12),
                     Sci(count, -6),
+                    input.position,
                     fpga::MIDDLE
                 );
             }
