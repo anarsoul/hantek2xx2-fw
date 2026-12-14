@@ -14,9 +14,9 @@ use crate::lcd::Lcd;
 /// The width and the height of a character.
 pub const CHAR_WIDTH: i32 = 6;
 pub const CHAR_HEIGHT: i32 = 12;
-/// The most characters of a `Label`: what fits in the cell of a function
-/// key.
-pub const LABEL: usize = 13;
+/// The most characters of a `Label`: the longest value of the settings
+/// list, a serial number.
+pub const LABEL: usize = 20;
 
 /// A short text. What does not fit is dropped.
 #[derive(Clone, Copy, PartialEq, Eq)]

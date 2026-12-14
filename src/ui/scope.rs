@@ -159,6 +159,12 @@ impl Scope {
         }
     }
 
+    /// Has the next `draw` draw every strip: something else was drawn
+    /// over them.
+    pub fn invalidate(&mut self) {
+        self.marks = None;
+    }
+
     /// Draws `fpga::TRACE` and the marks for `settings`. Only the strips
     /// in which something differs from what is on the screen are drawn.
     /// The other tasks of the executor run after every strip: a whole

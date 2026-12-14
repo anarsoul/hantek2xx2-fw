@@ -133,14 +133,26 @@ order is not the one this file had at first.
    number, counters) is to go to `Sys Info`.
 5. Done: the cells of `F1`–`F4` from a table by focus, each with its
    value; held arrows repeat, faster the longer they are held.
-6. Settings list behind `Menu`: backlight, sound, test signal,
-   `Sys Info`. Each with a command of the remote control.
+6. Done: settings list behind `Menu`: backlight, sound, test signal,
+   and under them what `Sys Info` has in the stock firmware. Backlight
+   and sound have commands of the remote control.
 7. Messages in a box, and the measurements.
 8. Later: DMA and the second strip buffer, persistence, DMM and AWG
    screens, `Auto`.
 
 The offset of a channel (Up / Down in its focus) was done before the
 status bar, when it was asked for.
+
+9. Last: zero calibration, an item of the settings list. With the
+   inputs shorted the firmware goes through every V/div with one
+   channel on and with both, takes the mean of a capture and corrects
+   the offset DAC value, whose step is 5 to 100 times finer than a
+   count. Why: the zero of the calibration in the UFM is 1 to 3 counts
+   high on the device it was measured on, and 5 at 10 mV/div, see
+   "How it is applied" in `docs/calibration.md`. The corrections are
+   kept apart from the record of the UFM, which is never written; in
+   RAM at first, and in the processor's flash once there is a place
+   for settings, which is a decision of its own.
 
 Every step: try it on the device, say in the commit what was seen on
 the device and what was not, as the rest of the repository does.

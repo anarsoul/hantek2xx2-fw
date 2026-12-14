@@ -1,6 +1,8 @@
 //! The buzzer: TIM8 channel 2 on PC7, at the 3.03 kHz of the stock
 //! firmware. See "Beep" in `docs/keys.md`.
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use embassy_stm32::Peri;
 use embassy_stm32::gpio::{AfioRemapNotApplicable, OutputType};
 use embassy_stm32::peripherals::{PC7, TIM8};
@@ -17,6 +19,16 @@ const TONE: Hertz = Hertz(3030);
 const BEEP: Duration = Duration::from_millis(40);
 
 static BEEP_NOW: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// The setting `Sound`: off, `beep` does nothing.
+static SOUND: AtomicBool = AtomicBool::new(true);
+
+pub fn set_sound(on: bool) {
+    SOUND.store(on, Ordering::Relaxed);
+}
+
+pub fn sound() -> bool {
+    SOUND.load(Ordering::Relaxed)
+}
 
 /// Starts a short beep. One asked for while another sounds follows it.
 ///
@@ -24,7 +36,9 @@ static BEEP_NOW: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// the scope, and that on purpose: a beep that is longer than the others
 /// tells that something kept the executor for too long.
 pub fn beep() {
-    BEEP_NOW.signal(());
+    if sound() {
+        BEEP_NOW.signal(());
+    }
 }
 
 #[embassy_executor::task]

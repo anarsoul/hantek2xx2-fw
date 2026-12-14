@@ -35,8 +35,10 @@ const DATA: *mut u16 = 0x6002_0000 as *mut u16;
 
 /// 72 MHz / 651, the period the stock firmware has on TIM1.
 const BACKLIGHT_HZ: u32 = 110_600;
-/// What the stock firmware starts with, of 651.
+/// What the stock firmware starts with, of 651, and what its setting
+/// `BKLight` gives for each of its ten steps.
 const BACKLIGHT_FULL: u32 = 600;
+pub const BACKLIGHT_STEP: u32 = 60;
 const BACKLIGHT_PERIOD: u32 = 651;
 
 /// The set-up of the stock firmware for a panel that answers `0x9341` to

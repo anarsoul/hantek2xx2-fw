@@ -43,6 +43,10 @@ Time base and trigger:
 
 The screen (`src/ui/`):
 
+- The settings list: that `Backlight` changes the brightness and that
+  `Sound` silences the keys. The values were read back, the panel and
+  the buzzer not looked at and listened to.
+
 - Right after `*RST` with a channel turned on, one capture was drawn
   with CH1 two divisions lower than it is and no CH2; the next ones
   were right. Not looked into.
@@ -73,6 +77,13 @@ capture of CH1 read with `tools/scpi.py --csv` were run on a device:
   is that of a Rigol DS1000Z, a guess.
 
 ## Known and not done
+
+- 0 V is 1 to 3 counts above the middle, 5 at 10 mV/div: the table is
+  in "How it is applied" in `docs/calibration.md`, and the zero
+  calibration that is to mend it the last item of the order of work in
+  `design/ui.md`.
+- The settings are lost when the device is turned off: nothing is
+  saved yet.
 
 - A start that is not heard below 1 ms/div, where a capture is shorter
   than the 20 ms after which it is looked for: the capture of before is

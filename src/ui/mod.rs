@@ -3,6 +3,8 @@
 //! One loop owns the LCD. The other tasks send it what happened and never
 //! draw themselves.
 
+use core::sync::atomic::{AtomicU8, Ordering};
+
 use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
@@ -10,27 +12,28 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
 
 mod bars;
+mod menu;
 mod scope;
 mod strip;
 mod text;
 mod theme;
 
 use bars::{Bars, Cell, Field};
+use menu::Menu;
 use scope::Scope;
 use text::{Label, Volts};
 use theme::{CHANNEL_COLOURS, ERROR, GOOD, TEXT, TEXT_DIM, TRIGGER};
 
+use crate::buzzer;
 use crate::calibration::Serial;
 use crate::fpga::{self, Command, TriggerChange};
 use crate::keys;
 use crate::lcd::{self, Lcd};
-use crate::mcu::Mcu;
+use crate::mcu::{Kind, Mcu};
 use crate::println;
 use crate::timebase;
 use crate::usb;
 
-// Not all of it is on the screen until `Sys Info` is there.
-#[allow(dead_code)]
 #[derive(Clone, Copy)]
 pub enum Event {
     /// A key went down or up.
@@ -52,12 +55,15 @@ pub enum Event {
         status: Option<u8>,
         counters: fpga::Counters,
     },
-    /// A capture is in `fpga::TRACE` to be drawn.
-    Capture(fpga::Capture),
+    /// A capture is in `fpga::TRACE` to be drawn. What it carries is
+    /// for the measurements, which are not there yet.
+    Capture(#[allow(dead_code)] fpga::Capture),
     /// A setting of the scope was changed.
     Settings(fpga::Settings),
     /// What the scope is doing changed.
     State(fpga::State),
+    /// The remote control sets the backlight, 1 to 10.
+    Backlight(u8),
     /// The remote control asks for the picture on the screen. It is sent
     /// with `usb::reply`, and `SCREEN_SENT` tells when it is.
     Screen,
@@ -65,6 +71,23 @@ pub enum Event {
 
 /// Set when the picture `Event::Screen` asked for is sent.
 pub static SCREEN_SENT: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// The backlight as it is set, 1 to 10, for the remote control.
+static BACKLIGHT: AtomicU8 = AtomicU8::new(BACKLIGHT_STEPS);
+const BACKLIGHT_STEPS: u8 = 10;
+
+/// The backlight in percent.
+pub fn backlight() -> u8 {
+    BACKLIGHT.load(Ordering::Relaxed) * 10
+}
+
+/// Sets the backlight for the remote control, 1 to 10. `backlight`
+/// tells it at once; the panel has it once the loop got the event.
+pub async fn request_backlight(steps: u8) {
+    let steps = steps.clamp(1, BACKLIGHT_STEPS);
+    BACKLIGHT.store(steps, Ordering::Relaxed);
+    EVENTS.send(Event::Backlight(steps)).await;
+}
 
 /// Events for the screen. A sender waits when it is full.
 pub static EVENTS: Channel<CriticalSectionRawMutex, Event, 8> = Channel::new();
@@ -88,6 +111,8 @@ enum Focus {
     Channel(usize),
     Time,
     Trigger,
+    /// The settings list is open.
+    Menu,
 }
 
 /// What an arrow key or `Enter` does. As in the stock firmware: an arrow
@@ -124,7 +149,7 @@ fn on_off(on: bool) -> &'static str {
 
 /// The function keys `F1` to `F4`: the label of each and what a press
 /// does, by what the keys act on. A label without a command only shows
-/// a value.
+/// a value. None with the settings list open.
 fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Option<Command>)>; 4] {
     let cell = |name, value: &str, colour, command| {
         let value = Label::of(format_args!("{}", value));
@@ -185,6 +210,7 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
                 )),
             ]
         }
+        Focus::Menu => [None, None, None, None],
         Focus::Trigger => {
             let trigger = &settings.trigger;
             let source = settings.trigger_channel();
@@ -309,6 +335,91 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
     }
 }
 
+/// What the settings list tells about the device.
+struct Info {
+    mcu: Mcu,
+    /// The outer `None` until the FPGA was asked.
+    fpga: Option<Option<[u8; 8]>>,
+    serial: Option<Serial>,
+    /// Whether the FPGA answered the last time, and how its reads went.
+    link: Option<(bool, fpga::Counters)>,
+}
+
+/// The values of the rows of the settings list.
+fn menu_values(settings: &fpga::Settings, view: &View, info: &Info) -> [Label; menu::ROWS] {
+    let mut values = [Label::new(); menu::ROWS];
+    values[menu::BACKLIGHT] = Label::of(format_args!("{} %", backlight()));
+    values[menu::SOUND] = Label::of(format_args!("{}", on_off(buzzer::sound())));
+    values[menu::TEST_SIGNAL] = Label::of(format_args!("{}", settings.test_signal_name()));
+    values[menu::FIRMWARE] = Label::of(format_args!("{}", env!("CARGO_PKG_VERSION")));
+    values[menu::PROCESSOR] = Label::of(format_args!(
+        "{}",
+        match info.mcu.kind {
+            Kind::St => "STM32",
+            Kind::Arm => "Clone (ARM ID)",
+            Kind::GigaDevice => "GigaDevice",
+            Kind::NoJep106 => "Clone (no ID)",
+        }
+    ));
+    // Byte 6 is what the stock firmware shows as `FPGA : V07`.
+    values[menu::FPGA] = match (info.fpga, info.link) {
+        (None, _) => Label::new(),
+        (Some(None), _) | (_, Some((false, _))) => Label::of(format_args!("No answer")),
+        (Some(Some(version)), _) => Label::of(format_args!("V{:02x}", version[6])),
+    };
+    values[menu::SERIAL] = match (info.fpga, &info.serial) {
+        (None, _) => Label::new(),
+        (_, Some(serial)) => Label::of(format_args!("{}", serial.as_str())),
+        (_, None) => Label::of(format_args!("None")),
+    };
+    if let Some((mv, external, charging)) = view.battery {
+        values[menu::BATTERY] = Label::of(format_args!(
+            "{}.{:03} V{}{}",
+            mv / 1000,
+            mv % 1000,
+            if external { " USB" } else { "" },
+            if charging { " charging" } else { "" }
+        ));
+    }
+    if let Some((_, counters)) = info.link {
+        values[menu::UNANSWERED] = Label::of(format_args!("{}", counters.unanswered));
+        values[menu::DROPPED] = Label::of(format_args!("{}", counters.dropped));
+    }
+    values
+}
+
+/// Sets the backlight, 1 to 10.
+fn set_backlight(lcd: &mut Lcd, steps: u8) {
+    let steps = steps.clamp(1, BACKLIGHT_STEPS);
+    BACKLIGHT.store(steps, Ordering::Relaxed);
+    lcd.set_backlight(u32::from(steps) * lcd::BACKLIGHT_STEP);
+}
+
+/// An arrow key or `Enter` with the settings list open: `Up` and `Down`
+/// choose a row, the others change it.
+fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
+    let steps = BACKLIGHT.load(Ordering::Relaxed);
+    match (name, menu.selected()) {
+        ("Up", _) => menu.step(false),
+        ("Down", _) => menu.step(true),
+        ("Left", menu::BACKLIGHT) => set_backlight(lcd, steps.saturating_sub(1)),
+        ("Right", menu::BACKLIGHT) => set_backlight(lcd, steps + 1),
+        ("Enter", menu::BACKLIGHT) => set_backlight(lcd, steps % BACKLIGHT_STEPS + 1),
+        ("Left" | "Right" | "Enter", menu::SOUND) => buzzer::set_sound(!buzzer::sound()),
+        ("Left" | "Right" | "Enter", menu::TEST_SIGNAL) => return Some(Command::TestSignal),
+        _ => {}
+    }
+    None
+}
+
+/// What an arrow key or `Enter` does, with the list open or not.
+fn act(name: &str, focus: Focus, menu: &mut Option<Menu>, lcd: &mut Lcd) -> Option<Command> {
+    match menu {
+        Some(menu) => menu_key(name, menu, lcd),
+        None => arrow(name, focus),
+    }
+}
+
 /// An arrow key that is held down.
 struct Held {
     key: u8,
@@ -388,8 +499,20 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let mut redraws = Redraws::new();
     redraws.add(scope.draw(&mut lcd, &settings, channel).await);
     let mut held: Option<Held> = None;
+    let mut info = Info {
+        mcu,
+        fpga: None,
+        serial: None,
+        link: None,
+    };
+    // Open while `view.focus` is `Focus::Menu`, which `before` was not.
+    let mut menu: Option<Menu> = None;
+    let mut before = view.focus;
 
     loop {
+        if let Some(menu) = &mut menu {
+            menu.draw(&mut lcd, &menu_values(&settings, &view, &info));
+        }
         let event = match &held {
             Some(held) => match select(EVENTS.receive(), Timer::at(held.again)).await {
                 Either::First(event) => Some(event),
@@ -400,7 +523,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         let Some(event) = event else {
             // The held key again, and sooner the longer it is held.
             if let Some(held) = &mut held {
-                if let Some(command) = arrow(keys::name(held.key), view.focus) {
+                if let Some(command) = act(keys::name(held.key), view.focus, &mut menu, &mut lcd) {
                     // Lost if four are waiting already.
                     let _ = fpga::COMMANDS.try_send(command);
                 }
@@ -433,8 +556,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 }
                 SCREEN_SENT.signal(());
             }
-            // On the console; `Sys Info` is to show them.
-            Event::FpgaStatus { .. } => {}
+            Event::Backlight(steps) => set_backlight(&mut lcd, steps),
+            Event::FpgaStatus { status, counters } => {
+                info.link = Some((status.is_some(), counters));
+            }
             Event::Battery {
                 mv,
                 external,
@@ -443,7 +568,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 view.battery = Some((mv, external, charging));
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
-            Event::Fpga { version, .. } => {
+            Event::Fpga { version, serial } => {
+                info.fpga = Some(version);
+                info.serial = serial;
                 view.answered = version.is_some();
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
@@ -451,14 +578,19 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 view.state = new;
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
+            // The list is where the traces are while it is open.
             Event::Capture(_) => {
-                redraws.add(scope.draw(&mut lcd, &settings, channel).await);
+                if menu.is_none() {
+                    redraws.add(scope.draw(&mut lcd, &settings, channel).await);
+                }
             }
             Event::Settings(new) => {
                 settings = new;
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
                 // The marks, if they are others now.
-                redraws.add(scope.draw(&mut lcd, &settings, channel).await);
+                if menu.is_none() {
+                    redraws.add(scope.draw(&mut lcd, &settings, channel).await);
+                }
             }
             // Keys are printed on the console by the scan.
             Event::Key { key, down } => {
@@ -479,14 +611,28 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     ("Channel", _) => Focus::Channel(channel),
                     ("Time", _) => Focus::Time,
                     ("Trig", _) => Focus::Trigger,
+                    // `Menu` again closes the list.
+                    ("Menu", Focus::Menu) => before,
+                    ("Menu", focus) => {
+                        before = focus;
+                        Focus::Menu
+                    }
                     (_, focus) => focus,
                 };
                 if focus != view.focus {
                     view.focus = focus;
                     draw_bars(&mut lcd, &mut bars, &view, &settings);
-                    // The channel the keys act on is drawn over the
-                    // other.
-                    redraws.add(scope.draw(&mut lcd, &settings, channel).await);
+                    if focus == Focus::Menu {
+                        menu = Some(Menu::open(&mut lcd));
+                    } else {
+                        // The traces again where the list was, if it
+                        // was open; if not, the channel the keys act on
+                        // over the other.
+                        if menu.take().is_some() {
+                            scope.invalidate();
+                        }
+                        redraws.add(scope.draw(&mut lcd, &settings, channel).await);
+                    }
                 }
                 let command = match name {
                     "Run/Stop" => Some(Command::RunStop),
@@ -506,9 +652,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                             since: now,
                             again: now + REPEAT_AFTER,
                         });
-                        arrow(name, view.focus)
+                        act(name, view.focus, &mut menu, &mut lcd)
                     }
-                    _ => arrow(name, view.focus),
+                    _ => act(name, view.focus, &mut menu, &mut lcd),
                 };
                 if let Some(command) = command {
                     // Lost if four are waiting already.

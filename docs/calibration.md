@@ -125,6 +125,27 @@ GND the samples do not move with the offset DAC: they stay at the level
 of `ch1 gnd`, so the open firmware adds the position to them to draw
 the line where 0 V is.
 
+Seen on the same device: `bias_zero` does not put 0 V at 128 exactly.
+The mean of a capture in counts above 128, DC, position 0, channel 1
+with its probe shorted and channel 2 with nothing connected, each alone
+and with both on:
+
+| V/div | CH1 alone | CH1, both | CH2 alone | CH2, both |
+| --- | --- | --- | --- | --- |
+| 10 mV | +4.2 | +2.6 | +5.4 | +4.7 |
+| 20 mV | +2.9 | +0.9 | +1.5 | +0.6 |
+| 50 mV | +0.9 | +4.2 | -1.1 | -1.8 |
+| 100 mV | +1.0 | +2.1 | +1.0 | +0.5 |
+| 200 mV | +1.0 | +1.5 | +1.5 | +0.2 |
+| 500 mV | +2.9 | +2.6 | +2.3 | +2.6 |
+| 1 V | +1.3 | +1.2 | +1.4 | +0.6 |
+| 2 V | +1.1 | +2.1 | 0.0 | +0.3 |
+| 5 V | +1.0 | +2.1 | +1.0 | +0.7 |
+| 10 V | +1.0 | +0.9 | +0.9 | +0.2 |
+
+The open firmware does nothing about it yet; a zero calibration of its
+own is the last item of the order of work in `design/ui.md`.
+
 then, with one channel on and the time base index below 7 (interleaved
 sampling), `CaliResult[492 + 4 * ch]` is added to every second sample:
 which ones is told by the flag at `488 + ch` and by whether the start

@@ -5,7 +5,7 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
-use super::text::{CHAR_HEIGHT, CHAR_WIDTH, LABEL, Label, draw_label};
+use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, draw_label};
 use super::theme::{
     BAR, CELL, CELL_WIDTH, LABELS_HEIGHT, LABELS_TOP, STATUS_HEIGHT, STATUS_TOP, TEXT, TEXT_DIM,
 };
@@ -24,6 +24,8 @@ const FIELDS: usize = 6;
 /// left around each for its outline.
 const PLACES: [(i32, usize); FIELDS] = [(2, 7), (49, 10), (114, 10), (179, 6), (220, 9), (279, 6)];
 const FIELD_TOP: i32 = STATUS_TOP + 2;
+/// Characters that fit in the label of a function key.
+const CELL_CHARS: usize = 13;
 
 /// A field of the status bar.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,9 +114,25 @@ impl Bars {
         };
         if old.flatten().map(|c| c.name) != Some(cell.name) {
             let name = Label::of(format_args!("{}", cell.name));
-            draw_label(lcd, (x, LABELS_TOP), LABEL, &name, true, TEXT_DIM, CELL);
+            draw_label(
+                lcd,
+                (x, LABELS_TOP),
+                CELL_CHARS,
+                &name,
+                true,
+                TEXT_DIM,
+                CELL,
+            );
         }
         let top = LABELS_TOP + CHAR_HEIGHT;
-        draw_label(lcd, (x, top), LABEL, &cell.value, true, cell.colour, CELL);
+        draw_label(
+            lcd,
+            (x, top),
+            CELL_CHARS,
+            &cell.value,
+            true,
+            cell.colour,
+            CELL,
+        );
     }
 }

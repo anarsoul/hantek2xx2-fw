@@ -18,7 +18,7 @@ use embassy_time::{Duration, Timer};
 
 use crate::fpga::{self, Coupling, Refused, Remote, Slope, State, Sweep};
 use crate::ui;
-use crate::{keys, lcd, timebase, usb};
+use crate::{buzzer, keys, lcd, timebase, usb};
 
 /// Bytes of a line. A longer one is not executed.
 const LINE: usize = 128;
@@ -109,11 +109,13 @@ enum Cmd {
     Frequency,
     Key,
     Screen,
+    Brightness,
+    Beeper,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 42] = [
+const COMMANDS: [(&str, Cmd); 45] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -156,6 +158,9 @@ const COMMANDS: [(&str, Cmd); 42] = [
     ("SYSTem:ERRor:ALL", Cmd::Error),
     ("SYSTem:KEY", Cmd::Key),
     ("DISPlay:DATA", Cmd::Screen),
+    ("DISPlay:BRIGhtness", Cmd::Brightness),
+    ("SYSTem:BEEPer:STATe", Cmd::Beeper),
+    ("SYSTem:BEEPer", Cmd::Beeper),
 ];
 
 /// Units and their powers of ten. `M` is milli but for Hz, as in SCPI.
@@ -882,6 +887,22 @@ impl Scpi {
                 ui::SCREEN_SENT.reset();
                 ui::EVENTS.send(ui::Event::Screen).await;
                 ui::SCREEN_SENT.wait().await;
+            }
+            // In percent, in the ten steps of the setting.
+            (Cmd::Brightness, false) => {
+                let percent = number(value()?, &[], 0)?;
+                if !(5..=100).contains(&percent) {
+                    return Err(OUT_OF_RANGE);
+                }
+                let steps = div_round(percent, 10) as u8;
+                ui::request_backlight(steps).await;
+            }
+            (Cmd::Brightness, true) => {
+                let _ = write!(self.answer(), "{}", ui::backlight());
+            }
+            (Cmd::Beeper, false) => buzzer::set_sound(on_off(value()?)?),
+            (Cmd::Beeper, true) => {
+                let _ = write!(self.answer(), "{}", u8::from(buzzer::sound()));
             }
             _ => return Err(UNDEFINED_HEADER),
         }
