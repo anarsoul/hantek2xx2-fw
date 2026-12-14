@@ -319,7 +319,8 @@ impl Scope {
     /// Draws `fpga::TRACE` and the marks for `settings`. Only the strips
     /// in which something differs from what is on the screen are drawn.
     /// The other tasks of the executor run after every strip: a whole
-    /// redraw takes longer than the key scan can wait.
+    /// redraw takes longer than the scope and the remote control can
+    /// wait.
     pub async fn draw(
         &mut self,
         lcd: &mut Lcd,

@@ -9,6 +9,12 @@
 //! of one column do not short a row that is low to one that is high. And
 //! every key is followed by itself, where the stock firmware sees a key
 //! only while it is the only one down.
+//!
+//! The task runs in the executor of `usb`, above the main one. In the
+//! main one every wait of a scan took as long as a strip of the screen
+//! or a read of a capture, three scans took longer than a short press,
+//! and the press was not seen (seen on a device, with a redraw every
+//! 33 ms).
 
 use embassy_stm32::Peri;
 use embassy_stm32::gpio::{AnyPin, Input, Level, OutputOpenDrain, Pull, Speed};

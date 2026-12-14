@@ -19,7 +19,7 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use embassy_executor::InterruptExecutor;
+use embassy_executor::{InterruptExecutor, SendSpawner};
 use embassy_futures::join::{join, join5};
 use embassy_futures::select::{Either, select};
 use embassy_stm32::Peri;
@@ -168,11 +168,15 @@ unsafe fn UART4() {
     unsafe { EXECUTOR.on_interrupt() }
 }
 
-/// Starts USB.
-pub fn start(pins: Pins) {
+/// Starts USB, and gives the spawner of its executor: the key scan runs
+/// there too, since a redraw or a read of a capture in the main executor
+/// made a scan take so long that a short press was not seen (seen on a
+/// device).
+pub fn start(pins: Pins) -> SendSpawner {
     interrupt::UART4.set_priority(Priority::P9);
     let spawner = EXECUTOR.start(interrupt::UART4);
     spawner.spawn(task(pins).unwrap());
+    spawner
 }
 
 #[embassy_executor::task]

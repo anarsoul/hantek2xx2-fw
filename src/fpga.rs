@@ -306,8 +306,13 @@ pub static XY: Mutex<CriticalSectionRawMutex, RefCell<Xy>> = Mutex::new(RefCell:
 /// the main executor run.
 const POLL: Duration = Duration::from_millis(5);
 
-/// At most this often is a capture sent to the screen.
-const SCREEN_PERIOD: Duration = Duration::from_millis(100);
+/// At most this often is a capture sent to the screen. One that is
+/// complete sooner is not read at all, which is what takes the time: the
+/// acquisition is started anew if another fits in before the screen is
+/// due, and the capture is left in the FPGA until then if not. Seen on a
+/// device: with every capture read, 64 a second at 10 us/div, the screen
+/// got 19 of them, and the processor had nothing left.
+const SCREEN_PERIOD: Duration = Duration::from_millis(33);
 
 /// What is set for one channel.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -893,6 +898,9 @@ pub struct Counters {
     /// Captures dropped: no end address in range, or zero in every second
     /// byte.
     pub dropped: u32,
+    /// Captures that were not read, since the screen had one too short a
+    /// time before: see `SCREEN_PERIOD`.
+    pub skipped: u32,
 }
 
 /// The samples of one channel in a capture, as the FPGA gave them,
@@ -2810,6 +2818,22 @@ pub async fn task(pins: Pins) {
                 fpga.counters.dropped += 1;
                 fpga.write_pre_post();
                 fpga.start();
+            } else if complete
+                && fpga.started.trigger.sweep != Sweep::Single
+                && shown.elapsed() < SCREEN_PERIOD
+            {
+                // Too soon for the screen: see `SCREEN_PERIOD`.
+                let left = SCREEN_PERIOD.checked_sub(shown.elapsed());
+                if left.is_some_and(|left| left > fpga.started.capture_time() + POLL * 2) {
+                    fpga.counters.skipped += 1;
+                    fpga.start();
+                }
+                heard = Instant::now();
+                state = if triggered {
+                    State::Triggered
+                } else {
+                    State::Auto
+                };
             } else if complete {
                 let capture = fpga.capture(&mut samples);
                 held = capture;
@@ -2910,8 +2934,8 @@ pub async fn task(pins: Pins) {
             match (status, last) {
                 (Some(s), Some(l)) => {
                     print!(
-                        "scope: status {:02x}, {} captures, {} dropped,",
-                        s, c.captures, c.dropped
+                        "scope: status {:02x}, {} captures, {} dropped, {} skipped,",
+                        s, c.captures, c.dropped, c.skipped
                     );
                     for (ch, stats) in l.channels.iter().enumerate() {
                         if let Some(stats) = stats {

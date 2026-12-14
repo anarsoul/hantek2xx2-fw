@@ -106,7 +106,7 @@ async fn main(spawner: Spawner) {
         )
         .unwrap(),
     );
-    usb::start(usb::Pins {
+    let above = usb::start(usb::Pins {
         usb: p.USB,
         dp: p.PA12,
         dm: p.PA11,
@@ -117,7 +117,9 @@ async fn main(spawner: Spawner) {
     });
     spawner.spawn(buzzer::task(p.TIM8, p.PC7).unwrap());
     spawner.spawn(scpi::task().unwrap());
-    spawner.spawn(
+    // Above the main executor, so that the screen and the scope do not
+    // hold a scan up.
+    above.spawn(
         keys::task(keys::Pins {
             rows: [
                 p.PD13.into(),
