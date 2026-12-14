@@ -150,21 +150,26 @@ fn draw_line(lcd: &mut Lcd, row: i32, colour: Rgb565, args: fmt::Arguments) {
     let _ = Text::with_baseline(line.padded(), position, style, Baseline::Top).draw(lcd);
 }
 
-/// The line of channel 1: its V/div as it is set, and the last capture.
+/// The line of channel 1: its V/div and coupling as they are set, and the
+/// last capture. No "/div": the line is full without it.
 fn draw_channel(lcd: &mut Lcd, settings: &fpga::Settings, capture: Option<&fpga::Capture>) {
     let scale = settings.channels[0].scale_name();
+    let coupling = settings.channels[0].coupling.name();
     match capture {
         Some(c) => draw_line(
             lcd,
             6,
             Rgb565::YELLOW,
-            format_args!("CH1 {}/div: {}..{}, mean {}", scale, c.min, c.max, c.mean),
+            format_args!(
+                "CH1 {} {}: {}..{}, mean {}",
+                scale, coupling, c.min, c.max, c.mean
+            ),
         ),
         None => draw_line(
             lcd,
             6,
             Rgb565::WHITE,
-            format_args!("CH1 {}/div: no capture yet", scale),
+            format_args!("CH1 {} {}: no capture yet", scale, coupling),
         ),
     }
 }
@@ -291,6 +296,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         channel: 0,
                         coarser: false,
                     }),
+                    "F1" => Some(fpga::Command::Coupling { channel: 0 }),
                     _ => None,
                 };
                 if let Some(command) = command.filter(|_| down) {

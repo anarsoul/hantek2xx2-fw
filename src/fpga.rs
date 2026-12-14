@@ -1,8 +1,9 @@
 //! The link to the FPGA: SPI1 and the chip select of its registers, PA4,
 //! and the scope that is made with it. See `docs/fpga.md`.
 //!
-//! What can be set is in `Settings`: V/div of channel 1 so far. The rest
-//! is fixed: channel 1 alone, DC, 1 ms/div, trigger on its rising edge,
+//! What can be set is in `Settings`: V/div and coupling of channel 1 so
+//! far. The rest is fixed: channel 1 alone, 1 ms/div, trigger on its
+//! rising edge,
 //! auto sweep, and the generator putting out the test signal of the
 //! models without one, 1 kHz square. Of the calibration the offset of the
 //! middle and the gain are used, see `docs/calibration.md`.
@@ -103,12 +104,14 @@ const SCALE_HIGH: usize = 5;
 const STAGE_COIL_LOW: u8 = 0x01;
 const STAGE_OFF: u8 = 0x02;
 const STAGE_COIL_HIGH: u8 = 0x08;
-/// Coupling 1 of the stock firmware. A guess that it is DC: the menu
-/// goes AC, DC, GND, and the self-calibration uses 1.
+/// Coupling 1 of the stock firmware, which is DC, seen on a device; AC
+/// without it.
 const STAGE_DC: u8 = 0x10;
 /// Gain code by scale. The five of each coil are the same steps but for
 /// the third, as the stock firmware has them.
 const STAGE_GAIN: [u8; SCALES] = [0x80, 0xc0, 0x20, 0x00, 0x60, 0x80, 0xc0, 0x40, 0x00, 0x60];
+/// In place of the gain code with coupling GND, at every scale.
+const STAGE_GAIN_GND: u8 = 0xe0;
 
 /// How long a relay coil is driven, and the wait after. The stock times;
 /// 1 ms each was enough on one device, see `docs/quirks.md`.
@@ -134,6 +137,9 @@ const OFFSET_MIDDLE: [u16; SCALES] = [
 /// The sample of a trace at the middle with one channel on, which the
 /// gain correction leaves where it is.
 const MIDDLE: i32 = 128;
+/// Where the samples are with coupling GND, from the middle, on the one
+/// 2C72 whose calibration was read. Used if this device gives none.
+const GND_LEVEL: i32 = -116;
 /// A gain of 1, and the bits behind the point of a gain.
 const GAIN_BITS: u32 = 10;
 const GAIN_ONE: i32 = 1 << GAIN_BITS;
@@ -156,8 +162,36 @@ const SCREEN_PERIOD: Duration = Duration::from_millis(100);
 
 /// What is set for one channel.
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Coupling {
+    Dc,
+    Ac,
+    Gnd,
+}
+
+impl Coupling {
+    /// As text: "DC".
+    pub fn name(self) -> &'static str {
+        match self {
+            Coupling::Dc => "DC",
+            Coupling::Ac => "AC",
+            Coupling::Gnd => "GND",
+        }
+    }
+
+    /// The one a press of the key gives after this.
+    fn next(self) -> Self {
+        match self {
+            Coupling::Dc => Coupling::Ac,
+            Coupling::Ac => Coupling::Gnd,
+            Coupling::Gnd => Coupling::Dc,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Input {
     pub on: bool,
+    pub coupling: Coupling,
     /// V/div, 0 (10 mV/div) to 9 (10 V/div).
     pub scale: u8,
 }
@@ -178,7 +212,14 @@ impl Input {
             STAGE_COIL_HIGH
         };
         let off = if self.on { 0 } else { STAGE_OFF };
-        (off | STAGE_DC | STAGE_GAIN[scale], coil)
+        // The stock firmware leaves the coupling bit as it was for GND;
+        // here it is that of DC then.
+        let coupling = match self.coupling {
+            Coupling::Dc => STAGE_DC | STAGE_GAIN[scale],
+            Coupling::Ac => STAGE_GAIN[scale],
+            Coupling::Gnd => STAGE_DC | STAGE_GAIN_GND,
+        };
+        (off | coupling, coil)
     }
 }
 
@@ -189,12 +230,17 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// The settings at start: channel 1 alone, 500 mV/div.
+    /// The settings at start: channel 1 alone, DC, 500 mV/div.
     pub const START: Self = Self {
         channels: [
-            Input { on: true, scale: 5 },
+            Input {
+                on: true,
+                coupling: Coupling::Dc,
+                scale: 5,
+            },
             Input {
                 on: false,
+                coupling: Coupling::Dc,
                 scale: 5,
             },
         ],
@@ -218,6 +264,8 @@ pub enum Command {
     RunStop,
     /// The next V/div of a channel, 0 or 1: the coarser or the finer.
     Scale { channel: usize, coarser: bool },
+    /// The next coupling of a channel: DC, AC, GND and round again.
+    Coupling { channel: usize },
 }
 
 pub static COMMANDS: Channel<CriticalSectionRawMutex, Command, 4> = Channel::new();
@@ -341,6 +389,29 @@ impl Fpga {
             .as_ref()
             .and_then(|c| c.gain(settings.mode(), ch, scale))
             .map_or(GAIN_ONE, |g| (g * GAIN_ONE as f32 + 0.5) as i32)
+    }
+
+    /// What makes the samples of a channel what is shown, for a capture
+    /// taken with `settings`. With coupling GND the samples are far below
+    /// the middle, at the level the self-calibration measured (seen on a
+    /// device); a guess that the level is kept to put them at the middle.
+    fn correction(&self, settings: &Settings, ch: usize) -> Correction {
+        if settings.channels[ch].coupling == Coupling::Gnd {
+            let level = self
+                .calibration
+                .as_ref()
+                .and_then(|c| c.gnd(ch))
+                .unwrap_or(GND_LEVEL);
+            Correction {
+                shift: -level,
+                gain: GAIN_ONE,
+            }
+        } else {
+            Correction {
+                shift: 0,
+                gain: self.gain(settings, ch),
+            }
+        }
     }
 
     fn write_offsets(&mut self) {
@@ -499,9 +570,10 @@ impl Fpga {
         self.write_offsets();
     }
 
-    /// Sets what a new V/div of a channel changes, as the stock firmware
-    /// does: the input stage with its relay pulse, and the offset.
-    async fn set_scale(&mut self, ch: usize) {
+    /// Sets what a new V/div or coupling of a channel changes, as the
+    /// stock firmware does: the input stage with its relay pulse, and the
+    /// offset.
+    async fn set_input(&mut self, ch: usize) {
         self.input_stage(ch, [REG_CH1, REG_CH2][ch]).await;
         self.write_offsets();
     }
@@ -575,15 +647,23 @@ impl Fpga {
     }
 }
 
-/// A sample with the gain correction, as the stock firmware does it for
-/// one channel with its position at the middle. See "How it is applied"
-/// in `docs/calibration.md`.
-fn corrected(sample: u8, gain: i32) -> u8 {
-    let from_middle = (i32::from(sample) - MIDDLE) * gain;
+/// What is done to a sample before it is shown: `shift` is added, then
+/// the distance from the middle is multiplied by `gain`, in 1/1024.
+#[derive(Clone, Copy)]
+struct Correction {
+    shift: i32,
+    gain: i32,
+}
+
+/// A sample with the correction. The gain as the stock firmware does it
+/// for one channel with its position at the middle, see "How it is
+/// applied" in `docs/calibration.md`.
+fn corrected(sample: u8, correction: Correction) -> u8 {
+    let from_middle = (i32::from(sample) + correction.shift - MIDDLE) * correction.gain;
     (((from_middle + GAIN_ONE / 2) >> GAIN_BITS) + MIDDLE).clamp(0, 255) as u8
 }
 
-/// A capture as columns of the screen, with the gain correction and with
+/// A capture as columns of the screen, with the correction and with
 /// the sample `crossing` after where the trigger should be as the first
 /// of the column right of the middle.
 ///
@@ -594,7 +674,7 @@ fn corrected(sample: u8, gain: i32) -> u8 {
 /// has an edge every 12.5 columns, so with the rising ones at a border
 /// the falling ones are in the middle of a column, and neither changes
 /// its column for a sample more or less.
-fn to_trace(samples: &[u8; DEPTH], crossing: i8, gain: i32) {
+fn to_trace(samples: &[u8; DEPTH], crossing: i8, correction: Correction) {
     let middle = (i32::from(PRE) + i32::from(crossing)) as usize;
     let first = middle - COLUMNS * SAMPLES_PER_COLUMN / 2;
     TRACE.lock(|trace| {
@@ -608,7 +688,7 @@ fn to_trace(samples: &[u8; DEPTH], crossing: i8, gain: i32) {
             let chunk = &samples[from - 1..from + SAMPLES_PER_COLUMN];
             let min = chunk.iter().copied().min().unwrap_or(0);
             let max = chunk.iter().copied().max().unwrap_or(0);
-            *column = (corrected(min, gain), corrected(max, gain));
+            *column = (corrected(min, correction), corrected(max, correction));
         }
     });
 }
@@ -705,7 +785,7 @@ pub async fn task(pins: Pins) {
                     // While stopped nothing is written: the run sets
                     // everything up anew.
                     if running {
-                        fpga.set_scale(channel).await;
+                        fpga.set_input(channel).await;
                         fpga.start();
                     }
                     println!(
@@ -715,6 +795,22 @@ pub async fn task(pins: Pins) {
                         fpga.offset(channel),
                         fpga.gain(&fpga.settings, channel)
                     );
+                    EVENTS.send(Event::Settings(fpga.settings)).await;
+                }
+                Command::Coupling { channel } => {
+                    let input = &mut fpga.settings.channels[channel];
+                    input.coupling = input.coupling.next();
+                    let (stage, _) = input.stage();
+                    println!(
+                        "scope: CH{} {}, input stage {:02x}",
+                        channel + 1,
+                        input.coupling.name(),
+                        stage
+                    );
+                    if running {
+                        fpga.set_input(channel).await;
+                        fpga.start();
+                    }
                     EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
             }
@@ -735,7 +831,11 @@ pub async fn task(pins: Pins) {
                     }
                     if shown.elapsed() >= SCREEN_PERIOD {
                         shown = Instant::now();
-                        to_trace(&samples, capture.crossing, fpga.gain(&capture.settings, 0));
+                        to_trace(
+                            &samples,
+                            capture.crossing,
+                            fpga.correction(&capture.settings, 0),
+                        );
                         // The screen can do without one if it is busy.
                         let _ = EVENTS.try_send(Event::Capture(capture));
                     }

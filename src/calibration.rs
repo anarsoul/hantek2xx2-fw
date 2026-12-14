@@ -136,6 +136,18 @@ impl Calibration {
         (0.8..=1.2).contains(&gain).then_some(gain)
     }
 
+    /// Where the samples of a channel are with coupling GND, from the
+    /// middle, as the self-calibration measured it with both channels on.
+    /// `None` if the UFM has no `CaliResult` or the value is none a sample
+    /// can have.
+    pub fn gnd(&self, ch: usize) -> Option<i32> {
+        if !self.has_result() || ch >= CHANNELS {
+            return None;
+        }
+        let level = self.i32_at(RESULT + GND + 4 * ch);
+        (-128..=127).contains(&level).then_some(level)
+    }
+
     /// The serial number, if the UFM has one that is text.
     pub fn serial_number(&self) -> Option<&str> {
         if !self.has_param() {

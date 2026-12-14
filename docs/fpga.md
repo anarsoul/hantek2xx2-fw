@@ -80,7 +80,7 @@ The firmware keeps the last value written to each register in RAM, from
 | 3 | Relay coil for the scales 500 mV to 10 V (index 5 to 9) |
 | 1 | Set while the channel is off |
 | 2 | Bandwidth limit on |
-| 4 | Set for coupling 1, clear for coupling 0. Coupling 2 (GND) leaves it and sets bits 5 to 7 |
+| 4 | Set for coupling 1, DC, clear for coupling 0, AC (seen on a device, below). Coupling 2 (GND) leaves it and sets bits 5 to 7 |
 | 5 to 7 | Gain code by scale index 0 to 9: `80 c0 20 00 60 80 c0 40 00 60`. `e0` for GND |
 
 A write of one of these is always the pair of `0x0801e20e`: the byte with its
@@ -111,6 +111,27 @@ values at 5 and 10 V/div have the noise in them. A relay is heard on the
 step between 200 mV and 500 mV, either way, and on no other step: the two
 coils are those of one relay, which stays where the last pulse put it, and
 the other steps are done by the gain code alone.
+
+The coupling, seen on the same device, channel 1 alone with the test
+signal of 0 V to 2 V, each byte written with the coil of its scale pulsed:
+
+| Byte | Scale | Samples | What |
+| --- | --- | --- | --- |
+| `90` | 500 mV | 129 to 226, mean 177 | Bit 4 set: DC |
+| `80` | 500 mV | 83 to 180, mean 131 | Bit 4 clear: AC, the signal around the middle |
+| `d0`, `c0` | 1 V | 128 to 178, 105 to 155 | The same |
+| `f0` | 500 mV, 1 V | 12 to 15 | GND: a flat line, far below the middle |
+
+The level with GND is that of the calibration: `ch1 gnd` of this unit is
+-116, and 128 less 116 is 12. So that number is where the ADC reads the
+grounded stage, measured with both channels on and found the same with
+one. **[G]** The stock firmware keeps it to draw the trace of a grounded
+channel at its position; the open firmware adds it back for the screen,
+and the line is at the middle then (seen on the device).
+
+No relay is heard when the coupling changes. Bit 4 is a level that stays
+in the register, not a pulse, so what it drives is not a latching relay.
+**[G]** A solid-state switch.
 
 **Register 02 [C]** (`0x0801ee6e` to `0x0801efb4`, `0x08019b54`):
 
