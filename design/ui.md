@@ -136,7 +136,9 @@ order is not the one this file had at first.
 6. Done: settings list behind `Menu`: backlight, sound, test signal,
    and under them what `Sys Info` has in the stock firmware. Backlight
    and sound have commands of the remote control.
-7. Messages in a box, and the measurements.
+7. Done: the measurements, two lines in a box, three sets on the
+   multi-function key. Not done: messages in a box; nothing has one to
+   show yet but the empty battery.
 8. Later: DMA and the second strip buffer, persistence, DMM and AWG
    screens, `Auto`.
 

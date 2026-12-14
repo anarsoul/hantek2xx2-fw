@@ -6,8 +6,9 @@ use embassy_time::{Duration, Instant};
 use embedded_graphics::pixelcolor::Rgb565;
 
 use super::strip::{self, Strip};
+use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, draw_label};
 use super::theme::{
-    AREA_HEIGHT, AREA_TOP, BACKGROUND, CHANNEL_COLOURS, DIVISION, DOTS, GRID_DOTS, GRID_LEFT,
+    AREA_HEIGHT, AREA_TOP, BACKGROUND, BAR, CHANNEL_COLOURS, DIVISION, DOTS, GRID_DOTS, GRID_LEFT,
     GRID_LINES, GRID_WIDTH, TRIGGER, ZERO_Y,
 };
 use crate::fpga;
@@ -133,6 +134,31 @@ fn trace(strip: &mut Strip, columns: &[(u8, u8); fpga::COLUMNS], colour: Rgb565)
     }
 }
 
+/// The measurements: two lines in a box at the bottom left of the grid,
+/// in the colour of the channel they are of.
+pub const MEASURE_LINES: usize = 2;
+const MEASURE_CHARS: usize = 16;
+const MEASURE_LEFT: i32 = GRID_LEFT + 4;
+const MEASURE_WIDTH: i32 = MEASURE_CHARS as i32 * CHAR_WIDTH + 4;
+const MEASURE_HEIGHT: i32 = MEASURE_LINES as i32 * CHAR_HEIGHT + 2;
+const MEASURE_TOP: i32 = AREA_BOTTOM - 4 - MEASURE_HEIGHT;
+
+pub type Measurements = Option<([Label; MEASURE_LINES], usize)>;
+
+fn measurements(strip: &mut Strip, (lines, channel): &([Label; MEASURE_LINES], usize)) {
+    if !strip.has(MEASURE_LEFT, MEASURE_LEFT + MEASURE_WIDTH) {
+        return;
+    }
+    for x in MEASURE_LEFT..MEASURE_LEFT + MEASURE_WIDTH {
+        strip.line(x, MEASURE_TOP, MEASURE_TOP + MEASURE_HEIGHT, BAR);
+    }
+    for (n, line) in lines.iter().enumerate() {
+        let place = (MEASURE_LEFT + 2, MEASURE_TOP + 1 + n as i32 * CHAR_HEIGHT);
+        let colour = CHANNEL_COLOURS[*channel];
+        draw_label(strip, place, MEASURE_CHARS, line, false, colour, BAR);
+    }
+}
+
 /// How a redraw went.
 #[derive(Clone, Copy)]
 pub struct Redraw {
@@ -148,6 +174,7 @@ pub struct Scope {
     /// What is on the screen.
     shown: fpga::Trace,
     marks: Option<Marks>,
+    measured: Measurements,
 }
 
 impl Scope {
@@ -156,6 +183,7 @@ impl Scope {
             strip: Strip::new(),
             shown: [[fpga::NO_COLUMN; fpga::COLUMNS]; 2],
             marks: None,
+            measured: None,
         }
     }
 
@@ -169,7 +197,16 @@ impl Scope {
     /// in which something differs from what is on the screen are drawn.
     /// The other tasks of the executor run after every strip: a whole
     /// redraw takes longer than the key scan can wait.
-    pub async fn draw(&mut self, lcd: &mut Lcd, settings: &fpga::Settings, front: usize) -> Redraw {
+    pub async fn draw(
+        &mut self,
+        lcd: &mut Lcd,
+        settings: &fpga::Settings,
+        front: usize,
+        measured: Measurements,
+    ) -> Redraw {
+        // The strips of the measurements again if they are others.
+        let box_changed = measured != self.measured;
+        self.measured = measured;
         // A copy: the trace may be another one after a strip.
         let new = fpga::TRACE.lock(|t| *t.borrow());
         let marks = Marks::of(settings, front);
@@ -185,7 +222,9 @@ impl Scope {
             let column = |x: i32| (x - GRID_LEFT).clamp(0, GRID_WIDTH) as usize;
             let columns = column(x)..column(x + strip::WIDTH);
             let same = (0..2).all(|ch| new[ch][columns.clone()] == self.shown[ch][columns.clone()]);
-            if same && !all {
+            let of_box =
+                box_changed && x < MEASURE_LEFT + MEASURE_WIDTH && x + strip::WIDTH > MEASURE_LEFT;
+            if same && !all && !of_box {
                 continue;
             }
             let start = Instant::now();
@@ -198,6 +237,9 @@ impl Scope {
                 trace(&mut self.strip, &new[ch], CHANNEL_COLOURS[ch]);
             }
             marks.draw(&mut self.strip);
+            if let Some(measured) = &self.measured {
+                measurements(&mut self.strip, measured);
+            }
             self.strip.send(lcd);
             redraw.strips += 1;
             redraw.busy += start.elapsed();

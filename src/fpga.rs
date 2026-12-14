@@ -799,6 +799,22 @@ pub struct Stats {
     pub mean: u8,
 }
 
+/// The same of a channel with the correction, as it is shown: in tenths
+/// of a count above 0 V. A count is a 25th of a division.
+#[derive(Clone, Copy)]
+pub struct Levels {
+    pub min: i32,
+    pub max: i32,
+    pub mean: i32,
+}
+
+impl Levels {
+    /// A level in mV at the V/div `scale`.
+    pub fn mv(level: i32, scale: u8) -> i32 {
+        level * SCALE_MV[usize::from(scale).min(SCALES - 1)] / 250
+    }
+}
+
 /// What is known of a capture besides its samples.
 #[derive(Clone, Copy)]
 pub struct Capture {
@@ -811,6 +827,7 @@ pub struct Capture {
     pub valid: (u16, u16),
     /// Of each channel that was on.
     pub channels: [Option<Stats>; 2],
+    pub levels: [Option<Levels>; 2],
     /// The first sample past the trigger level on an edge of the slope
     /// set, the nearest to where the trigger should be and within 16
     /// samples of it, counted from there. `None` if there is no such
@@ -1446,6 +1463,7 @@ impl Fpga {
         }
 
         let mut channels = [None; 2];
+        let mut levels = [None; 2];
         for (ch, stats) in channels.iter_mut().enumerate() {
             let Some(layout) = settings.layout(ch) else {
                 continue;
@@ -1463,6 +1481,19 @@ impl Fpga {
                 min,
                 max,
                 mean: (sum / valid.len() as u32) as u8,
+            });
+            // What is added to every second sample with the interleaved
+            // sampling is left out: a few counts on half of them.
+            let correction = self.correction(&settings, ch);
+            let shown = |tenths: i32| {
+                let from_zero =
+                    (tenths + 10 * (correction.shift - correction.zero)) * correction.gain;
+                (from_zero + GAIN_ONE / 2) >> GAIN_BITS
+            };
+            levels[ch] = Some(Levels {
+                min: shown(10 * i32::from(min)),
+                max: shown(10 * i32::from(max)),
+                mean: shown((sum * 10 / valid.len() as u32) as i32),
             });
         }
 
@@ -1553,6 +1584,7 @@ impl Fpga {
             first_edge: (edges >= 1).then_some(first as u16),
             halves,
             channels,
+            levels,
         })
     }
 }

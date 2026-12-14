@@ -21,7 +21,7 @@ mod theme;
 use bars::{Bars, Cell, Field};
 use menu::Menu;
 use scope::Scope;
-use text::{Label, Volts};
+use text::{Label, Si, Volts};
 use theme::{CHANNEL_COLOURS, ERROR, GOOD, TEXT, TEXT_DIM, TRIGGER};
 
 use crate::buzzer;
@@ -55,9 +55,8 @@ pub enum Event {
         status: Option<u8>,
         counters: fpga::Counters,
     },
-    /// A capture is in `fpga::TRACE` to be drawn. What it carries is
-    /// for the measurements, which are not there yet.
-    Capture(#[allow(dead_code)] fpga::Capture),
+    /// A capture is in `fpga::TRACE` to be drawn.
+    Capture(fpga::Capture),
     /// A setting of the scope was changed.
     Settings(fpga::Settings),
     /// What the scope is doing changed.
@@ -420,6 +419,65 @@ fn act(name: &str, focus: Focus, menu: &mut Option<Menu>, lcd: &mut Lcd) -> Opti
     }
 }
 
+/// The sets of measurements the multi-function key goes through; none
+/// at first.
+const MEASURE_SETS: u8 = 4;
+
+/// The two lines of measurements of a channel in a capture, by the set
+/// chosen. The frequency and the period are those of the channel the
+/// trigger is on, which is where `fpga` counts the edges.
+fn measure(set: u8, channel: usize, capture: Option<&fpga::Capture>) -> scope::Measurements {
+    if set == 0 {
+        return None;
+    }
+    let levels = capture.and_then(|c| c.levels[channel].map(|l| (l, c.settings)));
+    let volts = |name: &str, level: fn(&fpga::Levels) -> i32| match &levels {
+        Some((l, settings)) => {
+            let mv = fpga::Levels::mv(level(l), settings.channels[channel].scale);
+            Label::of(format_args!("{} {}", name, Volts(mv)))
+        }
+        None => Label::of(format_args!("{} --", name)),
+    };
+    // In ps: tenths of a sample, and a sample in ps.
+    let period = capture
+        .filter(|c| c.settings.trigger_channel() == channel)
+        .and_then(|c| Some(u64::from(c.period?) * c.settings.sample_period() / 10))
+        .filter(|&ps| ps > 0);
+    let lines = match set {
+        1 => [
+            volts("Vpp", |l| l.max - l.min),
+            match period {
+                // In mHz.
+                Some(ps) => Label::of(format_args!(
+                    "Freq {}",
+                    Si {
+                        value: 1_000_000_000_000_000 / ps,
+                        exponent: -3,
+                        unit: "Hz"
+                    }
+                )),
+                None => Label::of(format_args!("Freq --")),
+            },
+        ],
+        2 => [volts("Max", |l| l.max), volts("Min", |l| l.min)],
+        _ => [
+            volts("Mean", |l| l.mean),
+            match period {
+                Some(ps) => Label::of(format_args!(
+                    "Period {}",
+                    Si {
+                        value: ps,
+                        exponent: -12,
+                        unit: "s"
+                    }
+                )),
+                None => Label::of(format_args!("Period --")),
+            },
+        ],
+    };
+    Some((lines, channel))
+}
+
 /// An arrow key that is held down.
 struct Held {
     key: u8,
@@ -495,9 +553,20 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     };
     let mut bars = Bars::new(&mut lcd);
     draw_bars(&mut lcd, &mut bars, &view, &settings);
+    let mut capture: Option<fpga::Capture> = None;
+    let mut measure_set = 0;
     let mut scope = Scope::new();
     let mut redraws = Redraws::new();
-    redraws.add(scope.draw(&mut lcd, &settings, channel).await);
+    redraws.add(
+        scope
+            .draw(
+                &mut lcd,
+                &settings,
+                channel,
+                measure(measure_set, channel, capture.as_ref()),
+            )
+            .await,
+    );
     let mut held: Option<Held> = None;
     let mut info = Info {
         mcu,
@@ -579,9 +648,19 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
             // The list is where the traces are while it is open.
-            Event::Capture(_) => {
+            Event::Capture(new) => {
+                capture = Some(new);
                 if menu.is_none() {
-                    redraws.add(scope.draw(&mut lcd, &settings, channel).await);
+                    redraws.add(
+                        scope
+                            .draw(
+                                &mut lcd,
+                                &settings,
+                                channel,
+                                measure(measure_set, channel, capture.as_ref()),
+                            )
+                            .await,
+                    );
                 }
             }
             Event::Settings(new) => {
@@ -589,7 +668,16 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
                 // The marks, if they are others now.
                 if menu.is_none() {
-                    redraws.add(scope.draw(&mut lcd, &settings, channel).await);
+                    redraws.add(
+                        scope
+                            .draw(
+                                &mut lcd,
+                                &settings,
+                                channel,
+                                measure(measure_set, channel, capture.as_ref()),
+                            )
+                            .await,
+                    );
                 }
             }
             // Keys are printed on the console by the scan.
@@ -631,12 +719,29 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         if menu.take().is_some() {
                             scope.invalidate();
                         }
-                        redraws.add(scope.draw(&mut lcd, &settings, channel).await);
+                        redraws.add(
+                            scope
+                                .draw(
+                                    &mut lcd,
+                                    &settings,
+                                    channel,
+                                    measure(measure_set, channel, capture.as_ref()),
+                                )
+                                .await,
+                        );
                     }
                 }
                 let command = match name {
                     "Run/Stop" => Some(Command::RunStop),
                     "AWG" => Some(Command::TestSignal),
+                    "Multi" => {
+                        measure_set = (measure_set + 1) % MEASURE_SETS;
+                        if menu.is_none() {
+                            let measured = measure(measure_set, channel, capture.as_ref());
+                            redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
+                        }
+                        None
+                    }
                     "F1" | "F2" | "F3" | "F4" => {
                         let n = usize::from(name.as_bytes()[1] - b'1');
                         function_keys(view.focus, &settings)

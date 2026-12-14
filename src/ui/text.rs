@@ -9,8 +9,6 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::{Baseline, Text};
 
-use crate::lcd::Lcd;
-
 /// The width and the height of a character.
 pub const CHAR_WIDTH: i32 = 6;
 pub const CHAR_HEIGHT: i32 = 12;
@@ -55,8 +53,8 @@ impl Write for Label {
 /// Draws a label in a place of `chars` characters at `x`, `y`, the top
 /// left, over what was there: from the left of the place, or in its
 /// middle.
-pub fn draw_label(
-    lcd: &mut Lcd,
+pub fn draw_label<D: DrawTarget<Color = Rgb565>>(
+    lcd: &mut D,
     (x, y): (i32, i32),
     chars: usize,
     label: &Label,
@@ -74,9 +72,48 @@ pub fn draw_label(
         .text_color(colour)
         .background_color(background)
         .build();
-    // Only characters of ASCII get in, and the LCD cannot fail.
+    // Only characters of ASCII get in, and neither the LCD nor a strip
+    // can fail.
     let text = core::str::from_utf8(&place[..chars]).unwrap_or("");
     let _ = Text::with_baseline(text, Point::new(x, y), style, Baseline::Top).draw(lcd);
+}
+
+/// A number with four digits and the prefix of its size before its
+/// unit: "1.000 kHz", "250.0 us". The value is a whole number of
+/// 10^`exponent` of the unit.
+pub struct Si {
+    pub value: u64,
+    pub exponent: i32,
+    pub unit: &'static str,
+}
+
+impl fmt::Display for Si {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (mut value, mut exponent) = (self.value, self.exponent);
+        // Four digits, the last one rounded.
+        while value >= 10_000 {
+            value = (value + 5) / 10;
+            exponent += 1;
+        }
+        if value == 0 {
+            return write!(f, "0 {}", self.unit);
+        }
+        let digits = value.ilog10() as i32 + 1;
+        // The prefix: the power of 1000 the first digit is in.
+        let prefix = (exponent + digits - 1).div_euclid(3).clamp(-4, 2);
+        let mut decimals = 3 * prefix - exponent;
+        while decimals < 0 {
+            value *= 10;
+            decimals += 1;
+        }
+        let name = ["p", "n", "u", "m", "", "k", "M"][(prefix + 4) as usize];
+        let ten = 10u64.pow(decimals as u32);
+        write!(f, "{}", value / ten)?;
+        if decimals > 0 {
+            write!(f, ".{:0width$}", value % ten, width = decimals as usize)?;
+        }
+        write!(f, " {}{}", name, self.unit)
+    }
 }
 
 /// A voltage in mV, shown as "1.00 V", "12.5 V" or "-240 mV": seven

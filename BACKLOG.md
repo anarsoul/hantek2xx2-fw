@@ -43,6 +43,10 @@ Time base and trigger:
 
 The screen (`src/ui/`):
 
+- The measurements with both channels on, of CH2, at other time bases
+  than 1 ms/div, and of a signal that is not the test signal. The three
+  sets were seen of CH1 alone with the test signal at 1 kHz.
+
 - The settings list: that `Backlight` changes the brightness and that
   `Sound` silences the keys. The values were read back, the panel and
   the buzzer not looked at and listened to.
@@ -82,6 +86,10 @@ capture of CH1 read with `tools/scpi.py --csv` were run on a device:
   in "How it is applied" in `docs/calibration.md`, and the zero
   calibration that is to mend it the last item of the order of work in
   `design/ui.md`.
+- The frequency and the period are measured of the channel the trigger
+  is on only, from the edges through the trigger level; there is no
+  RMS, rise time or duty cycle, and no command of the remote control
+  for any measurement.
 - The settings are lost when the device is turned off: nothing is
   saved yet.
 

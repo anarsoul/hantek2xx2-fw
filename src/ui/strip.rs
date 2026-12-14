@@ -11,6 +11,29 @@ use embedded_graphics::prelude::*;
 use super::theme::{AREA_HEIGHT, AREA_TOP};
 use crate::lcd::{self, Lcd};
 
+/// For text, which embedded-graphics draws: pixel by pixel, those that
+/// are in the strip.
+impl OriginDimensions for Strip {
+    fn size(&self) -> Size {
+        Size::new(u32::from(lcd::WIDTH), u32::from(lcd::HEIGHT))
+    }
+}
+
+impl DrawTarget for Strip {
+    type Color = Rgb565;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Self::Color>>,
+    {
+        for Pixel(point, colour) in pixels {
+            self.pixel(point.x, point.y, colour);
+        }
+        Ok(())
+    }
+}
+
 /// Columns of a strip.
 pub const WIDTH: i32 = 20;
 /// Strips of the screen.
@@ -64,6 +87,12 @@ impl Strip {
         let first = column as usize * HEIGHT;
         self.pixels[first + HEIGHT - bottom as usize..first + HEIGHT - top as usize]
             .fill(colour.into_storage());
+    }
+
+    /// Whether any of the columns `left` to `right`, without `right`,
+    /// is in the strip.
+    pub fn has(&self, left: i32, right: i32) -> bool {
+        left < self.x + WIDTH && right > self.x
     }
 
     pub fn send(&self, lcd: &mut Lcd) {
