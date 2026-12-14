@@ -148,6 +148,20 @@ impl Calibration {
         (-128..=127).contains(&level).then_some(level)
     }
 
+    /// The correction of the interleaved samples of a channel: the flag
+    /// of the half, 0 or 1, and what is added, in ADC counts. Seen on a
+    /// device: with the flag 1 it is the samples at the even addresses
+    /// that need it.
+    /// `None` if the self-calibration did not measure it.
+    pub fn interleave(&self, ch: usize) -> Option<(usize, i32)> {
+        if !self.has_result() || ch >= CHANNELS || self.record[RESULT + INTERLEAVE_VALID] != 1 {
+            return None;
+        }
+        let half = usize::from(self.record[RESULT + INTERLEAVE_HALF + ch]);
+        let correction = self.i32_at(RESULT + INTERLEAVE + 4 * ch);
+        (half < 2 && (-128..=127).contains(&correction)).then_some((half, correction))
+    }
+
     /// The serial number, if the UFM has one that is text.
     pub fn serial_number(&self) -> Option<&str> {
         if !self.has_param() {

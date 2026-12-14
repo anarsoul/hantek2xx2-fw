@@ -25,7 +25,7 @@ use embassy_stm32::time::Hertz;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_time::{Duration, Instant, Ticker, Timer};
+use embassy_time::{Duration, Instant, Timer};
 
 use crate::calibration::Calibration;
 use crate::timebase;
@@ -76,6 +76,10 @@ const GENERATOR_ON: u8 = 0x40;
 /// its self-calibration. It makes the FPGA capture without a trigger,
 /// seen on a device; a guess that the item is `Force`.
 const TRIGGER_FORCE: u8 = 0x04;
+
+/// Bit 0 of the acquisition mode register: both halves of the ADC sample
+/// the one channel that is on.
+const MODE_INTERLEAVED: u8 = 0x01;
 
 /// Counts each way of the trigger level, as the stock firmware has it.
 const TRIGGER_HYSTERESIS: u8 = 10;
@@ -170,11 +174,9 @@ const GAIN_ONE: i32 = 1 << GAIN_BITS;
 /// How often a read that was not answered is tried, in all.
 const ATTEMPTS: u32 = 3;
 
-/// Columns of the trace on the screen: 12 divisions of 25. At the time
-/// bases that can be set there are 100 samples to a division, 4 to a
-/// column.
+/// Columns of the trace on the screen: 12 divisions of 25. How many
+/// samples there are to a column is by the time base.
 pub const COLUMNS: usize = 300;
-const SAMPLES_PER_COLUMN: usize = 4;
 
 /// How far from the middle of the screen the trigger can be put, in
 /// columns: nine divisions either way. The screen is a part of the
@@ -196,6 +198,10 @@ pub type Trace = [[(u8, u8); COLUMNS]; 2];
 /// all over for a channel that was off.
 pub static TRACE: Mutex<CriticalSectionRawMutex, RefCell<Trace>> =
     Mutex::new(RefCell::new([[NO_COLUMN; COLUMNS]; 2]));
+
+/// The wait between two looks at the FPGA, in which the other tasks of
+/// the main executor run.
+const POLL: Duration = Duration::from_millis(5);
 
 /// At most this often is a capture sent to the screen.
 const SCREEN_PERIOD: Duration = Duration::from_millis(100);
@@ -473,13 +479,46 @@ impl Settings {
     /// How long a capture takes at the least: its samples at the sample
     /// rate.
     fn capture_time(&self) -> Duration {
-        Duration::from_micros(DEPTH as u64 * timebase::sample_period(self.timebase) / 1000)
+        Duration::from_micros(DEPTH as u64 * self.sample_period() / 1_000_000)
     }
 
-    /// The acquisition mode register: the channels that are on. Its
-    /// other bits are for time bases faster than `timebase::FASTEST`.
+    /// The one channel that is on is sampled by both halves of the ADC
+    /// in turn, at twice the rate.
+    pub fn interleaved(&self) -> bool {
+        self.mode() == 0 && self.timebase < timebase::INTERLEAVED_BELOW
+    }
+
+    /// Time from one sample of a channel to the next in ps.
+    fn sample_period(&self) -> u64 {
+        timebase::sample_period(self.timebase, self.interleaved())
+    }
+
+    /// The acquisition mode register, see "Register 0e" in
+    /// `docs/fpga.md`: the channels that are on, and what the fast time
+    /// bases need.
     fn mode_register(&self) -> u8 {
-        u8::from(self.channels[0].on) << 2 | u8::from(self.channels[1].on) << 3
+        let channels = u8::from(self.channels[0].on) << 2 | u8::from(self.channels[1].on) << 3;
+        let fast = u8::from(self.timebase < timebase::FAST_BELOW) << 1;
+        // Bit 0, and bit 4 or 5 for the channel that is sampled so.
+        let interleaved = if self.interleaved() {
+            MODE_INTERLEAVED | channels << 2
+        } else {
+            0
+        };
+        channels | fast | interleaved
+    }
+
+    /// What is written for `PRE` and `POST` samples. The stock firmware
+    /// halves both below 1 us/div if a function that was not read says
+    /// so. With the interleaved sampling the FPGA counts pairs of
+    /// samples: with the halves the trigger is where it should be, seen
+    /// on a device.
+    fn pre_post(&self) -> (u16, u16) {
+        if self.interleaved() {
+            (PRE / 2, POST / 2)
+        } else {
+            (PRE, POST)
+        }
     }
 }
 
@@ -584,6 +623,14 @@ pub struct Capture {
     /// two edges. With the test signal on the input it tells whether the
     /// sample rate is what the time base should give.
     pub period: Option<u16>,
+    /// The first of those edges, counted from the start of the capture.
+    /// With one edge in the capture it is where the trigger was.
+    pub first_edge: Option<u16>,
+    /// With the interleaved sampling, for the samples below the middle
+    /// of the signal and for the others, as the FPGA gave them: their
+    /// mean, and the mean of the even ones less that of the odd ones in
+    /// tenths of a count. All are in the first if the signal is flat.
+    pub halves: Option<[Option<(u8, i16)>; 2]>,
 }
 
 struct Fpga {
@@ -661,6 +708,7 @@ impl Fpga {
     /// the middle, at the level the self-calibration measured (seen on a
     /// device); a guess that the level is kept to put them at the middle.
     fn correction(&self, settings: &Settings, ch: usize) -> Correction {
+        let interleave = self.interleave(ch).filter(|_| settings.interleaved());
         if settings.channels[ch].coupling == Coupling::Gnd {
             let level = self
                 .calibration
@@ -670,13 +718,21 @@ impl Fpga {
             Correction {
                 shift: -level,
                 gain: GAIN_ONE,
+                interleave,
             }
         } else {
             Correction {
                 shift: 0,
                 gain: self.gain(settings, ch),
+                interleave,
             }
         }
+    }
+
+    /// The correction of the interleaved samples of a channel, as the
+    /// calibration has it. `None` if the device has none.
+    fn interleave(&self, ch: usize) -> Option<(usize, i32)> {
+        self.calibration.as_ref().and_then(|c| c.interleave(ch))
     }
 
     fn write_offsets(&mut self) {
@@ -809,14 +865,17 @@ impl Fpga {
 
     /// Sets the sample rate of the time base, as the stock firmware does:
     /// the divider of the clock, a wait, the divider of the sample clock,
-    /// the acquisition mode.
+    /// the acquisition mode. And the samples before and after the
+    /// trigger, which are counted otherwise with the interleaved sampling.
     async fn set_timebase(&mut self) {
         let timebase = self.settings.timebase;
         self.send(&[CLOCK[0], CLOCK[1], timebase::clock(timebase)]);
         Timer::after(CLOCK_SETTLE).await;
         self.write(REG_DIVIDER, &timebase::divider(timebase).to_le_bytes());
-        // The channels that are on, not interleaved.
         self.write(REG_MODE, &[self.settings.mode_register()]);
+        let (pre, post) = self.settings.pre_post();
+        self.write(REG_PRE, &pre.to_le_bytes());
+        self.write(REG_POST, &post.to_le_bytes());
     }
 
     /// Writes the trigger and control register.
@@ -875,8 +934,6 @@ impl Fpga {
 
         self.set_test_signal();
         self.write_level();
-        self.write(REG_PRE, &PRE.to_le_bytes());
-        self.write(REG_POST, &POST.to_le_bytes());
         self.write_offsets();
     }
 
@@ -954,6 +1011,29 @@ impl Fpga {
             });
         }
 
+        // How the two halves of the ADC differ, at the low level of the
+        // signal and at the high one: an offset between them is the same
+        // at both, a gain is not.
+        let halves = settings.interleaved().then(|| {
+            let stats = channels.iter().flatten().next();
+            let (min, max) = stats.map_or((0, 255), |s: &Stats| (s.min, s.max));
+            let flat = max - min < 2 * TRIGGER_HYSTERESIS;
+            let middle = min + (max - min) / 2;
+            // By level and by half: the sum and the number of samples.
+            let mut sums = [[(0i32, 0i32); 2]; 2];
+            for (i, &s) in samples.iter().enumerate() {
+                let sum = &mut sums[usize::from(!flat && s >= middle)][i % 2];
+                *sum = (sum.0 + i32::from(s), sum.1 + 1);
+            }
+            sums.map(|[even, odd]| {
+                (even.1 > 0 && odd.1 > 0).then(|| {
+                    let level = (even.0 + odd.0) / (even.1 + odd.1);
+                    let difference = even.0 * 10 / even.1 - odd.0 * 10 / odd.1;
+                    (level as u8, difference as i16)
+                })
+            })
+        });
+
         // The channel the trigger is on is on, so it has a layout.
         let layout = settings.layout(settings.trigger_channel())?;
         let at = |i: usize| samples[layout.first + i * layout.step];
@@ -1012,6 +1092,8 @@ impl Fpga {
             edge: edge.map(from_pre),
             crossing: from_pre(crossing),
             period,
+            first_edge: (edges >= 1).then_some(first as u16),
+            halves,
             channels,
         })
     }
@@ -1023,13 +1105,17 @@ impl Fpga {
 struct Correction {
     shift: i32,
     gain: i32,
+    /// With the interleaved sampling: the half of the samples, 0 or 1,
+    /// that does not have something added before all else, the even ones
+    /// or the odd ones, and what is added to the other.
+    interleave: Option<(usize, i32)>,
 }
 
 /// A sample with the correction. The gain as the stock firmware does it
 /// for one channel with its position at the middle, see "How it is
 /// applied" in `docs/calibration.md`.
-fn corrected(sample: u8, correction: Correction) -> u8 {
-    let from_middle = (i32::from(sample) + correction.shift - MIDDLE) * correction.gain;
+fn corrected(sample: i32, correction: Correction) -> u8 {
+    let from_middle = (sample + correction.shift - MIDDLE) * correction.gain;
     (((from_middle + GAIN_ONE / 2) >> GAIN_BITS) + MIDDLE).clamp(0, 255) as u8
 }
 
@@ -1044,36 +1130,61 @@ fn corrected(sample: u8, correction: Correction) -> u8 {
 /// has an edge every 12.5 columns, so with the rising ones at a border
 /// the falling ones are in the middle of a column, and neither changes
 /// its column for a sample more or less.
+///
+/// A column is what the signal passes through in its time: the samples
+/// in it, and the two points at its borders, each on the straight line
+/// between the samples next to it. With four samples to a column that is
+/// those four and the last of the column before, so that the trace is
+/// one line and an edge is drawn however it falls; with a sample every
+/// 40 columns it is that line.
 fn to_trace(
     samples: &[u8; MEMORY],
     capture: &Capture,
     corrections: [Correction; 2],
     position: i16,
 ) {
+    let settings = &capture.settings;
+    // A column is `step` long and a sample `unit`, in the same measure.
+    let (step, unit) = timebase::samples_per_column(settings.timebase, settings.interleaved());
     let trigger = i32::from(PRE) + i32::from(capture.crossing);
     let position = i32::from(position.clamp(-POSITION_LIMIT, POSITION_LIMIT));
-    // Within the capture by `POSITION_LIMIT`, with the sample before it.
-    let first = (trigger - (COLUMNS as i32 / 2 + position) * SAMPLES_PER_COLUMN as i32) as usize;
+    let middle = COLUMNS as i32 / 2 + position;
     TRACE.lock(|trace| {
         let mut trace = trace.borrow_mut();
         for (ch, columns) in trace.iter_mut().enumerate() {
-            let Some(layout) = capture.settings.layout(ch) else {
+            let Some(layout) = settings.layout(ch) else {
                 *columns = [NO_COLUMN; COLUMNS];
                 continue;
             };
+            let correction = corrections[ch];
+            // Within the capture by `POSITION_LIMIT`; kept there anyway.
+            let sample = |i: i32| {
+                let i = i.clamp(0, DEPTH as i32 - 1) as usize;
+                let s = i32::from(samples[layout.first + i * layout.step]);
+                // The capture begins at an even address, so `i` is odd
+                // where the address is. The half of the calibration
+                // is the other one, seen on a device: with 1 there
+                // and -6 the even samples are 6 above the odd ones.
+                match correction.interleave {
+                    Some((half, add)) if i % 2 != half => s + add,
+                    _ => s,
+                }
+            };
+            let between = |point: i32| {
+                let (i, part) = (point.div_euclid(unit), point.rem_euclid(unit));
+                let (before, after) = (sample(i), sample(i + 1));
+                before + (after - before) * part / unit
+            };
             for (n, column) in columns.iter_mut().enumerate() {
-                // With the last sample of the column before, so that the
-                // trace is one line: a step between two columns would
-                // leave a gap otherwise, and an edge would be drawn or
-                // not as it falls.
-                let from = first + n * SAMPLES_PER_COLUMN;
-                let (min, max) = (from - 1..from + SAMPLES_PER_COLUMN)
-                    .map(|i| samples[layout.first + i * layout.step])
-                    .fold((u8::MAX, u8::MIN), |(lo, hi), s| (lo.min(s), hi.max(s)));
-                *column = (
-                    corrected(min, corrections[ch]),
-                    corrected(max, corrections[ch]),
-                );
+                let from = (trigger - 1) * unit + (n as i32 - middle) * step;
+                let to = from + step;
+                let (first, last) = (between(from), between(to));
+                let (min, max) = (from.div_euclid(unit) + 1..=to.div_euclid(unit))
+                    .map(sample)
+                    .fold((first.min(last), first.max(last)), |(lo, hi), s| {
+                        (lo.min(s), hi.max(s))
+                    });
+                *column = (corrected(min, correction), corrected(max, correction));
             }
         }
     });
@@ -1128,7 +1239,6 @@ pub async fn task(pins: Pins) {
     led_run.set_high();
     println!("scope: running");
 
-    let mut ticker = Ticker::every(Duration::from_millis(5));
     let mut status = None;
     let mut last: Option<Capture> = None;
     // The capture that `samples` holds, if it is a good one.
@@ -1144,7 +1254,12 @@ pub async fn task(pins: Pins) {
     // earliest, the latest, and how many had none.
     let mut edges = (i8::MAX, i8::MIN, 0u32);
     loop {
-        ticker.next().await;
+        // A wait, not a tick: a tick that is late already does not let
+        // the other tasks run, and with a capture to read in every pass,
+        // 10 ms of work at 125 MS/s with both channels on, every tick
+        // was late and the screen and the keys stood still (seen on a
+        // device).
+        Timer::after(POLL).await;
 
         while let Ok(command) = COMMANDS.try_receive() {
             heard = Instant::now();
@@ -1241,18 +1356,20 @@ pub async fn task(pins: Pins) {
                     let new = if slower {
                         (old + 1).min(timebase::SLOWEST)
                     } else {
-                        old.saturating_sub(1).max(timebase::FASTEST)
+                        old.saturating_sub(1)
                     };
                     if new == old {
                         continue;
                     }
                     fpga.settings.timebase = new;
                     println!(
-                        "scope: {}/div, {}, clock divider {}, sample divider {}",
+                        "scope: {}/div, {}, clock divider {}, sample divider {}, mode register {:02x}, pre {}",
                         timebase::name(new),
-                        timebase::rate(new),
+                        timebase::rate(new, fpga.settings.interleaved()),
                         timebase::clock(new),
-                        timebase::divider(new)
+                        timebase::divider(new),
+                        fpga.settings.mode_register(),
+                        fpga.settings.pre_post().0
                     );
                     if running {
                         fpga.set_timebase().await;
@@ -1320,7 +1437,8 @@ pub async fn task(pins: Pins) {
                                 continue;
                             };
                             let middle = ((u16::from(stats.min) + u16::from(stats.max)) / 2) as u8;
-                            let level = i32::from(corrected(middle, correction)) - MIDDLE;
+                            let level =
+                                i32::from(corrected(i32::from(middle), correction)) - MIDDLE;
                             trigger.level =
                                 level.clamp(i32::from(-LEVEL_LIMIT), i32::from(LEVEL_LIMIT)) as i8;
                         }
@@ -1428,12 +1546,24 @@ pub async fn task(pins: Pins) {
                         }
                     }
                     if let Some(p) = l.period {
-                        let period = timebase::sample_period(l.settings.timebase);
                         print!(
                             " period {}.{} samples, {} ns,",
                             p / 10,
                             p % 10,
-                            u64::from(p) * period / 10
+                            u64::from(p) * l.settings.sample_period() / 10_000
+                        );
+                    }
+                    if let Some(first) = l.first_edge {
+                        print!(" first edge {},", first);
+                    }
+                    if let Some(halves) = l.halves {
+                        print!(" even less odd");
+                        for (level, difference) in halves.iter().flatten() {
+                            print!(" {}/10 at {},", difference, level);
+                        }
+                        print!(
+                            " calibration {:?},",
+                            fpga.interleave(l.settings.trigger_channel())
                         );
                     }
                     println!(

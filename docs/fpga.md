@@ -199,6 +199,13 @@ if `0x0800eafa` returns 1 and the time base index is below 7
 (`0x0800fdee`). **[C]** Both are the horizontal shift plus or less half of
 the depth of the table at `0x20001b70`, so they add up to the depth.
 
+Seen on a device, a 2C72, with the open firmware, channel 1 alone at
+200 and 250 MS/s, register 0e `15` and `17`, and 768 written to both:
+the capture is 3072 samples long as ever, and the edge that triggered is
+sample 1532 to 1534 of it. So with the interleaved sampling `pre` and
+`bak` count pairs of samples, which is why the stock firmware halves
+them, and **[G]** `0x0800eafa` tells whether one channel is on alone.
+
 Seen on a device, a 2C72, with the open firmware, one channel, `pre` and
 `bak` 1536 at 100 kS/s and a square wave of 1 kHz: counted from the start
 of the capture, which is `pre + bak` samples before the end address of
@@ -226,6 +233,13 @@ the X-Y mode or something else, was not found out.
 | 3 | Channel 2 on |
 | 4 | Set when only channel 1 is on and the sample rate is 200 or 250 MS/s |
 | 5 | Set when only channel 2 is on and the sample rate is 200 or 250 MS/s |
+
+Seen on a device, a 2C72, with the open firmware and 1 MHz from the
+generator: `15` at 500 ns/div gives 200 MS/s, `17` from 200 ns/div down
+250 MS/s, both with channel 1 alone; `0c` at 500 ns/div gives 100 MS/s
+and `0e` at 200 ns/div 125 MS/s, both for each of the two channels. See
+the sample rate below. Bits 1, 4 and 5 were not tried one by one, nor
+channel 2 alone.
 
 **Register 0f and `c8 07`, the sample rate [C]** (`0x0800fe80`, `0x0800fd64`,
 rate computed by `0x0800f61c` and `0x0800f6a8`):
@@ -259,10 +273,15 @@ Mode 2 is X-Y, by the `Mode` item of the Timebase menu (Y-T, Roll, X-Y).
 
 Seen on a device, a 2C72, with the open firmware, channel 1 alone, auto
 sweep, `pre` and `bak` 1536, register 0e `04`, and the generator as the
-signal: the mean distance of the rising edges in a capture, in samples.
+signal (from 1 us/div up; the rows above that were added later, with
+register 0e as it has to be there): the mean distance of the rising edges in a capture, in samples.
 
 | Index | Time/div | `c8 07` | reg 0f | Signal | Distance | So the rate is |
 | --- | --- | --- | --- | --- | --- | --- |
+| 5 | 200 ns, both channels | 3 | 0 | 1 MHz | 125.0 | 125 MS/s |
+| 5 | 200 ns, one channel | 3 | 0 | 1 MHz | 250.0 | 250 MS/s |
+| 6 | 500 ns, both channels | 4 | 0 | 1 MHz | 100.0 | 100 MS/s |
+| 6 | 500 ns, one channel | 4 | 0 | 1 MHz | 200.0 | 200 MS/s |
 | 7 | 1 us | 4 | 0 | 10 MHz | 9.9 to 10.5 | 100 MS/s |
 | 9 | 5 us | 4 | 4 | 100 kHz | 200.0 | 20 MS/s |
 | 9 | 5 us | 4 | 4 | 10 MHz | 2.0 | 20 MS/s |
@@ -668,7 +687,9 @@ itself, see the sample rate above. The stock sequence was used for the
 change, the three registers, the table, then register 02. The output is
 0 V to 2 V at 100 kHz as at 1 kHz. At 10 MHz the square wave is some
 0.45 V peak-to-peak around 1 V, 164 to 187 at 500 mV/div: the output
-stage does not pass it. **[G]** Its bandwidth is a few MHz.
+stage does not pass it. **[G]** Its bandwidth is a few MHz. At 1 MHz it
+is still 0 V to 2 V, and its edges are slopes that are seen as such from
+500 ns/div down: the square wave looks like a trapezoid there.
 
 ### The table (`0x08019ca6`) (C)
 

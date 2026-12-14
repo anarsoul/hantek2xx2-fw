@@ -355,7 +355,7 @@ fn draw_timebase(lcd: &mut Lcd, settings: &fpga::Settings) {
         format_args!(
             "{}/div {} Test {}",
             timebase::name(settings.timebase),
-            timebase::rate(settings.timebase),
+            timebase::rate(settings.timebase, settings.interleaved()),
             settings.test_signal_name()
         ),
     );
@@ -459,7 +459,13 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             }
             Event::Settings(s) => {
                 // Only what changed: a line of text takes a while.
-                if (s.timebase, s.test_signal) != (settings.timebase, settings.test_signal) {
+                if (s.timebase, s.test_signal, s.interleaved())
+                    != (
+                        settings.timebase,
+                        settings.test_signal,
+                        settings.interleaved(),
+                    )
+                {
                     draw_timebase(&mut lcd, &s);
                 }
                 if (s.trigger.level, s.trigger_channel())

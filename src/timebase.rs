@@ -10,14 +10,16 @@ pub const COUNT: usize = 34;
 
 /// 1 ms/div.
 pub const START: u8 = 16;
-/// The fastest and the slowest that can be set so far, 1 us/div and
-/// 50 ms/div: those with 100 samples to a division whatever channels are
-/// on, and with a capture that is read when it is complete. Faster ones
-/// have fewer samples than the screen has columns and sample one channel
-/// with both halves of the ADC; slower ones are the scan mode of the
-/// stock firmware.
-pub const FASTEST: u8 = 7;
+/// The slowest that can be set so far, 50 ms/div: the last with a
+/// capture that is read when it is complete. Slower ones are the scan
+/// mode of the stock firmware.
 pub const SLOWEST: u8 = 21;
+/// Below this, 1 us/div, one channel that is on alone is sampled by both
+/// halves of the ADC in turn, at twice the rate.
+pub const INTERLEAVED_BELOW: u8 = 7;
+/// Below this, 500 ns/div, bit 1 of the acquisition mode register is
+/// set.
+pub const FAST_BELOW: u8 = 6;
 
 const NAMES: [&str; COUNT] = [
     "5 ns", "10 ns", "20 ns", "50 ns", "100 ns", "200 ns", "500 ns", //
@@ -66,18 +68,32 @@ pub const fn divider(timebase: u8) -> u32 {
     }
 }
 
-/// Time from one sample of a channel to the next in ns, without the
-/// interleaved sampling of one channel, which halves it.
-pub const fn sample_period(timebase: u8) -> u64 {
-    2 * (clock(timebase) as u64 + 1) * (divider(timebase) as u64 + 1)
+/// Time from one sample of a channel to the next in ps; half of it with
+/// the interleaved sampling of one channel.
+pub const fn sample_period(timebase: u8, interleaved: bool) -> u64 {
+    let period = 2000 * (clock(timebase) as u64 + 1) * (divider(timebase) as u64 + 1);
+    if interleaved { period / 2 } else { period }
 }
 
 /// A sample rate, in samples per 1000 s. Shown as "100 kS/s".
 pub struct Rate(u64);
 
 /// The sample rate of a time base, of each channel.
-pub const fn rate(timebase: u8) -> Rate {
-    Rate(1_000_000_000_000 / sample_period(timebase))
+pub const fn rate(timebase: u8, interleaved: bool) -> Rate {
+    Rate(1_000_000_000_000_000 / sample_period(timebase, interleaved))
+}
+
+/// How many samples there are to a column of the screen, of which a
+/// division has 25, as a fraction: 4 from 1 us/div on, down to 1/40 at
+/// 5 ns/div.
+pub const fn samples_per_column(timebase: u8, interleaved: bool) -> (i32, i32) {
+    let column = per_division(timebase) * 40;
+    let sample = sample_period(timebase, interleaved);
+    let (mut a, mut b) = (column, sample);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    ((column / a) as i32, (sample / a) as i32)
 }
 
 impl fmt::Display for Rate {

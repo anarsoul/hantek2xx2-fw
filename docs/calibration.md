@@ -122,6 +122,29 @@ which ones is told by the flag at `488 + ch` and by whether the start
 address is even. The result is limited to 0..255. **[C]** The display path
 (`0x0801cf94`) was not read to the end; it uses the same tables.
 
+Seen on a device, a 2C72 whose record has the flags 1 and 0 and the
+corrections -6 and 6, with the open firmware and channel 1 alone at
+50 mV/div, the capture read from an even address: the mean of the
+samples at the even addresses less that of the ones at the odd addresses,
+in counts, for samples at a level, which the test signal and the three
+couplings gave.
+
+| Level | 250 MS/s | 200 MS/s |
+| --- | --- | --- |
+| 17, GND | 6.7 | 8.8 |
+| 88 | 7.6 | 8.5 |
+| 134 | 6.8 | 8.2 |
+| 171 | 5.9 | 7.5 |
+| 217 | 5.1 | 7.7 |
+
+So the -6 belongs to the samples at the even addresses when the flag is
+1; the difference is an offset in the main, a little less at the top; the
+self-calibration measured it at 250 MS/s (its step 4 is at 200 ns/div);
+and at 500 ns/div, 200 MS/s, 2 to 3 counts are left, a pixel of the
+stock screen. No teeth are seen on the trace of the open firmware with
+the -6 taken off, at either rate. Channel 2 alone works too; its
+difference was not measured.
+
 The trigger level is not corrected: register 03 gets the level as it is.
 
 ## The self-calibration (`0x080177fc`)
