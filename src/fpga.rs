@@ -14,6 +14,7 @@
 //! See "Not erasing the FPGA" in `docs/fpga.md`.
 
 use core::cell::RefCell;
+use core::ops::Range;
 
 use embassy_stm32::Peri;
 use embassy_stm32::gpio::Output;
@@ -58,6 +59,7 @@ const REG_GEN_OFFSET: u8 = 0x1e;
 
 /// Registers read.
 const REG_STATUS: u8 = 0x00;
+const REG_TRIGGER_ADDRESS: u8 = 0x01;
 const REG_END: u8 = 0x03;
 const REG_VERSION: u8 = 0x05;
 
@@ -77,9 +79,26 @@ const GENERATOR_ON: u8 = 0x40;
 /// seen on a device; a guess that the item is `Force`.
 const TRIGGER_FORCE: u8 = 0x04;
 
+/// Bit 1 of the start register: roll. Bit 0 is the auto sweep.
+const START_ROLL: u8 = 0x02;
+
 /// Bit 0 of the acquisition mode register: both halves of the ADC sample
 /// the one channel that is on.
 const MODE_INTERLEAVED: u8 = 0x01;
+
+/// The edge that triggered is looked for this many samples either way of
+/// where the trigger should be.
+const EDGE_WINDOW: usize = 16;
+/// Bits 2 to 4 of the status are the state of the acquisition, and from
+/// this state on it was triggered. Seen on a device: 1 while the samples
+/// before the trigger are taken, 2 while the trigger is waited for, 3
+/// while those after it are taken, 4 when complete.
+const STATE_TRIGGERED: u8 = 3;
+/// How often what there is of a slow acquisition is shown.
+const SCAN_PERIOD: Duration = Duration::from_millis(250);
+/// A status that still says complete this long after a start means that
+/// the start was not heard, if a capture takes longer than that.
+const START_HEARD: Duration = Duration::from_millis(20);
 
 /// Counts each way of the trigger level, as the stock firmware has it.
 const TRIGGER_HYSTERESIS: u8 = 10;
@@ -98,11 +117,18 @@ const PATIENCE: Duration = Duration::from_millis(300);
 /// 1.0 V. See "The generator" in `docs/fpga.md` for the formulas.
 ///
 /// The frequencies it can be set to, in Hz and as text. The stock one,
-/// and two for looking at the time bases that are too fast for it. Not
+/// two for looking at the time bases that are too fast for it, and one
+/// for those that are too slow. Not
 /// 10 MHz: the output is a quarter of its size there, see "The
 /// generator" in `docs/fpga.md`.
-const TEST_SIGNALS: [(u32, &str); 3] =
-    [(1_000, "1 kHz"), (100_000, "100 kHz"), (1_000_000, "1 MHz")];
+const TEST_SIGNALS: [(u32, &str); 4] = [
+    (1, "1 Hz"),
+    (1_000, "1 kHz"),
+    (100_000, "100 kHz"),
+    (1_000_000, "1 MHz"),
+];
+/// The stock one of them.
+const TEST_SIGNAL_START: u8 = 1;
 /// Phase increment: frequency * 2^32 / 250 MHz.
 const fn gen_frequency(hz: u32) -> u32 {
     (hz as u64 * (1 << 32) / 250_000_000) as u32
@@ -349,6 +375,8 @@ pub enum State {
     Auto,
     /// The last capture was triggered.
     Triggered,
+    /// The roll mode: samples are shown as they come, without a trigger.
+    Roll,
 }
 
 impl State {
@@ -358,6 +386,7 @@ impl State {
             State::Waiting => "Wait",
             State::Auto => "Auto",
             State::Triggered => "Trig'd",
+            State::Roll => "Roll",
         }
     }
 }
@@ -378,6 +407,9 @@ pub struct Settings {
     pub timebase: u8,
     /// Which of `TEST_SIGNALS` the generator puts out.
     pub test_signal: u8,
+    /// Bit 1 of the start register is set, which is the roll mode of the
+    /// stock firmware. Only from `timebase::SCAN_FROM` on.
+    pub roll: bool,
     pub trigger: Trigger,
     /// Where the trigger is on the screen, in columns right of the
     /// middle: `-POSITION_LIMIT` to `POSITION_LIMIT`.
@@ -402,7 +434,8 @@ impl Settings {
             },
         ],
         timebase: timebase::START,
-        test_signal: 0,
+        test_signal: TEST_SIGNAL_START,
+        roll: false,
         trigger: Trigger {
             source: 0,
             slope: Slope::Rising,
@@ -535,6 +568,8 @@ pub enum Command {
     Timebase { slower: bool },
     /// The next frequency of the test signal, round again after the last.
     TestSignal,
+    /// The roll mode on or off.
+    Roll,
     /// A change of the trigger.
     Trigger(TriggerChange),
     /// The trigger a division to the right or to the left on the screen.
@@ -607,6 +642,11 @@ pub struct Stats {
 pub struct Capture {
     /// What was set when the acquisition was started.
     pub settings: Settings,
+    /// Which of its samples there are, the first and the one after the
+    /// last: all of them, or only the first ones while a slow acquisition
+    /// still runs, or only the last ones in a roll that began not long
+    /// ago.
+    pub valid: (u16, u16),
     /// Of each channel that was on.
     pub channels: [Option<Stats>; 2],
     /// The first sample past the trigger level on an edge of the slope
@@ -640,6 +680,12 @@ struct Fpga {
     settings: Settings,
     /// The settings the acquisition that runs was started with.
     started: Settings,
+    /// When it was started.
+    began: Instant,
+    /// In the roll: the write address that was read last, in pairs of
+    /// bytes, and the samples taken since the start, `DEPTH` at most.
+    roll_at: usize,
+    rolled: usize,
     /// `None` if the UFM could not be read.
     calibration: Option<Calibration>,
 }
@@ -661,6 +707,9 @@ impl Fpga {
             counters: Counters::default(),
             settings: Settings::START,
             started: Settings::START,
+            began: Instant::now(),
+            roll_at: 0,
+            rolled: 0,
             calibration: None,
         }
     }
@@ -952,20 +1001,102 @@ impl Fpga {
     /// that does it.
     fn start(&mut self) {
         self.started = self.settings;
+        self.began = Instant::now();
+        // The write address begins at 0 with every start.
+        self.roll_at = 0;
+        self.rolled = 0;
         let auto = self.settings.trigger.sweep == Sweep::Auto;
-        self.write(REG_START, &[u8::from(auto)]);
+        let roll = if self.settings.roll { START_ROLL } else { 0 };
+        self.write(REG_START, &[u8::from(auto) | roll]);
+    }
+
+    /// A register of two bytes as it is, `None` if it is not answered.
+    fn register16(&mut self, reg: u8) -> Option<u16> {
+        let mut value = [0; 2];
+        self.read(reg, &mut value)
+            .then(|| u16::from_le_bytes(value))
     }
 
     /// Reads the capture that the status says is complete. `None` if the
     /// FPGA gave no end address or the samples are not what one channel
     /// gives.
     fn capture(&mut self, samples: &mut [u8; MEMORY]) -> Option<Capture> {
-        let settings = self.started;
-        let level = self.trigger_level(&settings);
         let Some(end) = self.end() else {
             self.counters.dropped += 1;
             return None;
         };
+        let capture = self.capture_to(samples, end, 0..DEPTH);
+        match capture {
+            Some(_) => self.counters.captures += 1,
+            None => self.counters.dropped += 1,
+        }
+        capture
+    }
+
+    /// What there is so far of a capture that was triggered and is not
+    /// complete, of a slow time base: the scan of the stock firmware.
+    /// `None` if the FPGA does not say where it is, or there is too
+    /// little after the trigger yet.
+    ///
+    /// Seen on a device: the write address begins at 0 with every start
+    /// and counts pairs of bytes, the address of the trigger is the write
+    /// address at the trigger, and the capture is complete `bak` samples
+    /// after it. So the capture begins `pre` samples before the trigger
+    /// and what is written of it is known.
+    fn partial(&mut self, samples: &mut [u8; MEMORY]) -> Option<Capture> {
+        let pairs = MEMORY / 2;
+        let valid = |address: u16| Some(usize::from(address)).filter(|&a| a <= pairs);
+        let trigger = self.register16(REG_TRIGGER_ADDRESS).and_then(valid)?;
+        let written = self.register16(REG_END).and_then(valid)?;
+        // A pair is a sample of each channel, or two samples of the one
+        // that is on.
+        let per_pair = if self.started.mode() == 1 { 1 } else { 2 };
+        let end = (trigger + usize::from(POST) / per_pair) % pairs;
+        let since_trigger = (written + pairs - trigger) % pairs * per_pair;
+        let available = (usize::from(PRE) + since_trigger).min(DEPTH);
+        if available < usize::from(PRE) + EDGE_WINDOW {
+            return None;
+        }
+        self.capture_to(samples, end as u16, 0..available)
+    }
+
+    /// The newest samples of the roll mode, in which the FPGA writes
+    /// into its ring without a trigger and without an end: the capture
+    /// that would end where the FPGA writes now. `None` if the FPGA does
+    /// not say where that is, or there is next to nothing yet.
+    ///
+    /// Seen on a device: the write address begins at 0 with the start,
+    /// goes up with the sample rate and round the ring, and the bytes
+    /// before it are the samples just taken. How many there are since
+    /// the start is counted here, from one call to the next, which have
+    /// to be closer than the ring is long: 3 s at the fastest roll.
+    fn rolling(&mut self, samples: &mut [u8; MEMORY]) -> Option<Capture> {
+        let pairs = MEMORY / 2;
+        let written = self
+            .register16(REG_END)
+            .map(usize::from)
+            .filter(|&a| a <= pairs)?;
+        let per_pair = if self.started.mode() == 1 { 1 } else { 2 };
+        let new = (written + pairs - self.roll_at) % pairs * per_pair;
+        self.roll_at = written;
+        self.rolled = (self.rolled + new).min(DEPTH);
+        if self.rolled < EDGE_WINDOW {
+            return None;
+        }
+        self.capture_to(samples, written as u16, DEPTH - self.rolled..DEPTH)
+    }
+
+    /// Reads the capture that ends at `end`, in pairs of bytes, and looks
+    /// at its samples `valid`; the others are not written yet, or are
+    /// from before the start.
+    fn capture_to(
+        &mut self,
+        samples: &mut [u8; MEMORY],
+        end: u16,
+        valid: Range<usize>,
+    ) -> Option<Capture> {
+        let settings = self.started;
+        let level = self.trigger_level(&settings);
         // One channel: every byte is a sample, and the capture is the
         // last `DEPTH` bytes before the end. Both: the whole ring, which
         // begins where it ends, channel 1 at the even addresses.
@@ -977,7 +1108,7 @@ impl Fpga {
 
         // A capture the FPGA took of both channels in turn while one was
         // off, see "A write may not be heard either" in `docs/quirks.md`.
-        if !both {
+        if !both && valid.len() == DEPTH {
             let (even, odd) = samples
                 .as_chunks::<2>()
                 .0
@@ -986,7 +1117,6 @@ impl Fpga {
                     (e && pair[0] == 0, o && pair[1] == 0)
                 });
             if even || odd {
-                self.counters.dropped += 1;
                 return None;
             }
         }
@@ -999,7 +1129,8 @@ impl Fpga {
             let mut min = u8::MAX;
             let mut max = u8::MIN;
             let mut sum = 0u32;
-            for &s in samples.iter().skip(layout.first).step_by(layout.step) {
+            let of_channel = samples.iter().skip(layout.first).step_by(layout.step);
+            for &s in of_channel.skip(valid.start).take(valid.len()) {
                 min = min.min(s);
                 max = max.max(s);
                 sum += u32::from(s);
@@ -1007,7 +1138,7 @@ impl Fpga {
             *stats = Some(Stats {
                 min,
                 max,
-                mean: (sum / DEPTH as u32) as u8,
+                mean: (sum / valid.len() as u32) as u8,
             });
         }
 
@@ -1049,8 +1180,11 @@ impl Fpga {
                 Slope::Either => rising || falling,
             }
         };
-        let edge = (pre - 16..pre + 16)
-            .filter(|&i| crosses(i))
+        // None in the roll, which has no trigger.
+        let window = pre - EDGE_WINDOW..pre + EDGE_WINDOW;
+        let seen = valid.start < window.start && window.end <= valid.end && !settings.roll;
+        let edge = window
+            .filter(|&i| seen && crosses(i))
             .min_by_key(|&i| i.abs_diff(pre));
         let crossing = edge.map_or(pre, |i| {
             let to_level = level.abs_diff(at(i - 1));
@@ -1071,7 +1205,7 @@ impl Fpga {
         let mut first = 0;
         let mut last = 0;
         let mut edges = 0;
-        for i in 0..DEPTH {
+        for i in valid.clone() {
             let s = at(i);
             if s < level - TRIGGER_HYSTERESIS {
                 armed = true;
@@ -1086,9 +1220,9 @@ impl Fpga {
         }
         let period = (edges >= 2).then(|| ((last - first) * 10 / (edges - 1)) as u16);
 
-        self.counters.captures += 1;
         Some(Capture {
             settings,
+            valid: (valid.start as u16, valid.end as u16),
             edge: edge.map(from_pre),
             crossing: from_pre(crossing),
             period,
@@ -1121,7 +1255,8 @@ fn corrected(sample: i32, correction: Correction) -> u8 {
 
 /// A capture as columns of the screen, with the correction and with
 /// the sample `crossing` after where the trigger should be as the first
-/// of the column `position` right of the middle.
+/// of the column `position` right of the middle. A roll has its newest
+/// sample in the last column.
 ///
 /// The edge that triggered is not at a fixed sample: it falls on `PRE` or
 /// one before, as it comes against the sample clock (seen on a device).
@@ -1146,9 +1281,18 @@ fn to_trace(
     let settings = &capture.settings;
     // A column is `step` long and a sample `unit`, in the same measure.
     let (step, unit) = timebase::samples_per_column(settings.timebase, settings.interleaved());
-    let trigger = i32::from(PRE) + i32::from(capture.crossing);
     let position = i32::from(position.clamp(-POSITION_LIMIT, POSITION_LIMIT));
-    let middle = COLUMNS as i32 / 2 + position;
+    // The sample that is the first of the column `middle`: the trigger,
+    // or in the roll, which has none, the one after the newest, right of
+    // the last column.
+    let (trigger, middle) = if settings.roll {
+        (DEPTH as i32, COLUMNS as i32)
+    } else {
+        (
+            i32::from(PRE) + i32::from(capture.crossing),
+            COLUMNS as i32 / 2 + position,
+        )
+    };
     TRACE.lock(|trace| {
         let mut trace = trace.borrow_mut();
         for (ch, columns) in trace.iter_mut().enumerate() {
@@ -1178,6 +1322,14 @@ fn to_trace(
             for (n, column) in columns.iter_mut().enumerate() {
                 let from = (trigger - 1) * unit + (n as i32 - middle) * step;
                 let to = from + step;
+                // Not written yet, in a slow acquisition that still runs,
+                // or from before the start of a roll.
+                if from.div_euclid(unit) < i32::from(capture.valid.0)
+                    || to.div_euclid(unit) >= i32::from(capture.valid.1)
+                {
+                    *column = NO_COLUMN;
+                    continue;
+                }
                 let (first, last) = (between(from), between(to));
                 let (min, max) = (from.div_euclid(unit) + 1..=to.div_euclid(unit))
                     .map(sample)
@@ -1362,6 +1514,9 @@ pub async fn task(pins: Pins) {
                         continue;
                     }
                     fpga.settings.timebase = new;
+                    if new < timebase::SCAN_FROM {
+                        fpga.settings.roll = false;
+                    }
                     println!(
                         "scope: {}/div, {}, clock divider {}, sample divider {}, mode register {:02x}, pre {}",
                         timebase::name(new),
@@ -1411,6 +1566,18 @@ pub async fn task(pins: Pins) {
                         );
                         EVENTS.send(Event::Capture(capture)).await;
                     }
+                }
+                Command::Roll => {
+                    if fpga.settings.timebase < timebase::SCAN_FROM {
+                        println!("scope: no roll mode below 100 ms/div");
+                        continue;
+                    }
+                    fpga.settings.roll = !fpga.settings.roll;
+                    println!("scope: roll {}", fpga.settings.roll);
+                    if running {
+                        fpga.start();
+                    }
+                    EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
                 Command::Trigger(change) => {
                     let channel = fpga.settings.trigger_channel();
@@ -1464,10 +1631,44 @@ pub async fn task(pins: Pins) {
             }
         }
 
-        if running {
+        let slow = fpga.started.timebase >= timebase::SCAN_FROM;
+        // A capture cannot be complete before its samples were taken.
+        // Seen on a device: 25 ms after a start of a normal sweep at
+        // 100 ms/div the status still said so, the capture of before was
+        // read again, and the next start was heard.
+        let early = fpga.began.elapsed() < fpga.started.capture_time() * 9 / 10;
+        if running && fpga.started.roll {
+            if shown.elapsed() >= SCAN_PERIOD {
+                shown = Instant::now();
+                status = fpga.status();
+                if let Some(capture) = fpga.rolling(&mut samples) {
+                    held = Some(capture);
+                    last = Some(capture);
+                    heard = Instant::now();
+                    state = State::Roll;
+                    to_trace(
+                        &samples,
+                        &capture,
+                        [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
+                        fpga.settings.position,
+                    );
+                    let _ = EVENTS.try_send(Event::Capture(capture));
+                }
+            }
+        } else if running {
             status = fpga.status();
-            if status.is_some_and(|s| s & STATUS_COMPLETE != 0) {
-                let triggered = status.is_some_and(|s| s & STATUS_TRIGGERED != 0);
+            let complete = status.is_some_and(|s| s & STATUS_COMPLETE != 0);
+            let triggered = status.is_some_and(|s| s & STATUS_TRIGGERED != 0);
+            if complete && early {
+                if fpga.began.elapsed() >= START_HEARD {
+                    println!(
+                        "scope: status {:02x?} {} ms after the start, started again",
+                        status,
+                        fpga.began.elapsed().as_millis()
+                    );
+                    fpga.start();
+                }
+            } else if complete {
                 let capture = fpga.capture(&mut samples);
                 held = capture;
                 // A single sweep ends with its capture, if that is good.
@@ -1512,8 +1713,33 @@ pub async fn task(pins: Pins) {
                         }
                     }
                 }
-            } else if heard.elapsed() >= fpga.started.capture_time() + PATIENCE {
-                state = State::Waiting;
+            } else {
+                // The scan: what there is of a slow acquisition, once it
+                // was triggered.
+                let state_now = status.map_or(0, |s| s >> 2 & 7);
+                if slow && state_now >= STATE_TRIGGERED && shown.elapsed() >= SCAN_PERIOD {
+                    shown = Instant::now();
+                    if let Some(capture) = fpga.partial(&mut samples) {
+                        held = Some(capture);
+                        last = Some(capture);
+                        heard = Instant::now();
+                        state = if triggered {
+                            State::Triggered
+                        } else {
+                            State::Auto
+                        };
+                        to_trace(
+                            &samples,
+                            &capture,
+                            [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
+                            fpga.settings.position,
+                        );
+                        let _ = EVENTS.try_send(Event::Capture(capture));
+                    }
+                }
+                if heard.elapsed() >= fpga.started.capture_time() + PATIENCE {
+                    state = State::Waiting;
+                }
             }
         }
         // Not more often than captures: with a signal that triggers now

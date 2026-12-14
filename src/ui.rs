@@ -311,21 +311,23 @@ fn draw_focus(
         Focus::Channel(channel) => draw_channel(lcd, settings, capture, channel),
         Focus::Time => {
             let divisions = settings.position / 25;
+            let roll = if settings.roll { ", Roll" } else { "" };
             match divisions {
                 0 => draw_line(
                     lcd,
                     6,
                     Rgb565::WHITE,
-                    format_args!("Trigger position: center"),
+                    format_args!("Trig position: center{}", roll),
                 ),
                 _ => draw_line(
                     lcd,
                     6,
                     Rgb565::WHITE,
                     format_args!(
-                        "Trigger position: {} div {}",
+                        "Trig position: {} div {}{}",
                         divisions.abs(),
-                        if divisions < 0 { "left" } else { "right" }
+                        if divisions < 0 { "left" } else { "right" },
+                        roll
                     ),
                 ),
             }
@@ -521,6 +523,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     ("Right", Focus::Time) => Some(fpga::Command::Position { right: true }),
                     ("Left", Focus::Time) => Some(fpga::Command::Position { right: false }),
                     ("Enter", Focus::Time) => Some(fpga::Command::PositionMiddle),
+                    ("F1", Focus::Time) => Some(fpga::Command::Roll),
                     (key, Focus::Trigger) => match key {
                         "Up" => Some(TriggerChange::Level { up: true }),
                         "Down" => Some(TriggerChange::Level { up: false }),

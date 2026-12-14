@@ -345,7 +345,7 @@ Status, register 00:
 | 0 | Triggered: drives the trigger mark on the screen (`0x08006786`) | C |
 | 1 | The capture is complete | C |
 | 2 to 4 | State of the acquisition, a number. In scan mode nothing is read below 3 and nothing at 5 and above | C that it is so used, G what the states are |
-| 5 | Set, with state 2, while a sweep waits for its trigger (seen on a device, `28`). Seen in other states too, `2c`, `2d`, `32`, `33`, most with both channels on | Meaning not found |
+| 5 | G: the write address has gone round the ring since the start. Seen on a device: clear in a roll until it has, set from then on; set, with state 2, while a sweep waits long for its trigger (`28`); and in other states, `2c`, `2d`, `32`, `33`, most with both channels on | G |
 | 6 | Read once at start-up, 10 ms after the generator bit of register 02 was written; if 0 the generator is given its defaults | C, meaning not found |
 
 `0xff` is taken for "no capture" everywhere: that is the FPGA not answering
@@ -542,6 +542,70 @@ prints `cai ji wan cheng, stop` ("acquisition complete").
 
 A read that fails in scan prints `scan data error` and is tried again on
 the next pass with the same addresses.
+
+**Seen on a device**, a 2C72, with the open firmware at 100 ms/div,
+1 kS/s, channel 1 alone, `pre` and `bak` 1536, the generator at 1 Hz on
+the input, and the status and registers `01` and `03` read four times a
+second from the start by register `17` to the end:
+
+- The write address, register `03`, is 0 at the start, every time, and
+  goes up by 502 a second: pairs of bytes, two samples each with one
+  channel. The bytes before it are the samples just taken.
+- The status is `04`, state 1, until the write address is about 768:
+  the samples before the trigger are taken, and no trigger is looked
+  for. Then `08`, state 2: waiting for the trigger. Then `0d`, state 3
+  with bit 0, or `0c`, state 3 without, if the auto sweep went on
+  without a trigger: the samples after the trigger are taken. Then `13`
+  or `12`: state 4, complete. So the states are one less than guessed
+  above, and bit 0 is there from the trigger on, not only at the end.
+- Register `01` keeps what it had from the capture before until the
+  trigger, and has the write address of the trigger from then on, in
+  pairs. The capture is complete when the write address is that plus 767
+  or 768: `bak`, in pairs. So the capture begins `pre` samples before
+  the address of register `01`, and how much of it is written is known
+  at any time. That is how the open firmware does its scan: once the
+  state is 3 it reads the capture four times a second, as much as there
+  is.
+- An auto sweep that found no edge went on 268 pairs, 536 samples and
+  0.53 s, after the state became 2, twice the same. With an edge in that
+  time it triggered on it. In a normal sweep the trigger came 135 to 482
+  pairs after state 2, with the edge.
+- Once, 25 ms after the start of a normal sweep, the status still read
+  `13` and the addresses were those of the capture before; the start
+  that followed was heard. The open firmware takes no capture for
+  complete before the time its samples need, and starts again if the
+  status says so 20 ms after a start. That came twice more in a run of
+  some 350 captures at 1 ms/div, `12` and `13` 20 ms after a start, and
+  each of the three starts was the one after other registers had been
+  written: the whole set-up, the input stage and offset of a new V/div,
+  the trigger. The starts after a capture, with nothing written before
+  them, were all heard. **[G]** The FPGA does not take a start that
+  comes right after another write, or the write of register `17` is
+  lost then, see [quirks.md](quirks.md).
+
+**The roll, seen on the same device**, with 3 written to register `17`
+at 1 s/div and at 200 ms/div, and the same reads four times a second:
+the write address is 0 at the start and goes up with the sample rate,
+50 and 251 pairs a second, for as long as was waited, 45 s, round the
+ring from 3072 to 0; the eight bytes before it are the test signal as
+it is at that time; register `01` keeps what it had. The status is `00`,
+state 0, until the write address has gone round once, and `20` from then
+on. **[G]** Bit 5 of the status says that the ring is full, that the
+write address has gone round since the start. It fits what was seen in
+the other modes: `28` in a sweep that waits long for its trigger, and
+more often with both channels on, which fill the ring in half the
+samples.
+
+The open firmware does the roll without a buffer of its own: four times
+a second it reads the last 3072 samples before the write address, as it
+reads a capture that ended there, and shows the newest 1200 of them, the
+newest at the right. How many there are since the start it counts from
+the write address. Seen on the device at 500 ms/div and 1 s/div: the
+trace comes in from the right and moves to the left, stands when the
+scope is stopped and begins anew at the right when it is run again. The
+generator set to 1 Hz, whose word of 17 makes 0.9895 Hz, has its edges
+202.1 and 101.0 samples apart there: 1.0105 s, so 200 and 100 S/s are
+right.
 
 **For a new firmware.** Both modes need nothing from the FPGA but the
 registers already listed: `17` bit 1 for roll, the status bits 2 to 4 and

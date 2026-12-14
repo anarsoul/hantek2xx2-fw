@@ -10,10 +10,12 @@ pub const COUNT: usize = 34;
 
 /// 1 ms/div.
 pub const START: u8 = 16;
-/// The slowest that can be set so far, 50 ms/div: the last with a
-/// capture that is read when it is complete. Slower ones are the scan
-/// mode of the stock firmware.
-pub const SLOWEST: u8 = 21;
+/// From this on, 100 ms/div, the stock firmware does not wait for a
+/// capture to be complete: it shows the samples as they come, in its
+/// scan mode, or in its roll mode if that is chosen.
+pub const SCAN_FROM: u8 = 22;
+/// The slowest that can be set, 500 s/div.
+pub const SLOWEST: u8 = COUNT as u8 - 1;
 /// Below this, 1 us/div, one channel that is on alone is sampled by both
 /// halves of the ADC in turn, at twice the rate.
 pub const INTERLEAVED_BELOW: u8 = 7;
