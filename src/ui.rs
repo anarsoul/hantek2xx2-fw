@@ -43,6 +43,8 @@ pub enum Event {
     },
     /// A capture is in `fpga::TRACE` to be drawn.
     Capture(fpga::Capture),
+    /// A setting of the scope was changed.
+    Settings(fpga::Settings),
 }
 
 /// Events for the screen. A sender waits when it is full.
@@ -148,6 +150,25 @@ fn draw_line(lcd: &mut Lcd, row: i32, colour: Rgb565, args: fmt::Arguments) {
     let _ = Text::with_baseline(line.padded(), position, style, Baseline::Top).draw(lcd);
 }
 
+/// The line of channel 1: its V/div as it is set, and the last capture.
+fn draw_channel(lcd: &mut Lcd, settings: &fpga::Settings, capture: Option<&fpga::Capture>) {
+    let scale = settings.channels[0].scale_name();
+    match capture {
+        Some(c) => draw_line(
+            lcd,
+            6,
+            Rgb565::YELLOW,
+            format_args!("CH1 {}/div: {}..{}, mean {}", scale, c.min, c.max, c.mean),
+        ),
+        None => draw_line(
+            lcd,
+            6,
+            Rgb565::WHITE,
+            format_args!("CH1 {}/div: no capture yet", scale),
+        ),
+    }
+}
+
 /// Draws the screen and keeps it up to date. Does not return.
 pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let _ = lcd.clear(BACKGROUND);
@@ -166,12 +187,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     draw_line(&mut lcd, 2, Rgb565::WHITE, format_args!("Battery: ..."));
     draw_line(&mut lcd, 3, Rgb565::WHITE, format_args!("Key: none yet"));
     draw_line(&mut lcd, 4, Rgb565::WHITE, format_args!("FPGA: ..."));
-    draw_line(
-        &mut lcd,
-        6,
-        Rgb565::WHITE,
-        format_args!("CH1: no capture yet"),
-    );
+    let mut settings = fpga::Settings::START;
+    let mut capture = None;
+    draw_channel(&mut lcd, &settings, None);
     let _ = lcd.fill_solid(
         &Rectangle::new(
             Point::new(TRACE_LEFT, TRACE_TOP),
@@ -243,12 +261,12 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             },
             Event::Capture(c) => {
                 draw_trace(&mut lcd, &mut shown);
-                draw_line(
-                    &mut lcd,
-                    6,
-                    Rgb565::YELLOW,
-                    format_args!("CH1: min {} max {} mean {}", c.min, c.max, c.mean),
-                );
+                capture = Some(c);
+                draw_channel(&mut lcd, &settings, capture.as_ref());
+            }
+            Event::Settings(s) => {
+                settings = s;
+                draw_channel(&mut lcd, &settings, capture.as_ref());
             }
             Event::Key { key, down } => {
                 draw_line(
@@ -262,9 +280,22 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         key + 1,
                     ),
                 );
-                if down && keys::name(key) == "Run/Stop" {
+                // As in the stock firmware: `Right` is the coarser V/div.
+                let command = match keys::name(key) {
+                    "Run/Stop" => Some(fpga::Command::RunStop),
+                    "Right" => Some(fpga::Command::Scale {
+                        channel: 0,
+                        coarser: true,
+                    }),
+                    "Left" => Some(fpga::Command::Scale {
+                        channel: 0,
+                        coarser: false,
+                    }),
+                    _ => None,
+                };
+                if let Some(command) = command.filter(|_| down) {
                     // Lost if four are waiting already.
-                    let _ = fpga::COMMANDS.try_send(fpga::Command::RunStop);
+                    let _ = fpga::COMMANDS.try_send(command);
                 }
             }
         }

@@ -118,10 +118,22 @@ impl Calibration {
         u16::try_from(self.i32_at(at)).ok()
     }
 
-    /// Gain correction, `volt_cali_data`. Indices as for `bias`. Not
-    /// checked for being a sensible number.
-    fn gain(&self, mode: usize, ch: usize, scale: usize) -> f32 {
+    /// `volt_cali_data` as it is in the record, not checked for being a
+    /// sensible number. Indices as for `bias_zero`, and in range.
+    fn volt(&self, mode: usize, ch: usize, scale: usize) -> f32 {
         self.f32_at(PARAM + VOLT + 4 * ((mode * CHANNELS + ch) * SCALES + scale))
+    }
+
+    /// Gain correction of the samples. Indices as for `bias_zero`. `None`
+    /// if the UFM has no `CaliParam` or the value is not within 0.8 to
+    /// 1.2, which are the limits the stock firmware has for the factors
+    /// of the multimeter; whether it checks this one was not looked at.
+    pub fn gain(&self, mode: usize, ch: usize, scale: usize) -> Option<f32> {
+        if !self.has_param() || mode >= MODES || ch >= CHANNELS || scale >= SCALES {
+            return None;
+        }
+        let gain = self.volt(mode, ch, scale);
+        (0.8..=1.2).contains(&gain).then_some(gain)
     }
 
     /// The serial number, if the UFM has one that is text.
@@ -200,7 +212,7 @@ impl Calibration {
                 for ch in 0..CHANNELS {
                     print!("volt_cali_data[{}][{}] =", mode, ch);
                     for scale in 0..SCALES {
-                        print!(" {}", Fixed(self.gain(mode, ch, scale)));
+                        print!(" {}", Fixed(self.volt(mode, ch, scale)));
                     }
                     println!();
                 }

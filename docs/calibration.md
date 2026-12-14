@@ -76,7 +76,8 @@ What the dumps show:
 
 - The five dumps of the one 2C72 have the same `0x0806f000`, and it decodes
   with the layout above: `bias_zero[0][0]` = 33407, 33983, 35711, 38655,
-  44543, then 33399 ... 44543 for the scales with the attenuator;
+  44543, then 33399, 33967, 35135, 38655, 44543 for the scales with the
+  attenuator (the last five as its UFM has them, seen on the device);
   `bias_up - bias_zero` = 512, 1024, 2560, 5184, 10368, in step with the
   scales 10, 20, 50, 100, 200 mV. Tail: gnd -116 and -111, interleave flags
   1 and 0, corrections -6 and 6, valid 1.

@@ -88,6 +88,30 @@ coil bit, 50 ms, the byte with bits 0 and 3 cleared (`& 0xf6`), 50 ms. The
 relay is a latching one: the coil is only pulsed. **[C]** for the sequence,
 **[G]** for latching.
 
+Seen on a device, a 2C72, with the open firmware: channel 1 alone, coupling
+1, 1 ms/div, the test signal of 0 V to 2 V on the input, and each scale set
+with the byte of the table, its coil pulsed for 50 ms, and `bias_zero` of
+the scale as the offset. The samples as they come from the FPGA:
+
+| Scale | Least | Greatest | Expected at 25 counts a division |
+| --- | --- | --- | --- |
+| 500 mV | 128, 129 | 225, 226 | 100 counts |
+| 1 V | 128 | 177 | 50 |
+| 5 V | 128 | 139, 140 | 10 |
+| 10 V | 128 | 135, 136 | 5 |
+| 20 mV to 200 mV | 127 to 135 | 255 | off the top |
+| 10 mV | 115 | 255 | off the top |
+
+So the gain codes and the coil of the scales from 500 mV up are right, a
+division is a little under 25 counts before the gain correction (97 counts
+for 2 V at 500 mV/div, times the 1.0566 of this unit: 102), and 0 V is at
+128. Of the scales below 500 mV it shows only that 2 V is off the top and
+0 V near the middle. 2 V/div was passed through and not read. The greatest
+values at 5 and 10 V/div have the noise in them. A relay is heard on the
+step between 200 mV and 500 mV, either way, and on no other step: the two
+coils are those of one relay, which stays where the last pulse put it, and
+the other steps are done by the gain code alone.
+
 **Register 02 [C]** (`0x0801ee6e` to `0x0801efb4`, `0x08019b54`):
 
 | Bit | What |

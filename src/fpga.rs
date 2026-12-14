@@ -1,10 +1,11 @@
 //! The link to the FPGA: SPI1 and the chip select of its registers, PA4,
 //! and the scope that is made with it. See `docs/fpga.md`.
 //!
-//! One fixed set-up so far: channel 1 alone, DC, 500 mV/div, 1 ms/div,
-//! trigger on its rising edge, auto sweep, and the generator putting out
-//! the test signal of the models without one, 1 kHz square.
-//! Of the calibration only the offset of the middle is used.
+//! What can be set is in `Settings`: V/div of channel 1 so far. The rest
+//! is fixed: channel 1 alone, DC, 1 ms/div, trigger on its rising edge,
+//! auto sweep, and the generator putting out the test signal of the
+//! models without one, 1 kHz square. Of the calibration the offset of the
+//! middle and the gain are used, see `docs/calibration.md`.
 //!
 //! The other chip select, PB4, is the configuration port, which can erase
 //! the FPGA. It is in `ufm::Port`, which reads the calibration with it
@@ -67,7 +68,9 @@ const TRIGGER_CH1: u8 = 0x01;
 const GENERATOR_ON: u8 = 0x40;
 
 /// Trigger level in ADC counts: some 1 V above the middle at 500 mV/div,
-/// half way up the test signal.
+/// half way up the test signal. The same at every V/div so far: at 5 and
+/// 10 V/div the test signal is smaller than the hysteresis and does not
+/// trigger.
 const TRIGGER_LEVEL: u8 = 180;
 /// Counts each way of the level, as the stock firmware has it.
 const TRIGGER_HYSTERESIS: u8 = 10;
@@ -86,15 +89,26 @@ const GEN_OFFSET_1V: u16 = 32767 - 13107;
 /// Samples of one period.
 const GEN_SAMPLES: usize = 512;
 
-/// Bits of the input stage registers. `STAGE_COIL_HIGH` is the relay coil
-/// of the scales from 500 mV/div up; that of the lower ones is bit 0.
+/// V/div settings, 10 mV/div to 10 V/div.
+pub const SCALES: usize = 10;
+const SCALE_NAMES: [&str; SCALES] = [
+    "10 mV", "20 mV", "50 mV", "100 mV", "200 mV", "500 mV", "1 V", "2 V", "5 V", "10 V",
+];
+/// The first scale that is on the high relay coil: 500 mV/div.
+const SCALE_HIGH: usize = 5;
+
+/// Bits of the input stage registers, see "Registers 00 and 01" in
+/// `docs/fpga.md`. The two relay coils: that of the scales below
+/// 500 mV/div and that of the others.
+const STAGE_COIL_LOW: u8 = 0x01;
 const STAGE_OFF: u8 = 0x02;
 const STAGE_COIL_HIGH: u8 = 0x08;
 /// Coupling 1 of the stock firmware. A guess that it is DC: the menu
 /// goes AC, DC, GND, and the self-calibration uses 1.
 const STAGE_DC: u8 = 0x10;
-/// Gain code of 500 mV/div, scale index 5, which is on the high coil.
-const STAGE_GAIN_500MV: u8 = 0x80;
+/// Gain code by scale. The five of each coil are the same steps but for
+/// the third, as the stock firmware has them.
+const STAGE_GAIN: [u8; SCALES] = [0x80, 0xc0, 0x20, 0x00, 0x60, 0x80, 0xc0, 0x40, 0x00, 0x60];
 
 /// How long a relay coil is driven, and the wait after. The stock times;
 /// 1 ms each was enough on one device, see `docs/quirks.md`.
@@ -110,13 +124,19 @@ const PRE: u16 = 1536;
 const POST: u16 = 1536;
 const DEPTH: usize = (PRE + POST) as usize;
 
-/// Index of 500 mV/div in the tables of the calibration.
-const SCALE_500MV: usize = 5;
-
-/// Offset DAC value that puts the trace of channel 1 at the middle at
-/// 500 mV/div on the one 2C72 whose calibration was read, see
+/// Offset DAC values that put the trace of channel 1 at the middle on the
+/// one 2C72 whose calibration was read, by scale, see
 /// `docs/calibration.md`. Used if this device gives none.
-const OFFSET_MIDDLE: u16 = 33400;
+const OFFSET_MIDDLE: [u16; SCALES] = [
+    33407, 33983, 35711, 38655, 44543, 33399, 33967, 35135, 38655, 44543,
+];
+
+/// The sample of a trace at the middle with one channel on, which the
+/// gain correction leaves where it is.
+const MIDDLE: i32 = 128;
+/// A gain of 1, and the bits behind the point of a gain.
+const GAIN_BITS: u32 = 10;
+const GAIN_ONE: i32 = 1 << GAIN_BITS;
 
 /// How often a read that was not answered is tried, in all.
 const ATTEMPTS: u32 = 3;
@@ -134,9 +154,70 @@ pub static TRACE: Mutex<CriticalSectionRawMutex, RefCell<[(u8, u8); COLUMNS]>> =
 /// At most this often is a capture sent to the screen.
 const SCREEN_PERIOD: Duration = Duration::from_millis(100);
 
+/// What is set for one channel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Input {
+    pub on: bool,
+    /// V/div, 0 (10 mV/div) to 9 (10 V/div).
+    pub scale: u8,
+}
+
+impl Input {
+    /// V/div as text: "500 mV".
+    pub fn scale_name(&self) -> &'static str {
+        SCALE_NAMES[usize::from(self.scale).min(SCALES - 1)]
+    }
+
+    /// The byte of the input stage register, and the bit of the relay
+    /// coil that is to be pulsed with it.
+    fn stage(&self) -> (u8, u8) {
+        let scale = usize::from(self.scale).min(SCALES - 1);
+        let coil = if scale < SCALE_HIGH {
+            STAGE_COIL_LOW
+        } else {
+            STAGE_COIL_HIGH
+        };
+        let off = if self.on { 0 } else { STAGE_OFF };
+        (off | STAGE_DC | STAGE_GAIN[scale], coil)
+    }
+}
+
+/// What can be set of the scope.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    pub channels: [Input; 2],
+}
+
+impl Settings {
+    /// The settings at start: channel 1 alone, 500 mV/div.
+    pub const START: Self = Self {
+        channels: [
+            Input { on: true, scale: 5 },
+            Input {
+                on: false,
+                scale: 5,
+            },
+        ],
+    };
+
+    /// The channel mode of the calibration: 0 with one channel on, 1 with
+    /// both.
+    fn mode(&self) -> usize {
+        usize::from(self.channels.iter().all(|c| c.on))
+    }
+
+    /// The acquisition mode register at 1 ms/div: the channels that are
+    /// on.
+    fn mode_register(&self) -> u8 {
+        u8::from(self.channels[0].on) << 2 | u8::from(self.channels[1].on) << 3
+    }
+}
+
 pub enum Command {
     /// The `Run/Stop` key.
     RunStop,
+    /// The next V/div of a channel, 0 or 1: the coarser or the finer.
+    Scale { channel: usize, coarser: bool },
 }
 
 pub static COMMANDS: Channel<CriticalSectionRawMutex, Command, 4> = Channel::new();
@@ -176,6 +257,9 @@ pub struct Counters {
 /// What is known of a capture besides its samples.
 #[derive(Clone, Copy)]
 pub struct Capture {
+    /// What was set when the acquisition was started.
+    pub settings: Settings,
+    /// Of the samples as the FPGA gave them, without the gain correction.
     pub min: u8,
     pub max: u8,
     pub mean: u8,
@@ -193,8 +277,11 @@ struct Fpga {
     spi: Spi<'static, Blocking, Master>,
     cs: Output<'static>,
     counters: Counters,
-    /// Offset DAC values for the middle of the two channels.
-    offsets: [u16; 2],
+    settings: Settings,
+    /// The settings the acquisition that runs was started with.
+    started: Settings,
+    /// `None` if the UFM could not be read.
+    calibration: Option<Calibration>,
 }
 
 impl Fpga {
@@ -212,13 +299,18 @@ impl Fpga {
             spi: Spi::new_blocking(spi, sck, mosi, miso, config),
             cs,
             counters: Counters::default(),
-            offsets: [OFFSET_MIDDLE; 2],
+            settings: Settings::START,
+            started: Settings::START,
+            calibration: None,
         }
     }
 
     /// Reads the UFM through the configuration port, again if that
     /// fails. Between two frames of the registers, so PA4 is high.
-    async fn calibration(&mut self, config: &mut ufm::Port) -> Result<Calibration, ufm::Error> {
+    async fn read_calibration(
+        &mut self,
+        config: &mut ufm::Port,
+    ) -> Result<Calibration, ufm::Error> {
         let mut record = [0; ufm::SIZE];
         let mut result = Ok(());
         for _ in 0..ATTEMPTS {
@@ -231,14 +323,29 @@ impl Fpga {
         result.map(|()| Calibration::new(record))
     }
 
-    /// Takes from the calibration what the fixed set-up needs: the
-    /// offsets of the middle with one channel on, at 500 mV/div.
-    fn calibrate(&mut self, calibration: &Calibration) {
-        for (ch, offset) in self.offsets.iter_mut().enumerate() {
-            if let Some(bias) = calibration.bias_zero(0, ch, SCALE_500MV) {
-                *offset = bias;
-            }
-        }
+    /// Offset DAC value that puts the trace of a channel at the middle.
+    fn offset(&self, ch: usize) -> u16 {
+        let scale = usize::from(self.settings.channels[ch].scale);
+        self.calibration
+            .as_ref()
+            .and_then(|c| c.bias_zero(self.settings.mode(), ch, scale))
+            .unwrap_or(OFFSET_MIDDLE[scale])
+    }
+
+    /// The gain correction of a channel for a capture taken with
+    /// `settings`, in 1/1024, which is the step of the values the factory
+    /// writes. `GAIN_ONE` if the device has none.
+    fn gain(&self, settings: &Settings, ch: usize) -> i32 {
+        let scale = usize::from(settings.channels[ch].scale);
+        self.calibration
+            .as_ref()
+            .and_then(|c| c.gain(settings.mode(), ch, scale))
+            .map_or(GAIN_ONE, |g| (g * GAIN_ONE as f32 + 0.5) as i32)
+    }
+
+    fn write_offsets(&mut self) {
+        self.write(REG_CH1_OFFSET, &self.offset(0).to_le_bytes());
+        self.write(REG_CH2_OFFSET, &self.offset(1).to_le_bytes());
     }
 
     /// One frame that only writes. The FPGA gives no sign of having heard
@@ -355,7 +462,8 @@ impl Fpga {
 
     /// Writes an input stage register the way the stock firmware does:
     /// with the bit of its relay coil, then without. The relay latches.
-    async fn input_stage(&mut self, reg: u8, value: u8, coil: u8) {
+    async fn input_stage(&mut self, ch: usize, reg: u8) {
+        let (value, coil) = self.settings.channels[ch].stage();
         self.write(reg, &[value | coil]);
         Timer::after(RELAY_PULSE).await;
         self.write(reg, &[value]);
@@ -369,17 +477,11 @@ impl Fpga {
         self.send(&[CLOCK[0], CLOCK[1], 49]);
         Timer::after(CLOCK_SETTLE).await;
         self.write(REG_DIVIDER, &99u32.to_le_bytes());
-        // Channel 1 on, alone, not interleaved.
-        self.write(REG_MODE, &[0x04]);
+        // The channels that are on, not interleaved.
+        self.write(REG_MODE, &[self.settings.mode_register()]);
 
-        self.input_stage(REG_CH1, STAGE_DC | STAGE_GAIN_500MV, STAGE_COIL_HIGH)
-            .await;
-        self.input_stage(
-            REG_CH2,
-            STAGE_OFF | STAGE_DC | STAGE_GAIN_500MV,
-            STAGE_COIL_HIGH,
-        )
-        .await;
+        self.input_stage(0, REG_CH1).await;
+        self.input_stage(1, REG_CH2).await;
 
         self.test_signal();
         // Trigger on channel 1, rising edge, and the test signal on.
@@ -394,13 +496,20 @@ impl Fpga {
         );
         self.write(REG_PRE, &PRE.to_le_bytes());
         self.write(REG_POST, &POST.to_le_bytes());
-        self.write(REG_CH1_OFFSET, &self.offsets[0].to_le_bytes());
-        self.write(REG_CH2_OFFSET, &self.offsets[1].to_le_bytes());
+        self.write_offsets();
+    }
+
+    /// Sets what a new V/div of a channel changes, as the stock firmware
+    /// does: the input stage with its relay pulse, and the offset.
+    async fn set_scale(&mut self, ch: usize) {
+        self.input_stage(ch, [REG_CH1, REG_CH2][ch]).await;
+        self.write_offsets();
     }
 
     /// Starts an acquisition, auto sweep. A guess of `docs/fpga.md` that
     /// it is this write that does it.
     fn start(&mut self) {
+        self.started = self.settings;
         self.write(REG_START, &[0x01]);
     }
 
@@ -456,6 +565,7 @@ impl Fpga {
         let from_pre = |i: usize| (i as i32 - i32::from(PRE)) as i8;
         self.counters.captures += 1;
         Some(Capture {
+            settings: self.started,
             edge: edge.map(from_pre),
             crossing: from_pre(crossing),
             min,
@@ -465,9 +575,17 @@ impl Fpga {
     }
 }
 
-/// A capture as columns of the screen, with the sample `crossing` after
-/// where the trigger should be as the first of the column right of the
-/// middle.
+/// A sample with the gain correction, as the stock firmware does it for
+/// one channel with its position at the middle. See "How it is applied"
+/// in `docs/calibration.md`.
+fn corrected(sample: u8, gain: i32) -> u8 {
+    let from_middle = (i32::from(sample) - MIDDLE) * gain;
+    (((from_middle + GAIN_ONE / 2) >> GAIN_BITS) + MIDDLE).clamp(0, 255) as u8
+}
+
+/// A capture as columns of the screen, with the gain correction and with
+/// the sample `crossing` after where the trigger should be as the first
+/// of the column right of the middle.
 ///
 /// The edge that triggered is not at a fixed sample: it falls on `PRE` or
 /// one before, as it comes against the sample clock (seen on a device).
@@ -476,7 +594,7 @@ impl Fpga {
 /// has an edge every 12.5 columns, so with the rising ones at a border
 /// the falling ones are in the middle of a column, and neither changes
 /// its column for a sample more or less.
-fn to_trace(samples: &[u8; DEPTH], crossing: i8) {
+fn to_trace(samples: &[u8; DEPTH], crossing: i8, gain: i32) {
     let middle = (i32::from(PRE) + i32::from(crossing)) as usize;
     let first = middle - COLUMNS * SAMPLES_PER_COLUMN / 2;
     TRACE.lock(|trace| {
@@ -490,7 +608,7 @@ fn to_trace(samples: &[u8; DEPTH], crossing: i8) {
             let chunk = &samples[from - 1..from + SAMPLES_PER_COLUMN];
             let min = chunk.iter().copied().min().unwrap_or(0);
             let max = chunk.iter().copied().max().unwrap_or(0);
-            *column = (min, max);
+            *column = (corrected(min, gain), corrected(max, gain));
         }
     });
 }
@@ -507,18 +625,24 @@ pub async fn task(pins: Pins) {
     let mut samples = [0u8; DEPTH];
 
     // First, as in the stock firmware.
-    let serial = match fpga.calibration(&mut config).await {
+    let serial = match fpga.read_calibration(&mut config).await {
         Ok(calibration) => {
             calibration.print();
-            fpga.calibrate(&calibration);
-            calibration.serial()
+            let serial = calibration.serial();
+            fpga.calibration = Some(calibration);
+            serial
         }
         Err(e) => {
             println!("calibration: not read from the UFM: {:?}", e);
             None
         }
     };
-    println!("scope: offsets {} {}", fpga.offsets[0], fpga.offsets[1]);
+    println!(
+        "scope: offsets {} {}, gain {}/1024",
+        fpga.offset(0),
+        fpga.offset(1),
+        fpga.gain(&fpga.settings, 0)
+    );
 
     let version = fpga.version();
     match version {
@@ -549,19 +673,50 @@ pub async fn task(pins: Pins) {
     loop {
         ticker.next().await;
 
-        while let Ok(Command::RunStop) = COMMANDS.try_receive() {
-            running = !running;
-            if running {
-                // The relays too, as the stock firmware does on a run.
-                fpga.set_up().await;
-                fpga.start();
-                led_stop.set_low();
-                led_run.set_high();
-                println!("scope: running");
-            } else {
-                led_run.set_low();
-                led_stop.set_high();
-                println!("scope: stopped");
+        while let Ok(command) = COMMANDS.try_receive() {
+            match command {
+                Command::RunStop => {
+                    running = !running;
+                    if running {
+                        // The relays too, as the stock firmware does on a
+                        // run.
+                        fpga.set_up().await;
+                        fpga.start();
+                        led_stop.set_low();
+                        led_run.set_high();
+                        println!("scope: running");
+                    } else {
+                        led_run.set_low();
+                        led_stop.set_high();
+                        println!("scope: stopped");
+                    }
+                }
+                Command::Scale { channel, coarser } => {
+                    let old = fpga.settings.channels[channel].scale;
+                    let new = if coarser {
+                        (old + 1).min(SCALES as u8 - 1)
+                    } else {
+                        old.saturating_sub(1)
+                    };
+                    if new == old {
+                        continue;
+                    }
+                    fpga.settings.channels[channel].scale = new;
+                    // While stopped nothing is written: the run sets
+                    // everything up anew.
+                    if running {
+                        fpga.set_scale(channel).await;
+                        fpga.start();
+                    }
+                    println!(
+                        "scope: CH{} {}/div, offset {}, gain {}/1024",
+                        channel + 1,
+                        fpga.settings.channels[channel].scale_name(),
+                        fpga.offset(channel),
+                        fpga.gain(&fpga.settings, channel)
+                    );
+                    EVENTS.send(Event::Settings(fpga.settings)).await;
+                }
             }
         }
 
@@ -580,7 +735,7 @@ pub async fn task(pins: Pins) {
                     }
                     if shown.elapsed() >= SCREEN_PERIOD {
                         shown = Instant::now();
-                        to_trace(&samples, capture.crossing);
+                        to_trace(&samples, capture.crossing, fpga.gain(&capture.settings, 0));
                         // The screen can do without one if it is busy.
                         let _ = EVENTS.try_send(Event::Capture(capture));
                     }
