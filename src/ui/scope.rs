@@ -6,10 +6,10 @@ use embassy_time::{Duration, Instant};
 use embedded_graphics::pixelcolor::Rgb565;
 
 use super::strip::{self, Strip};
-use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, draw_label};
+use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, draw_label, draw_text};
 use super::theme::{
     AREA_HEIGHT, AREA_TOP, BACKGROUND, BAR, CHANNEL_COLOURS, DIVISION, DOTS, GRID_DOTS, GRID_LEFT,
-    GRID_LINES, GRID_WIDTH, TRIGGER, ZERO_Y,
+    GRID_LINES, GRID_WIDTH, TEXT, TEXT_DIM, TRIGGER, ZERO_Y,
 };
 use crate::fpga;
 use crate::lcd::Lcd;
@@ -159,6 +159,48 @@ fn measurements(strip: &mut Strip, (lines, channel): &([Label; MEASURE_LINES], u
     }
 }
 
+/// A message: one line or two in a box with a frame in the middle of
+/// the area, over the traces. The second line is empty if there is
+/// one. A line is 48 characters at the most.
+pub const MESSAGE_LINES: usize = 2;
+pub type Message = [&'static str; MESSAGE_LINES];
+/// Between the frame and the text, left and right, and above and
+/// below.
+const MESSAGE_PAD: (i32, i32) = (8, 6);
+
+/// The left, the width, the top and the height of the box of a message.
+fn message_place(message: &Message) -> (i32, i32, i32, i32) {
+    let chars = message.iter().map(|line| line.len()).max().unwrap_or(0) as i32;
+    let lines = message.iter().filter(|line| !line.is_empty()).count() as i32;
+    let width = chars * CHAR_WIDTH + 2 * MESSAGE_PAD.0;
+    let height = lines * CHAR_HEIGHT + 2 * MESSAGE_PAD.1;
+    (
+        (crate::lcd::WIDTH as i32 - width) / 2,
+        width,
+        AREA_TOP + (AREA_HEIGHT - height) / 2,
+        height,
+    )
+}
+
+fn message_box(strip: &mut Strip, message: &Message) {
+    let (left, width, top, height) = message_place(message);
+    if !strip.has(left, left + width) {
+        return;
+    }
+    let (right, bottom) = (left + width, top + height);
+    for x in left..right {
+        let frame = x == left || x == right - 1;
+        strip.line(x, top, bottom, if frame { TEXT_DIM } else { BAR });
+        strip.pixel(x, top, TEXT_DIM);
+        strip.pixel(x, bottom - 1, TEXT_DIM);
+    }
+    for (n, line) in message.iter().enumerate() {
+        let x = left + (width - line.len() as i32 * CHAR_WIDTH) / 2;
+        let y = top + MESSAGE_PAD.1 + n as i32 * CHAR_HEIGHT;
+        draw_text(strip, (x, y), line, TEXT, BAR);
+    }
+}
+
 /// How a redraw went.
 #[derive(Clone, Copy)]
 pub struct Redraw {
@@ -178,6 +220,9 @@ pub struct Scope {
     shown: fpga::Trace,
     marks: Option<Marks>,
     measured: Measurements,
+    /// The message to show, and the one that is on the screen.
+    message: Option<Message>,
+    message_shown: Option<Message>,
 }
 
 impl Scope {
@@ -188,16 +233,23 @@ impl Scope {
             shown: [[fpga::NO_COLUMN; fpga::COLUMNS]; 2],
             marks: None,
             measured: None,
+            message: None,
+            message_shown: None,
         }
     }
 
-    /// Has the next `draw` draw every strip: something else was drawn
-    /// over them.
     /// The measurements that are shown.
     pub fn measured(&self) -> Measurements {
         self.measured
     }
 
+    /// The message that the next `draw` shows over the traces, or none.
+    pub fn set_message(&mut self, message: Option<Message>) {
+        self.message = message;
+    }
+
+    /// Has the next `draw` draw every strip: something else was drawn
+    /// over them.
     pub fn invalidate(&mut self) {
         self.marks = None;
     }
@@ -216,6 +268,13 @@ impl Scope {
         // The strips of the measurements again if they are others.
         let box_changed = measured != self.measured;
         self.measured = measured;
+        // The strips of the message that was there and of the one that
+        // is now, if they are not the same.
+        let boxes = [self.message_shown, self.message].map(|m| {
+            m.filter(|_| self.message != self.message_shown)
+                .map(|m| message_place(&m))
+        });
+        self.message_shown = self.message;
         // A copy: the trace may be another one after a strip.
         let new = fpga::TRACE.lock(|t| *t.borrow());
         let marks = Marks::of(settings, front);
@@ -233,7 +292,11 @@ impl Scope {
             let same = (0..2).all(|ch| new[ch][columns.clone()] == self.shown[ch][columns.clone()]);
             let of_box =
                 box_changed && x < MEASURE_LEFT + MEASURE_WIDTH && x + strip::WIDTH > MEASURE_LEFT;
-            if same && !all && !of_box {
+            let of_message = boxes
+                .iter()
+                .flatten()
+                .any(|&(left, width, ..)| x < left + width && x + strip::WIDTH > left);
+            if same && !all && !of_box && !of_message {
                 continue;
             }
             let start = Instant::now();
@@ -251,6 +314,9 @@ impl Scope {
             marks.draw(strip);
             if let Some(measured) = &self.measured {
                 measurements(strip, measured);
+            }
+            if let Some(message) = &self.message {
+                message_box(strip, message);
             }
             strip.send(lcd);
             redraw.strips += 1;

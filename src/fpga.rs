@@ -2034,6 +2034,7 @@ async fn auto_set(
     run(fpga, led_run, led_stop, *running).await;
     while COMMANDS.try_receive().is_ok() {}
     EVENTS.send(Event::Settings(fpga.settings)).await;
+    EVENTS.send(Event::AutoSet(ok)).await;
     ok
 }
 

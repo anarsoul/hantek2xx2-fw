@@ -39,6 +39,9 @@ const EMPTY_MV: u32 = 3100;
 /// Readings below `EMPTY_MV` in a row before the device turns off; the
 /// stock firmware counts 5 as well.
 const EMPTY_READINGS: u32 = 5;
+/// How long the screen says that the battery is empty before the
+/// device is turned off.
+pub const EMPTY_NOTICE: Duration = Duration::from_secs(3);
 
 /// The internal reference in mV. See "Kind 3" in `docs/clones.md`.
 fn reference_mv(kind: Kind) -> u32 {
@@ -205,6 +208,8 @@ pub async fn task(pins: Pins, kind: Kind) {
             empty += 1;
             if empty >= EMPTY_READINGS {
                 println!("battery empty, power off");
+                EVENTS.send(Event::BatteryEmpty).await;
+                Timer::after(EMPTY_NOTICE).await;
                 crate::storage::save_settings();
                 power::off();
             }

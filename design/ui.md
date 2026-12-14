@@ -137,8 +137,8 @@ order is not the one this file had at first.
    and under them what `Sys Info` has in the stock firmware. Backlight
    and sound have commands of the remote control.
 7. Done: the measurements, two lines in a box, three sets on the
-   multi-function key. Not done: messages in a box; nothing has one to
-   show yet but the empty battery.
+   multi-function key. Done: messages in a box over the traces, for
+   the auto set, the zero calibration and the empty battery.
 8. Done: DMA and the second strip buffer. Done: the settings saved at power off. Done: `Auto`, which
    sets V/div, position, time base and trigger by the signal. Later:
    DMM and AWG screens.

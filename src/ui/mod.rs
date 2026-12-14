@@ -64,6 +64,11 @@ pub enum Event {
     State(fpga::State),
     /// The zero calibration is over; whether it found 0 V at the inputs.
     Calibrated(bool),
+    /// The auto set is over; whether it found a signal.
+    AutoSet(bool),
+    /// The battery is empty and the device is turned off in
+    /// `battery::EMPTY_NOTICE`.
+    BatteryEmpty,
     /// The remote control sets the backlight, 1 to 10.
     Backlight(u8),
     /// The remote control asks for the picture on the screen. It is sent
@@ -456,6 +461,23 @@ fn act(name: &str, focus: Focus, menu: &mut Option<Menu>, lcd: &mut Lcd) -> Opti
     }
 }
 
+/// How long a message that tells how something went stays. A key takes
+/// it away sooner.
+const MESSAGE_TIME: Duration = Duration::from_secs(3);
+
+const SEARCHING: scope::Message = ["Searching for a signal...", ""];
+const NO_SIGNAL: scope::Message = ["No signal was found.", "Check the probe and the input."];
+const CALIBRATING: scope::Message = [
+    "The zero calibration is running.",
+    "Keep both inputs shorted.",
+];
+const CALIBRATED: scope::Message = ["The zero calibration is done.", ""];
+const NOT_CALIBRATED: scope::Message = [
+    "The zero calibration failed.",
+    "Short both inputs and repeat it.",
+];
+const BATTERY_EMPTY: scope::Message = ["The battery is empty.", "Connect the charger."];
+
 /// The sets of measurements the multi-function key goes through; none
 /// at first.
 pub const MEASURE_SETS: u8 = 4;
@@ -699,19 +721,49 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     // Open while `view.focus` is `Focus::Menu`, which `before` was not.
     let mut menu: Option<Menu> = None;
     let mut before = view.focus;
+    // The message over the traces, and until when it stays: for good
+    // if `None`, which is until what it tells of is over.
+    let mut message: Option<(scope::Message, Option<Instant>)> = None;
+    // What `scope` was told to show.
+    let mut message_set: Option<scope::Message> = None;
 
     loop {
         if let Some(menu) = &mut menu {
             menu.draw(&mut lcd, &menu_values(&settings, &view, &info));
         }
-        let event = match &held {
-            Some(held) => match select(EVENTS.receive(), Timer::at(held.again)).await {
+        // The message, if it is another one now. Under the list it is
+        // drawn when that is closed.
+        let now = message.map(|(text, _)| text);
+        if now != message_set {
+            message_set = now;
+            scope.set_message(now);
+            if menu.is_none() {
+                let measured = scope.measured();
+                redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
+            }
+        }
+        let until = message.and_then(|(_, until)| until);
+        let wake = match (held.as_ref().map(|held| held.again), until) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let event = match wake {
+            Some(at) => match select(EVENTS.receive(), Timer::at(at)).await {
                 Either::First(event) => Some(event),
                 Either::Second(()) => None,
             },
             None => Some(EVENTS.receive().await),
         };
         let Some(event) = event else {
+            if until.is_some_and(|until| until <= Instant::now()) {
+                message = None;
+            }
+            if held
+                .as_ref()
+                .is_some_and(|held| held.again > Instant::now())
+            {
+                continue;
+            }
             // The held key again, and sooner the longer it is held.
             if let Some(held) = &mut held {
                 if let Some(command) = act(keys::name(held.key), view.focus, &mut menu, &mut lcd) {
@@ -748,7 +800,25 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 SCREEN_SENT.signal(());
             }
             Event::Backlight(steps) => set_backlight(&mut lcd, steps),
-            Event::Calibrated(ok) => info.zero = Some(ok),
+            Event::Calibrated(ok) => {
+                info.zero = Some(ok);
+                let text = if ok { CALIBRATED } else { NOT_CALIBRATED };
+                message = Some((text, Some(Instant::now() + MESSAGE_TIME)));
+            }
+            Event::AutoSet(ok) => {
+                message = (!ok).then(|| (NO_SIGNAL, Some(Instant::now() + MESSAGE_TIME)));
+            }
+            // Over the traces: the list is closed for it.
+            Event::BatteryEmpty => {
+                message = Some((BATTERY_EMPTY, None));
+                if menu.take().is_some() {
+                    view.focus = before;
+                    draw_bars(&mut lcd, &mut bars, &view, &settings);
+                    scope.invalidate();
+                    message_set = None;
+                    scope.set_message(None);
+                }
+            }
             Event::FpgaStatus { status, counters } => {
                 info.link = Some((status.is_some(), counters));
             }
@@ -767,6 +837,11 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
             Event::State(new) => {
+                match new {
+                    fpga::State::Searching => message = Some((SEARCHING, None)),
+                    fpga::State::Calibrating => message = Some((CALIBRATING, None)),
+                    _ => {}
+                }
                 view.state = new;
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
                 // Of the captures that came since the last ones, which
@@ -824,6 +899,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     continue;
                 }
                 held = None;
+                // Read by now.
+                if message.is_some_and(|(_, until)| until.is_some()) {
+                    message = None;
+                }
                 let focus = match (name, view.focus) {
                     // `Channel` again is the other channel.
                     ("Channel", Focus::Channel(_)) => {

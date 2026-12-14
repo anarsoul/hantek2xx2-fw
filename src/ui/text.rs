@@ -83,6 +83,24 @@ pub fn draw_label<D: DrawTarget<Color = Rgb565>>(
     let _ = Text::with_baseline(text, Point::new(x, y), style, Baseline::Top).draw(lcd);
 }
 
+/// Draws a text of any length at `x`, `y`, the top left, over what was
+/// there.
+pub fn draw_text<D: DrawTarget<Color = Rgb565>>(
+    lcd: &mut D,
+    (x, y): (i32, i32),
+    text: &str,
+    colour: Rgb565,
+    background: Rgb565,
+) {
+    let style = MonoTextStyleBuilder::new()
+        .font(&FONT_6X12)
+        .text_color(colour)
+        .background_color(background)
+        .build();
+    // Neither the LCD nor a strip can fail.
+    let _ = Text::with_baseline(text, Point::new(x, y), style, Baseline::Top).draw(lcd);
+}
+
 /// A number with four digits and the prefix of its size before its
 /// unit: "1.000 kHz", "250.0 us". The value is a whole number of
 /// 10^`exponent` of the unit.
