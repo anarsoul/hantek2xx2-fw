@@ -240,7 +240,7 @@ pub type Message = [&'static str; MESSAGE_LINES];
 const MESSAGE_PAD: (i32, i32) = (8, 6);
 
 /// The left, the width, the top and the height of the box of a message.
-fn message_place(message: &Message) -> (i32, i32, i32, i32) {
+pub fn message_place(message: &Message) -> (i32, i32, i32, i32) {
     let chars = message.iter().map(|line| line.len()).max().unwrap_or(0) as i32;
     let lines = message.iter().filter(|line| !line.is_empty()).count() as i32;
     let width = chars * CHAR_WIDTH + 2 * MESSAGE_PAD.0;

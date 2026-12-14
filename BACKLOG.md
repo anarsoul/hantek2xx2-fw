@@ -22,9 +22,12 @@ The screen of the multimeter (`src/ui/meter.rs`; the `DMM` and `Scope`
 keys) was seen in every function, with the settings list over it and
 after that was closed. Not seen: the Ω and the µ a row lower, which
 they were moved after the Ω was seen a row above the letters beside
-it. Put off: `The battery is empty.` is not shown
-while the multimeter is on the screen; the strip chart of the last
+it. Put off: the strip chart of the last
 readings of `design/ui.md`; a manual range.
+
+A message over the multimeter (`Meter::set_message`), which `The
+battery is empty.` is for the 3 s before the device turns off: not
+run. It needs a battery that is empty.
 
 The hold (`Run/Stop`, `SYST:DMM:HOLD`), with `Hold` in the status bar
 and the LED of the key red, green without it; the relative mode (`F3`,

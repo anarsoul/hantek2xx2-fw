@@ -897,11 +897,6 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let mut message_set: Option<scope::Message> = None;
 
     loop {
-        match (&mut menu, &mut meter) {
-            (Some(menu), _) => menu.draw(&mut lcd, &menu_values(&settings, &view, &info)),
-            (None, Some(meter)) => meter.draw(&mut lcd, &dmm::status()),
-            (None, None) => {}
-        }
         // The persistence, if the list or the remote control set
         // another: the next redraw has it.
         if scope.persistence() != persistence() {
@@ -921,6 +916,16 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 let measured = scope.measured();
                 redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
             }
+        }
+        // The list or the multimeter, whichever is where the traces
+        // are, with the message over the multimeter.
+        match (&mut menu, &mut meter) {
+            (Some(menu), _) => menu.draw(&mut lcd, &menu_values(&settings, &view, &info)),
+            (None, Some(meter)) => {
+                meter.set_message(message_set);
+                meter.draw(&mut lcd, &dmm::status());
+            }
+            (None, None) => {}
         }
         let until = message.and_then(|(_, until)| until);
         let wake = match (held.as_ref().map(|held| held.again), until) {

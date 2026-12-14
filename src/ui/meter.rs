@@ -13,8 +13,9 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
-use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, Si, draw_label};
-use super::theme::{AREA_HEIGHT, AREA_TOP, BACKGROUND, TEXT, TEXT_DIM};
+use super::scope::{Message, message_place};
+use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, Si, draw_label, draw_strokes};
+use super::theme::{AREA_HEIGHT, AREA_TOP, BACKGROUND, BAR, TEXT, TEXT_DIM};
 use crate::dmm::{self, Function, Unit};
 use crate::lcd::{self, Lcd};
 
@@ -330,11 +331,38 @@ pub struct Meter {
     /// `None` if something else is where the multimeter was drawn, or
     /// nothing was drawn yet.
     shown: Option<Shown>,
+    /// The message to show over the reading, and the one that is on the
+    /// screen.
+    message: Option<Message>,
+    message_shown: Option<Message>,
+}
+
+/// A message in its box, as `scope` has it over the traces.
+fn message_box(lcd: &mut Lcd, message: &Message) {
+    let (left, width, top, height) = message_place(message);
+    fill(lcd, (left, top, width, height), TEXT_DIM);
+    fill(lcd, (left + 1, top + 1, width - 2, height - 2), BAR);
+    let count = message.iter().filter(|line| !line.is_empty()).count() as i32;
+    for (n, line) in message.iter().filter(|line| !line.is_empty()).enumerate() {
+        let x = left + (width - line.len() as i32 * CHAR_WIDTH) / 2;
+        let y = top + (height - CHAR_HEIGHT * count) / 2 + n as i32 * CHAR_HEIGHT;
+        draw_strokes(lcd, (x, y), line, TEXT);
+    }
 }
 
 impl Meter {
     pub fn new() -> Self {
-        Self { shown: None }
+        Self {
+            shown: None,
+            message: None,
+            message_shown: None,
+        }
+    }
+
+    /// The message that the next `draw` shows over the reading, or
+    /// none.
+    pub fn set_message(&mut self, message: Option<Message>) {
+        self.message = message;
     }
 
     /// Has the next `draw` draw everything: something else was drawn
@@ -347,8 +375,15 @@ impl Meter {
     /// there is drawn.
     pub fn draw(&mut self, lcd: &mut Lcd, status: &dmm::Status) {
         let new = Shown::of(status);
+        // What was under a message that is gone or another is drawn
+        // anew.
+        let message = self.message != self.message_shown;
+        if message && self.message_shown.is_some() {
+            self.shown = None;
+        }
+        self.message_shown = self.message;
         let old = self.shown.replace(new);
-        if old == Some(new) {
+        if old == Some(new) && !message {
             return;
         }
         if old.is_none() {
@@ -406,6 +441,10 @@ impl Meter {
                     TEXT_DIM,
                 );
             }
+        }
+        // Over what was drawn: a digit that changed is under it.
+        if let Some(message) = &self.message {
+            message_box(lcd, message);
         }
     }
 }
