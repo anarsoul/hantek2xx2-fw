@@ -12,6 +12,7 @@ mod keys;
 mod lcd;
 mod mcu;
 mod power;
+mod ui;
 
 use embassy_executor::Spawner;
 use embassy_stm32::Config;
@@ -104,7 +105,7 @@ async fn main(spawner: Spawner) {
         .unwrap(),
     );
 
-    let mut lcd = lcd::Lcd::new(lcd::Pins {
+    let lcd = lcd::Lcd::new(lcd::Pins {
         bus: [
             p.PD14.into(),
             p.PD15.into(),
@@ -133,14 +134,24 @@ async fn main(spawner: Spawner) {
         backlight_timer: p.TIM1,
     })
     .await;
-    lcd.test_picture();
 
     // The two LEDs of the Run/Stop key. A heartbeat until there is
     // something to run or stop.
-    let mut led_run = Output::new(p.PE5, Level::High, Speed::Low);
-    let _led_stop = Output::new(p.PE3, Level::Low, Speed::Low);
+    spawner.spawn(
+        heartbeat(
+            Output::new(p.PE5, Level::High, Speed::Low),
+            Output::new(p.PE3, Level::Low, Speed::Low),
+        )
+        .unwrap(),
+    );
+
+    ui::run(lcd, mcu).await
+}
+
+#[embassy_executor::task]
+async fn heartbeat(mut run: Output<'static>, _stop: Output<'static>) {
     loop {
         Timer::after_millis(500).await;
-        led_run.toggle();
+        run.toggle();
     }
 }

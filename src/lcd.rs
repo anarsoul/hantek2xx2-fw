@@ -5,7 +5,9 @@
 //! to 319 from the left, y is 0 to 239 from the **bottom**, and the panel
 //! takes its pixels column by column, upwards.
 
+use core::convert::Infallible;
 use embassy_stm32::Peri;
+
 use embassy_stm32::gpio::{AfType, AfioRemap, AnyPin, Flex, Level, Output, OutputType, Speed};
 use embassy_stm32::pac;
 use embassy_stm32::pac::fsmc::regs::{Bcr, Btr};
@@ -14,21 +16,17 @@ use embassy_stm32::time::Hertz;
 use embassy_stm32::timer::low_level::CountingMode;
 use embassy_stm32::timer::simple_pwm::{PwmPin, SimplePwm};
 use embassy_time::Timer;
+use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::prelude::*;
+use embedded_graphics::primitives::Rectangle;
 
 use crate::println;
 
 pub const WIDTH: u16 = 320;
 pub const HEIGHT: u16 = 240;
 
-/// RGB565.
-pub const BLACK: u16 = 0x0000;
-pub const WHITE: u16 = 0xffff;
-pub const RED: u16 = 0xf800;
-pub const GREEN: u16 = 0x07e0;
-pub const BLUE: u16 = 0x001f;
-pub const YELLOW: u16 = 0xffe0;
-/// The background of the stock firmware.
-pub const GREY: u16 = 0x528a;
+/// The background of the stock firmware, RGB565.
+const GREY: u16 = 0x528a;
 
 /// Bank 1 of the FSMC. A16 is the command or data line, and on a bus of
 /// 16 bits it is bit 17 of the address.
@@ -191,7 +189,7 @@ impl Lcd {
         Timer::after_millis(120).await;
         command(DISPLAY_ON);
 
-        lcd.clear(GREY);
+        lcd.fill(0, 0, WIDTH - 1, HEIGHT - 1, GREY);
         lcd.set_backlight(BACKLIGHT_FULL);
         lcd
     }
@@ -227,7 +225,7 @@ impl Lcd {
 
     /// Fills x0 to x1 and y0 to y1, both ends included. Nothing is drawn
     /// if any of it is off the screen.
-    pub fn fill(&mut self, x0: u16, y0: u16, x1: u16, y1: u16, colour: u16) {
+    fn fill(&mut self, x0: u16, y0: u16, x1: u16, y1: u16, colour: u16) {
         if x0 > x1 || y0 > y1 || x1 >= WIDTH || y1 >= HEIGHT {
             return;
         }
@@ -237,28 +235,48 @@ impl Lcd {
             data(colour);
         }
     }
+}
 
-    pub fn clear(&mut self, colour: u16) {
-        self.fill(0, 0, WIDTH - 1, HEIGHT - 1, colour);
+/// For embedded-graphics, whose coordinates are the usual ones: (0, 0) is
+/// the top left and y goes down. Filled rectangles are fast. Everything
+/// else, text included, goes pixel by pixel with a window of its own for
+/// each, a dozen bus writes a pixel: the panel takes its pixels column by
+/// column and embedded-graphics hands them out row by row.
+impl OriginDimensions for Lcd {
+    fn size(&self) -> Size {
+        Size::new(WIDTH as u32, HEIGHT as u32)
+    }
+}
+
+impl DrawTarget for Lcd {
+    type Color = Rgb565;
+    type Error = Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Self::Color>>,
+    {
+        for Pixel(point, colour) in pixels {
+            if (0..WIDTH as i32).contains(&point.x) && (0..HEIGHT as i32).contains(&point.y) {
+                let (x, y) = (point.x as u16, HEIGHT - 1 - point.y as u16);
+                self.set_window(x, y, x, y);
+                data(colour.into_storage());
+            }
+        }
+        Ok(())
     }
 
-    /// A picture that tells whether the coordinates and the colours are
-    /// what `docs/display.md` says: a white line along every edge, and in
-    /// the corners red at the bottom left, green at the bottom right, blue
-    /// at the top left and yellow at the top right. The red one is the
-    /// widest and the blue one the tallest.
-    pub fn test_picture(&mut self) {
-        let (right, top) = (WIDTH - 1, HEIGHT - 1);
-        self.clear(GREY);
-        self.fill(0, 0, right, 0, WHITE);
-        self.fill(0, top, right, top, WHITE);
-        self.fill(0, 0, 0, top, WHITE);
-        self.fill(right, 0, right, top, WHITE);
-
-        self.fill(4, 4, 83, 23, RED);
-        self.fill(right - 23, 4, right - 4, 23, GREEN);
-        self.fill(4, top - 83, 23, top - 4, BLUE);
-        self.fill(right - 23, top - 23, right - 4, top - 4, YELLOW);
-        self.fill(150, 110, 169, 129, BLACK);
+    fn fill_solid(&mut self, area: &Rectangle, colour: Self::Color) -> Result<(), Self::Error> {
+        let area = area.intersection(&self.bounding_box());
+        if let Some(bottom_right) = area.bottom_right() {
+            self.fill(
+                area.top_left.x as u16,
+                HEIGHT - 1 - bottom_right.y as u16,
+                bottom_right.x as u16,
+                HEIGHT - 1 - area.top_left.y as u16,
+                colour.into_storage(),
+            );
+        }
+        Ok(())
     }
 }

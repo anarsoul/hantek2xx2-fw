@@ -1,0 +1,146 @@
+//! What is on the screen, and the events that change it.
+//!
+//! One loop owns the LCD. The other tasks send it what happened and never
+//! draw themselves.
+
+use core::fmt::{self, Write};
+
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel;
+use embedded_graphics::mono_font::MonoTextStyleBuilder;
+use embedded_graphics::mono_font::ascii::FONT_9X15;
+use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::prelude::*;
+use embedded_graphics::text::{Baseline, Text};
+
+use crate::keys;
+use crate::lcd::Lcd;
+use crate::mcu::Mcu;
+
+#[derive(Clone, Copy)]
+pub enum Event {
+    /// A key went down or up. `keys` has a bit for every key that is down
+    /// now, bit `key`.
+    Key { key: u8, down: bool, keys: u32 },
+    Battery {
+        mv: u32,
+        external: bool,
+        charging: bool,
+    },
+}
+
+/// Events for the screen. A sender waits when it is full.
+pub static EVENTS: Channel<CriticalSectionRawMutex, Event, 8> = Channel::new();
+
+const BACKGROUND: Rgb565 = Rgb565::new(10, 20, 10);
+const LEFT: i32 = 6;
+const LINE_HEIGHT: i32 = 18;
+/// Characters of the font that fit in a line.
+const COLUMNS: usize = 34;
+
+/// A line of text of a fixed length. What does not fit is dropped.
+struct Line {
+    text: [u8; COLUMNS],
+    len: usize,
+}
+
+impl Line {
+    fn new() -> Self {
+        Self {
+            text: [b' '; COLUMNS],
+            len: 0,
+        }
+    }
+
+    /// The whole line, filled up with spaces, so that drawing it takes
+    /// away what was there before.
+    fn padded(&self) -> &str {
+        // Only whole characters of ASCII get in.
+        core::str::from_utf8(&self.text).unwrap_or("")
+    }
+}
+
+impl Write for Line {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        for b in s.bytes().filter(u8::is_ascii) {
+            if self.len < COLUMNS {
+                self.text[self.len] = b;
+                self.len += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn draw_line(lcd: &mut Lcd, row: i32, colour: Rgb565, args: fmt::Arguments) {
+    let mut line = Line::new();
+    let _ = line.write_fmt(args);
+    let style = MonoTextStyleBuilder::new()
+        .font(&FONT_9X15)
+        .text_color(colour)
+        .background_color(BACKGROUND)
+        .build();
+    let position = Point::new(LEFT, 6 + row * LINE_HEIGHT);
+    // The LCD cannot fail.
+    let _ = Text::with_baseline(line.padded(), position, style, Baseline::Top).draw(lcd);
+}
+
+/// Draws the screen and keeps it up to date. Does not return.
+pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
+    let _ = lcd.clear(BACKGROUND);
+    draw_line(
+        &mut lcd,
+        0,
+        Rgb565::YELLOW,
+        format_args!("hantek2xx2-fw {}", env!("CARGO_PKG_VERSION")),
+    );
+    draw_line(
+        &mut lcd,
+        1,
+        Rgb565::WHITE,
+        format_args!("MCU: {:?}, j_id {}", mcu.kind, mcu.j_id),
+    );
+    draw_line(&mut lcd, 3, Rgb565::WHITE, format_args!("Battery: ..."));
+    draw_line(&mut lcd, 5, Rgb565::WHITE, format_args!("Key: none yet"));
+
+    loop {
+        match EVENTS.receive().await {
+            Event::Battery {
+                mv,
+                external,
+                charging,
+            } => draw_line(
+                &mut lcd,
+                3,
+                Rgb565::GREEN,
+                format_args!(
+                    "Battery: {}.{:03} V{}{}",
+                    mv / 1000,
+                    mv % 1000,
+                    if external { ", USB" } else { "" },
+                    if charging { ", charging" } else { "" },
+                ),
+            ),
+            Event::Key { key, down, keys } => {
+                draw_line(
+                    &mut lcd,
+                    5,
+                    Rgb565::WHITE,
+                    format_args!(
+                        "Key: {} {}, code {}",
+                        keys::name(key),
+                        if down { "down" } else { "up" },
+                        key + 1,
+                    ),
+                );
+                // The keys that are down, as many as fit.
+                let mut held = Line::new();
+                let _ = held.write_str("Down:");
+                for n in (0..keys::COUNT).filter(|n| keys & 1 << n != 0) {
+                    let _ = write!(held, " {}", keys::name(n));
+                }
+                draw_line(&mut lcd, 6, Rgb565::CYAN, format_args!("{}", held.padded()));
+            }
+        }
+    }
+}

@@ -15,9 +15,12 @@ use embassy_stm32::gpio::{AnyPin, Input, Level, OutputOpenDrain, Pull, Speed};
 use embassy_time::{Duration, Ticker, Timer};
 
 use crate::println;
+use crate::ui::{EVENTS, Event};
 
-pub const ROWS: usize = 5;
-pub const COLUMNS: usize = 4;
+const ROWS: usize = 5;
+const COLUMNS: usize = 4;
+/// Keys of the matrix, the place without a key included.
+pub const COUNT: u8 = (ROWS * COLUMNS) as u8;
 
 const SCAN: Duration = Duration::from_millis(20);
 /// Between driving a row and reading the columns, and after letting it
@@ -36,6 +39,11 @@ const NAMES: [&str; ROWS * COLUMNS] = [
     "Auto", "Right", "Down", "Trig", //
     "Run/Stop", "Time", "Channel", "(none)",
 ];
+
+/// The name of a key, by its number: row * 4 + column.
+pub fn name(key: u8) -> &'static str {
+    NAMES.get(key as usize).copied().unwrap_or("?")
+}
 
 pub struct Pins {
     /// PD13, PD12, PC3, PB14, PB13.
@@ -98,6 +106,13 @@ pub async fn task(pins: Pins) {
                     COLUMN_PINS[n % COLUMNS],
                     now,
                 );
+                EVENTS
+                    .send(Event::Key {
+                        key: n as u8,
+                        down: now & 1 << n != 0,
+                        keys: now,
+                    })
+                    .await;
             }
         }
     }

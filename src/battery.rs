@@ -15,6 +15,7 @@ use embassy_time::{Duration, Ticker, Timer};
 use crate::mcu::Kind;
 use crate::power;
 use crate::println;
+use crate::ui::{EVENTS, Event};
 
 const BATTERY_CHANNEL: u8 = 15;
 const REFERENCE_CHANNEL: u8 = 17;
@@ -189,6 +190,12 @@ pub async fn task(pins: Pins, kind: Kind) {
                 "battery = {} mV, adc = {}, ref = {}, external = {}, charging = {}",
                 mv, raw_battery, raw_reference, state.1 as u8, state.2 as u8,
             );
+            // The screen can do without a reading if it is busy.
+            let _ = EVENTS.try_send(Event::Battery {
+                mv,
+                external: state.1,
+                charging: state.2,
+            });
         }
 
         // On external power the reading is not compared with anything:
