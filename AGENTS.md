@@ -1,0 +1,48 @@
+# AGENTS.md
+
+This file provides guidance to coding agents (Claude Code and others) when working with code in this repository. `CLAUDE.md` is a symlink to it.
+
+## What this is
+
+An open firmware, in Rust on embassy, for the Hantek 2C42, 2C72, 2D42 and 2D72 handheld scopes (STM32F103VET6 or a clone, plus a Lattice MachXO2 FPGA). It replaces Hantek's application and keeps Hantek's DFU bootloader. The code is a skeleton so far; most of the repository is `docs/`, the reverse-engineered description of the hardware and of the stock firmware that the code is written from.
+
+## Commands
+
+The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo commands cross-compile.
+
+- `cargo build --release`: build.
+- `cargo clippy --release`: lint.
+- `cargo run --release`: build and write to the device with `tools/flash.sh` (dfu-util, `0483:df11`, to `0x08005000`, then leave DFU mode). The device has to be in DFU mode first: hold F1 while turning it on.
+- `tools/build-dfu.sh`: build and pack `target/hantek2xx2-fw.dfu` (ST's DfuSe format, for DfuSe Demo or `dfu-util -a 0 -D`).
+
+There are no tests: `cargo test` cannot build for this `no_std` target. The scripts need `dfu-util`, `python3`, and `arm-none-eabi-objcopy` or `rust-objcopy`.
+
+## Things that can brick a device
+
+- **PB4 is the chip select of the FPGA's configuration port.** The same SPI port that reads the calibration out of the FPGA's user flash (UFM) can erase the FPGA's configuration, of which no copy exists anywhere. The firmware may have code for reading and writing the UFM on that port and for nothing else. The calibration and serial number live in that UFM, not in the processor's flash. See "Read this first" in `docs/README.md` and `docs/calibration.md`.
+- **Flash layout** (`memory.x`, which asserts these at link time; `tools/elf2bin.sh` and `tools/mkdfu.py` check them again):
+  - `0x08000000..0x08005000`: Hantek's bootloader. Not write-protected; never in an image.
+  - `0x08005000..0x0804b000`: this firmware.
+  - `0x0804b000..0x0805e000`: data saved by the stock application; left alone so that going back to the stock firmware works.
+  - `0x0806f000..0x0806f800`: stock copy of a part of the calibration; leave alone in any case.
+- **PE1 keeps the supply of the board on.** A firmware that hangs with PE1 high cannot be turned off by the power key and drains the battery. Hence the panic handler and `HardFault` in `src/power.rs` print through `console::Emergency` and call `power::off()` (standby mode). Keep every failure path ending there.
+
+## How the code is put together
+
+- The bootloader jumps to `0x08005000` if the first word looks like a stack pointer, and leaves VTOR at `0x08000000`; the `set-vtor` feature of cortex-m-rt puts it right. Nothing the bootloader set up (clocks, SysTick, USART1) is relied on.
+- `src/main.rs` sets the clocks as the stock firmware does (8 MHz HSE, 72 MHz), turns JTAG off to free PB4, and holds pins by keeping their `Output` alive: dropping an embassy `Output` turns the pin back into an input, which for PE1 means power off.
+- `src/console.rs`: `print!`/`println!` on USART1 (PA9, 115200), where the stock firmware and the bootloader print too. Writes block with interrupts masked; not for fast paths. A serial adapter on PA9 is the main debugging tool.
+- `src/mcu.rs`: tells the four makes of processor apart the way the stock firmware does (`j_id`). Clones behave differently in places, see `docs/clones.md`.
+- Timer use is constrained by the board: TIM1 (backlight, multimeter wave), TIM4 and TIM8 (buzzer) are taken, so embassy's time driver is on TIM2.
+
+## Planned: USB
+
+Not implemented yet. The USB interface is to be SCPI over CDC ACM, not the vendor-class protocol of the stock firmware (so `hanteker_lib` will not talk to this firmware as it is). Ideally the firmware can switch the USB serial port between logging and SCPI.
+
+## The docs
+
+`docs/README.md` is the index and has the pin table, clocks, memory map and the stock start-up sequence; read the relevant file there before writing a driver. `docs/quirks.md` ends with a list of what a new firmware must do about the FPGA link (retry reads that come back `0xff`, keep the channel layout with each capture, relay pulses on restart).
+
+- Statements in the docs come from disassembly and emulation, and are untested on hardware unless the text says "seen on a device". Tables mark C (read from the code) and G (guessed). Keep that distinction when adding to them, and say in commit messages whether something was run on a device.
+- The docs were written inside another repository (`hanteker`, a sibling checkout at `../hanteker`). Links to `../README.md`, `FIRMWARE.md`, `firmware/`, `flash.py`, `dfu.py` and `hanteker_lib/` point there, not here.
+- Source comments refer to the docs by file and section name; keep those references in step when either side moves.
