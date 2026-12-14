@@ -1,0 +1,16 @@
+#!/bin/sh
+# Builds the firmware and packs it into a .dfu file for Hantek's
+# bootloader: for ST's DfuSe Demo, or
+#
+#     dfu-util -a 0 -D target/hantek2xx2-fw.dfu
+#
+# The device has to be in DFU mode: hold F1 while turning it on.
+set -eu
+
+cd "$(dirname "$0")/.."
+name=hantek2xx2-fw
+elf=target/thumbv7m-none-eabi/release/$name
+
+cargo build --release
+tools/elf2bin.sh "$elf" "$elf.bin"
+python3 tools/mkdfu.py "$elf.bin" "target/$name.dfu"
