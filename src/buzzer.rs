@@ -1,0 +1,51 @@
+//! The buzzer: TIM8 channel 2 on PC7, at the 3.03 kHz of the stock
+//! firmware. See "Beep" in `docs/keys.md`.
+
+use embassy_stm32::Peri;
+use embassy_stm32::gpio::{AfioRemapNotApplicable, OutputType};
+use embassy_stm32::peripherals::{PC7, TIM8};
+use embassy_stm32::time::Hertz;
+use embassy_stm32::timer::low_level::CountingMode;
+use embassy_stm32::timer::simple_pwm::{PwmPin, SimplePwm};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Timer};
+
+/// 72 MHz / 720 / 33, as the stock firmware has it.
+const TONE: Hertz = Hertz(3030);
+/// The stock firmware's beep is 40 to 60 ms, by its scan of the keys.
+const BEEP: Duration = Duration::from_millis(40);
+
+static BEEP_NOW: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// Starts a short beep. One asked for while another sounds follows it.
+pub fn beep() {
+    BEEP_NOW.signal(());
+}
+
+#[embassy_executor::task]
+pub async fn task(timer: Peri<'static, TIM8>, pin: Peri<'static, PC7>) {
+    let mut pwm = SimplePwm::new(
+        timer,
+        None,
+        // PC7 is where TIM8 has channel 2; it has no remap.
+        Some(PwmPin::<_, _, AfioRemapNotApplicable>::new(
+            pin,
+            OutputType::PushPull,
+        )),
+        None,
+        None,
+        TONE,
+        CountingMode::EdgeAlignedUp,
+    );
+    let mut channel = pwm.ch2();
+    channel.set_duty_cycle_fraction(1, 2);
+
+    loop {
+        BEEP_NOW.wait().await;
+        channel.enable();
+        Timer::after(BEEP).await;
+        // The output is low while the channel is off.
+        channel.disable();
+    }
+}

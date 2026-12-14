@@ -32,7 +32,9 @@ which scans the same way but with open-drain rows and 100 us between
 driving a row and reading the columns: each of the 19 keys gives the row
 and column of the table, and the names in the table are the ones printed
 on the keys, the four arrows, `Enter` and the multi-function key
-included. Nothing gave code 20. Two keys at once were not tried.
+included. Nothing gave code 20. Several keys held at once are each
+reported; whether some combination of three shows a fourth that is not
+down was not looked at one by one.
 
 How sure the names were before that:
 
@@ -55,6 +57,12 @@ How sure the names were before that:
   12's function "Multifunction key" and say "Pressing Enter to save
   setting". **[G]** that 9 is printed `Enter` and what is printed on 12.
 - **[C]** 20 is not handled in any mode. **[G]** there is no key there.
+
+Also seen on that device with this firmware: PC7 is the buzzer, and 40 ms
+of 3.03 kHz at half the period on TIM8 channel 2 make the click of a key.
+A press of the power key that turns the device off only once the key is
+let go leaves it off; standby with the key still down, as the stock
+firmware enters it, was seen to work as well, after a hold of 3 s.
 
 ## Timing: TIM4, 1 kHz
 

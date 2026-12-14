@@ -6,19 +6,33 @@
 
 use core::fmt::Write;
 use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use cortex_m_rt::{ExceptionFrame, exception};
+use embassy_executor::{InterruptExecutor, Spawner};
 use embassy_stm32::Peri;
 use embassy_stm32::gpio::{Input, Pull};
+use embassy_stm32::interrupt;
+use embassy_stm32::interrupt::{InterruptExt, Priority};
 use embassy_stm32::pac;
 use embassy_stm32::peripherals::PA0;
-use embassy_time::{Duration, Instant, Ticker};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Instant, Ticker, Timer};
 
+use crate::buzzer;
 use crate::console::Emergency;
 use crate::println;
 
-/// How long the power key has to be held, as in the stock firmware.
+/// A press of the power key, as in the stock firmware: down for this
+/// long.
+const PRESS: Duration = Duration::from_millis(100);
+/// Held for this long the key turns the device off even if the main
+/// executor does not answer. As in the stock firmware too.
 const HOLD: Duration = Duration::from_millis(3000);
+/// Between the key going up and power off: for the key to stop
+/// bouncing and for the beep to end.
+const SETTLE: Duration = Duration::from_millis(60);
 const POLL: Duration = Duration::from_millis(20);
 
 /// Words of the interrupt registers of the NVIC that the 60 interrupts
@@ -101,26 +115,86 @@ pub fn print_reset_cause() {
     });
 }
 
-/// Turns the device off when the power key is held.
+/// Set when the power key was pressed: the device is to turn off in
+/// good order.
+static OFF_ASKED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// Whether the power key is down, as `key_task` saw it last.
+static KEY_DOWN: AtomicBool = AtomicBool::new(false);
+
+/// Runs `key_task` from an interrupt, so that it goes on while a task of
+/// the main executor hangs. USART3 is not connected to anything on the
+/// board; only its interrupt is used.
+static KEY_EXECUTOR: InterruptExecutor = InterruptExecutor::new();
+
+#[interrupt]
+unsafe fn USART3() {
+    // SAFETY: this is the interrupt the executor was started with.
+    unsafe { KEY_EXECUTOR.on_interrupt() }
+}
+
+/// Starts the watch of the power key and the task that turns the device
+/// off when it is pressed.
+pub fn start(spawner: Spawner, pin: Peri<'static, PA0>) {
+    interrupt::USART3.set_priority(Priority::P6);
+    let key_spawner = KEY_EXECUTOR.start(interrupt::USART3);
+    key_spawner.spawn(key_task(pin).unwrap());
+    spawner.spawn(off_task().unwrap());
+}
+
+/// Watches the power key, as the tick interrupt of the stock firmware
+/// does: a press asks the main executor to turn the device off, and a
+/// hold of 3 s turns it off from here, whatever the rest is doing.
 #[embassy_executor::task]
-pub async fn key_task(pin: Peri<'static, PA0>) {
+async fn key_task(pin: Peri<'static, PA0>) {
     // High while pressed.
     let key = Input::new(pin, Pull::Down);
     let mut ticker = Ticker::every(POLL);
-    let mut pressed_since: Option<Instant> = None;
 
+    // The press that turned the device on does not count: the key has to
+    // be let go first.
+    while key.is_high() {
+        ticker.next().await;
+    }
+
+    let mut pressed_since: Option<Instant> = None;
+    let mut asked = false;
     loop {
         ticker.next().await;
+        KEY_DOWN.store(key.is_high(), Ordering::Relaxed);
         if key.is_low() {
             pressed_since = None;
+            asked = false;
             continue;
         }
-        let since = *pressed_since.get_or_insert_with(Instant::now);
-        if since.elapsed() >= HOLD {
-            println!("power off");
+        let held = pressed_since.get_or_insert_with(Instant::now).elapsed();
+        if held >= PRESS && !asked {
+            asked = true;
+            OFF_ASKED.signal(());
+        }
+        if held >= HOLD {
+            println!("power key held, power off");
             off();
         }
     }
+}
+
+/// Turns the device off in good order when the power key was pressed.
+/// Where settings get saved, once there are any.
+#[embassy_executor::task]
+async fn off_task() {
+    OFF_ASKED.wait().await;
+    println!("power key, power off");
+    buzzer::beep();
+    // Not before the key is let go: a rising edge on it is what wakes the
+    // processor from standby, and a key that bounces on its way up would
+    // turn the device on again. A key that stays down ends in the forced
+    // power off of `key_task`.
+    while KEY_DOWN.load(Ordering::Relaxed) {
+        Timer::after(POLL).await;
+    }
+    Timer::after(SETTLE).await;
+    off();
 }
 
 // A device that hangs with its supply on cannot be turned off by its key

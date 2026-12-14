@@ -7,6 +7,7 @@
 #![no_main]
 
 mod battery;
+mod buzzer;
 mod console;
 mod keys;
 mod lcd;
@@ -78,7 +79,7 @@ async fn main(spawner: Spawner) {
     println!("j_id = {}: {:?}", mcu.j_id, mcu.kind);
     power::print_reset_cause();
 
-    spawner.spawn(power::key_task(p.PA0).unwrap());
+    power::start(spawner, p.PA0);
     spawner.spawn(
         battery::task(
             battery::Pins {
@@ -91,6 +92,7 @@ async fn main(spawner: Spawner) {
         )
         .unwrap(),
     );
+    spawner.spawn(buzzer::task(p.TIM8, p.PC7).unwrap());
     spawner.spawn(
         keys::task(keys::Pins {
             rows: [

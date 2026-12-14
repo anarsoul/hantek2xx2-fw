@@ -14,6 +14,7 @@ use embassy_stm32::Peri;
 use embassy_stm32::gpio::{AnyPin, Input, Level, OutputOpenDrain, Pull, Speed};
 use embassy_time::{Duration, Ticker, Timer};
 
+use crate::buzzer;
 use crate::println;
 use crate::ui::{EVENTS, Event};
 
@@ -106,6 +107,9 @@ pub async fn task(pins: Pins) {
                     COLUMN_PINS[n % COLUMNS],
                     now,
                 );
+                if now & 1 << n != 0 {
+                    buzzer::beep();
+                }
                 EVENTS
                     .send(Event::Key {
                         key: n as u8,
