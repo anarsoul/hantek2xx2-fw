@@ -2,7 +2,29 @@
 
 Read from the stock application `2021090901` by disassembly, and by running
 it in an emulator with a model of the LCD, the 1 kHz tick and the key
-matrix. Nothing here was tried on a device.
+matrix. Nothing here was tried on a device unless it says so.
+
+Seen on a device (a 2xx2 with a processor of kind 3) with this firmware,
+which does what is written below under Wiring and bus, Controller and
+init, and Backlight, with sequence B:
+
+- The panel answers `04` (read display ID) with `85 85 52`, after one
+  byte that is the command itself: an **ST7789V**. To `d3` it answers `00
+  00 00`, so the stock firmware prints `LCD_ID=0` and takes sequence B.
+- The picture comes up, 320 by 240 with nothing cut off or shifted: a
+  line of one pixel along each of the four edges is there.
+- The coordinates are as under Orientation and coordinates: x = 0 is the
+  left and y = 0 the **bottom**, x goes to `2B` and y to `2A`.
+- The colours are RGB565 as written, red `0xf800` and blue `0x001f`, with
+  MADCTL `0xC0`.
+- PA8 is the backlight: 600 of 651 at 110.6 kHz lights it, without
+  flicker. PWM mode 1 with an active-high output was used, which gives
+  the same level on the pin as the stock firmware's mode 2 with an
+  active-low one.
+- Filling the screen by writes of the processor, without DMA, works at
+  the FSMC timing of the stock firmware.
+
+Sequence A and a panel that answers `0x9341` were not seen.
 
 Marks: **[C]** certain, read from the code or seen in the emulation.
 **[G]** guessed. Addresses are of the stock application; those that start

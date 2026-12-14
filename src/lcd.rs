@@ -1,0 +1,264 @@
+//! The LCD: 240 by 320, on a 16-bit 8080 bus made by the FSMC. See
+//! `docs/display.md`.
+//!
+//! Set up as the stock firmware does it, and with its coordinates: x is 0
+//! to 319 from the left, y is 0 to 239 from the **bottom**, and the panel
+//! takes its pixels column by column, upwards.
+
+use embassy_stm32::Peri;
+use embassy_stm32::gpio::{AfType, AfioRemap, AnyPin, Flex, Level, Output, OutputType, Speed};
+use embassy_stm32::pac;
+use embassy_stm32::pac::fsmc::regs::{Bcr, Btr};
+use embassy_stm32::peripherals::{PA8, PB9, PD3, TIM1};
+use embassy_stm32::time::Hertz;
+use embassy_stm32::timer::low_level::CountingMode;
+use embassy_stm32::timer::simple_pwm::{PwmPin, SimplePwm};
+use embassy_time::Timer;
+
+use crate::println;
+
+pub const WIDTH: u16 = 320;
+pub const HEIGHT: u16 = 240;
+
+/// RGB565.
+pub const BLACK: u16 = 0x0000;
+pub const WHITE: u16 = 0xffff;
+pub const RED: u16 = 0xf800;
+pub const GREEN: u16 = 0x07e0;
+pub const BLUE: u16 = 0x001f;
+pub const YELLOW: u16 = 0xffe0;
+/// The background of the stock firmware.
+pub const GREY: u16 = 0x528a;
+
+/// Bank 1 of the FSMC. A16 is the command or data line, and on a bus of
+/// 16 bits it is bit 17 of the address.
+const COMMAND: *mut u16 = 0x6000_0000 as *mut u16;
+const DATA: *mut u16 = 0x6002_0000 as *mut u16;
+
+/// 72 MHz / 651, the period the stock firmware has on TIM1.
+const BACKLIGHT_HZ: u32 = 110_600;
+/// What the stock firmware starts with, of 651.
+const BACKLIGHT_FULL: u32 = 600;
+const BACKLIGHT_PERIOD: u32 = 651;
+
+/// The set-up of the stock firmware for a panel that answers `0x9341` to
+/// command `d3`, an ILI9341. A command, the number of its parameters, the
+/// parameters.
+const INIT_ILI9341: &[u8] = &[
+    0xcf, 3, 0x00, 0x81, 0x30, //
+    0xed, 4, 0x64, 0x03, 0x12, 0x81, //
+    0xe8, 3, 0x85, 0x10, 0x78, //
+    0xcb, 5, 0x39, 0x2c, 0x00, 0x34, 0x02, //
+    0xf7, 1, 0x20, //
+    0xea, 2, 0x00, 0x00, //
+    0xb1, 2, 0x00, 0x1b, //
+    0xb6, 2, 0x0a, 0xa2, //
+    0xc0, 1, 0x35, //
+    0xc1, 1, 0x11, //
+    0xc5, 2, 0x45, 0x45, //
+    0xc7, 1, 0xa2, //
+    0xf2, 1, 0x00, //
+    0x26, 1, 0x01, //
+    0xe0, 15, 0x0f, 0x26, 0x24, 0x0b, 0x0e, 0x09, 0x54, 0xa8, 0x46, 0x0c, 0x17, 0x09, 0x0f, 0x07,
+    0x00, //
+    0xe1, 15, 0x00, 0x19, 0x1b, 0x04, 0x10, 0x07, 0x2a, 0x47, 0x39, 0x03, 0x06, 0x06, 0x30, 0x38,
+    0x0f, //
+    0x36, 1, 0xc8, //
+    0x2a, 4, 0x00, 0x00, 0x01, 0x3f, //
+    0x2b, 4, 0x00, 0x00, 0x00, 0xef, //
+    0x3a, 1, 0x55, //
+];
+
+/// The set-up for any other panel, by its commands an ST7789V.
+const INIT_OTHER: &[u8] = &[
+    0xd0, 2, 0xa4, 0x81, //
+    0x3a, 1, 0x05, //
+    0xbb, 1, 0x35, //
+    0xe0, 14, 0xd0, 0x00, 0x02, 0x07, 0x0b, 0x1a, 0x31, 0x54, 0x40, 0x29, 0x12, 0x12, 0x12, 0x17,
+    0xe1, 14, 0xd0, 0x00, 0x02, 0x07, 0x05, 0x25, 0x2d, 0x44, 0x45, 0x1c, 0x18, 0x16, 0x1c, 0x1d,
+    0x36, 1, 0xc0, //
+    0x2a, 4, 0x00, 0x00, 0x01, 0x3f, //
+    0x2b, 4, 0x00, 0x00, 0x00, 0xef, //
+];
+
+const SLEEP_OUT: u8 = 0x11;
+const DISPLAY_ON: u8 = 0x29;
+const COLUMN_ADDRESS: u8 = 0x2a;
+const PAGE_ADDRESS: u8 = 0x2b;
+const MEMORY_WRITE: u8 = 0x2c;
+const READ_DISPLAY_ID: u8 = 0x04;
+const READ_ID4: u8 = 0xd3;
+
+pub struct Pins {
+    /// PD14, PD15, PD0, PD1, PE7 to PE15, PD8, PD9, PD10 (D0 to D15), PD4
+    /// (NOE), PD5 (NWE), PD7 (NE1), PD11 (A16).
+    pub bus: [Peri<'static, AnyPin>; 20],
+    pub reset: Peri<'static, PD3>,
+    /// High before anything else: guessed to be the supply of the panel.
+    pub supply: Peri<'static, PB9>,
+    pub backlight: Peri<'static, PA8>,
+    pub backlight_timer: Peri<'static, TIM1>,
+}
+
+pub struct Lcd {
+    _bus: [Flex<'static>; 20],
+    reset: Output<'static>,
+    _supply: Output<'static>,
+    backlight: SimplePwm<'static, TIM1>,
+}
+
+fn command(value: u8) {
+    // SAFETY: the address of the panel, mapped by `Lcd::new`.
+    unsafe { COMMAND.write_volatile(value as u16) }
+}
+
+fn data(value: u16) {
+    // SAFETY: as above.
+    unsafe { DATA.write_volatile(value) }
+}
+
+fn read() -> u8 {
+    // SAFETY: as above.
+    unsafe { DATA.read_volatile() as u8 }
+}
+
+impl Lcd {
+    /// Starts the panel, clears it to `GREY` and turns the backlight on.
+    /// Takes about 0.6 s, as it does in the stock firmware.
+    pub async fn new(pins: Pins) -> Self {
+        let supply = Output::new(pins.supply, Level::High, Speed::Low);
+        Timer::after_millis(100).await;
+
+        let bus = pins.bus.map(|pin| {
+            let mut pin = Flex::new(pin);
+            pin.set_as_af_unchecked(AfType::output(OutputType::PushPull, Speed::VeryHigh));
+            pin
+        });
+        pac::RCC.ahbenr().modify(|w| w.set_fsmcen(true));
+        // The values of the stock firmware. BTR first: BCR enables the
+        // bank. SRAM, 16 bits, writes allowed; address set-up 2 and data 5
+        // periods of HCLK, for reads and writes alike.
+        pac::FSMC.btr(0).write_value(Btr(0x1000_0502));
+        pac::FSMC.bcr(0).write_value(Bcr(0x0000_1059));
+
+        let mut lcd = Self {
+            _bus: bus,
+            reset: Output::new(pins.reset, Level::High, Speed::Low),
+            _supply: supply,
+            backlight: SimplePwm::new(
+                pins.backlight_timer,
+                // PA8 is where TIM1 has channel 1 without a remap.
+                Some(PwmPin::<_, _, AfioRemap<0>>::new(
+                    pins.backlight,
+                    OutputType::PushPull,
+                )),
+                None,
+                None,
+                None,
+                Hertz(BACKLIGHT_HZ),
+                CountingMode::EdgeAlignedUp,
+            ),
+        };
+
+        lcd.reset_pulse().await;
+
+        // The stock firmware asks `d3` and takes the third and fourth
+        // byte. `04` is asked as well, for the log: an ST7789V does not
+        // answer `d3`.
+        command(READ_ID4);
+        let id4 = [read(), read(), read(), read()];
+        let id = (id4[2] as u16) << 8 | id4[3] as u16;
+        command(READ_DISPLAY_ID);
+        let id1 = [read(), read(), read(), read()];
+        println!("LCD_ID = {:#06x} (d3: {:02x?}, 04: {:02x?})", id, id4, id1);
+
+        lcd.reset_pulse().await;
+
+        let mut init = if id == 0x9341 {
+            INIT_ILI9341
+        } else {
+            INIT_OTHER
+        };
+        while let [cmd, n, rest @ ..] = init {
+            let (parameters, rest) = rest.split_at(*n as usize);
+            command(*cmd);
+            for &p in parameters {
+                data(p as u16);
+            }
+            init = rest;
+        }
+        command(SLEEP_OUT);
+        Timer::after_millis(120).await;
+        command(DISPLAY_ON);
+
+        lcd.clear(GREY);
+        lcd.set_backlight(BACKLIGHT_FULL);
+        lcd
+    }
+
+    async fn reset_pulse(&mut self) {
+        self.reset.set_low();
+        Timer::after_millis(100).await;
+        self.reset.set_high();
+        Timer::after_millis(100).await;
+    }
+
+    /// The brightness, 0 to 651. The stock firmware uses 60 to 600, and
+    /// 30 when dimmed.
+    pub fn set_backlight(&mut self, level: u32) {
+        let mut channel = self.backlight.ch1();
+        channel.set_duty_cycle_fraction(level.min(BACKLIGHT_PERIOD), BACKLIGHT_PERIOD);
+        channel.enable();
+    }
+
+    /// Makes what is written next fill x0 to x1 and y0 to y1, both ends
+    /// included, column by column from the left, each from y0 upwards.
+    fn set_window(&mut self, x0: u16, y0: u16, x1: u16, y1: u16) {
+        command(PAGE_ADDRESS);
+        for v in [x0 >> 8, x0 & 0xff, x1 >> 8, x1 & 0xff] {
+            data(v);
+        }
+        command(COLUMN_ADDRESS);
+        for v in [y0 >> 8, y0 & 0xff, y1 >> 8, y1 & 0xff] {
+            data(v);
+        }
+        command(MEMORY_WRITE);
+    }
+
+    /// Fills x0 to x1 and y0 to y1, both ends included. Nothing is drawn
+    /// if any of it is off the screen.
+    pub fn fill(&mut self, x0: u16, y0: u16, x1: u16, y1: u16, colour: u16) {
+        if x0 > x1 || y0 > y1 || x1 >= WIDTH || y1 >= HEIGHT {
+            return;
+        }
+        self.set_window(x0, y0, x1, y1);
+        let pixels = (x1 - x0 + 1) as u32 * (y1 - y0 + 1) as u32;
+        for _ in 0..pixels {
+            data(colour);
+        }
+    }
+
+    pub fn clear(&mut self, colour: u16) {
+        self.fill(0, 0, WIDTH - 1, HEIGHT - 1, colour);
+    }
+
+    /// A picture that tells whether the coordinates and the colours are
+    /// what `docs/display.md` says: a white line along every edge, and in
+    /// the corners red at the bottom left, green at the bottom right, blue
+    /// at the top left and yellow at the top right. The red one is the
+    /// widest and the blue one the tallest.
+    pub fn test_picture(&mut self) {
+        let (right, top) = (WIDTH - 1, HEIGHT - 1);
+        self.clear(GREY);
+        self.fill(0, 0, right, 0, WHITE);
+        self.fill(0, top, right, top, WHITE);
+        self.fill(0, 0, 0, top, WHITE);
+        self.fill(right, 0, right, top, WHITE);
+
+        self.fill(4, 4, 83, 23, RED);
+        self.fill(right - 23, 4, right - 4, 23, GREEN);
+        self.fill(4, top - 83, 23, top - 4, BLUE);
+        self.fill(right - 23, top - 23, right - 4, top - 4, YELLOW);
+        self.fill(150, 110, 169, 129, BLACK);
+    }
+}

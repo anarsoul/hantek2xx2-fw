@@ -62,9 +62,10 @@ Seen on a device of kind 3 with this firmware:
   It was the only thing changed together with masking and clearing every
   interrupt in the NVIC before `wfi`, so which of the two did it was not
   told apart.
-- `RCC_CSR` reads 3 at the start of the application, after a wake-up from
-  standby too: the LSI is on and ready, though nothing in the application
-  turned it on.
+- The LSI is off at the start of the application, after a wake-up from
+  standby too (`RCC_CSR` reads 0 once the reset flags were cleared), as
+  long as the application does not turn it on. embassy does unless told
+  not to.
 
 ## Pins of this area
 

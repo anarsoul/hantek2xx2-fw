@@ -9,6 +9,7 @@
 mod battery;
 mod console;
 mod keys;
+mod lcd;
 mod mcu;
 mod power;
 
@@ -42,8 +43,7 @@ fn config() -> Config {
     config.rcc.apb2_pre = APBPrescaler::DIV1;
     config.rcc.adc_pre = ADCPrescaler::DIV8;
     // Neither the RTC nor the watchdog is used, so embassy is not to turn
-    // the LSI on. It is on all the same when this firmware starts; who
-    // turns it on is not known.
+    // the LSI on, as it would.
     config.rcc.ls = LsConfig::off();
     // JTAG off, SWD kept: frees PB4 for the FPGA.
     config.swj = SwjCfg::SwdOnly;
@@ -103,6 +103,37 @@ async fn main(spawner: Spawner) {
         })
         .unwrap(),
     );
+
+    let mut lcd = lcd::Lcd::new(lcd::Pins {
+        bus: [
+            p.PD14.into(),
+            p.PD15.into(),
+            p.PD0.into(),
+            p.PD1.into(),
+            p.PE7.into(),
+            p.PE8.into(),
+            p.PE9.into(),
+            p.PE10.into(),
+            p.PE11.into(),
+            p.PE12.into(),
+            p.PE13.into(),
+            p.PE14.into(),
+            p.PE15.into(),
+            p.PD8.into(),
+            p.PD9.into(),
+            p.PD10.into(),
+            p.PD4.into(),
+            p.PD5.into(),
+            p.PD7.into(),
+            p.PD11.into(),
+        ],
+        reset: p.PD3,
+        supply: p.PB9,
+        backlight: p.PA8,
+        backlight_timer: p.TIM1,
+    })
+    .await;
+    lcd.test_picture();
 
     // The two LEDs of the Run/Stop key. A heartbeat until there is
     // something to run or stop.

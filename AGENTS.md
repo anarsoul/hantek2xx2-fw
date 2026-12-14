@@ -35,6 +35,7 @@ There are no tests: `cargo test` cannot build for this `no_std` target. The scri
 - `src/power.rs`: the power key (3 s hold), `off()` and the reason of the last reset, printed at start. Standby needs `DBG_STANDBY` clear, which embassy sets unless `enable_debug_during_sleep` is false, and no interrupt left pending.
 - `src/battery.rs`: the battery voltage once a second, ADC1 channel 15 against the internal reference, printed on the console when it changes, with its own few lines of ADC driver (see `docs/clones.md` for why); turns the device off below 3.1 V on battery power. The threshold is a guess, see `docs/power.md`.
 - `src/keys.rs`: scans the key matrix every 20 ms and prints every key that goes down or up. Rows are open drain and every key is tracked by itself, unlike the stock scan, see `docs/keys.md`.
+- `src/lcd.rs`: the LCD on the FSMC, started as the stock firmware does it and with its coordinates (y from the bottom, pixels column by column), and the backlight on TIM1. Fills only so far: no font, no DMA.
 - `src/mcu.rs`: tells the four makes of processor apart the way the stock firmware does (`j_id`). Clones behave differently in places, see `docs/clones.md`.
 - Timer use is constrained by the board: TIM1 (backlight, multimeter wave), TIM4 and TIM8 (buzzer) are taken, so embassy's time driver is on TIM2.
 
