@@ -174,6 +174,26 @@ impl Calibration {
         ]
     }
 
+    /// The factors of the generator: the gain and what is added to the
+    /// offset. As in the stock firmware, those of `Correction::NONE` if
+    /// the UFM does not have them, by its flag; and here also if they
+    /// are not within 0.5 to 2 and 2.5 V, which no generator needs.
+    pub fn generator(&self) -> crate::awg::Correction {
+        let none = crate::awg::Correction::NONE;
+        if !self.has_param() || self.record[PARAM + DDS_FLAG] != 1 {
+            return none;
+        }
+        let gain = self.f32_at(PARAM + DDS);
+        let offset = self.f32_at(PARAM + DDS_HORIZ);
+        if !(0.5..=2.0).contains(&gain) || !(-2.5..=2.5).contains(&offset) {
+            return none;
+        }
+        crate::awg::Correction {
+            gain: (gain * 65536.0 + 0.5) as u32,
+            offset: (offset * 1000.0 + if offset < 0.0 { -0.5 } else { 0.5 }) as i32,
+        }
+    }
+
     /// Where the samples of a channel are with coupling GND, from the
     /// middle, as the self-calibration measured it with both channels on.
     /// `None` if the UFM has no `CaliResult` or the value is none a sample

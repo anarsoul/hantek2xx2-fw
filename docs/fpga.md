@@ -760,8 +760,8 @@ amplitude and a 16-bit offset.
   * 32767`, as 16 bits. `dds_cali_data` = `CaliParam + 0xa8`, default 1.0.
 - Offset (`0x08019c36`): `code = 32767 + (-1.0) * f(dds_horiz_cali_data,
   offset) * dds_cali_data / 2.5 * 32767`, where `f` is `0x0801354c` on
-  `CaliParam + 0xac` (default 0) and the offset: their sum or difference, not
-  read. Full scale of both is 2.5 V.
+  `CaliParam + 0xac` (default 0) and the offset: their sum, see below.
+  Full scale of both is 2.5 V.
 - `CaliParam + 0xa4` is `dds_cali_flag`; not 1 → defaults (`0x08019b32`).
 
 Seen on a device, a 2C72 (no generator, status bit 6 clear), with the
@@ -799,6 +799,70 @@ type (`settings + 6`):
 
 After any change the table is sent again and the output bit rewritten.
 Nothing in this path waits: no delays.
+
+The shapes, from the code of `0x08019ca6`, computed in doubles and cut
+off to whole numbers. `n` is a part of the period in samples, the
+setting times 512 as a float, cut off to 16 bits:
+
+- Square: `i <= duty * 512` is compared as floats, nothing cut off.
+- Ramp: with `n` of `settings + 0x18` and `m` of one less that setting,
+  `(i * 2 / (n - 1) - 1) * 32767` while `i < n`, then
+  `(1 - (i - n) * 2 / m) * 32767`. So the rise ends at +32767 and the
+  fall begins there again.
+- Sine: `sin(i * 1.0 / 512 * 6.2831853) * 32767`.
+- Trapezoid: `r`, `h` and `f` of `+0x20`, `+0x24` and `+0x28`; the rise
+  as that of the ramp with `r`, +32767 while `i < r + h`,
+  `(1 - (i - r - h) * 2 / (f - 1)) * 32767` while `i < r + h + f`,
+  -32767 after. `+0x2c`, the low part, is computed and not used.
+
+With `n` or `f` of 1 the code divides by zero; what comes of it was not
+looked at.
+
+### What the keys change, and what is written for it (C)
+
+`0x0801b540` is `Up` and `Right`, `0x0801b94c` `Down` and `Left`, by the
+item that is selected (`0x2000cd18`, 1 to 8):
+
+| Item | Step | Limits | Written |
+| --- | --- | --- | --- |
+| 1 frequency | 1 below 101 Hz; above it the byte `0x2000203b`, which grows while the key is held, times 1 to 1 kHz, 10 to 100 kHz, 100 to 1 MHz, 10000 above | 1 Hz; 10 MHz square, 1 MHz ramp, 25 MHz sine and arbitrary, 5 MHz trapezoid | `18` |
+| 2 amplitude | 0.1 V | 0 V; amplitude and the offset either way of 0 together 2.5 V | `1c` |
+| 3 offset | 0.1 V | as the amplitude | `1e` |
+| 4 duty of the ramp (`+0x18`), 5 of the square (`+0x1c`) | 0.01 | 0 to 1 | the table, register `02` |
+| 6, 7, 8 rise, high, fall of the trapezoid | 0.01, and the low part the other way | the three together 1 | the table, register `02` |
+
+`F1`, the next wave type (`0x0801c0a0` on): the frequency is taken down
+to the limit of the new type, then `18`, the table and register `02`.
+
+`Run/Stop` (`0x0801c5c0`): output on writes the amplitude, `1c`, then
+register `02` with bit 6; output off writes an amplitude of 0, then
+register `02` without the bit. PE5 and PE3 follow.
+
+At start (`0x080155ce`) the order is `1c`, `1e`, `18`, the table,
+register `02`; when the generator is entered (`0x080367fc`) `1e`, `18`,
+the table, register `02`.
+
+The offset: `0x0801354c` is the addition of two floats, so the code is
+`32767 - (offset + dds_horiz_cali_data) * dds_cali_data / 2.5 * 32767`.
+
+The open firmware does the same (`src/awg.rs`, `Fpga::change_generator`
+in `src/fpga.rs`), with whole numbers: mV, Hz and percent. Its tables
+were compared on a computer with the arithmetic above: a sample in a
+few hundred differs, by one. It writes an amplitude of 0 whenever the
+output is off, at start too, and it has one step of the frequency that
+is chosen and not one that grows. Not run on a device with a generator.
+
+Seen on a device, a 2C72, taken for one with a generator
+(`SYST:AWG:FORC ON`), its output on channel 1: the frequency is what
+is set (500 Hz, 1 kHz, 2999.7 Hz for 3 kHz). The output is 0 V to 2 V
+whatever the amplitude and the offset registers hold, 0 in the
+amplitude too, and it is there with bit 6 of register `02` clear. It is
+high where the table, as the firmware has it before it is negated, is
+above zero: a square wave with a duty cycle of 70 % and of 10 % is high
+for 70 % and 10 % of the period, a sine and a ramp for half of it
+whatever the symmetry, a trapezoid of 10 %, 30 % and 40 % for 54 %; a
+duty cycle of 0 % and of 100 % is a flat line. So the FPGA of a C model
+puts out the sign of the table and has none of the rest.
 
 ### Settings (RAM `0x2000c934`, 0x30 bytes, saved with the settings) (C)
 

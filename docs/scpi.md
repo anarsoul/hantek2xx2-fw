@@ -65,7 +65,7 @@ a key is what a query answers afterwards.
 | Command | |
 | --- | --- |
 | `*IDN?` | `hantek2xx2-fw,2xx2,<serial number>,<version>`. The serial number is `0` if the scope has none. |
-| `*RST` | Restore the settings of power-on and run. |
+| `*RST` | Restore the settings of power-on, those of the signal generator too, select the oscilloscope and run. |
 | `*CLS` | Clear the error queue and the event register. |
 | `SYST:ERR?` | Read and remove the oldest error: `-222,"Data out of range"`. |
 | `*ESR?` | Read and clear the event register: 1 operation complete, 8 device error, 16 execution error, 32 command error. |
@@ -190,9 +190,48 @@ when the capture was taken.
 
 ## Test signal
 
+A model without a signal generator (2C42, 2C72) puts a square wave from
+0 V to 2 V out of the generator's socket, for probe compensation. Its
+frequency and its duty cycle can be set. The `AWG` key shows both, and
+`SYST:MODE GEN` selects that screen.
+
 | Command | |
 | --- | --- |
-| `SOUR:FREQ <Hz>` | Frequency of the test signal (square wave, 0 V to 2 V): 1 Hz, 1 kHz, 100 kHz or 1 MHz. Another value gives `-224`. |
+| `SOUR:FREQ <Hz>` | Frequency of the test signal, 1 Hz to 10 MHz in steps of 1 Hz. It is 1 kHz after `*RST`. Above 1 MHz the signal gets smaller. |
+| `SOUR:PULS:DCYC <percent>` | Duty cycle of the test signal, 0 % to 100 %. It is 50 % after `*RST`. |
+
+The commands of the signal generator that set anything else give
+`-241`.
+
+## Signal generator
+
+The 2D42 and 2D72 have a signal generator. The names are those of
+OpenOSC where it has the command. The `AWG` key does what
+`SYST:MODE GEN` does, and the screen shows the settings. On a model
+without a generator the screen has the test signal, see above, and
+says `This model has no AWG.`
+
+| Command | What it does |
+| --- | --- |
+| `SYST:MODE GENerator` | Selects the signal generator screen. The oscilloscope stops while it is selected. The output keeps its state when you select the oscilloscope again, so the oscilloscope can measure the generator's signal. `SYST:MODE?` answers `GEN`. |
+| `SOUR:FUNC SQUare\|RAMP\|SINusoid\|TRAPezoid` | Selects the waveform. A frequency above the limit of the new waveform is set to that limit. The query answers `SQU`, `RAMP`, `SIN` or `TRAP`. |
+| `SOUR:FREQ <Hz>` | Sets the frequency: 1 Hz to 10 MHz for a square wave, 1 MHz for a ramp, 25 MHz for a sine wave and 5 MHz for a trapezoid, in steps of 1 Hz. `kHz` and `MHz` are accepted. The query answers in Hz: `1000`. |
+| `SOUR:VOLT <V>` | Sets the amplitude, 0 V to 2.5 V. It is the peak: the signal goes from the offset less the amplitude to the offset plus the amplitude, so 1 V is 2 Vpp. The amplitude and the offset together cannot exceed 2.5 V. The query answers in V: `2.0e+00`. |
+| `SOUR:VOLT:OFFS <V>` | Sets the DC offset, -2.5 V to 2.5 V. |
+| `SOUR:PULS:DCYC <percent>` | Sets the duty cycle of the square wave, 0 % to 100 %. |
+| `SOUR:FUNC:RAMP:SYMM <percent>` | Sets the symmetry of the ramp: the part of the period in which it rises, 0 % to 100 %. 50 % is a triangle. |
+| `SOUR:TRAP:RISE <percent>`, `SOUR:TRAP:HIGH <percent>`, `SOUR:TRAP:FALL <percent>` | Set the parts of the period in which the trapezoid rises, stays high and falls. Together they cannot exceed 100 %; the trapezoid is low for the rest. |
+| `OUTP ON\|OFF` | Turns the output on or off. The LED of the `Run/Stop` key shows it while the generator screen is selected. |
+| `SYST:AWG:PRES?` | Answers `1` if the scope has a signal generator, or is treated as if it had one. |
+| `SYST:AWG:FORC ON\|OFF` | Treats the scope as a model with a signal generator, for testing the screen and the commands on a 2C42 or 2C72. The setting is lost at power-off. A model without a generator puts out a square wave from 0 V to 2 V whatever the waveform is: its frequency and duty cycle follow the settings, and the amplitude, the offset and `OUTP OFF` have no effect. `OFF` restores the test signal. |
+
+A value that cannot be set gives `-222`. The settings of the generator
+are saved with the others at power-off. The arbitrary waveforms of the
+stock firmware are not supported.
+
+The queries answer what the output carries. Without a generator that is
+the test signal: `SOUR:FUNC?` answers `SQU`, `SOUR:VOLT?` `1.0e+00`,
+`OUTP?` `1`. `SOUR:FUNC SQU` and `OUTP ON` are accepted there.
 
 ## Example
 
@@ -221,8 +260,8 @@ The names are those of OpenOSC. The `DMM` and `Scope` keys do what
 
 | Command | What it does |
 | --- | --- |
-| `SYST:MODE SCOPe\|DMM` | Selects the oscilloscope or the multimeter. The oscilloscope stops while the multimeter is selected. The USB connection stays open. |
-| `SYST:MODE?` | Answers `SCOP` or `DMM`. |
+| `SYST:MODE SCOPe\|DMM` | Selects the oscilloscope or the multimeter. The oscilloscope stops while the multimeter is selected. The USB connection stays open. `GENerator` selects the signal generator, see below. |
+| `SYST:MODE?` | Answers `SCOP`, `DMM` or `GEN`. |
 | `CONF:VOLT:DC`, `CONF:VOLT:AC` | Selects DC or AC voltage. |
 | `CONF:MVOL:DC` | Selects DC voltage up to 400 mV. |
 | `CONF:RES`, `CONF:CONT`, `CONF:DIOD`, `CONF:CAP` | Selects resistance, continuity, the diode test or capacitance. |
@@ -264,8 +303,8 @@ mode and the function are saved with the settings.
 
 `TFORce`, `TRIG:POS`,
 `SYST:REM`, measurements, `WAV:POIN`, `AUTO`, `RANGE` and the other
-commands of the multimeter, and
-everything of the generator. They answer `-113`.
+commands of the multimeter, and the arbitrary waveforms of the
+generator (`SOUR:ARB:...`). They answer `-113`.
 
 ## How it is made
 

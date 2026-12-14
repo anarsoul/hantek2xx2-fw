@@ -6,6 +6,7 @@
 #![no_std]
 #![no_main]
 
+mod awg;
 mod battery;
 mod buzzer;
 mod calibration;

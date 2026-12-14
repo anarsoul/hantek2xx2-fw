@@ -16,8 +16,9 @@ use core::fmt::{self, Write};
 
 use embassy_time::{Duration, Instant, Timer};
 
+use crate::awg::{Parameter, Wave};
 use crate::dmm::{self, Function};
-use crate::fpga::{self, Coupling, Refused, Remote, Slope, State, Sweep};
+use crate::fpga::{self, Coupling, GeneratorSet, Refused, Remote, Slope, State, Sweep};
 use crate::ui;
 use crate::{buzzer, keys, lcd, timebase, usb};
 
@@ -41,6 +42,7 @@ const OUT_OF_RANGE: i16 = -222;
 const TOO_MUCH_DATA: i16 = -223;
 const ILLEGAL_VALUE: i16 = -224;
 const NO_DATA: i16 = -230;
+const HARDWARE_MISSING: i16 = -241;
 const CALIBRATION_FAILED: i16 = -340;
 /// Of this device, as the positive ones are.
 const NO_SIGNAL: i16 = 100;
@@ -61,6 +63,7 @@ fn message(code: i16) -> &'static str {
         TOO_MUCH_DATA => "Too much data",
         ILLEGAL_VALUE => "Illegal parameter value",
         NO_DATA => "Data corrupt or stale",
+        HARDWARE_MISSING => "Hardware missing",
         CALIBRATION_FAILED => "Calibration failed",
         NO_SIGNAL => "No signal found",
         QUEUE_OVERFLOW => "Queue overflow",
@@ -140,11 +143,19 @@ enum Cmd {
     /// The least and the most reading.
     Statistics,
     StatisticsReset,
+    /// The generator: its wave type, a number of it, its output.
+    Wave,
+    Generator(Parameter),
+    Output,
+    /// Whether the device has a generator, and taking it for one that
+    /// has.
+    Present,
+    Force,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 75] = [
+const COMMANDS: [(&str, Cmd); 89] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -223,6 +234,31 @@ const COMMANDS: [(&str, Cmd); 75] = [
     ("SYSTem:DMM:RELative", Cmd::Relative),
     ("SYSTem:DMM:STATistics", Cmd::Statistics),
     ("SYSTem:DMM:STATistics:RESet", Cmd::StatisticsReset),
+    ("SOURce:FUNCtion", Cmd::Wave),
+    ("SOURce:VOLTage", Cmd::Generator(Parameter::Amplitude)),
+    ("SOURce:VOLTage:OFFSet", Cmd::Generator(Parameter::Offset)),
+    ("SOURce:PULSe:DCYCle", Cmd::Generator(Parameter::Duty)),
+    (
+        "SOURce:FUNCtion:RAMP:SYMMetry",
+        Cmd::Generator(Parameter::Symmetry),
+    ),
+    ("SOURce:TRAPezoid:RISE", Cmd::Generator(Parameter::Rise)),
+    ("SOURce:TRAPezoid:HIGH", Cmd::Generator(Parameter::High)),
+    ("SOURce:TRAPezoid:FALL", Cmd::Generator(Parameter::Fall)),
+    ("OUTPut", Cmd::Output),
+    ("OUTPut:STATe", Cmd::Output),
+    ("SYSTem:AWG:PRESent", Cmd::Present),
+    ("SYSTem:AWG:FORCe", Cmd::Force),
+    ("SYSTem:GENerator:PRESent", Cmd::Present),
+    ("SYSTem:GENerator:FORCe", Cmd::Force),
+];
+
+/// The wave types of the generator as `SOUR:FUNC` names them.
+const WAVES: [(&str, Wave); 4] = [
+    ("SQUare", Wave::Square),
+    ("RAMP", Wave::Ramp),
+    ("SINusoid", Wave::Sine),
+    ("TRAPezoid", Wave::Trapezoid),
 ];
 
 /// A function of the multimeter as `FUNC?` names it: the header of its
@@ -253,6 +289,7 @@ const OVERLOAD: &str = "9.9e+37";
 const TIME: [(&str, i32); 5] = [("S", 0), ("MS", -3), ("US", -6), ("NS", -9), ("PS", -12)];
 const VOLTS: [(&str, i32); 3] = [("V", 0), ("MV", -3), ("UV", -6)];
 const FREQUENCY: [(&str, i32); 3] = [("HZ", 0), ("KHZ", 3), ("MHZ", 6)];
+const PERCENT: [(&str, i32); 1] = [("%", 0)];
 
 /// Whether `word` is the keyword `pattern`, in its short form (the
 /// capitals) or the long one, in any case. With `#` at the end of the
@@ -484,6 +521,8 @@ async fn remote(remote: Remote) -> Result<(), i16> {
         Refused::NoData => NO_DATA,
         Refused::Failed => CALIBRATION_FAILED,
         Refused::NoSignal => NO_SIGNAL,
+        Refused::Missing => HARDWARE_MISSING,
+        Refused::Range => OUT_OF_RANGE,
     })
 }
 
@@ -645,6 +684,8 @@ impl Scpi {
                 self.wave_stop = fpga::DEPTH;
                 meter(dmm::Command::On(false)).await;
                 meter(dmm::Command::Function(Function::DcV)).await;
+                remote(Remote::Generator(GeneratorSet::Mode(false))).await?;
+                remote(Remote::Generator(GeneratorSet::Reset)).await?;
                 remote(Remote::Reset).await?;
             }
             (Cmd::Cls, false) => {
@@ -977,17 +1018,15 @@ impl Scpi {
                 self.out.flush().await;
                 usb::reply(&waveform.samples[range]).await;
             }
+            // Of the generator, or without one of the test signal.
             (Cmd::Frequency, false) => {
                 let hz = number(value()?, &FREQUENCY, 0)?;
-                let signal = fpga::TEST_SIGNALS
-                    .iter()
-                    .position(|&(f, _)| i64::from(f) == hz)
-                    .ok_or(ILLEGAL_VALUE)?;
-                remote(Remote::TestSignal(signal as u8)).await?;
+                let hz = i32::try_from(hz).map_err(|_| OUT_OF_RANGE)?;
+                let set = GeneratorSet::Value(Parameter::Frequency, hz);
+                remote(Remote::Generator(set)).await?;
             }
             (Cmd::Frequency, true) => {
-                let signal = usize::from(settings.test_signal);
-                let (hz, _) = fpga::TEST_SIGNALS[signal.min(fpga::TEST_SIGNALS.len() - 1)];
+                let hz = fpga::generator().settings.frequency;
                 let _ = write!(self.answer(), "{}", hz);
             }
             // As the key scan tells it, but for the beep: down, and up
@@ -1060,20 +1099,82 @@ impl Scpi {
             (Cmd::Zero, false) => remote(Remote::ZeroCalibration).await?,
             (Cmd::ZeroClear, false) => remote(Remote::ZeroClear).await?,
             (Cmd::AutoScale, false) => remote(Remote::AutoSet).await?,
+            // The multimeter takes the place of the generator by itself.
             (Cmd::Mode, false) => {
                 let arg = value()?;
-                let on = if keyword("SCOPe", arg).is_some() {
-                    false
-                } else if keyword("DMM", arg).is_some() {
-                    true
+                if keyword("DMM", arg).is_some() {
+                    meter(dmm::Command::On(true)).await;
+                } else if keyword("SCOPe", arg).is_some() {
+                    meter(dmm::Command::On(false)).await;
+                    remote(Remote::Generator(GeneratorSet::Mode(false))).await?;
+                } else if keyword("GENerator", arg).is_some() || keyword("AWG", arg).is_some() {
+                    meter(dmm::Command::On(false)).await;
+                    remote(Remote::Generator(GeneratorSet::Mode(true))).await?;
                 } else {
                     return Err(ILLEGAL_VALUE);
-                };
-                meter(dmm::Command::On(on)).await;
+                }
             }
             (Cmd::Mode, true) => {
-                let name = if dmm::status().on { "DMM" } else { "SCOP" };
+                let name = match (dmm::status().on, fpga::generator().on) {
+                    (true, _) => "DMM",
+                    (false, true) => "GEN",
+                    (false, false) => "SCOP",
+                };
                 let _ = self.answer().write_str(name);
+            }
+            // Without a generator the output has the test signal, of
+            // which the frequency and the duty cycle can be set; the
+            // rest is refused, and the queries tell what it is.
+            (Cmd::Wave, false) => {
+                let arg = value()?;
+                let &(_, wave) = WAVES
+                    .iter()
+                    .find(|(name, _)| keyword(name, arg).is_some())
+                    .ok_or(ILLEGAL_VALUE)?;
+                remote(Remote::Generator(GeneratorSet::Wave(Some(wave)))).await?;
+            }
+            (Cmd::Wave, true) => {
+                let wave = fpga::generator().settings.wave;
+                let name = WAVES.iter().find(|&&(_, w)| w == wave).map_or("", |w| w.0);
+                let short = name.trim_end_matches(|c: char| c.is_ascii_lowercase());
+                let _ = self.answer().write_str(short);
+            }
+            // Voltages in mV, the others in percent.
+            (Cmd::Generator(parameter), false) => {
+                let number = match parameter {
+                    Parameter::Amplitude | Parameter::Offset => number(value()?, &VOLTS, -3)?,
+                    _ => number(value()?, &PERCENT, 0)?,
+                };
+                let number = i32::try_from(number).map_err(|_| OUT_OF_RANGE)?;
+                let set = GeneratorSet::Value(parameter, number);
+                remote(Remote::Generator(set)).await?;
+            }
+            (Cmd::Generator(parameter), true) => {
+                let number = i64::from(fpga::generator().settings.get(parameter));
+                let _ = match parameter {
+                    Parameter::Amplitude | Parameter::Offset => {
+                        write!(self.answer(), "{}", Sci(number, -3))
+                    }
+                    _ => write!(self.answer(), "{}", number),
+                };
+            }
+            (Cmd::Output, false) => {
+                let output = on_off(value()?)?;
+                remote(Remote::Generator(GeneratorSet::Output(Some(output)))).await?;
+            }
+            (Cmd::Output, true) => {
+                let output = fpga::generator().settings.output;
+                let _ = write!(self.answer(), "{}", u8::from(output));
+            }
+            (Cmd::Present, true) => {
+                let _ = write!(self.answer(), "{}", u8::from(fpga::generator().present));
+            }
+            (Cmd::Force, false) => {
+                let force = on_off(value()?)?;
+                remote(Remote::Generator(GeneratorSet::Force(force))).await?;
+            }
+            (Cmd::Force, true) => {
+                let _ = write!(self.answer(), "{}", u8::from(fpga::generator().forced));
             }
             (Cmd::Configure(function), false) => meter(dmm::Command::Function(function)).await,
             (Cmd::Function, true) => {

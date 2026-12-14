@@ -12,6 +12,7 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
 
 mod bars;
+mod generator;
 mod menu;
 mod meter;
 mod scope;
@@ -20,6 +21,7 @@ mod text;
 mod theme;
 
 use bars::{Bars, Cell, Field};
+use generator::Grouped;
 use menu::Menu;
 use meter::Meter;
 use scope::Scope;
@@ -29,7 +31,7 @@ use theme::{CHANNEL_COLOURS, ERROR, GOOD, TEXT, TEXT_DIM, TRIGGER};
 use crate::buzzer;
 use crate::calibration::Serial;
 use crate::dmm::{self, Function};
-use crate::fpga::{self, Command, TriggerChange};
+use crate::fpga::{self, Command, GeneratorSet, TriggerChange};
 use crate::keys;
 use crate::lcd::{self, Lcd};
 use crate::mcu::{Kind, Mcu};
@@ -79,6 +81,9 @@ pub enum Event {
     /// `dmm::status()` is another now: the multimeter was entered or
     /// left, or its function or its reading changed.
     Meter,
+    /// `fpga::generator()` is another now: the screen of the generator
+    /// was entered or left, or the generator was set.
+    Generator,
     /// The remote control asks for the picture on the screen. It is sent
     /// with `usb::reply`, and `SCREEN_SENT` tells when it is.
     Screen,
@@ -179,6 +184,48 @@ enum Focus {
     Menu,
     /// The multimeter is on the screen.
     Meter,
+    /// The generator is on the screen.
+    Awg,
+}
+
+/// The step of the frequency of the generator at first: which of
+/// `awg::FREQUENCY_STEPS`, 100 Hz.
+const GENERATOR_STEP: usize = 2;
+
+/// The labels of `F1` to `F3` with the generator on the screen. The
+/// test signal of a model without one has neither an output to turn
+/// off nor a wave type.
+fn generator_keys(view: &generator::View) -> [Option<Cell>; 4] {
+    let cell = |name, value: Label, colour| {
+        Some(Cell {
+            name,
+            value,
+            colour,
+        })
+    };
+    let output = view.settings.output;
+    let step = cell(
+        "Freq. step",
+        Label::of(format_args!("{} Hz", Grouped(view.step_hz()))),
+        TEXT,
+    );
+    if view.limited {
+        return [None, None, step, None];
+    }
+    [
+        cell(
+            "Output",
+            Label::of(format_args!("{}", on_off(output))),
+            if output { GOOD } else { TEXT },
+        ),
+        cell(
+            "Waveform",
+            Label::of(format_args!("{}", view.settings.wave.name())),
+            TEXT,
+        ),
+        step,
+        None,
+    ]
 }
 
 /// The functions of the multimeter as `F1`, `Up` and `Down` go through
@@ -287,10 +334,35 @@ fn on_off(on: bool) -> &'static str {
     if on { "On" } else { "Off" }
 }
 
+/// The frequency of the test signal as a label has it: "1 kHz",
+/// "2.5 kHz", "1.235 MHz".
+fn test_signal(hz: u32) -> Label {
+    let (value, unit) = match hz {
+        ..1_000 => (hz, "Hz"),
+        1_000..1_000_000 if hz.is_multiple_of(1_000) => (hz / 1_000, "kHz"),
+        1_000_000.. if hz.is_multiple_of(1_000_000) => (hz / 1_000_000, "MHz"),
+        _ => {
+            return Label::of(format_args!(
+                "{}",
+                Si {
+                    value: u64::from(hz),
+                    exponent: 0,
+                    unit: "Hz"
+                }
+            ));
+        }
+    };
+    Label::of(format_args!("{} {}", value, unit))
+}
+
 /// The function keys `F1` to `F4`: the label of each and what a press
 /// does, by what the keys act on. A label without a command only shows
 /// a value. None with the settings list open.
-fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Option<Command>)>; 4] {
+fn function_keys(
+    focus: Focus,
+    settings: &fpga::Settings,
+    generator: Option<u32>,
+) -> [Option<(Cell, Option<Command>)>; 4] {
     let cell = |name, value: &str, colour, command| {
         let value = Label::of(format_args!("{}", value));
         Some((
@@ -342,12 +414,18 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
                     TEXT,
                     Some(Command::Mode),
                 ),
-                cell(
-                    "Test signal",
-                    settings.test_signal_name(),
-                    TEXT,
-                    Some(Command::TestSignal),
-                ),
+                // With a generator the output has what that is set to.
+                match generator {
+                    None => cell("Test signal", "AWG", TEXT_DIM, None),
+                    Some(hz) => Some((
+                        Cell {
+                            name: "Test signal",
+                            value: test_signal(hz),
+                            colour: TEXT,
+                        },
+                        Some(Command::TestSignal),
+                    )),
+                },
                 None,
                 Some((
                     Cell {
@@ -359,7 +437,7 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
                 )),
             ]
         }
-        Focus::Menu | Focus::Meter => [None, None, None, None],
+        Focus::Menu | Focus::Meter | Focus::Awg => [None, None, None, None],
         Focus::Trigger => {
             let trigger = &settings.trigger;
             let source = settings.trigger_channel();
@@ -406,6 +484,20 @@ struct View {
     battery_level: u8,
     /// The multimeter, if that is on.
     meter: Option<MeterView>,
+    /// The generator, if its screen is on.
+    awg: Option<generator::View>,
+    /// The device has a generator, or is taken for one that has.
+    generator: bool,
+    /// The frequency of what the output has, in Hz.
+    frequency: u32,
+}
+
+impl View {
+    /// The frequency of the test signal, if that is what the output
+    /// has: `None` with a generator.
+    fn test_signal(&self) -> Option<u32> {
+        (!self.generator).then_some(self.frequency)
+    }
 }
 
 fn draw_battery(lcd: &mut Lcd, bars: &mut Bars, view: &View) {
@@ -444,6 +536,30 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
             [None; 4]
         } else {
             meter_keys(meter)
+        };
+        for (n, cell) in keys.into_iter().enumerate() {
+            bars.cell(lcd, n, cell);
+        }
+        return;
+    }
+    // Nor has the generator.
+    if let Some(awg) = &view.awg {
+        let state = if awg.limited {
+            plain(Label::of(format_args!("Signal")), GOOD)
+        } else if awg.settings.output {
+            plain(Label::of(format_args!("AWG On")), GOOD)
+        } else {
+            plain(Label::of(format_args!("AWG Off")), ERROR)
+        };
+        bars.field(lcd, bars::STATE, state);
+        for n in [bars::CH1, bars::CH2, bars::TIME, bars::TRIGGER] {
+            bars.field(lcd, n, plain(Label::new(), TEXT));
+        }
+        draw_battery(lcd, bars, view);
+        let keys = if view.focus == Focus::Menu {
+            [None; 4]
+        } else {
+            generator_keys(awg)
         };
         for (n, cell) in keys.into_iter().enumerate() {
             bars.cell(lcd, n, cell);
@@ -505,7 +621,8 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
     bars.field(lcd, bars::TRIGGER, trigger);
     draw_battery(lcd, bars, view);
 
-    for (n, key) in function_keys(view.focus, settings).into_iter().enumerate() {
+    let keys = function_keys(view.focus, settings, view.test_signal());
+    for (n, key) in keys.into_iter().enumerate() {
         bars.cell(lcd, n, key.map(|(cell, _)| cell));
     }
 }
@@ -523,11 +640,14 @@ struct Info {
 }
 
 /// The values of the rows of the settings list.
-fn menu_values(settings: &fpga::Settings, view: &View, info: &Info) -> [Label; menu::ROWS] {
+fn menu_values(view: &View, info: &Info) -> [Label; menu::ROWS] {
     let mut values = [Label::new(); menu::ROWS];
     values[menu::BACKLIGHT] = Label::of(format_args!("{} %", backlight()));
     values[menu::SOUND] = Label::of(format_args!("{}", on_off(buzzer::sound())));
-    values[menu::TEST_SIGNAL] = Label::of(format_args!("{}", settings.test_signal_name()));
+    values[menu::TEST_SIGNAL] = match view.test_signal() {
+        Some(hz) => test_signal(hz),
+        None => Label::of(format_args!("AWG")),
+    };
     values[menu::PERSISTENCE] = Label::of(format_args!(
         "{}",
         PERSISTENCE[usize::from(persistence()) % PERSISTENCE.len()].0
@@ -614,11 +734,22 @@ fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
     None
 }
 
-/// What an arrow key or `Enter` does, with the list open or not.
-fn act(name: &str, focus: Focus, menu: &mut Option<Menu>, lcd: &mut Lcd) -> Option<Command> {
-    match menu {
-        Some(menu) => menu_key(name, menu, lcd),
-        None => arrow(name, focus),
+/// What an arrow key or `Enter` does, with the list open or not, and
+/// with the generator on the screen.
+fn act(name: &str, view: &View, menu: &mut Option<Menu>, lcd: &mut Lcd) -> Option<Command> {
+    match (menu, &view.awg) {
+        (Some(menu), _) => menu_key(name, menu, lcd),
+        // `Left` and `Right` change the number of the row that is
+        // chosen.
+        (None, Some(awg)) => match name {
+            "Left" | "Right" => Some(Command::Generator(GeneratorSet::Step {
+                parameter: awg.parameter(),
+                up: name == "Right",
+                step: awg.step_hz(),
+            })),
+            _ => None,
+        },
+        (None, None) => arrow(name, view.focus),
     }
 }
 
@@ -851,6 +982,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         battery: None,
         battery_level: 0,
         meter: None,
+        awg: None,
+        generator: false,
+        frequency: fpga::generator().settings.frequency,
     };
     let mut bars = Bars::new(&mut lcd);
     draw_bars(&mut lcd, &mut bars, &view, &settings);
@@ -890,6 +1024,8 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     // acted on before it was.
     let mut meter: Option<Meter> = None;
     let mut before_meter = view.focus;
+    // The screen of the generator, while that is on.
+    let mut awg: Option<generator::Screen> = None;
     // The message over the traces, and until when it stays: for good
     // if `None`, which is until what it tells of is over.
     let mut message: Option<(scope::Message, Option<Instant>)> = None;
@@ -901,7 +1037,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         // another: the next redraw has it.
         if scope.persistence() != persistence() {
             scope.set_persistence(persistence());
-            if menu.is_none() && meter.is_none() {
+            if menu.is_none() && meter.is_none() && awg.is_none() {
                 let measured = scope.measured();
                 redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
             }
@@ -912,20 +1048,26 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         if now != message_set {
             message_set = now;
             scope.set_message(now);
-            if menu.is_none() && meter.is_none() {
+            if menu.is_none() && meter.is_none() && awg.is_none() {
                 let measured = scope.measured();
                 redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
             }
         }
         // The list or the multimeter, whichever is where the traces
         // are, with the message over the multimeter.
-        match (&mut menu, &mut meter) {
-            (Some(menu), _) => menu.draw(&mut lcd, &menu_values(&settings, &view, &info)),
-            (None, Some(meter)) => {
+        match (&mut menu, &mut meter, &mut awg) {
+            (Some(menu), ..) => menu.draw(&mut lcd, &menu_values(&view, &info)),
+            (None, Some(meter), _) => {
                 meter.set_message(message_set);
                 meter.draw(&mut lcd, &dmm::status());
             }
-            (None, None) => {}
+            (None, None, Some(awg)) => {
+                awg.set_message(message_set);
+                if let Some(view) = &view.awg {
+                    awg.draw(&mut lcd, view);
+                }
+            }
+            (None, None, None) => {}
         }
         let until = message.and_then(|(_, until)| until);
         let wake = match (held.as_ref().map(|held| held.again), until) {
@@ -951,7 +1093,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             }
             // The held key again, and sooner the longer it is held.
             if let Some(held) = &mut held {
-                if let Some(command) = act(keys::name(held.key), view.focus, &mut menu, &mut lcd) {
+                if let Some(command) = act(keys::name(held.key), &view, &mut menu, &mut lcd) {
                     // Lost if four are waiting already.
                     let _ = fpga::COMMANDS.try_send(command);
                 }
@@ -985,26 +1127,45 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 SCREEN_SENT.signal(());
             }
             Event::Backlight(steps) => set_backlight(&mut lcd, steps),
-            // Drawn at the top of the loop.
-            Event::Meter => {
+            // Drawn at the top of the loop. The multimeter is before
+            // the generator if both say that they are on, which is so
+            // for a moment when one takes the place of the other.
+            Event::Meter | Event::Generator => {
                 let status = dmm::status();
+                let generator = fpga::generator();
+                view.generator = generator.present;
+                view.frequency = generator.settings.frequency;
                 view.meter = status.on.then_some(MeterView {
                     function: status.function,
                     hold: status.hold,
                     relative: status.relative,
                 });
-                if status.on && meter.is_none() {
-                    // The list is closed for it.
-                    if menu.take().is_some() {
-                        view.focus = before;
-                    }
-                    before_meter = view.focus;
-                    view.focus = Focus::Meter;
-                    meter = Some(Meter::new());
-                    held = None;
+                let last = view.awg;
+                view.awg = (generator.on && !status.on).then(|| generator::View {
+                    settings: generator.settings,
+                    limited: !generator.present,
+                    row: last.map_or(0, |last| last.row),
+                    step: last.map_or(GENERATOR_STEP, |last| last.step),
+                });
+                let (to_meter, to_awg) = (view.meter.is_some(), view.awg.is_some());
+                if to_meter == meter.is_some() && to_awg == awg.is_some() {
                     draw_bars(&mut lcd, &mut bars, &view, &settings);
-                } else if !status.on && meter.take().is_some() {
-                    menu = None;
+                    continue;
+                }
+                // The list is closed for it.
+                if menu.take().is_some() {
+                    view.focus = before;
+                }
+                if meter.is_none() && awg.is_none() {
+                    before_meter = view.focus;
+                }
+                meter = to_meter.then(Meter::new);
+                awg = to_awg.then(generator::Screen::new);
+                held = None;
+                if to_meter || to_awg {
+                    view.focus = if to_meter { Focus::Meter } else { Focus::Awg };
+                    draw_bars(&mut lcd, &mut bars, &view, &settings);
+                } else {
                     view.focus = before_meter;
                     draw_bars(&mut lcd, &mut bars, &view, &settings);
                     scope.invalidate();
@@ -1018,8 +1179,6 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                             )
                             .await,
                     );
-                } else {
-                    draw_bars(&mut lcd, &mut bars, &view, &settings);
                 }
             }
             // Set at the top of the loop.
@@ -1041,6 +1200,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     scope.invalidate();
                     if let Some(meter) = &mut meter {
                         meter.invalidate();
+                    }
+                    if let Some(awg) = &mut awg {
+                        awg.invalidate();
                     }
                     message_set = None;
                     scope.set_message(None);
@@ -1082,6 +1244,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 if let Some(mean) = average.take()
                     && menu.is_none()
                     && meter.is_none()
+                    && awg.is_none()
                 {
                     measured_of = Some(mean);
                     measured_at = Instant::now();
@@ -1092,7 +1255,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             // The list is where the traces are while it is open.
             Event::Capture(new) => {
                 average.add(&new);
-                if menu.is_none() && meter.is_none() {
+                if menu.is_none() && meter.is_none() && awg.is_none() {
                     // Numbers that change ten times a second cannot be
                     // read, and take time to draw: the mean of the
                     // captures of half a second is shown.
@@ -1110,7 +1273,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 settings = new;
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
                 // The marks, if they are others now.
-                if menu.is_none() && meter.is_none() {
+                if menu.is_none() && meter.is_none() && awg.is_none() {
                     redraws.add(
                         scope
                             .draw(
@@ -1137,10 +1300,56 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 if message.is_some_and(|(_, until)| until.is_some()) {
                     message = None;
                 }
-                // The scope or the multimeter: `dmm` tells when it is so.
-                if let "DMM" | "Scope" = name {
+                // The scope, the multimeter or the generator: `dmm` and
+                // `fpga` tell when it is so. The multimeter takes the
+                // place of the generator by itself.
+                if let "DMM" | "Scope" | "AWG" = name {
                     let _ = dmm::COMMANDS.try_send(dmm::Command::On(name == "DMM"));
+                    if name != "DMM" {
+                        let mode = GeneratorSet::Mode(name == "AWG");
+                        let _ = fpga::COMMANDS.try_send(Command::Generator(mode));
+                    }
                     continue;
+                }
+                // The keys of the generator: `Up` and `Down` choose a
+                // row, `Left` and `Right`, further down, change it. The
+                // settings list has its own keys.
+                if menu.is_none()
+                    && let Some(awg) = &mut view.awg
+                {
+                    let rows = awg.parameters().len();
+                    let steps = crate::awg::FREQUENCY_STEPS.len();
+                    let frequency = awg.parameter() == crate::awg::Parameter::Frequency;
+                    let set = match name {
+                        "Up" => {
+                            awg.row = (awg.row.min(rows - 1) + rows - 1) % rows;
+                            None
+                        }
+                        "Down" => {
+                            awg.row = (awg.row.min(rows - 1) + 1) % rows;
+                            None
+                        }
+                        "F1" | "Run/Stop" if !awg.limited => Some(GeneratorSet::Output(None)),
+                        "F2" if !awg.limited => Some(GeneratorSet::Wave(None)),
+                        "F3" => {
+                            awg.step = (awg.step + 1) % steps;
+                            None
+                        }
+                        "Enter" if frequency => {
+                            awg.step = (awg.step + 1) % steps;
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(set) = set {
+                        let _ = fpga::COMMANDS.try_send(Command::Generator(set));
+                    }
+                    if let "Left" | "Right" | "Menu" = name {
+                    } else {
+                        // The label of the step, if that is another.
+                        draw_bars(&mut lcd, &mut bars, &view, &settings);
+                        continue;
+                    }
                 }
                 // The keys of the multimeter. The settings list, when it
                 // is open, has the keys it has with the scope.
@@ -1167,7 +1376,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 }
                 let focus = match (name, view.focus) {
                     // Of the scope, which is not on the screen.
-                    ("Channel" | "Time" | "Trig", focus) if meter.is_some() => focus,
+                    ("Channel" | "Time" | "Trig", focus) if meter.is_some() || awg.is_some() => {
+                        focus
+                    }
                     // `Channel` again is the other channel.
                     ("Channel", Focus::Channel(_)) => {
                         channel = 1 - channel;
@@ -1199,8 +1410,11 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                             if let Some(meter) = &mut meter {
                                 meter.invalidate();
                             }
+                            if let Some(awg) = &mut awg {
+                                awg.invalidate();
+                            }
                         }
-                        if meter.is_none() {
+                        if meter.is_none() && awg.is_none() {
                             redraws.add(
                                 scope
                                     .draw(
@@ -1221,13 +1435,12 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 }
                 let command = match name {
                     "Run/Stop" => Some(Command::RunStop),
-                    "AWG" => Some(Command::TestSignal),
                     // The traces are not shown with the list open.
                     "Auto" if menu.is_none() => Some(Command::AutoSet),
                     "Multi" => {
                         measure_set = (measure_set + 1) % MEASURE_SETS;
                         MEASURE_SET.store(measure_set, Ordering::Relaxed);
-                        if menu.is_none() && meter.is_none() {
+                        if menu.is_none() && meter.is_none() && awg.is_none() {
                             let measured =
                                 measure(measure_set, channel, measured_of.as_ref(), &settings);
                             redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
@@ -1236,7 +1449,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     }
                     "F1" | "F2" | "F3" | "F4" => {
                         let n = usize::from(name.as_bytes()[1] - b'1');
-                        function_keys(view.focus, &settings)
+                        function_keys(view.focus, &settings, view.test_signal())
                             .into_iter()
                             .nth(n)
                             .flatten()
@@ -1249,9 +1462,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                             since: now,
                             again: now + REPEAT_AFTER,
                         });
-                        act(name, view.focus, &mut menu, &mut lcd)
+                        act(name, &view, &mut menu, &mut lcd)
                     }
-                    _ => act(name, view.focus, &mut menu, &mut lcd),
+                    _ => act(name, &view, &mut menu, &mut lcd),
                 };
                 if let Some(command) = command {
                     // Lost if four are waiting already.

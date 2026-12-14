@@ -103,7 +103,7 @@ fn segment(n: usize, bit: u8) -> (i32, i32, i32, i32) {
     }
 }
 
-fn fill(lcd: &mut Lcd, (x, y, width, height): (i32, i32, i32, i32), colour: Rgb565) {
+pub(super) fn fill(lcd: &mut Lcd, (x, y, width, height): (i32, i32, i32, i32), colour: Rgb565) {
     // The LCD cannot fail.
     let _ = lcd.fill_solid(
         &Rectangle::new(Point::new(x, y), Size::new(width as u32, height as u32)),
@@ -151,10 +151,22 @@ impl DrawTarget for Scaled<'_> {
 /// the top left, over what was there.
 fn large(
     lcd: &mut Lcd,
+    place: (i32, i32),
+    scale: i32,
+    text: impl Iterator<Item = char>,
+    colour: Rgb565,
+) {
+    large_on(lcd, place, scale, text, colour, BACKGROUND);
+}
+
+/// The same on a background of another colour.
+pub(super) fn large_on(
+    lcd: &mut Lcd,
     (x, y): (i32, i32),
     scale: i32,
     text: impl Iterator<Item = char>,
     colour: Rgb565,
+    background: Rgb565,
 ) {
     for (n, character) in text.enumerate() {
         let mut target = Scaled {
@@ -168,7 +180,7 @@ fn large(
             'µ' => &MICRO,
             _ => {
                 let label = Label::of(format_args!("{}", character));
-                draw_label(&mut target, (0, 0), 1, &label, false, colour, BACKGROUND);
+                draw_label(&mut target, (0, 0), 1, &label, false, colour, background);
                 continue;
             }
         };
@@ -177,7 +189,7 @@ fn large(
                 let on = bits & 0x20 >> column != 0;
                 Pixel(
                     Point::new(column, row as i32),
-                    if on { colour } else { BACKGROUND },
+                    if on { colour } else { background },
                 )
             })
         });
@@ -216,13 +228,13 @@ fn unit(reading: &dmm::Reading) -> [char; UNIT_CHARS] {
 }
 
 /// A few characters, of any kind, that are written as text is.
-struct Chars<const N: usize> {
+pub(super) struct Chars<const N: usize> {
     chars: [char; N],
     len: usize,
 }
 
 impl<const N: usize> Chars<N> {
-    fn of(args: core::fmt::Arguments) -> [char; N] {
+    pub(super) fn of(args: core::fmt::Arguments) -> [char; N] {
         let mut chars = Self {
             chars: [' '; N],
             len: 0,
@@ -338,7 +350,7 @@ pub struct Meter {
 }
 
 /// A message in its box, as `scope` has it over the traces.
-fn message_box(lcd: &mut Lcd, message: &Message) {
+pub(super) fn message_box(lcd: &mut Lcd, message: &Message) {
     let (left, width, top, height) = message_place(message);
     fill(lcd, (left, top, width, height), TEXT_DIM);
     fill(lcd, (left + 1, top + 1, width - 2, height - 2), BAR);

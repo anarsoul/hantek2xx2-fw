@@ -125,7 +125,17 @@ Rules:
   and the trapezium's times where they apply). Up/Down choose a
   parameter, Left/Right change it. For digit entry: `Enter` enters edit
   mode on a number, Left/Right move the cursor between digits, Up/Down
-  change the digit, `Enter` leaves. Output on/off on `F1`.
+  change the digit, `Enter` leaves. Output on/off on `F1`. Built so far
+  (`src/ui/generator.rs`): the wave type and a picture of one period at
+  the top, drawn from the samples that go to the FPGA, and a row for
+  each number of that wave type under them; `Up` and `Down` choose a
+  row, `Left` and `Right` change it, by 0.1 V and 1 % as in the stock
+  firmware. No digit entry: the frequency changes by a step, 1 Hz to
+  1 MHz, that `F3` and `Enter` on its row choose. `F1` and `Run/Stop`
+  the output, `F2` the wave type. On a model without a generator the
+  screen is that of the test signal: `Test signal` for the wave type,
+  the rows of the frequency and the duty cycle, which is all its output
+  follows, `This model has no AWG.` under them, and `F3` alone.
 
 ## Order of work
 
@@ -150,7 +160,7 @@ order is not the one this file had at first.
    multi-function key. Done: messages in a box over the traces, for
    the auto set, the zero calibration and the empty battery.
 8. Done: DMA and the second strip buffer. Done: the settings saved at power off. Done: `Auto`, which
-   sets V/div, position, time base and trigger by the signal. Later:
+   sets V/div, position, time base and trigger by the signal. Done:
    DMM and AWG screens.
 
 11. Done: the X-Y mode, the third value of `Mode` on `F1` of the time

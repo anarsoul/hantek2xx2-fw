@@ -40,6 +40,28 @@ being there again after the device was off; `F3` right after a
 function was set does nothing while there is no reading, which is not
 told on the screen.
 
+The generator (`src/awg.rs`, `Fpga::change_generator`; the `AWG` key,
+`SYST:MODE GEN`, `SOUR:...`, `OUTP`) was not run on a device that has
+one: no 2D42 or 2D72 was at hand. On a 2C72 the screen of the test
+signal was seen, its keys were tried with `SYST:KEY`, and the output
+was measured on channel 1: 2199.4 Hz and 47.0 % high for 2200 Hz and
+47 %, 12345.7 Hz and 25.4 % for 12345 Hz and 25 %, 776.8 Hz and 80.2 %
+for 777 Hz and 80 %; `F2` after `Time` goes through the four
+frequencies and keeps the duty cycle; what the test signal does not
+have gives `-241`; the screen, the frequency and the duty cycle were
+there again after the device was off. Taken for one with a
+generator (`SYST:AWG:FORC ON`) the screen was seen with every wave
+type, the keys and the limits were tried over SCPI, and the frequency
+and the duty cycle were measured at the output, see "The generator" in
+`docs/fpga.md`. 6.6 KB of the stack were never used then, 9.5 KB
+before. Not tried: that status bit 6 is set
+there; any wave type but the square, every amplitude and offset but
+1 V and 1 V, the factors of the calibration; the output off, which
+writes an amplitude of 0 and clears bit 6 of register `02`; the LEDs of
+`Run/Stop`; the screen of the generator being there again after the
+device was off. Put off: the arbitrary waveforms, which the stock
+firmware keeps in its own flash pages; digit entry for the frequency.
+
 The vertical position of a channel (`Up` and `Down` after `Channel`,
 `CHAN<n>:OFFS`):
 

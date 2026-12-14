@@ -5,8 +5,11 @@
 //! coupling of each, the time base, the frequency of the test signal,
 //! and the trigger: its channel, slope, sweep and level. The generator
 //! puts out the test signal of the models without one, a square wave, at
-//! 1 kHz as they have it or faster. Of the calibration the offset of the
-//! middle and the gain are used, see `docs/calibration.md`.
+//! 1 kHz as they have it or faster; on a model that has a generator it
+//! puts out what `awg::Generator` is set to, and the scope stands still
+//! while the screen of the generator is on, as it does for the
+//! multimeter. Of the calibration the offset of the middle and the gain
+//! are used, see `docs/calibration.md`.
 //!
 //! The other chip select, PB4, is the configuration port, which can erase
 //! the FPGA. It is in `ufm::Port`, which reads the calibration with it
@@ -30,6 +33,7 @@ use embassy_sync::mutex::Mutex as AsyncMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
 
+use crate::awg::{self, Generator, Parameter, Wave};
 use crate::calibration::{Calibration, Serial};
 use crate::timebase;
 use crate::ufm;
@@ -68,6 +72,12 @@ const REG_VERSION: u8 = 0x05;
 /// Bits of the status: the capture was triggered, and it is complete.
 const STATUS_TRIGGERED: u8 = 0x01;
 const STATUS_COMPLETE: u8 = 0x02;
+/// The device has a generator. See "Has it a generator" in
+/// `docs/fpga.md`.
+const STATUS_GENERATOR: u8 = 0x40;
+/// The stock firmware reads that bit this long after it turned the
+/// output of the generator off.
+const GENERATOR_SETTLE: Duration = Duration::from_millis(10);
 
 /// Bits of the trigger and control register, see "Register 02" in
 /// `docs/fpga.md`: the trigger is on channel 1, not 2; the edge, none of
@@ -116,34 +126,16 @@ const LEVEL_STEP: i8 = 5;
 /// capture takes, is waiting for its trigger.
 const PATIENCE: Duration = Duration::from_millis(300);
 
-/// The test signal, which is what the stock firmware makes of the
-/// generator on a model without one: a square wave of 1 kHz, 1.0 V, offset
-/// 1.0 V. See "The generator" in `docs/fpga.md` for the formulas.
+/// The test signal is what the stock firmware makes of the generator on
+/// a model without one: a square wave of 1 kHz, 1.0 V, offset 1.0 V. See
+/// "The generator" in `docs/fpga.md`. Here its frequency and its duty
+/// cycle can be set, on the screen of the generator.
 ///
-/// The frequencies it can be set to, in Hz and as text. The stock one,
-/// two for looking at the time bases that are too fast for it, and one
-/// for those that are too slow. Not
-/// 10 MHz: the output is a quarter of its size there, see "The
-/// generator" in `docs/fpga.md`.
-pub const TEST_SIGNALS: [(u32, &str); 4] = [
-    (1, "1 Hz"),
-    (1_000, "1 kHz"),
-    (100_000, "100 kHz"),
-    (1_000_000, "1 MHz"),
-];
-/// The stock one of them.
-const TEST_SIGNAL_START: u8 = 1;
-/// Phase increment: frequency * 2^32 / 250 MHz.
-const fn gen_frequency(hz: u32) -> u32 {
-    (hz as u64 * (1 << 32) / 250_000_000) as u32
-}
-/// Amplitude: volts / 2.5 * 32767.
-const GEN_AMPLITUDE_1V: u16 = 13107;
-/// Offset: 32767 less volts / 2.5 * 32767. With the amplitude above the
-/// output goes from 0 V to 2 V, seen on a device.
-const GEN_OFFSET_1V: u16 = 32767 - 13107;
-/// Samples of one period.
-const GEN_SAMPLES: usize = 512;
+/// The frequencies in Hz that `Command::TestSignal` goes through: the
+/// stock one, two for looking at the time bases that are too fast for
+/// it, and one for those that are too slow. Not 10 MHz: the output is
+/// a quarter of its size there.
+const TEST_FREQUENCIES: [u32; 4] = [1, 1_000, 100_000, 1_000_000];
 
 /// V/div settings, 10 mV/div to 10 V/div.
 pub const SCALES: usize = 10;
@@ -509,8 +501,6 @@ pub struct Settings {
     pub channels: [Input; 2],
     /// Time base, as `timebase` counts them: 16 is 1 ms/div.
     pub timebase: u8,
-    /// Which of `TEST_SIGNALS` the generator puts out.
-    pub test_signal: u8,
     /// Bit 1 of the start register is set, which is the roll mode of the
     /// stock firmware. Only from `timebase::SCAN_FROM` on.
     pub roll: bool,
@@ -546,7 +536,6 @@ impl Settings {
             },
         ],
         timebase: timebase::START,
-        test_signal: TEST_SIGNAL_START,
         roll: false,
         xy: false,
         trigger: Trigger {
@@ -558,16 +547,6 @@ impl Settings {
         },
         position: 0,
     };
-
-    /// The test signal in Hz, and its frequency as text: "1 kHz".
-    fn test_signal(&self) -> (u32, &'static str) {
-        TEST_SIGNALS[usize::from(self.test_signal).min(TEST_SIGNALS.len() - 1)]
-    }
-
-    /// The frequency of the test signal as text: "1 kHz".
-    pub fn test_signal_name(&self) -> &'static str {
-        self.test_signal().1
-    }
 
     /// The channel mode of the calibration: 0 with one channel on, 1 with
     /// both.
@@ -605,8 +584,9 @@ impl Settings {
         (i32::from(self.trigger.level) - i32::from(input.position)) * input.division_mv() / 25
     }
 
-    /// The trigger and control register: the channel and the edge of the
-    /// trigger, and the test signal on.
+    /// The trigger and control register without the bit of the
+    /// generator, which `Fpga::control` adds: the channel and the edge
+    /// of the trigger.
     fn trigger_register(&self) -> u8 {
         let source = if self.trigger_channel() == 0 {
             TRIGGER_CH1
@@ -619,7 +599,7 @@ impl Settings {
             Slope::Either => TRIGGER_EITHER,
         };
         let force = if self.trigger.force { TRIGGER_FORCE } else { 0 };
-        source | slope | force | GENERATOR_ON
+        source | slope | force
     }
 
     /// How long a capture takes at the least: its samples at the sample
@@ -705,7 +685,8 @@ pub enum Command {
     Enable { channel: usize },
     /// The next time base: the slower or the faster.
     Timebase { slower: bool },
-    /// The next frequency of the test signal, round again after the last.
+    /// The next of `TEST_FREQUENCIES` for the test signal, round again
+    /// after the last. Nothing on a model with a generator.
     TestSignal,
     /// The next mode: Y-T, the roll where there is one, X-Y and round
     /// again.
@@ -728,6 +709,66 @@ pub enum Command {
     /// The multimeter holds its reading, which the LED of the stop
     /// shows, or goes on.
     Hold(bool),
+    /// The keys of the generator.
+    Generator(GeneratorSet),
+}
+
+/// What is asked of the generator, by the keys and by the remote
+/// control.
+#[derive(Clone, Copy)]
+pub enum GeneratorSet {
+    /// The screen of the generator, which stops the scope, or the scope
+    /// again. A model without a generator has the screen too, for its
+    /// test signal.
+    Mode(bool),
+    /// Takes the device for one with a generator, whatever the FPGA
+    /// says, until it is turned off; or not any more. For trying the
+    /// screen and the writes on a model without one.
+    Force(bool),
+    /// The settings of the start.
+    Reset,
+    /// The output on or off; the other of the two if `None`.
+    Output(Option<bool>),
+    /// A wave type; the next one if `None`.
+    Wave(Option<Wave>),
+    /// A parameter a step up or down, with the step of the frequency
+    /// that is chosen.
+    Step {
+        parameter: Parameter,
+        up: bool,
+        step: u32,
+    },
+    /// A parameter in its unit, see `awg::Parameter`. Refused if it
+    /// cannot be set with the others as they are.
+    Value(Parameter, i32),
+}
+
+/// What there is of a generator and what it is set to, for the screen
+/// and the remote control.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct GeneratorStatus {
+    /// The device has a generator, or is taken for one that has.
+    pub present: bool,
+    /// It is only taken for one.
+    pub forced: bool,
+    /// The screen of the generator is on.
+    pub on: bool,
+    /// What is put out. Without a generator it is the test signal, of
+    /// which the frequency and the duty cycle can be set.
+    pub settings: Generator,
+}
+
+static GENERATOR: Mutex<CriticalSectionRawMutex, Cell<GeneratorStatus>> =
+    Mutex::new(Cell::new(GeneratorStatus {
+        present: false,
+        forced: false,
+        on: false,
+        settings: Generator::test_signal(1000),
+    }));
+
+/// As of the last `Event::Generator`.
+pub fn generator() -> GeneratorStatus {
+    GENERATOR.lock(|g| g.get())
 }
 
 pub enum TriggerChange {
@@ -798,8 +839,6 @@ pub enum Remote {
     Slope(Slope),
     /// In counts of the screen from the middle.
     Level(i8),
-    /// An index of `TEST_SIGNALS`.
-    TestSignal(u8),
     /// The zero calibration; refused if an input is not at 0 V.
     ZeroCalibration,
     /// Drops what the zero calibration found, in the flash too.
@@ -811,6 +850,7 @@ pub enum Remote {
     Waveform {
         channel: usize,
     },
+    Generator(GeneratorSet),
 }
 
 /// Why a `Remote` was not done.
@@ -824,6 +864,10 @@ pub enum Refused {
     NoSignal,
     /// There is no capture, or not of that channel.
     NoData,
+    /// The device has no generator.
+    Missing,
+    /// A value of the generator that cannot be set.
+    Range,
 }
 
 /// The answer to the last `Remote`. One asks at a time.
@@ -995,6 +1039,12 @@ struct Fpga {
     /// channel mode, the channel and the scale. Lost when the device is
     /// turned off.
     zero_trim: [[[i16; SCALES]; 2]; 2],
+    /// What the generator is set to, on a model that has one.
+    generator: Generator,
+    /// The FPGA said at start that there is a generator.
+    has_generator: bool,
+    /// The device is taken for one with a generator.
+    forced: bool,
 }
 
 impl Fpga {
@@ -1021,6 +1071,9 @@ impl Fpga {
             unsure: false,
             calibration: None,
             zero_trim: [[[0; SCALES]; 2]; 2],
+            generator: Generator::START,
+            has_generator: false,
+            forced: false,
         }
     }
 
@@ -1294,7 +1347,6 @@ impl Fpga {
             }
             for scale in 0..SCALES as u8 {
                 let mut settings = Settings::START;
-                settings.test_signal = keep.test_signal;
                 // No trigger comes from a flat line.
                 settings.trigger.force = true;
                 for (input, on) in settings.channels.iter_mut().zip(on) {
@@ -1496,22 +1548,118 @@ impl Fpga {
         }
     }
 
-    /// Sets the generator to the test signal. Its output is turned on by
-    /// the trigger and control register, after this.
-    fn test_signal(&mut self) {
-        let frequency = gen_frequency(self.settings.test_signal().0);
-        self.write(REG_GEN_FREQUENCY, &frequency.to_le_bytes());
-        self.write(REG_GEN_AMPLITUDE, &GEN_AMPLITUDE_1V.to_le_bytes());
-        self.write(REG_GEN_OFFSET, &GEN_OFFSET_1V.to_le_bytes());
-        // One period of a square wave, 16 bits a sample, high byte first,
-        // negated as the stock firmware writes it: the first half high.
+    /// The device has a generator, or is taken for one that has.
+    fn present(&self) -> bool {
+        self.has_generator || self.forced
+    }
+
+    /// What the generator is to put out. Without one it is kept a test
+    /// signal, see `Generator::limit`.
+    fn signal(&self) -> Generator {
+        self.generator
+    }
+
+    /// The trigger and control register: that of the trigger, and the
+    /// output of the generator on.
+    fn control(&self) -> u8 {
+        let output = if self.signal().output {
+            GENERATOR_ON
+        } else {
+            0
+        };
+        self.settings.trigger_register() | output
+    }
+
+    /// Asks the FPGA whether the device has a generator, as the stock
+    /// firmware does at start (`0x0801558c`): the output off, a wait,
+    /// and bit 6 of the status. Not the two bytes of the stock firmware
+    /// in the flash that say otherwise, see `docs/models.md`.
+    async fn detect_generator(&mut self) -> bool {
+        self.write(REG_TRIGGER, &[self.settings.trigger_register()]);
+        Timer::after(GENERATOR_SETTLE).await;
+        self.status().is_some_and(|s| s & STATUS_GENERATOR != 0)
+    }
+
+    fn write_frequency(&mut self) {
+        let word = awg::frequency_word(self.signal().frequency);
+        self.write(REG_GEN_FREQUENCY, &word.to_le_bytes());
+    }
+
+    /// Writes the amplitude, which is none while the output is off: the
+    /// stock firmware writes 0 when it turns the output off.
+    fn write_amplitude(&mut self) {
+        let signal = self.signal();
+        let correction = self.generator_correction();
+        let code = if signal.output {
+            awg::amplitude_code(signal.amplitude, correction)
+        } else {
+            0
+        };
+        self.write(REG_GEN_AMPLITUDE, &code.to_le_bytes());
+    }
+
+    fn write_offset(&mut self) {
+        let code = awg::offset_code(self.signal().offset, self.generator_correction());
+        self.write(REG_GEN_OFFSET, &code.to_le_bytes());
+    }
+
+    /// Writes one period of the wave: 16 bits a sample, the high byte
+    /// first, negated.
+    fn write_table(&mut self) {
+        let signal = self.signal();
         self.cs.set_low();
         let _ = self.spi.blocking_write(&WAVE_TABLE);
-        for i in 0..GEN_SAMPLES {
-            let sample: i16 = if i <= GEN_SAMPLES / 2 { -32767 } else { 32767 };
-            let _ = self.spi.blocking_write(&sample.to_be_bytes());
+        for i in 0..awg::SAMPLES {
+            let _ = self.spi.blocking_write(&signal.table_bytes(i));
         }
         self.cs.set_high();
+    }
+
+    /// Tells the screen and the remote control what there is of a
+    /// generator; `on` is whether its screen is.
+    async fn publish(&self, on: bool) {
+        let status = GeneratorStatus {
+            present: self.present(),
+            forced: self.forced,
+            on,
+            settings: self.signal(),
+        };
+        GENERATOR.lock(|g| g.set(status));
+        EVENTS.send(Event::Generator).await;
+    }
+
+    /// The factors of the generator from the calibration.
+    fn generator_correction(&self) -> awg::Correction {
+        self.calibration
+            .as_ref()
+            .map_or(awg::Correction::NONE, |c| c.generator())
+    }
+
+    /// Writes what is other in the generator than `old` was, as the
+    /// stock firmware does for each of its settings: the frequency, the
+    /// amplitude or the offset alone; for another wave type the
+    /// frequency, the table and the output bit; for another shape the
+    /// table and the output bit; for the output the amplitude and the
+    /// bit.
+    fn change_generator(&mut self, old: Generator) {
+        let new = self.signal();
+        let wave = new.wave != old.wave;
+        if wave || new.frequency != old.frequency {
+            self.write_frequency();
+        }
+        if new.amplitude != old.amplitude || new.output != old.output {
+            self.write_amplitude();
+        }
+        if new.offset != old.offset {
+            self.write_offset();
+        }
+        let shape = (new.duty, new.symmetry, new.trapezoid);
+        if wave || shape != (old.duty, old.symmetry, old.trapezoid) {
+            self.write_table();
+            self.write_trigger();
+        } else if new.output != old.output {
+            self.write_trigger();
+        }
     }
 
     /// Writes an input stage register the way the stock firmware does:
@@ -1546,7 +1694,7 @@ impl Fpga {
 
     /// Writes the trigger and control register.
     fn write_trigger(&mut self) {
-        self.write(REG_TRIGGER, &[self.settings.trigger_register()]);
+        self.write(REG_TRIGGER, &[self.control()]);
     }
 
     /// The trigger level of `settings` as the FPGA is to have it, in ADC
@@ -1584,10 +1732,14 @@ impl Fpga {
         self.write_level();
     }
 
-    /// Sets the generator anew and turns its output on again, as the
-    /// stock firmware does after any change of it.
-    fn set_test_signal(&mut self) {
-        self.test_signal();
+    /// Sets all of the generator, in the order of the stock firmware at
+    /// start (`0x080155ce`): amplitude, offset, frequency, the table,
+    /// and the output bit.
+    fn set_generator(&mut self) {
+        self.write_amplitude();
+        self.write_offset();
+        self.write_frequency();
+        self.write_table();
         self.write_trigger();
     }
 
@@ -1599,7 +1751,7 @@ impl Fpga {
         self.input_stage(0, REG_CH1).await;
         self.input_stage(1, REG_CH2).await;
 
-        self.set_test_signal();
+        self.set_generator();
         self.write_level();
         self.write_offsets();
     }
@@ -1628,9 +1780,6 @@ impl Fpga {
     async fn apply(&mut self, new: Settings, running: bool) {
         let old = self.settings;
         self.settings = new;
-        if new.test_signal != old.test_signal {
-            self.set_test_signal();
-        }
         if !running {
             return;
         }
@@ -2048,6 +2197,131 @@ async fn run(
     }
 }
 
+/// What the scope stands still for: the multimeter, the screen of the
+/// generator, and whether it ran before and is to run again after.
+struct Standby {
+    meter: bool,
+    awg: bool,
+    resume: bool,
+}
+
+/// The LEDs of `Run/Stop` with the screen of the generator on, as in the
+/// stock firmware: the one of the run while the output is on, the other
+/// while it is off.
+fn generator_leds(fpga: &Fpga, led_run: &mut Output<'static>, led_stop: &mut Output<'static>) {
+    let output = fpga.generator.output;
+    led_run.set_level(output.into());
+    led_stop.set_level((!output).into());
+}
+
+/// Does what is asked of the generator: sets it, writes what changed to
+/// the FPGA, enters or leaves its screen, for which the scope stands
+/// still as for the multimeter, and tells the screen.
+async fn ask_generator(
+    fpga: &mut Fpga,
+    set: GeneratorSet,
+    standby: &mut Standby,
+    running: &mut bool,
+    state: &mut State,
+    led_run: &mut Output<'static>,
+    led_stop: &mut Output<'static>,
+) -> Result<(), Refused> {
+    let old = fpga.signal();
+    let was = fpga.present();
+    let mut on = standby.awg;
+    match set {
+        GeneratorSet::Force(force) => {
+            fpga.forced = force;
+            println!(
+                "generator: {}",
+                if force {
+                    "taken for one that is there"
+                } else {
+                    "as the FPGA says"
+                }
+            );
+        }
+        GeneratorSet::Reset => fpga.generator = Generator::START,
+        GeneratorSet::Mode(mode) => on = mode,
+        // Without a generator only what the test signal has: its
+        // frequency and its duty cycle. What it is anyway is not
+        // refused.
+        GeneratorSet::Step { parameter, .. } | GeneratorSet::Value(parameter, _)
+            if !was && !awg::TEST_PARAMETERS.contains(&parameter) =>
+        {
+            return Err(Refused::Missing);
+        }
+        GeneratorSet::Output(Some(true)) | GeneratorSet::Wave(Some(Wave::Square)) if !was => {}
+        GeneratorSet::Output(_) | GeneratorSet::Wave(_) if !was => {
+            return Err(Refused::Missing);
+        }
+        GeneratorSet::Output(output) => {
+            fpga.generator.output = output.unwrap_or(!fpga.generator.output)
+        }
+        GeneratorSet::Wave(wave) => {
+            let wave = wave.unwrap_or(fpga.generator.wave.step(true));
+            fpga.generator.set_wave(wave);
+        }
+        GeneratorSet::Step {
+            parameter,
+            up,
+            step,
+        } => fpga.generator.step(parameter, up, step),
+        GeneratorSet::Value(parameter, value) => fpga
+            .generator
+            .set(parameter, value)
+            .map_err(|_| Refused::Range)?,
+    }
+    if !fpga.present() {
+        fpga.generator.limit();
+    }
+    let new = fpga.signal();
+    if new != old {
+        println!(
+            "generator: {} {} Hz, {} mV, offset {} mV, duty {} %, symmetry {} %, trapezoid {} {} {} %, output {}",
+            new.wave.name(),
+            new.frequency,
+            new.amplitude,
+            new.offset,
+            new.duty,
+            new.symmetry,
+            new.trapezoid[0],
+            new.trapezoid[1],
+            new.trapezoid[2],
+            if new.output { "on" } else { "off" }
+        );
+        // With or without a generator: all of it.
+        if fpga.present() == was {
+            fpga.change_generator(old);
+        } else {
+            fpga.set_generator();
+        }
+    }
+    if on != standby.awg {
+        standby.awg = on;
+        if standby.meter {
+            // The scope stands still already, and goes on when the
+            // multimeter is left.
+        } else if on {
+            standby.resume = *running;
+            *running = false;
+            *state = State::Stopped;
+            println!("scope: stopped for the generator");
+        } else {
+            if standby.resume && !*running {
+                *running = true;
+                *state = State::Waiting;
+            }
+            run(fpga, led_run, led_stop, *running).await;
+        }
+    }
+    if standby.awg {
+        generator_leds(fpga, led_run, led_stop);
+    }
+    fpga.publish(standby.awg).await;
+    Ok(())
+}
+
 /// Does the zero calibration and goes on as before: tells the screen
 /// that it runs and how it went, and drops the keys pressed meanwhile.
 async fn zero(fpga: &mut Fpga, samples: &mut [u8; MEMORY], running: bool) -> bool {
@@ -2214,6 +2488,10 @@ pub async fn task(pins: Pins) {
     if let Some(trim) = crate::storage::zero_trim() {
         fpga.zero_trim = trim;
     }
+    let saved = crate::storage::settings();
+    if let Some(saved) = saved {
+        fpga.generator = saved.generator;
+    }
     let mut led_run = pins.led_run;
     let mut led_stop = pins.led_stop;
     // Held for good: dropping it would turn PB4 into an input.
@@ -2257,22 +2535,51 @@ pub async fn task(pins: Pins) {
         None => println!("FPGA status at start: no answer"),
     }
 
+    fpga.has_generator = fpga.detect_generator().await;
+    println!(
+        "generator: {}",
+        if fpga.has_generator {
+            "there is one"
+        } else {
+            "none, the output has the test signal"
+        }
+    );
+
+    if !fpga.present() {
+        fpga.generator.limit();
+    }
+
     fpga.set_up().await;
     fpga.start();
     let mut running = true;
     led_stop.set_low();
     led_run.set_high();
     println!("scope: running");
-    // The multimeter is on, and whether the scope ran when it was
-    // entered.
-    let mut suspended = false;
-    let mut resume = false;
+    // What the scope stands still for.
+    let mut standby = Standby {
+        meter: false,
+        awg: false,
+        resume: false,
+    };
+    let mut state = State::Waiting;
+    // The screen of the generator, if it was on when the device was
+    // turned off.
+    let at_start = GeneratorSet::Mode(saved.is_some_and(|s| s.awg));
+    let _ = ask_generator(
+        &mut fpga,
+        at_start,
+        &mut standby,
+        &mut running,
+        &mut state,
+        &mut led_run,
+        &mut led_stop,
+    )
+    .await;
 
     let mut status = None;
     let mut last: Option<Capture> = None;
     // The capture that `samples` holds, if it is a good one.
     let mut held: Option<Capture> = None;
-    let mut state = State::Waiting;
     // What the screen was told, and when.
     let mut state_sent = (State::Stopped, Instant::now());
     // When the last capture came, or a command.
@@ -2292,8 +2599,10 @@ pub async fn task(pins: Pins) {
 
         while let Ok(command) = COMMANDS.try_receive() {
             heard = Instant::now();
-            // The keys of the scope are not for the multimeter. The test
-            // signal is in the settings list, which it has too.
+            // The keys of the scope are not for the multimeter nor for
+            // the generator. The test signal is in the settings list,
+            // which they have too.
+            let suspended = standby.meter || standby.awg;
             if suspended
                 && !matches!(
                     command,
@@ -2301,6 +2610,7 @@ pub async fn task(pins: Pins) {
                         | Command::Hold(_)
                         | Command::Remote(_)
                         | Command::TestSignal
+                        | Command::Generator(_)
                 )
             {
                 continue;
@@ -2317,29 +2627,56 @@ pub async fn task(pins: Pins) {
                 }
                 // The LEDs are as in the stock firmware: the multimeter
                 // measures, so the one of the run is on.
-                Command::Suspend(true) if !suspended => {
-                    suspended = true;
-                    resume = running;
-                    running = false;
-                    state = State::Stopped;
+                Command::Suspend(true) if !standby.meter => {
+                    standby.meter = true;
+                    // The multimeter takes the place of the generator's
+                    // screen, for which the scope stands still already.
+                    if standby.awg {
+                        standby.awg = false;
+                        fpga.publish(false).await;
+                    } else {
+                        standby.resume = running;
+                        running = false;
+                        state = State::Stopped;
+                    }
                     led_stop.set_low();
                     led_run.set_high();
                     println!("scope: stopped for the multimeter");
                 }
-                Command::Suspend(false) if suspended => {
-                    suspended = false;
-                    if resume && !running {
-                        running = true;
-                        state = State::Waiting;
+                Command::Suspend(false) if standby.meter => {
+                    standby.meter = false;
+                    if standby.awg {
+                        // The screen of the generator was asked for
+                        // meanwhile.
+                        generator_leds(&fpga, &mut led_run, &mut led_stop);
+                    } else {
+                        if standby.resume && !running {
+                            running = true;
+                            state = State::Waiting;
+                        }
+                        run(&mut fpga, &mut led_run, &mut led_stop, running).await;
                     }
-                    run(&mut fpga, &mut led_run, &mut led_stop, running).await;
                 }
                 Command::Suspend(_) => {}
                 Command::Hold(hold) => {
-                    if suspended {
+                    if standby.meter {
                         led_run.set_level((!hold).into());
                         led_stop.set_level(hold.into());
                     }
+                }
+                Command::Generator(set) => {
+                    // What a model without a generator does not have is
+                    // not on its keys.
+                    let _ = ask_generator(
+                        &mut fpga,
+                        set,
+                        &mut standby,
+                        &mut running,
+                        &mut state,
+                        &mut led_run,
+                        &mut led_stop,
+                    )
+                    .await;
                 }
                 Command::ZeroCalibration => {
                     zero(&mut fpga, &mut samples, running).await;
@@ -2371,7 +2708,20 @@ pub async fn task(pins: Pins) {
                     // Whether it is to run after this, if that is asked.
                     let mut run_to = None;
                     let result = match remote {
-                        // Not while the multimeter is on.
+                        Remote::Generator(set) => {
+                            ask_generator(
+                                &mut fpga,
+                                set,
+                                &mut standby,
+                                &mut running,
+                                &mut state,
+                                &mut led_run,
+                                &mut led_stop,
+                            )
+                            .await
+                        }
+                        // Not while the multimeter or the generator is
+                        // on the screen.
                         Remote::Run(true)
                         | Remote::Single
                         | Remote::ZeroCalibration
@@ -2469,10 +2819,6 @@ pub async fn task(pins: Pins) {
                             new.trigger.level = level.clamp(-LEVEL_LIMIT, LEVEL_LIMIT);
                             Ok(())
                         }
-                        Remote::TestSignal(signal) => {
-                            new.test_signal = signal.min(TEST_SIGNALS.len() as u8 - 1);
-                            Ok(())
-                        }
                         Remote::Waveform { channel } => {
                             fpga.waveform(&samples, held.as_ref(), channel)
                         }
@@ -2531,7 +2877,7 @@ pub async fn task(pins: Pins) {
                         }
                         if new != old {
                             println!(
-                                "scope: set by remote: CH1 {} {} {}, CH2 {} {} {}, {}/div, trigger on CH{}, {}, {}, level {}, position {}, roll {}, test signal {}",
+                                "scope: set by remote: CH1 {} {} {}, CH2 {} {} {}, {}/div, trigger on CH{}, {}, {}, level {}, position {}, roll {}",
                                 if new.channels[0].on { "on" } else { "off" },
                                 new.channels[0].scale_name(),
                                 new.channels[0].coupling.name(),
@@ -2544,8 +2890,7 @@ pub async fn task(pins: Pins) {
                                 new.trigger.sweep.name(),
                                 new.trigger.level,
                                 new.position,
-                                new.roll,
-                                new.test_signal_name()
+                                new.roll
                             );
                             EVENTS.send(Event::Settings(new)).await;
                         }
@@ -2701,14 +3046,27 @@ pub async fn task(pins: Pins) {
                     }
                     EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
+                // The output has the generator's signal, if there is one.
+                Command::TestSignal if fpga.present() => {}
+                // The generator is not part of an acquisition: it is set
+                // while stopped too, and nothing is started anew.
                 Command::TestSignal => {
-                    fpga.settings.test_signal =
-                        (fpga.settings.test_signal + 1) % TEST_SIGNALS.len() as u8;
-                    println!("scope: test signal {}", fpga.settings.test_signal_name());
-                    // The generator is not part of an acquisition: it is
-                    // set while stopped too, and nothing is started anew.
-                    fpga.set_test_signal();
-                    EVENTS.send(Event::Settings(fpga.settings)).await;
+                    let now = fpga.generator.frequency;
+                    let next = TEST_FREQUENCIES
+                        .into_iter()
+                        .find(|&hz| hz > now)
+                        .unwrap_or(TEST_FREQUENCIES[0]);
+                    let set = GeneratorSet::Value(Parameter::Frequency, next as i32);
+                    let _ = ask_generator(
+                        &mut fpga,
+                        set,
+                        &mut standby,
+                        &mut running,
+                        &mut state,
+                        &mut led_run,
+                        &mut led_stop,
+                    )
+                    .await;
                 }
                 Command::Position { .. } | Command::PositionMiddle => {
                     let old = fpga.settings.position;
@@ -2821,7 +3179,7 @@ pub async fn task(pins: Pins) {
                         trigger.level,
                         fpga.settings.trigger_level_mv(),
                         fpga.trigger_level(&fpga.settings),
-                        fpga.settings.trigger_register()
+                        fpga.control()
                     );
                     if running {
                         fpga.set_trigger();

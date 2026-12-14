@@ -17,6 +17,7 @@ use embassy_stm32::pac;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
+use crate::awg::{Generator, Wave};
 use crate::fpga::{self, Coupling, Input, Settings, Slope, Sweep, Trigger};
 use crate::println;
 use crate::timebase;
@@ -348,14 +349,22 @@ pub struct Saved {
     pub meter: bool,
     /// The function of the multimeter: which of `dmm::Function::ALL`.
     pub function: u8,
+    /// The screen of the generator is on, and not the scope.
+    pub awg: bool,
+    /// What the generator is set to, or the test signal of a model
+    /// without one.
+    pub generator: Generator,
 }
 
 /// The version of the record of the settings: another one when what
 /// `Saved::bytes` writes changes. A record of another version is not
 /// read, and the settings are those of the start.
-const SETTINGS_VERSION: u8 = 3;
-const SETTINGS_BYTES: usize = 26;
+const SETTINGS_VERSION: u8 = 5;
+const SETTINGS_BYTES: usize = 2 * INPUT_BYTES + SCOPE_BYTES + GENERATOR_BYTES;
 const INPUT_BYTES: usize = 5;
+/// The bytes after those of the inputs, to those of the generator.
+const SCOPE_BYTES: usize = 15;
+const GENERATOR_BYTES: usize = 16;
 
 impl Saved {
     fn bytes(&self) -> [u8; SETTINGS_BYTES] {
@@ -375,9 +384,30 @@ impl Saved {
             ]);
         }
         let position = s.position.to_le_bytes();
-        bytes[2 * INPUT_BYTES..].copy_from_slice(&[
+        let generator = &self.generator;
+        let frequency = generator.frequency.to_le_bytes();
+        let amplitude = generator.amplitude.to_le_bytes();
+        let offset = generator.offset.to_le_bytes();
+        bytes[2 * INPUT_BYTES + SCOPE_BYTES..].copy_from_slice(&[
+            u8::from(self.awg),
+            u8::from(generator.output),
+            generator.wave.index(),
+            frequency[0],
+            frequency[1],
+            frequency[2],
+            frequency[3],
+            amplitude[0],
+            amplitude[1],
+            offset[0],
+            offset[1],
+            generator.duty,
+            generator.symmetry,
+            generator.trapezoid[0],
+            generator.trapezoid[1],
+            generator.trapezoid[2],
+        ]);
+        bytes[2 * INPUT_BYTES..2 * INPUT_BYTES + SCOPE_BYTES].copy_from_slice(&[
             s.timebase,
-            s.test_signal,
             // One byte for the mode: 2 is X-Y.
             if s.xy { 2 } else { u8::from(s.roll) },
             s.trigger.source,
@@ -431,7 +461,6 @@ impl Saved {
         let channels = [input(&bytes[..INPUT_BYTES])?, input(&bytes[INPUT_BYTES..])?];
         let [
             timebase,
-            test_signal,
             roll,
             source,
             slope,
@@ -446,10 +475,42 @@ impl Saved {
             persistence,
             meter,
             function,
-        ] = bytes[2 * INPUT_BYTES..]
+        ] = bytes[2 * INPUT_BYTES..2 * INPUT_BYTES + SCOPE_BYTES]
         else {
             return None;
         };
+        let [
+            awg,
+            output,
+            wave,
+            f0,
+            f1,
+            f2,
+            f3,
+            a0,
+            a1,
+            o0,
+            o1,
+            duty,
+            symmetry,
+            rise,
+            high,
+            fall,
+        ] = bytes[2 * INPUT_BYTES + SCOPE_BYTES..]
+        else {
+            return None;
+        };
+        let generator = Generator {
+            output: flag(output)?,
+            wave: *Wave::ALL.get(usize::from(wave))?,
+            frequency: u32::from_le_bytes([f0, f1, f2, f3]),
+            amplitude: u16::from_le_bytes([a0, a1]),
+            offset: i16::from_le_bytes([o0, o1]),
+            duty,
+            symmetry,
+            trapezoid: [rise, high, fall],
+        };
+        generator.valid().then_some(())?;
         let level = level as i8;
         let position = i16::from_le_bytes([position_low, position_high]);
         let (roll, xy) = match roll {
@@ -460,7 +521,6 @@ impl Saved {
             && (!xy || (channels[0].on && channels[1].on))
             && timebase <= timebase::SLOWEST
             && (!roll || timebase >= timebase::SCAN_FROM)
-            && usize::from(test_signal) < fpga::TEST_SIGNALS.len()
             && source < 2
             && level.abs() <= fpga::LEVEL_LIMIT
             && position.abs() <= fpga::POSITION_LIMIT
@@ -474,7 +534,6 @@ impl Saved {
             settings: Settings {
                 channels,
                 timebase,
-                test_signal,
                 roll,
                 xy,
                 trigger: Trigger {
@@ -502,6 +561,8 @@ impl Saved {
             persistence,
             meter: flag(meter)?,
             function,
+            awg: flag(awg)?,
+            generator,
         })
     }
 }
@@ -601,7 +662,10 @@ pub fn zero_trim() -> Option<ZeroTrim> {
 pub fn save_settings() {
     let (backlight, measure, channel, persistence) = ui::saved();
     let meter = dmm::status();
+    let generator = fpga::generator();
     let saved = Saved {
+        awg: generator.on && !meter.on,
+        generator: generator.settings,
         meter: meter.on,
         function: meter.function.index(),
         settings: fpga::status().settings,
