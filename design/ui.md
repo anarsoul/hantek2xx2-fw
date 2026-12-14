@@ -116,7 +116,9 @@ Rules:
   last seconds of readings at the bottom. `F1`–`F4`: function, range
   (auto/manual), hold, relative. Built so far (`src/ui/meter.rs`): the
   reading in digits of seven segments with its unit, the function and
-  `AUTO` above; `F1` the function, `F2` AC or DC. The chip chooses the
+  `AUTO` above, the minimum and the maximum below; `F1` the function,
+  `F2` AC or DC, `F3` relative, `F4` a new minimum and maximum,
+  `Run/Stop` hold. No strip chart. The chip chooses the
   range; whether its RANGE key can be reached is not known, see
   `docs/dmm.md`.
 - AWG: a list of parameters (type, frequency, amplitude, offset, duty

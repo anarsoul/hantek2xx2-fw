@@ -135,11 +135,16 @@ enum Cmd {
     /// The next one.
     Read,
     Packet,
+    Hold,
+    Relative,
+    /// The least and the most reading.
+    Statistics,
+    StatisticsReset,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 71] = [
+const COMMANDS: [(&str, Cmd); 75] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -214,6 +219,10 @@ const COMMANDS: [(&str, Cmd); 71] = [
     ("FETCh", Cmd::Measure),
     ("READ", Cmd::Read),
     ("SYSTem:DMM:PACKet", Cmd::Packet),
+    ("SYSTem:DMM:HOLD", Cmd::Hold),
+    ("SYSTem:DMM:RELative", Cmd::Relative),
+    ("SYSTem:DMM:STATistics", Cmd::Statistics),
+    ("SYSTem:DMM:STATistics:RESet", Cmd::StatisticsReset),
 ];
 
 /// A function of the multimeter as `FUNC?` names it: the header of its
@@ -1096,6 +1105,37 @@ impl Scpi {
                     None => self.answer().write_str(OVERLOAD),
                 };
             }
+            (Cmd::Hold, false) => {
+                let hold = on_off(value()?)?;
+                if !dmm::status().on {
+                    return Err(CONFLICT);
+                }
+                meter(dmm::Command::Hold(hold)).await;
+            }
+            (Cmd::Hold, true) => {
+                let _ = write!(self.answer(), "{}", u8::from(dmm::status().hold));
+            }
+            // Not without a reading to take for the reference.
+            (Cmd::Relative, false) => {
+                let relative = on_off(value()?)?;
+                meter(dmm::Command::Relative(relative)).await;
+                if dmm::status().relative != relative {
+                    return Err(NO_DATA);
+                }
+            }
+            (Cmd::Relative, true) => {
+                let _ = write!(self.answer(), "{}", u8::from(dmm::status().relative));
+            }
+            (Cmd::Statistics, true) => {
+                let (min, max) = dmm::status().extremes.ok_or(NO_DATA)?;
+                let _ = write!(
+                    self.answer(),
+                    "{},{}",
+                    Sci(i64::from(min.0), min.1),
+                    Sci(i64::from(max.0), max.1)
+                );
+            }
+            (Cmd::StatisticsReset, false) => meter(dmm::Command::ResetExtremes).await,
             (Cmd::Packet, true) => {
                 let frame = dmm::status().frame.ok_or(NO_DATA)?;
                 let out = self.answer();

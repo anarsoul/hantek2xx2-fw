@@ -169,9 +169,15 @@ entered. Other than the stock firmware it
 - holds PB15 low while the multimeter is off (the compare value is the whole
   period, as in the stock firmware; which level that is there was not read).
 
-The scope is stopped while the multimeter is on. So far it is entered and
-set over SCPI only, see [scpi.md](scpi.md), and the frames are printed on
+The scope is stopped while the multimeter is on. The frames are printed on
 the console as `[dmm ..]` with what they show.
+
+A reading with the unit A is multiplied by the factor of its range, as
+above: `A_Cal_Factor` without a prefix, `DCMA_Cal_Factor` or
+`ACMA_Cal_Factor` with `m`, each 1 if its flag is not 1 or it is not within
+0.8 to 1.2. The hold, the relative mode and the minimum and maximum are
+done by the processor; the HOLD and REL keys of the chip are not used, and
+whether they are connected is not known.
 
 Seen on a device (a 2C72, processor of kind 3), with nothing at the inputs:
 frames come at once after the multimeter is entered, and every one of the

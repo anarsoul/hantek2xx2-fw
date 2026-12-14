@@ -20,7 +20,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use crate::fpga::{self, Coupling, Input, Settings, Slope, Sweep, Trigger};
 use crate::println;
 use crate::timebase;
-use crate::{buzzer, ui};
+use crate::{buzzer, dmm, ui};
 
 /// The first of the pages: the start of what the stock firmware leaves
 /// blank after its saved data.
@@ -344,13 +344,17 @@ pub struct Saved {
     pub channel: u8,
     /// Which of `ui::PERSISTENCE`.
     pub persistence: u8,
+    /// The multimeter is on, and not the scope.
+    pub meter: bool,
+    /// The function of the multimeter: which of `dmm::Function::ALL`.
+    pub function: u8,
 }
 
 /// The version of the record of the settings: another one when what
 /// `Saved::bytes` writes changes. A record of another version is not
 /// read, and the settings are those of the start.
-const SETTINGS_VERSION: u8 = 2;
-const SETTINGS_BYTES: usize = 24;
+const SETTINGS_VERSION: u8 = 3;
+const SETTINGS_BYTES: usize = 26;
 const INPUT_BYTES: usize = 5;
 
 impl Saved {
@@ -395,6 +399,8 @@ impl Saved {
             self.measure,
             self.channel,
             self.persistence,
+            u8::from(self.meter),
+            self.function,
         ]);
         bytes
     }
@@ -438,6 +444,8 @@ impl Saved {
             measure,
             channel,
             persistence,
+            meter,
+            function,
         ] = bytes[2 * INPUT_BYTES..]
         else {
             return None;
@@ -459,7 +467,8 @@ impl Saved {
             && (1..=ui::BACKLIGHT_STEPS).contains(&backlight)
             && measure < ui::MEASURE_SETS
             && channel < 2
-            && usize::from(persistence) < ui::PERSISTENCE.len();
+            && usize::from(persistence) < ui::PERSISTENCE.len()
+            && usize::from(function) < dmm::Function::ALL.len();
         good.then_some(())?;
         Some(Self {
             settings: Settings {
@@ -491,6 +500,8 @@ impl Saved {
             measure,
             channel,
             persistence,
+            meter: flag(meter)?,
+            function,
         })
     }
 }
@@ -589,7 +600,10 @@ pub fn zero_trim() -> Option<ZeroTrim> {
 /// is turned off; it takes a few ms, and 40 ms more when a page is full.
 pub fn save_settings() {
     let (backlight, measure, channel, persistence) = ui::saved();
+    let meter = dmm::status();
     let saved = Saved {
+        meter: meter.on,
+        function: meter.function.index(),
         settings: fpga::status().settings,
         backlight,
         sound: buzzer::sound(),

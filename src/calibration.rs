@@ -150,6 +150,30 @@ impl Calibration {
         (0.8..=1.2).contains(&gain).then_some(gain)
     }
 
+    /// The factors of the current ranges of the multimeter, in 1/1024:
+    /// of A, of DC mA and of AC mA. As in the stock firmware, one that
+    /// the UFM does not have, by its flag, or that is not within 0.8 to
+    /// 1.2 is 1.
+    pub fn current_factors(&self) -> [u16; 3] {
+        let factor = |has: bool, at: usize| {
+            let factor = self.f32_at(at);
+            if has && (0.8..=1.2).contains(&factor) {
+                (factor * 1024.0 + 0.5) as u16
+            } else {
+                1024
+            }
+        };
+        let current = self.has_current();
+        [
+            factor(
+                self.has_param() && self.record[PARAM + DMM_FLAG] == 1,
+                PARAM + A_FACTOR,
+            ),
+            factor(current && self.record[CURRENT] == 1, CURRENT + 4),
+            factor(current && self.record[CURRENT + 8] == 1, CURRENT + 12),
+        ]
+    }
+
     /// Where the samples of a channel are with coupling GND, from the
     /// middle, as the self-calibration measured it with both channels on.
     /// `None` if the UFM has no `CaliResult` or the value is none a sample

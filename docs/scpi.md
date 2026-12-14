@@ -232,6 +232,12 @@ The names are those of OpenOSC. The `DMM` and `Scope` keys do what
 | `MEAS?`, `FETC?` | Answers the last reading in V, A, ohm or F, for example `1.234e+00`. Answers `9.9e+37` if the reading is over the range, which an open input is in resistance, continuity and the diode test. |
 | `READ?` | Waits for the next reading, 2 s at the most, and answers it. |
 | `SYST:DMM:PACK?` | Answers the last frame of the multimeter chip, 14 bytes as 28 hexadecimal digits. |
+| `SYST:DMM:HOLD ON\|OFF` | Holds the reading, or releases it. The `Run/Stop` key does the same. Gives error `-221` in the oscilloscope mode. |
+| `SYST:DMM:HOLD?` | Answers `1` while the reading is held, `0` otherwise. |
+| `SYST:DMM:REL ON\|OFF` | Takes the present reading as the reference and shows the difference to it, or shows the readings again. Gives error `-230` if there is no reading. |
+| `SYST:DMM:REL?` | Answers `1` in the relative mode, `0` otherwise. |
+| `SYST:DMM:STAT?` | Answers the minimum and the maximum reading, for example `1.2e-02,3.3e+00`. Gives error `-230` if there was no reading. |
+| `SYST:DMM:STAT:RES` | Starts the minimum and the maximum anew. |
 
 A function takes up to 2 s to be set, and the reply to the next query
 comes after that. The multimeter chooses the range by itself. A function
@@ -243,7 +249,12 @@ function was selected. `*RST` selects the oscilloscope and DC voltage.
 is selected; the settings of the oscilloscope can be changed and are in
 force when it is selected again.
 
-The multimeter chip sends about three readings a second.
+The multimeter chip sends about three readings a second. `MEAS?` and
+`READ?` answer the reading as the screen shows it: held, and as the
+difference to the reference in the relative mode. A new function ends the
+hold and the relative mode and starts the minimum and the maximum anew; so
+does a change of the relative mode for the minimum and the maximum. The
+mode and the function are saved with the settings.
 
 > **The USB port is not isolated from the multimeter inputs either.** Do
 > not measure a circuit that has another ground potential with the cable
@@ -252,8 +263,8 @@ The multimeter chip sends about three readings a second.
 ## Not there yet
 
 `TFORce`, `TRIG:POS`,
-`SYST:REM`, measurements, `WAV:POIN`, `AUTO`, `RANGE`, `SYST:DMM:HOLD`,
-`SYST:DMM:REL` and the other commands of the multimeter, and
+`SYST:REM`, measurements, `WAV:POIN`, `AUTO`, `RANGE` and the other
+commands of the multimeter, and
 everything of the generator. They answer `-113`.
 
 ## How it is made

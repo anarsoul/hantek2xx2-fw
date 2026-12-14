@@ -13,7 +13,7 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
-use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, draw_label};
+use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, Si, draw_label};
 use super::theme::{AREA_HEIGHT, AREA_TOP, BACKGROUND, TEXT, TEXT_DIM};
 use crate::dmm::{self, Function, Unit};
 use crate::lcd::{self, Lcd};
@@ -47,8 +47,19 @@ const NAME_TOP: i32 = AREA_TOP + 10;
 const AUTO_CHARS: usize = 4;
 const AUTO_LEFT: i32 = lcd::WIDTH as i32 - NAME_LEFT - AUTO_CHARS as i32 * CHAR_WIDTH * NAME_SCALE;
 
+/// `REL`, left of `AUTO`.
+const REL_LEFT: i32 = AUTO_LEFT - 4 * CHAR_WIDTH * NAME_SCALE;
+
+/// The least and the most reading, side by side under the digits.
+const EXTREME_CHARS: usize = 13;
+const EXTREME_PITCH: i32 = lcd::WIDTH as i32 / 2;
+const EXTREMES_LEFT: i32 = 2;
+const EXTREMES_TOP: i32 = DIGITS_TOP + HEIGHT + 14;
+
 /// The middle segment in every digit: no reading yet.
 const WAITING: u8 = 0x20;
+/// The bit of the minus sign and of the decimal point.
+const POINT: u8 = 0x08;
 
 /// Two characters the font does not have, as its characters are: six
 /// columns, the highest bit of the six the left one, twelve rows.
@@ -203,6 +214,78 @@ fn unit(reading: &dmm::Reading) -> [char; UNIT_CHARS] {
     chars
 }
 
+/// A few characters, of any kind, that are written as text is.
+struct Chars<const N: usize> {
+    chars: [char; N],
+    len: usize,
+}
+
+impl<const N: usize> Chars<N> {
+    fn of(args: core::fmt::Arguments) -> [char; N] {
+        let mut chars = Self {
+            chars: [' '; N],
+            len: 0,
+        };
+        // What does not fit is dropped.
+        let _ = core::fmt::write(&mut chars, args);
+        chars.chars
+    }
+}
+
+impl<const N: usize> core::fmt::Write for Chars<N> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        for character in s.chars() {
+            if self.len < N {
+                // The prefix as the unit of the reading has it.
+                self.chars[self.len] = if character == 'u' { 'µ' } else { character };
+                self.len += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The least or the most reading with its name: "Min -1.234 kΩ".
+fn extreme(name: &str, value: Option<dmm::Value>, unit: Unit) -> [char; EXTREME_CHARS] {
+    let Some((value, exponent)) = value else {
+        return Chars::of(format_args!("{}", name));
+    };
+    let unit = match unit {
+        Unit::Ohm => "Ω",
+        unit => unit.name(),
+    };
+    let size = Si {
+        value: u64::from(value.unsigned_abs()),
+        exponent,
+        unit: "",
+    };
+    let sign = if value < 0 { "-" } else { "" };
+    Chars::of(format_args!("{} {}{}{}", name, sign, size, unit))
+}
+
+/// The four digits of a number as segments, with the sign and the
+/// decimal point: what a frame would have for it, `0L` for none.
+fn segments(reading: &dmm::Reading) -> [u8; 4] {
+    let mut digits = match reading.digits {
+        Some(mut value) => {
+            let mut digits = [0; 4];
+            for digit in digits.iter_mut().rev() {
+                *digit = dmm::SEGMENTS[usize::from(value % 10)];
+                value /= 10;
+            }
+            digits
+        }
+        None => [0, dmm::SEGMENTS[0], dmm::SEGMENTS_L, 0],
+    };
+    if reading.negative {
+        digits[0] |= POINT;
+    }
+    if let 1..=3 = reading.decimals {
+        digits[4 - usize::from(reading.decimals)] |= POINT;
+    }
+    digits
+}
+
 /// What is on the screen.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Shown {
@@ -213,21 +296,32 @@ struct Shown {
     unit: [char; UNIT_CHARS],
     /// The chip chooses the range.
     auto: bool,
+    /// The difference to a reference is shown.
+    relative: bool,
+    /// The least and the most reading.
+    extremes: [[char; EXTREME_CHARS]; 2],
 }
 
 impl Shown {
     fn of(status: &dmm::Status) -> Self {
-        let digits = match status.frame {
-            Some(frame) => {
+        let digits = match (status.frame, status.reading) {
+            // Another number than the chip shows: a current with its
+            // factor, or the difference to the reference.
+            (_, Some(reading)) if status.processed => segments(&reading),
+            (Some(frame), _) => {
                 core::array::from_fn(|n| frame[1 + 2 * n] & 0x0f | (frame[2 + 2 * n] & 0x0f) << 4)
             }
-            None => [WAITING; 4],
+            (None, _) => [WAITING; 4],
         };
+        let of_unit = status.reading.map_or(Unit::None, |reading| reading.unit);
+        let (min, max) = status.extremes.unzip();
         Self {
             function: status.function,
             digits,
             unit: status.reading.as_ref().map_or([' '; UNIT_CHARS], unit),
             auto: status.reading.is_some_and(|reading| reading.auto),
+            relative: status.relative,
+            extremes: [extreme("Min", min, of_unit), extreme("Max", max, of_unit)],
         }
     }
 }
@@ -266,6 +360,10 @@ impl Meter {
             let name = name.chain(core::iter::repeat(' ')).take(NAME_CHARS);
             large(lcd, (NAME_LEFT, NAME_TOP), NAME_SCALE, name, TEXT);
         }
+        if old.map(|old| old.relative) != Some(new.relative) {
+            let text = if new.relative { "REL" } else { "   " };
+            large(lcd, (REL_LEFT, NAME_TOP), NAME_SCALE, text.chars(), TEXT);
+        }
         if old.map(|old| old.auto) != Some(new.auto) {
             let text = if new.auto { "AUTO" } else { "    " };
             large(
@@ -296,6 +394,18 @@ impl Meter {
                 new.unit.into_iter(),
                 TEXT,
             );
+        }
+        for (n, text) in new.extremes.into_iter().enumerate() {
+            if old.map(|old| old.extremes[n]) != Some(text) {
+                let x = EXTREMES_LEFT + n as i32 * EXTREME_PITCH;
+                large(
+                    lcd,
+                    (x, EXTREMES_TOP),
+                    NAME_SCALE,
+                    text.into_iter(),
+                    TEXT_DIM,
+                );
+            }
         }
     }
 }

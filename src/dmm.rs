@@ -15,7 +15,7 @@
 
 use core::cell::{Cell, RefCell};
 use core::fmt;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 
 use embassy_futures::select::{Either, select};
 use embassy_stm32::Peri;
@@ -91,6 +91,26 @@ enum Step {
 }
 
 impl Function {
+    /// In the order they are saved in: add at the end only.
+    pub const ALL: [Function; 11] = [
+        Function::DcV,
+        Function::AcV,
+        Function::DcMv,
+        Function::Resistance,
+        Function::Continuity,
+        Function::Diode,
+        Function::Capacitance,
+        Function::DcA,
+        Function::AcA,
+        Function::DcMa,
+        Function::AcMa,
+    ];
+
+    /// Which of `ALL` it is.
+    pub fn index(self) -> u8 {
+        Self::ALL.iter().position(|&f| f == self).unwrap_or(0) as u8
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Function::DcV => "DC V",
@@ -217,21 +237,63 @@ pub struct Reading {
 /// A digit from its seven segments, as the stock firmware knows them
 /// (`0x0802815c`); 10 is `L`, 11 a digit that is blank.
 fn digit(first: u8, second: u8) -> Option<u8> {
-    Some(match first & 7 | (second & 0x0f) << 4 {
-        0xd7 => 0,
-        0x50 => 1,
-        0xb5 => 2,
-        0xf1 => 3,
-        0x72 => 4,
-        0xe3 => 5,
-        0xe7 => 6,
-        0x51 => 7,
-        0xf7 => 8,
-        0xf3 => 9,
-        0x86 => 10,
-        0x00 => 11,
-        _ => return None,
-    })
+    match first & 7 | (second & 0x0f) << 4 {
+        SEGMENTS_L => Some(10),
+        0x00 => Some(11),
+        segments => SEGMENTS
+            .iter()
+            .position(|&digit| digit == segments)
+            .map(|digit| digit as u8),
+    }
+}
+
+/// The segments of the digits 0 to 9 and of `L` as a frame has them:
+/// the low nibble of the first byte of a digit without its bit 3, and
+/// the low nibble of the second in the high one.
+pub const SEGMENTS: [u8; 10] = [0xd7, 0x50, 0xb5, 0xf1, 0x72, 0xe3, 0xe7, 0x51, 0xf7, 0xf3];
+pub const SEGMENTS_L: u8 = 0x86;
+
+/// The most the four digits show.
+const DIGITS_MOST: i64 = 9999;
+
+/// The factors of the current ranges, in 1/1024: of A, of DC mA and of
+/// AC mA. See "Current ranges are rescaled by the MCU" in `docs/dmm.md`.
+static FACTORS: [AtomicU16; 3] = [
+    AtomicU16::new(1024),
+    AtomicU16::new(1024),
+    AtomicU16::new(1024),
+];
+
+/// Sets the factors of the current ranges, from the calibration.
+pub fn set_factors(factors: [u16; 3]) {
+    for (factor, value) in FACTORS.iter().zip(factors) {
+        factor.store(value, Ordering::Relaxed);
+    }
+}
+
+/// A number of ten to the power of `exponent`, as `Reading::value`
+/// gives it.
+pub type Value = (i32, i32);
+
+/// A value as a number of ten to the power of `exponent`, which is not
+/// above its own by more than the digits of a 64 bit number allow.
+fn scaled((value, own): Value, exponent: i32) -> i64 {
+    let value = i64::from(value);
+    match own - exponent {
+        0 => value,
+        up @ 1..=14 => value * 10i64.pow(up as u32),
+        15.. => value.signum() * i64::MAX / 2,
+        down => {
+            let by = 10i64.pow(down.unsigned_abs().min(18));
+            (value.abs() + by / 2) / by * value.signum()
+        }
+    }
+}
+
+/// Whether `a` is less than `b`.
+fn less(a: Value, b: Value) -> bool {
+    let exponent = a.1.min(b.1);
+    scaled(a, exponent) < scaled(b, exponent)
 }
 
 impl Reading {
@@ -296,10 +358,42 @@ impl Reading {
         })
     }
 
+    /// Multiplies a current by the factor of its range, as the stock
+    /// firmware does. Whether that changed it.
+    fn correct(&mut self) -> bool {
+        let factor = match (self.unit, self.prefix, self.ac) {
+            (Unit::Ampere, 0, _) => &FACTORS[0],
+            (Unit::Ampere, -3, false) => &FACTORS[1],
+            (Unit::Ampere, -3, true) => &FACTORS[2],
+            _ => return false,
+        };
+        let factor = u32::from(factor.load(Ordering::Relaxed));
+        match self.digits {
+            Some(digits) if factor != 1024 => {
+                let corrected = (u32::from(digits) * factor + 512) / 1024;
+                self.digits = Some(corrected.min(DIGITS_MOST as u32) as u16);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Makes it the difference to `reference`, with the decimal point
+    /// and the prefix it has. More than four digits is `L`, as is a
+    /// reading that is.
+    fn subtract(&mut self, reference: Value) {
+        let Some((value, exponent)) = self.value() else {
+            return;
+        };
+        let difference = i64::from(value) - scaled(reference, exponent);
+        self.negative = difference < 0;
+        self.digits = (difference.abs() <= DIGITS_MOST).then_some(difference.unsigned_abs() as u16);
+    }
+
     /// The reading as a whole number of a power of ten of the unit
     /// without a prefix: the number and the power. `None` if the digits
     /// show `L`.
-    pub fn value(&self) -> Option<(i32, i32)> {
+    pub fn value(&self) -> Option<Value> {
         let digits = i32::from(self.digits?);
         Some((
             if self.negative { -digits } else { digits },
@@ -374,6 +468,13 @@ pub enum Command {
     /// Applied at once if the multimeter is on, and when it is entered
     /// if not.
     Function(Function),
+    /// Keeps what is shown, or goes on. The `Run/Stop` key.
+    Hold(bool),
+    /// Shows the difference to the reading that is here now, or the
+    /// readings again. Not without a reading.
+    Relative(bool),
+    /// Begins the least and the most reading anew.
+    ResetExtremes,
 }
 
 pub static COMMANDS: Channel<CriticalSectionRawMutex, Command, 2> = Channel::new();
@@ -389,8 +490,18 @@ pub struct Status {
     /// The last frame, `None` if there was none since the function was
     /// set or for `SILENCE`.
     pub frame: Option<Frame>,
-    /// What that frame shows, `None` if it has a digit that is none.
+    /// What that frame shows, `None` if it has a digit that is none:
+    /// a current with the factor of its range, and the difference to
+    /// the reference if `relative`.
     pub reading: Option<Reading>,
+    /// `reading` is another number than the digits of `frame`.
+    pub processed: bool,
+    /// `frame` and `reading` are kept as they are.
+    pub hold: bool,
+    pub relative: bool,
+    /// The least and the most reading since the function was set, the
+    /// relative mode was changed or they were reset.
+    pub extremes: Option<(Value, Value)>,
     /// Frames since the start.
     pub frames: u32,
 }
@@ -400,6 +511,10 @@ static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::n
     function: Function::DcV,
     frame: None,
     reading: None,
+    processed: false,
+    hold: false,
+    relative: false,
+    extremes: None,
     frames: 0,
 }));
 
@@ -489,6 +604,12 @@ struct Dmm {
     restarts: u8,
     /// Frames with a digit that is none, since the start.
     bad: u32,
+    hold: bool,
+    /// The last reading, before the reference is taken off.
+    plain: Option<Value>,
+    /// What the relative mode takes off the readings.
+    reference: Option<Value>,
+    extremes: Option<(Value, Value)>,
 }
 
 /// Puts the wave on PB15 or holds the pin low. The timer runs for the
@@ -548,6 +669,10 @@ impl Dmm {
             last: None,
             restarts: 0,
             bad: 0,
+            hold: false,
+            plain: None,
+            reference: None,
+            extremes: None,
         }
     }
 
@@ -629,16 +754,49 @@ impl Dmm {
         self.forget();
     }
 
-    /// Drops the frame that is here and what it showed.
+    /// Drops the frame that is here and what it showed, and with it the
+    /// hold, the relative mode and the least and the most reading.
     fn forget(&mut self) {
         FRAMES.reset();
         self.last = None;
+        self.set_hold(false);
+        self.plain = None;
+        self.reference = None;
+        self.extremes = None;
         STATUS.lock(|s| {
             s.set(Status {
                 on: self.on,
                 function: self.function,
                 frame: None,
                 reading: None,
+                processed: false,
+                hold: false,
+                relative: false,
+                extremes: None,
+                frames: s.get().frames,
+            })
+        });
+        changed();
+    }
+
+    /// The hold, with the LEDs of the `Run/Stop` key, which `fpga` has.
+    fn set_hold(&mut self, hold: bool) {
+        if self.hold != hold {
+            self.hold = hold;
+            // Lost if four commands are waiting there, which leaves the
+            // LEDs as they were.
+            let _ = fpga::COMMANDS.try_send(fpga::Command::Hold(hold));
+        }
+    }
+
+    /// Brings the hold, the relative mode and the extremes of
+    /// `status()` up to date.
+    fn publish(&mut self) {
+        STATUS.lock(|s| {
+            s.set(Status {
+                hold: self.hold,
+                relative: self.reference.is_some(),
+                extremes: self.extremes,
                 ..s.get()
             })
         });
@@ -690,12 +848,31 @@ impl Dmm {
                     self.forget();
                 }
             }
+            Command::Hold(hold) => {
+                if self.on {
+                    self.set_hold(hold);
+                    self.publish();
+                }
+            }
+            // The readings before and after are not to be compared.
+            Command::Relative(on) => {
+                let reference = if on { self.plain } else { None };
+                if reference != self.reference {
+                    self.reference = reference;
+                    self.extremes = None;
+                    self.publish();
+                }
+            }
+            Command::ResetExtremes => {
+                self.extremes = None;
+                self.publish();
+            }
         }
     }
 
     fn frame(&mut self, frame: Frame) {
         self.restarts = 0;
-        let reading = Reading::parse(&frame);
+        let mut reading = Reading::parse(&frame);
         if reading.is_none() {
             self.bad += 1;
         }
@@ -707,17 +884,53 @@ impl Dmm {
                 None => println!("[dmm{}] a digit that is none", Hex(&frame)),
             }
         }
-        STATUS.lock(|s| {
+        // What is shown stays; the frames are counted, for `READ?`.
+        if self.hold {
+            STATUS.lock(|s| {
+                let was = s.get();
+                s.set(Status {
+                    frames: was.frames.wrapping_add(1),
+                    ..was
+                })
+            });
+            return;
+        }
+        // Whether what is shown is another number than the chip's.
+        let mut processed = false;
+        if let Some(reading) = &mut reading {
+            processed |= reading.correct();
+            self.plain = reading.value();
+            if let Some(reference) = self.reference {
+                reading.subtract(reference);
+                processed = true;
+            }
+            if let Some(value) = reading.value() {
+                self.extremes = Some(match self.extremes {
+                    Some((min, max)) => (
+                        if less(value, min) { value } else { min },
+                        if less(max, value) { value } else { max },
+                    ),
+                    None => (value, value),
+                });
+            }
+        } else {
+            self.plain = None;
+        }
+        // Told to the screen if it shows another thing for it: the
+        // same frame is another reading once the relative mode is on.
+        let differs = STATUS.lock(|s| {
             let was = s.get();
             s.set(Status {
-                on: self.on,
-                function: self.function,
                 frame: Some(frame),
                 reading,
+                processed,
+                extremes: self.extremes,
                 frames: was.frames.wrapping_add(1),
-            })
+                ..was
+            });
+            was.frame != Some(frame) || was.reading != reading || was.extremes != self.extremes
         });
-        if new {
+        if differs {
             changed();
         }
     }
@@ -761,6 +974,14 @@ async fn latch(pin: &mut Output<'static>) {
 #[embassy_executor::task]
 pub async fn task(pins: Pins) {
     let mut dmm = Dmm::new(pins);
+    // As it was when the device was turned off.
+    if let Some(saved) = crate::storage::settings() {
+        dmm.function = Function::ALL[usize::from(saved.function)];
+        dmm.forget();
+        if saved.meter {
+            dmm.command(Command::On(true)).await;
+        }
+    }
     loop {
         if !dmm.on {
             let command = COMMANDS.receive().await;

@@ -725,6 +725,9 @@ pub enum Command {
     /// The multimeter is entered, which stops the scope, or left, after
     /// which the scope runs again if it did before.
     Suspend(bool),
+    /// The multimeter holds its reading, which the LED of the stop
+    /// shows, or goes on.
+    Hold(bool),
 }
 
 pub enum TriggerChange {
@@ -2221,6 +2224,12 @@ pub async fn task(pins: Pins) {
     let serial = match fpga.read_calibration(&mut config).await {
         Ok(calibration) => {
             calibration.print();
+            let factors = calibration.current_factors();
+            println!(
+                "dmm: factors of the current ranges {}/1024, {}/1024, {}/1024",
+                factors[0], factors[1], factors[2]
+            );
+            crate::dmm::set_factors(factors);
             let serial = calibration.serial();
             fpga.calibration = Some(calibration);
             serial
@@ -2288,7 +2297,10 @@ pub async fn task(pins: Pins) {
             if suspended
                 && !matches!(
                     command,
-                    Command::Suspend(_) | Command::Remote(_) | Command::TestSignal
+                    Command::Suspend(_)
+                        | Command::Hold(_)
+                        | Command::Remote(_)
+                        | Command::TestSignal
                 )
             {
                 continue;
@@ -2323,6 +2335,12 @@ pub async fn task(pins: Pins) {
                     run(&mut fpga, &mut led_run, &mut led_stop, running).await;
                 }
                 Command::Suspend(_) => {}
+                Command::Hold(hold) => {
+                    if suspended {
+                        led_run.set_level((!hold).into());
+                        led_stop.set_level(hold.into());
+                    }
+                }
                 Command::ZeroCalibration => {
                     zero(&mut fpga, &mut samples, running).await;
                     held = None;

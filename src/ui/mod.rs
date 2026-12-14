@@ -225,8 +225,19 @@ fn meter_step(function: Function, forward: bool) -> Function {
     METER_FUNCTIONS[(at + if forward { 1 } else { count - 1 }) % count]
 }
 
+/// What the bars show of the multimeter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MeterView {
+    function: Function,
+    hold: bool,
+    relative: bool,
+}
+
 /// The labels of `F1` to `F4` with the multimeter on the screen.
-fn meter_keys(function: Function) -> [Option<Cell>; 4] {
+fn meter_keys(meter: MeterView) -> [Option<Cell>; 4] {
+    let MeterView {
+        function, relative, ..
+    } = meter;
     let cell = |name, value: &str| {
         Some(Cell {
             name,
@@ -239,8 +250,8 @@ fn meter_keys(function: Function) -> [Option<Cell>; 4] {
     [
         cell("Function", name.strip_prefix("DC ").unwrap_or(name)),
         meter_other(function).and_then(|_| cell("AC/DC", if ac { "AC" } else { "DC" })),
-        None,
-        None,
+        cell("Relative", on_off(relative)),
+        cell("Min/Max", "Reset"),
     ]
 }
 
@@ -393,8 +404,8 @@ struct View {
     battery: Option<(u32, bool, bool)>,
     /// The segments of the battery icon.
     battery_level: u8,
-    /// The function of the multimeter, if that is on.
-    meter: Option<Function>,
+    /// The multimeter, if that is on.
+    meter: Option<MeterView>,
 }
 
 fn draw_battery(lcd: &mut Lcd, bars: &mut Bars, view: &View) {
@@ -418,12 +429,13 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         outlined: false,
     };
     // The multimeter has none of the fields of the scope.
-    if let Some(function) = view.meter {
-        bars.field(
-            lcd,
-            bars::STATE,
-            plain(Label::of(format_args!("DMM")), GOOD),
-        );
+    if let Some(meter) = view.meter {
+        let state = if meter.hold {
+            plain(Label::of(format_args!("Hold")), ERROR)
+        } else {
+            plain(Label::of(format_args!("DMM")), GOOD)
+        };
+        bars.field(lcd, bars::STATE, state);
         for n in [bars::CH1, bars::CH2, bars::TIME, bars::TRIGGER] {
             bars.field(lcd, n, plain(Label::new(), TEXT));
         }
@@ -431,7 +443,7 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         let keys = if view.focus == Focus::Menu {
             [None; 4]
         } else {
-            meter_keys(function)
+            meter_keys(meter)
         };
         for (n, cell) in keys.into_iter().enumerate() {
             bars.cell(lcd, n, cell);
@@ -971,7 +983,11 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             // Drawn at the top of the loop.
             Event::Meter => {
                 let status = dmm::status();
-                view.meter = status.on.then_some(status.function);
+                view.meter = status.on.then_some(MeterView {
+                    function: status.function,
+                    hold: status.hold,
+                    relative: status.relative,
+                });
                 if status.on && meter.is_none() {
                     // The list is closed for it.
                     if menu.take().is_some() {
@@ -1124,17 +1140,21 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 // The keys of the multimeter. The settings list, when it
                 // is open, has the keys it has with the scope.
                 if meter.is_some() && menu.is_none() {
-                    let function = dmm::status().function;
-                    let to = match name {
-                        "F1" | "Down" => Some(meter_step(function, true)),
-                        "Up" => Some(meter_step(function, false)),
-                        "F2" => meter_other(function),
+                    let status = dmm::status();
+                    let function = |function| Some(dmm::Command::Function(function));
+                    let command = match name {
+                        "F1" | "Down" => function(meter_step(status.function, true)),
+                        "Up" => function(meter_step(status.function, false)),
+                        "F2" => meter_other(status.function).and_then(function),
+                        "F3" => Some(dmm::Command::Relative(!status.relative)),
+                        "F4" => Some(dmm::Command::ResetExtremes),
+                        "Run/Stop" => Some(dmm::Command::Hold(!status.hold)),
                         _ => None,
                     };
                     // Lost if two are waiting already: a function takes
                     // a second to be set.
-                    if let Some(function) = to {
-                        let _ = dmm::COMMANDS.try_send(dmm::Command::Function(function));
+                    if let Some(command) = command {
+                        let _ = dmm::COMMANDS.try_send(command);
                     }
                     if name != "Menu" {
                         continue;
