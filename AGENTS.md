@@ -52,3 +52,18 @@ Not implemented yet. The USB interface is to be SCPI over CDC ACM, not the vendo
 - Statements in the docs come from disassembly and emulation, and are untested on hardware unless the text says "seen on a device". Tables mark C (read from the code) and G (guessed). Keep that distinction when adding to them, and say in commit messages whether something was run on a device.
 - The docs were written inside another repository (`hanteker`, a sibling checkout at `../hanteker`). Links to `../README.md`, `FIRMWARE.md`, `firmware/`, `flash.py`, `dfu.py` and `hanteker_lib/` point there, not here.
 - Source comments refer to the docs by file and section name; keep those references in step when either side moves.
+
+## Writing user-facing text
+
+Text on the screen (labels, menus, messages), the replies and error messages of the planned SCPI interface, and the README are read by people using a scope, often not native English speakers. Write them as plain technical English, the way the manual of a commercial scope would:
+
+- Lead with what the control does or what the user should do, then the detail: "Hold F1 while turning the device on to enter DFU mode", not "DFU mode: F1 at power-on".
+- Use the standard terms of the field instead of describing them: Nyquist, aliasing, FFT length, peak-to-peak, RMS, rise time (10–90 %), V/div, time base, trigger, roll mode, coupling, probe attenuation. Spell them the same way everywhere.
+- Use normal English grammar: articles, possessives ("the channel's scale", not "the scale of the channel the trigger is of"), and verbs. Prefer the imperative for actions ("Reset the calibration") and short noun phrases for values ("Battery voltage"). No contractions: "does not", "cannot", not "doesn't", "can't".
+- One idea per sentence. The screen is 320 pixels wide: keep a message to a line or two, and shorten by leaving detail out, not by dropping articles and verbs. Abbreviations that are printed on a scope anyway (CH1, Trig, Vpp, DC, AC) are fine in labels.
+- Put numbers and units in, with a space between them: "3.70 V", "below 3.1 V", "1 kHz".
+- Say when something is unavailable and what to do about it: "The battery is empty. Connect the charger", "Choose a larger V/div".
+- Name keys exactly as they are printed on the front panel (`F1`, `Run/Stop`, `Auto`), and menu items exactly as the screen shows them; in Markdown, in backticks.
+- Keep it accurate: rewording must not change what is claimed. When in doubt about a number or behaviour, check the code or the docs.
+
+Lines on the debug console, code comments, `docs/` and these agent notes are not bound by this, but the same plain style is welcome there too.
