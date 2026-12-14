@@ -4,6 +4,8 @@
     tools/scpi.py '*IDN?' 'TIM:SCAL 1e-3' 'TIM:SCAL?'
     tools/scpi.py --csv capture.csv            # the capture that is held
     tools/scpi.py STOP --csv capture.csv RUN   # commands first, in order
+    tools/scpi.py --screen screen.png          # the picture on the screen
+    tools/scpi.py 'SYST:KEY Trig' --screen screen.png
     tools/scpi.py --log                        # console output, until Ctrl-C
 
 Every argument is one line. The reply of a line with a query in it is
@@ -13,7 +15,10 @@ exit status is 1 if there was an error in it.
 Needs pyserial.
 """
 
+import struct
 import sys
+import time
+import zlib
 
 import serial
 from serial.tools import list_ports
@@ -112,6 +117,44 @@ def write_csv(scope, path):
         print("%s: %d points of %s" % (path, len(times), ", ".join("CH%d" % n for n in channels)))
 
 
+def write_screen(scope, path):
+    """Saves the picture on the screen: the BMP file as it comes, or a PNG
+    made of it if the name does not end in .bmp."""
+    # What a key sent just before changes is drawn after its reply.
+    time.sleep(0.3)
+    bmp = scope.block("DISP:DATA?")
+    start, width, height, bits = (
+        struct.unpack_from("<I", bmp, 10)[0],
+        struct.unpack_from("<i", bmp, 18)[0],
+        struct.unpack_from("<i", bmp, 22)[0],
+        struct.unpack_from("<H", bmp, 28)[0],
+    )
+    if bmp[:2] != b"BM" or bits != 16 or len(bmp) != start + 2 * width * height:
+        raise ValueError("not the BMP file of a screen: %d bytes" % len(bmp))
+    if path.lower().endswith(".bmp"):
+        with open(path, "wb") as out:
+            out.write(bmp)
+    else:
+        rows = bytearray()
+        # The bottom row is the first of a BMP file.
+        for y in reversed(range(height)):
+            rows.append(0)
+            for (pixel,) in struct.iter_unpack("<H", bmp[start + 2 * width * y :][: 2 * width]):
+                r, g, b = pixel >> 11, pixel >> 5 & 0x3F, pixel & 0x1F
+                rows += bytes((r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2))
+
+        def chunk(kind, body):
+            crc = struct.pack(">I", zlib.crc32(kind + body))
+            return struct.pack(">I", len(body)) + kind + body + crc
+
+        with open(path, "wb") as out:
+            out.write(b"\x89PNG\r\n\x1a\n")
+            out.write(chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)))
+            out.write(chunk(b"IDAT", zlib.compress(bytes(rows))))
+            out.write(chunk(b"IEND", b""))
+    print("%s: %d by %d" % (path, width, height))
+
+
 def log(scope):
     scope.write("SYST:LOG ON")
     scope.port.timeout = 0.2
@@ -126,16 +169,18 @@ def log(scope):
         scope.write("SYST:LOG OFF")
 
 
-USAGE = """usage: scpi.py [-p PORT] [-t SECONDS] [--log] [LINE | --csv FILE]...
+USAGE = """usage: scpi.py [-p PORT] [-t SECONDS] [--log] [LINE | --csv FILE | --screen FILE]...
 
   LINE          a line to send; its reply is printed if it has a query in it
   --csv FILE    save the capture of the channels that are on; - is the
                 standard output
+  --screen FILE save the picture on the screen: a BMP file if the name
+                ends in .bmp, a PNG otherwise
   -p PORT       the serial port; found by its USB IDs if not given
   -t SECONDS    how long to wait for a reply (5)
   --log         after everything else, print the console output until Ctrl-C
 
-Lines and --csv are done in the order given.
+Lines, --csv and --screen are done in the order given.
 """
 
 
@@ -146,14 +191,14 @@ def main():
         arg = args.pop(0)
         if arg in ("-h", "--help"):
             sys.exit(USAGE)
-        elif arg in ("-p", "--port", "-t", "--timeout", "--csv"):
+        elif arg in ("-p", "--port", "-t", "--timeout", "--csv", "--screen"):
             if not args:
                 sys.exit("%s needs a value.\n\n%s" % (arg, USAGE))
             value = args.pop(0)
             if arg in ("-p", "--port"):
                 port = value
-            elif arg == "--csv":
-                steps.append(("csv", value))
+            elif arg in ("--csv", "--screen"):
+                steps.append((arg[2:], value))
             else:
                 timeout = float(value)
         elif arg == "--log":
@@ -165,6 +210,8 @@ def main():
     for kind, value in steps:
         if kind == "csv":
             write_csv(scope, value)
+        elif kind == "screen":
+            write_screen(scope, value)
         elif "?" in value:
             print(scope.query(value))
         else:

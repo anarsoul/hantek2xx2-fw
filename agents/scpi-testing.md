@@ -18,8 +18,9 @@ Ask the user for these; none can be done from the computer.
   signal, something else, nothing) before reading anything into a
   capture. The backlog says CH2 had nothing connected in the runs so
   far.
-- **The screen and the keys.** There is no screenshot and no key command
-  yet. If a change is about what is drawn, ask the user to look.
+- **How it looks to the eye.** `--screen` gives what is in the memory
+  of the panel, not its brightness, its flicker or how fast it is
+  drawn. Ask the user to look for those.
 
 ## Is the device there
 
@@ -95,6 +96,25 @@ something else.
 
 Whether it still captures after a change: `TRIG:STAT?` a second later.
 `TD` or `AUTO` is a capture that came; `WAIT` is none for a while.
+
+## The screen and the keys
+
+    tools/scpi.py --screen /tmp/screen.png
+    tools/scpi.py 'SYST:KEY Trig' 'SYST:KEY Up' --screen /tmp/screen.png
+    tools/scpi.py 'SYST:KEY Up,1500'            # held for 1.5 s
+
+`--screen` saves the picture on the screen (`DISP:DATA?`), as a PNG, or
+as the BMP file the scope sends if the name ends in `.bmp`. Read the PNG
+to look at it. It takes about a second, in which the scope does nothing
+else. The tool waits 0.3 s before it asks, so that what the keys before
+it did is drawn.
+
+`SYST:KEY` presses a key as a finger does, by the name on the front
+panel (`docs/scpi.md` lists them). The scope acts on it after the reply:
+give it 0.1 s before a query. To check a key, press it and then read the
+setting back, or look at the screen:
+
+    tools/scpi.py 'SYST:KEY Time' 'SYST:KEY Up'; sleep 0.2; tools/scpi.py 'TIM:SCAL?'
 
 ## The console
 

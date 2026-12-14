@@ -5,6 +5,7 @@
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
+use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant};
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
@@ -25,6 +26,7 @@ use crate::lcd::{self, Lcd};
 use crate::mcu::Mcu;
 use crate::println;
 use crate::timebase;
+use crate::usb;
 
 // Not all of it is on the screen until the status bar and `Sys Info`
 // are there.
@@ -56,7 +58,13 @@ pub enum Event {
     Settings(fpga::Settings),
     /// What the scope is doing changed.
     State(fpga::State),
+    /// The remote control asks for the picture on the screen. It is sent
+    /// with `usb::reply`, and `SCREEN_SENT` tells when it is.
+    Screen,
 }
+
+/// Set when the picture `Event::Screen` asked for is sent.
+pub static SCREEN_SENT: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 /// Events for the screen. A sender waits when it is full.
 pub static EVENTS: Channel<CriticalSectionRawMutex, Event, 8> = Channel::new();
@@ -262,6 +270,25 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
 
     loop {
         match EVENTS.receive().await {
+            // The rows of a BMP file, which `scpi` sent the header of:
+            // from the bottom, the low byte of a pixel first. Nothing
+            // else is drawn meanwhile, and no key is heard.
+            Event::Screen => {
+                let mut pixels = [0u16; lcd::WIDTH as usize];
+                let mut bytes = [0u8; 2 * lcd::WIDTH as usize];
+                for y in (0..lcd::HEIGHT).rev() {
+                    lcd.read_row(y, &mut pixels);
+                    for (pair, pixel) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(pixels) {
+                        *pair = pixel.to_le_bytes();
+                    }
+                    // A host that does not take a row will not take the
+                    // rest either, and the screen stands still for it.
+                    if !usb::reply(&bytes).await {
+                        break;
+                    }
+                }
+                SCREEN_SENT.signal(());
+            }
             // On the console; the screen gets them with the status bar.
             Event::Battery { .. } | Event::FpgaStatus { .. } => {}
             Event::Fpga { version, .. } => {

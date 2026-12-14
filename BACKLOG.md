@@ -32,17 +32,13 @@ Time base and trigger:
 - How the two halves of the ADC differ on CH2 with the interleaved
   sampling, and its correction from the calibration.
 
-The screen (`src/ui/`), built and not run at all yet:
+The screen (`src/ui/`):
 
-- The strip renderer: the grid, the traces at a pixel a count, the
-  marks of 0 V, of the trigger level and of the trigger in time, and
-  that nothing flickers. The console says once a second how long a
-  redraw of all strips took; `design/ui.md` asks for 20 a second.
-- The colours of `design/ui.md` on the panel: whether the dots of the
-  grid can be seen and the two channels told apart.
-- That the keys and the remote control still answer while the traces
-  are redrawn.
-- No marks of the trigger in the roll.
+- How it looks to the eye: whether anything flickers, whether the dots
+  of the grid can be seen and the two channels told apart. Only the
+  memory of the panel was read, with `DISP:DATA?`.
+- `DISP:DATA?` on a panel that is an ILI9341, and on a processor from
+  ST.
 
 Remote control (`docs/scpi.md`); only `*RST`, `SING`, `*OPC?` and a
 capture of CH1 read with `tools/scpi.py --csv` were run on a device:

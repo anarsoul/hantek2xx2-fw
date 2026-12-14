@@ -24,6 +24,15 @@ init, and Backlight, with sequence B:
 - Filling the screen by writes of the processor, without DMA, works at
   the FSMC timing of the stock firmware.
 
+- The memory of the panel can be read: `2E`, one word that means nothing,
+  then for a pixel a word with red in bits 15 to 11 and green in bits 7
+  to 2 and a word with blue in bits 15 to 11, each pixel asked for by
+  itself. Done with address set-up 15 and data 40 periods of HCLK
+  (`BTR1 = 0x1000280f`); the timing of the stock firmware was not tried
+  for it. What comes back is what was written, to the bit.
+- A redraw of the area of the traces, 320 by 200, composed in RAM in
+  strips of 20 columns and written by the processor, takes 18 ms.
+
 Sequence A and a panel that answers `0x9341` were not seen.
 
 Marks: **[C]** certain, read from the code or seen in the emulation.

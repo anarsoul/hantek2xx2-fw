@@ -13,8 +13,11 @@ not recognize the scope.
 
 Seen on a device: `*RST`, `SING`, `*OPC?` and a capture of CH1 read with
 `WAV:PRE?` and `WAV:DATA?`, 3072 points of the 1 kHz test signal with its
-levels, its period and the trigger at 0 s as they should be. The rest was
-not run yet: see `BACKLOG.md`.
+levels, its period and the trigger at 0 s as they should be. `SYST:KEY`, with and
+without a time, and `DISP:DATA?` on a panel that is an ST7789V: two
+pictures of a stopped screen were the same, and every pixel had one of
+the colours the firmware draws. The rest was not run yet: see
+`BACKLOG.md`.
 
 > **The USB port is not isolated from the inputs.** The probe ground is
 > connected to the computer's ground through the cable. Do not measure a
@@ -68,6 +71,20 @@ a key is what a query answers afterwards.
 | `*OPC?` | Wait for a single sweep to finish, then answer `1`. |
 | `*OPC`, `*WAI` | Wait for a single sweep to finish. `*OPC` then sets 1 in the event register. |
 | `SYST:LOG ON\|OFF` | Send the debug console output to the port too. It is off after power-on. Its lines are mixed with the replies. |
+| `SYST:KEY <key>[,<ms>]` | Press a key of the front panel and release it after the given time, 0 ms to 10000 ms; at once without a time. `SYST:KEY F1,1200` holds `F1` for 1.2 s. An unknown key gives `-224`. |
+| `DISP:DATA?` | The screen as a block: `#9`, the number of bytes as 9 digits, a BMP file, LF. |
+
+The keys are named as on the front panel: `F1`, `F2`, `F3`, `F4`, `Menu`,
+`AWG`, `DMM`, `Scope`, `Enter`, `Up`, `Down`, `Left`, `Right`, `Auto`,
+`Trig`, `Run/Stop`, `Time`, `Channel`, and `Multi` for the multi-function
+key. The names are not case-sensitive. The reply to a line comes when the
+key is released; the scope acts on the key a moment later, so wait about
+0.1 s before a query that reads the result. The scope does not beep.
+
+The BMP file of `DISP:DATA?` is 320 by 240 pixels with 16 bits for each
+pixel (5 red, 6 green, 5 blue), 153666 bytes. The pixels are read back
+from the display, which takes about 1 s. The screen and the keys do not
+respond during that time, and the acquisition waits.
 
 `*OPC?`, `*OPC` and `*WAI` do not time out. If no trigger comes, close
 the port and open it again, then send `STOP`.
@@ -174,7 +191,7 @@ saves a capture as CSV:
 ## Not there yet
 
 `TFORce`, `AUToscale`, `CHAN<n>:OFFS`, `CHAN<n>:PROB`, `TRIG:POS`,
-`DISP:DATA?`, `SYST:KEY`, `SYST:REM`, measurements, `WAV:POIN`, and
+`SYST:REM`, measurements, `WAV:POIN`, and
 everything of the multimeter and the generator. They answer `-113`.
 
 ## How it is made
@@ -188,6 +205,11 @@ Queries read `fpga::status()`, which the task of the FPGA brings up to
 date in every pass. For `WAV:PRE?` and `WAV:DATA?` the task copies one
 channel of the capture it holds, with the correction, into
 `fpga::WAVEFORM`, from where it is sent while the scope goes on.
+
+`SYST:KEY` puts the key into the queue of the screen, `ui::EVENTS`, as
+the key scan does. For `DISP:DATA?` `scpi` sends the header of the file
+and `ui`, which alone has the LCD, reads the memory of the panel row by
+row (`Lcd::read_row`) and sends the rows.
 
 The form of the preamble and of the block is that of the Rigol DS1000Z,
 which OpenOSC names as its model. OpenOSC's documents do not spell it

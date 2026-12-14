@@ -17,7 +17,8 @@ use core::fmt::{self, Write};
 use embassy_time::{Duration, Timer};
 
 use crate::fpga::{self, Coupling, Refused, Remote, Slope, State, Sweep};
-use crate::{timebase, usb};
+use crate::ui;
+use crate::{keys, lcd, timebase, usb};
 
 /// Bytes of a line. A longer one is not executed.
 const LINE: usize = 128;
@@ -25,6 +26,8 @@ const LINE: usize = 128;
 const ERRORS: usize = 8;
 /// How often `*OPC?` and `*WAI` look whether the single sweep is over.
 const WAIT_PERIOD: Duration = Duration::from_millis(20);
+/// The longest `SYST:KEY` holds a key, in ms.
+const KEY_HOLD_MS: i64 = 10_000;
 
 const INVALID_CHARACTER: i16 = -101;
 const DATA_TYPE: i16 = -104;
@@ -103,11 +106,13 @@ enum Cmd {
     Preamble,
     Data,
     Frequency,
+    Key,
+    Screen,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 39] = [
+const COMMANDS: [(&str, Cmd); 41] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -147,6 +152,8 @@ const COMMANDS: [(&str, Cmd); 39] = [
     ("SOURce1:FREQuency", Cmd::Frequency),
     ("FREQuency", Cmd::Frequency),
     ("SYSTem:ERRor:ALL", Cmd::Error),
+    ("SYSTem:KEY", Cmd::Key),
+    ("DISPlay:DATA", Cmd::Screen),
 ];
 
 /// Units and their powers of ten. `M` is milli but for Hz, as in SCPI.
@@ -322,6 +329,34 @@ fn nearest(value: u64, count: usize, step: impl Fn(usize) -> u64) -> usize {
             }
         }
     }
+}
+
+/// The header of the BMP file that `DISP:DATA?` gives: the screen with
+/// 16 bits a pixel, 5 of red, 6 of green and 5 of blue as the panel has
+/// them, the bottom row first.
+fn bmp_header() -> [u8; 66] {
+    let (width, height) = (u32::from(lcd::WIDTH), u32::from(lcd::HEIGHT));
+    let pixels = 2 * width * height;
+    let mut header = [0; 66];
+    let mut put = |at: usize, value: u32, bytes: usize| {
+        header[at..at + bytes].copy_from_slice(&value.to_le_bytes()[..bytes]);
+    };
+    put(0, 0x4d42, 2); // "BM"
+    put(2, 66 + pixels, 4); // the size of the file
+    put(10, 66, 4); // where the pixels begin
+    put(14, 40, 4); // the size of what follows, to the masks
+    put(18, width, 4);
+    put(22, height, 4);
+    put(26, 1, 2); // planes
+    put(28, 16, 2); // bits a pixel
+    put(30, 3, 4); // the masks below say where the colours are
+    put(34, pixels, 4);
+    put(38, 2835, 4); // 72 pixels an inch, both ways
+    put(42, 2835, 4);
+    put(54, 0xf800, 4);
+    put(58, 0x07e0, 4);
+    put(62, 0x001f, 4);
+    header
 }
 
 fn on_off(arg: &str) -> Result<bool, i16> {
@@ -788,6 +823,34 @@ impl Scpi {
                 let signal = usize::from(settings.test_signal);
                 let (hz, _) = fpga::TEST_SIGNALS[signal.min(fpga::TEST_SIGNALS.len() - 1)];
                 let _ = write!(self.answer(), "{}", hz);
+            }
+            // As the key scan tells it, but for the beep: down, and up
+            // after the time given, if any. What the key does comes
+            // after the reply, see `ui`.
+            (Cmd::Key, false) => {
+                let (name, hold) = match value()?.split_once(',') {
+                    Some((name, ms)) => (name.trim(), number(ms.trim(), &[], 0)?),
+                    None => (value()?, 0),
+                };
+                let key = keys::code(name).ok_or(ILLEGAL_VALUE)?;
+                if !(0..=KEY_HOLD_MS).contains(&hold) {
+                    return Err(OUT_OF_RANGE);
+                }
+                ui::EVENTS.send(ui::Event::Key { key, down: true }).await;
+                Timer::after_millis(hold as u64).await;
+                ui::EVENTS.send(ui::Event::Key { key, down: false }).await;
+            }
+            // A BMP file in a block as that of `WAV:DATA?`: the header
+            // from here, and `ui` reads the panel and sends the rows.
+            (Cmd::Screen, true) => {
+                let header = bmp_header();
+                let pixels = 2 * usize::from(lcd::WIDTH) * usize::from(lcd::HEIGHT);
+                let _ = write!(self.answer(), "#9{:09}", header.len() + pixels);
+                self.out.flush().await;
+                usb::reply(&header).await;
+                ui::SCREEN_SENT.reset();
+                ui::EVENTS.send(ui::Event::Screen).await;
+                ui::SCREEN_SENT.wait().await;
             }
             _ => return Err(UNDEFINED_HEADER),
         }

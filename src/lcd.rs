@@ -86,6 +86,15 @@ const PAGE_ADDRESS: u8 = 0x2b;
 const MEMORY_WRITE: u8 = 0x2c;
 const READ_DISPLAY_ID: u8 = 0x04;
 const READ_ID4: u8 = 0xd3;
+const MEMORY_READ: u8 = 0x2e;
+
+/// The timing of the stock firmware: address set-up 2 and data 5 periods
+/// of HCLK, for reads and writes alike.
+const TIMING: u32 = 0x1000_0502;
+/// For reading the memory of the panel, which an ST7789V gives 355 ns
+/// after the read strobe went low at the earliest and wants the strobe
+/// high for 90 ns between two: address set-up 15 and data 40 periods.
+const TIMING_MEMORY_READ: u32 = 0x1000_280f;
 
 pub struct Pins {
     /// PD14, PD15, PD0, PD1, PE7 to PE15, PD8, PD9, PD10 (D0 to D15), PD4
@@ -115,9 +124,13 @@ fn data(value: u16) {
     unsafe { DATA.write_volatile(value) }
 }
 
-fn read() -> u8 {
+fn read16() -> u16 {
     // SAFETY: as above.
-    unsafe { DATA.read_volatile() as u8 }
+    unsafe { DATA.read_volatile() }
+}
+
+fn read() -> u8 {
+    read16() as u8
 }
 
 impl Lcd {
@@ -134,9 +147,8 @@ impl Lcd {
         });
         pac::RCC.ahbenr().modify(|w| w.set_fsmcen(true));
         // The values of the stock firmware. BTR first: BCR enables the
-        // bank. SRAM, 16 bits, writes allowed; address set-up 2 and data 5
-        // periods of HCLK, for reads and writes alike.
-        pac::FSMC.btr(0).write_value(Btr(0x1000_0502));
+        // bank. SRAM, 16 bits, writes allowed.
+        pac::FSMC.btr(0).write_value(Btr(TIMING));
         pac::FSMC.bcr(0).write_value(Bcr(0x0000_1059));
 
         let mut lcd = Self {
@@ -227,6 +239,29 @@ impl Lcd {
         for &pixel in pixels {
             data(pixel);
         }
+    }
+
+    /// Reads a row of the screen, `y` from the top, out of the memory of
+    /// the panel: for a picture of the screen. Slow: every pixel is asked
+    /// for by itself, with a slower bus.
+    ///
+    /// A pixel comes as two words after one that means nothing: red in
+    /// bits 15 to 11 and green in bits 7 to 2 of the first, blue in bits
+    /// 15 to 11 of the second. That is how the panel gives its 18 bits on
+    /// a bus of 16, whatever the format of the writes.
+    pub fn read_row(&mut self, y: u16, pixels: &mut [u16]) {
+        if y >= HEIGHT {
+            return;
+        }
+        pac::FSMC.btr(0).write_value(Btr(TIMING_MEMORY_READ));
+        for (x, pixel) in (0..WIDTH).zip(pixels.iter_mut()) {
+            self.set_window(x, HEIGHT - 1 - y, x, HEIGHT - 1 - y);
+            command(MEMORY_READ);
+            let _ = read16();
+            let (first, second) = (read16(), read16());
+            *pixel = first & 0xf800 | (first & 0x00fc) << 3 | second >> 11;
+        }
+        pac::FSMC.btr(0).write_value(Btr(TIMING));
     }
 
     /// Makes what is written next fill x0 to x1 and y0 to y1, both ends

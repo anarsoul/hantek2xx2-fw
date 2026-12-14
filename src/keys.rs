@@ -44,6 +44,15 @@ pub fn name(key: u8) -> &'static str {
     NAMES.get(key as usize).copied().unwrap_or("?")
 }
 
+/// The number of the key with this name, in any case: for the remote
+/// control.
+pub fn code(name: &str) -> Option<u8> {
+    NAMES[..ROWS * COLUMNS - 1]
+        .iter()
+        .position(|key| key.eq_ignore_ascii_case(name))
+        .map(|n| n as u8)
+}
+
 pub struct Pins {
     /// PD13, PD12, PC3, PB14, PB13.
     pub rows: [Peri<'static, AnyPin>; ROWS],
