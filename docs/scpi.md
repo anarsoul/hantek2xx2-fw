@@ -1,0 +1,195 @@
+# Remote control (SCPI)
+
+The scope accepts SCPI commands on its USB serial port (CDC ACM,
+`1209:0001`). Current operating systems need no driver: the port appears
+as `/dev/ttyACM0` on Linux and as a COM port on Windows. The baud rate
+does not matter.
+
+The command names and the reply formats follow
+[OpenOSC](https://github.com/bve/OpenOSC/wiki/SCPI-Reference), and so the
+Rigol DS1000Z, for the functions that this firmware has. `*IDN?` answers
+with this firmware's own name, so a program that checks for OpenOSC may
+not recognize the scope.
+
+Seen on a device: `*RST`, `SING`, `*OPC?` and a capture of CH1 read with
+`WAV:PRE?` and `WAV:DATA?`, 3072 points of the 1 kHz test signal with its
+levels, its period and the trigger at 0 s as they should be. The rest was
+not run yet: see `BACKLOG.md`.
+
+> **The USB port is not isolated from the inputs.** The probe ground is
+> connected to the computer's ground through the cable. Do not measure a
+> circuit that has another ground potential with the cable connected.
+
+## Syntax
+
+- End every line with LF or CR LF.
+- Commands are not case-sensitive and have a short and a long form:
+  `TRIG:EDGE:LEV` is `TRIGger:EDGE:LEVel`.
+- Put `;` between the commands of one line and write every command in
+  full: `CHAN1:DISP ON;CHAN1:COUP DC`. The replies of one line come in one
+  line, with `;` between them.
+- Add `?` for a query. Most settings can be queried: `TIM:SCAL?`.
+- Numbers may have an exponent or a unit: `1e-3`, `1 ms`, `500mV`. The
+  units are s, ms, us, ns, ps; V, mV, uV; Hz, kHz, MHz. Without a unit a
+  number is in s, V or Hz.
+- Replies give numbers in s, V and Hz: `1.0e-03`.
+- A line can have 128 characters.
+
+A command that fails puts an error into a queue of 8. A query that fails
+answers `NAN`. Read the queue with `SYST:ERR?` until it answers
+`0,"No error"`.
+
+| Error | Meaning |
+| --- | --- |
+| `-101`, `-104`, `-131` | The line or a number could not be read, or the unit is unknown. |
+| `-109` | The command needs a value. |
+| `-113` | Unknown command, or a command that is only a query, or the reverse. |
+| `-114` | There is no channel with that number. |
+| `-221` | Not possible with the current settings. |
+| `-222` | The value is out of range. |
+| `-223` | The line is too long. |
+| `-224` | The value is not one of those allowed. |
+| `-230` | There is no capture to read. |
+| `-350` | The error queue was full; errors were lost. |
+
+The keys of the scope work during remote control. A setting changed with
+a key is what a query answers afterwards.
+
+## Common commands
+
+| Command | |
+| --- | --- |
+| `*IDN?` | `hantek2xx2-fw,2xx2,<serial number>,<version>`. The serial number is `0` if the scope has none. |
+| `*RST` | Restore the settings of power-on and run. |
+| `*CLS` | Clear the error queue and the event register. |
+| `SYST:ERR?` | Read and remove the oldest error: `-222,"Data out of range"`. |
+| `*ESR?` | Read and clear the event register: 1 operation complete, 8 device error, 16 execution error, 32 command error. |
+| `*STB?` | Read the status byte: 4 if the error queue is not empty, 32 if the event register is not 0. |
+| `*OPC?` | Wait for a single sweep to finish, then answer `1`. |
+| `*OPC`, `*WAI` | Wait for a single sweep to finish. `*OPC` then sets 1 in the event register. |
+| `SYST:LOG ON\|OFF` | Send the debug console output to the port too. It is off after power-on. Its lines are mixed with the replies. |
+
+`*OPC?`, `*OPC` and `*WAI` do not time out. If no trigger comes, close
+the port and open it again, then send `STOP`.
+
+## Acquisition
+
+| Command | |
+| --- | --- |
+| `RUN`, `STOP` | Start or stop the acquisition, as the `Run/Stop` key does. |
+| `SING` | Set the sweep to single and start. The scope stops after one triggered capture. |
+| `TRIG:STAT?` | `STOP`, `WAIT` (running, no capture for a while), `TD` (the last capture was triggered), `AUTO` (the last capture was taken without a trigger) or `RUN` (roll mode). |
+| `ACQ:SRAT?` | Sample rate of each channel in Sa/s. |
+| `ACQ:MDEP?` | Memory depth: 3072 points for each channel. |
+| `ACQ:ROLL ON\|OFF` | Roll mode. Available from 100 ms/div on; `-221` at a faster time base. A faster time base turns it off. |
+
+After `SING` the sweep stays single: `RUN` takes one more capture. Send
+`TRIG:SWE AUTO` or `TRIG:SWE NORM` to go back.
+
+## Channels
+
+`<n>` is 1 or 2.
+
+| Command | |
+| --- | --- |
+| `CHAN<n>:DISP ON\|OFF` | Turn the channel on or off. One channel is always on: turning off the only one gives `-221`. |
+| `CHAN<n>:COUP DC\|AC\|GND` | Coupling. |
+| `CHAN<n>:SCAL <V/div>` | V/div, 10 mV to 10 V in steps of 1, 2, 5. Another value is rounded to the nearest step. |
+
+## Time base
+
+| Command | |
+| --- | --- |
+| `TIM:SCAL <s/div>` | Time base, 5 ns to 500 s in steps of 1, 2, 5. Another value is rounded to the nearest step. |
+| `TIM:OFFS <s>` | Time of the middle of the screen, counted from the trigger. A positive value moves the trigger to the left. The range is 9 divisions each way; the step is 1/25 of a division. |
+
+## Trigger
+
+| Command | |
+| --- | --- |
+| `TRIG:SWE AUTO\|NORM\|SING` | Sweep. |
+| `TRIG:EDGE:SOUR CHAN1\|CHAN2` | Trigger channel. A channel that is off gives `-221`. |
+| `TRIG:EDGE:SLOP POS\|NEG\|RFAL` | Rising edge, falling edge or both. |
+| `TRIG:EDGE:LEV <V>` | Trigger level. 0 V is the middle of the screen; the range is 4 divisions each way of the trigger channel's V/div, the step 1/25 of a division. |
+
+The level is kept as a position on the screen. It stays there when V/div
+changes, so its voltage changes: set V/div first, then the level.
+
+## Waveform data
+
+| Command | |
+| --- | --- |
+| `WAV:SOUR CHAN1\|CHAN2` | Channel to read. |
+| `WAV:MODE RAW`, `WAV:FORM BYTE` | Accepted for compatibility. The data is always the whole capture, one byte for each point. `WAV:MODE NORM` and `MAX` are accepted and mean the same. |
+| `WAV:STAR <n>`, `WAV:STOP <n>` | First and last point to read, 1 to 3072. After power-on: all of them. |
+| `WAV:PRE?` | Preamble: `<format>,<type>,<points>,<count>,<x increment>,<x origin>,<x reference>,<y increment>,<y origin>,<y reference>`. |
+| `WAV:DATA?` | The points as a block: `#9`, the number of bytes as 9 digits, the bytes, LF. |
+
+In the preamble, format is 0 (byte), type is 2 (raw), count is 1. For
+point `i`, counted from 0, and its byte `b`:
+
+    time    = <x origin> + i * <x increment>            (s, 0 at the trigger)
+    voltage = (b - <y origin> - <y reference>) * <y increment>    (V)
+
+The bytes have the gain correction of the calibration, as the trace on
+the screen has. There is no vertical position setting yet: `<y origin>`
+is 0 and `<y reference>` is 128, the middle of the screen.
+
+`WAV:PRE?` and `WAV:DATA?` each read the capture that the scope holds at
+that moment. Send `STOP` or use `SING` first to get a preamble and data of
+the same capture, and to read both channels of one capture. While a slow
+acquisition (100 ms/div and slower) still runs, and in roll mode, there
+are fewer points than 3072; the preamble tells how many. In roll mode the
+time of the newest point is one increment before 0.
+
+`-230` means that there is no capture yet or that the channel was off
+when the capture was taken.
+
+## Test signal
+
+| Command | |
+| --- | --- |
+| `SOUR:FREQ <Hz>` | Frequency of the test signal (square wave, 0 V to 2 V): 1 Hz, 1 kHz, 100 kHz or 1 MHz. Another value gives `-224`. |
+
+## Example
+
+Take one capture of the 1 kHz test signal on CH1 and read it:
+
+    *RST
+    CHAN1:SCAL 0.5;TIM:SCAL 1e-3
+    TRIG:EDGE:SOUR CHAN1;TRIG:EDGE:LEV 1
+    SING
+    *OPC?
+    WAV:SOUR CHAN1
+    WAV:PRE?
+    WAV:DATA?
+    SYST:ERR?
+
+`tools/scpi.py` (needs pyserial) sends lines from the command line and
+saves a capture as CSV:
+
+    tools/scpi.py '*IDN?' 'TIM:SCAL 1e-3' 'TIM:SCAL?'
+    tools/scpi.py SING '*OPC?' --csv capture.csv
+
+## Not there yet
+
+`TFORce`, `AUToscale`, `CHAN<n>:OFFS`, `CHAN<n>:PROB`, `TRIG:POS`,
+`DISP:DATA?`, `SYST:KEY`, `SYST:REM`, measurements, `WAV:POIN`, and
+everything of the multimeter and the generator. They answer `-113`.
+
+## How it is made
+
+`src/scpi.rs` has the parser and the commands. `src/usb.rs` puts what the
+host sends into a pipe and sends what `scpi` replies; the task of `scpi`
+runs in the main executor, so a command may wait. A setting goes to
+`fpga::task` as a `fpga::Remote` in the queue the keys use, and the reply
+is sent after `fpga::task` has written it to the FPGA (`fpga::ANSWER`).
+Queries read `fpga::status()`, which the task of the FPGA brings up to
+date in every pass. For `WAV:PRE?` and `WAV:DATA?` the task copies one
+channel of the capture it holds, with the correction, into
+`fpga::WAVEFORM`, from where it is sent while the scope goes on.
+
+The form of the preamble and of the block is that of the Rigol DS1000Z,
+which OpenOSC names as its model. OpenOSC's documents do not spell it
+out for `WAV:PRE?`, so that a program written for OpenOSC reads it right
+is a guess.

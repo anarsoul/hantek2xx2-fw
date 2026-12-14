@@ -32,6 +32,25 @@ Time base and trigger:
 - How the two halves of the ADC differ on CH2 with the interleaved
   sampling, and its correction from the calibration.
 
+Remote control (`docs/scpi.md`); only `*RST`, `SING`, `*OPC?` and a
+capture of CH1 read with `tools/scpi.py --csv` were run on a device:
+
+- A reply that comes whole, `WAV:DATA?` with its 3072 bytes most of
+  all, on the other kind of processor than the one it was seen on (a
+  clone with `usb_driver.rs`, or one from ST).
+- Every setting set and read back, and seen on the screen:
+  `tools/scpi.py` with each command of `docs/scpi.md`.
+- `Fpga::apply`, which writes only what differs: that the scope goes on
+  capturing after each kind of change, while running and after a change
+  made while stopped.
+- `WAV:PRE?` and `WAV:DATA?` in the scan, in the roll, with both
+  channels on and with the interleaved sampling.
+- `SYST:LOG ON`: console lines on the port, and off again.
+- A program that does not set DTR, and one that opens the port while
+  another's reply waits.
+- That a program written for OpenOSC reads the preamble right: its form
+  is that of a Rigol DS1000Z, a guess.
+
 ## Known and not done
 
 - A start that is not heard below 1 ms/div, where a capture is shorter
@@ -44,3 +63,21 @@ Time base and trigger:
   nothing.
 - The line of the console once a second still has `first edge` and
   `even less odd`, which were for finding out the interleaved sampling.
+- OpenOSC Panel (https://fyfar.github.io/openosc-panel/) does not find
+  the scope: "No compatible devices found". Read from its source
+  (`Fyfar/openosc-panel`), not tried further:
+  - It asks the browser for ports of vendor `0483` and takes only
+    `0483:572a` (`src/io/index.ts`, `src/link.ts`); this firmware is
+    `1209:0001`.
+  - It waits for an `*IDN?` reply that begins with `OpenOSC`
+    (`src/link.ts`).
+  - It takes the model from `SYST:CAP?` (`MODEL=`) and turns functions
+    on by the version of OpenOSC.
+  - It sends what is not here: `*ESE` as a mark, `SYST:REM`,
+    `CHAN<n>:FCNT?`, `ACQ:STAT?`, `ACQ:SETT?`, the multimeter.
+  - It reads `WAV:PRE?` as the ten fields this firmware sends, in the
+    same order (`src/io/scope.ts`).
+
+  The way meant: more commands here first, then a change of the panel
+  (a fork or a pull request) that knows these IDs and this `*IDN?`. Not
+  the IDs and the name of OpenOSC in this firmware.

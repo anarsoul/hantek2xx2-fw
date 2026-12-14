@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Talks SCPI to the firmware over its USB serial port. See docs/scpi.md.
+
+    tools/scpi.py '*IDN?' 'TIM:SCAL 1e-3' 'TIM:SCAL?'
+    tools/scpi.py --csv capture.csv            # the capture that is held
+    tools/scpi.py STOP --csv capture.csv RUN   # commands first, in order
+    tools/scpi.py --log                        # console output, until Ctrl-C
+
+Every argument is one line. The reply of a line with a query in it is
+printed. After the last one the error queue is read and printed, and the
+exit status is 1 if there was an error in it.
+
+Needs pyserial.
+"""
+
+import sys
+
+import serial
+from serial.tools import list_ports
+
+# The IDs of src/usb.rs.
+VID, PID = 0x1209, 0x0001
+
+
+def find_port():
+    ports = [p.device for p in list_ports.comports() if (p.vid, p.pid) == (VID, PID)]
+    if not ports:
+        sys.exit("No device %04x:%04x found. Give the port with -p." % (VID, PID))
+    return ports[0]
+
+
+class Scope:
+    def __init__(self, port, timeout):
+        self.port = serial.Serial(port, timeout=timeout)
+        self.port.reset_input_buffer()
+
+    def write(self, line):
+        self.port.write(line.encode("ascii") + b"\n")
+
+    def read_line(self):
+        line = self.port.readline()
+        if not line.endswith(b"\n"):
+            raise TimeoutError("no reply")
+        return line.decode("ascii", "replace").strip()
+
+    def query(self, line):
+        self.write(line)
+        return self.read_line()
+
+    def block(self, line):
+        """The bytes of a reply that is a block of IEEE 488.2."""
+        self.write(line)
+        head = self.port.read(2)
+        if len(head) < 2:
+            raise TimeoutError("no reply to " + line)
+        if head[:1] != b"#":
+            # "NAN": the reason is in the error queue.
+            rest = self.port.readline()
+            raise ValueError("%s: %s" % (line, (head + rest).decode("ascii", "replace").strip()))
+        digits = int(head[1:2])
+        size = int(self.port.read(digits))
+        data = self.port.read(size)
+        if len(data) != size:
+            raise TimeoutError("%d bytes of %d" % (len(data), size))
+        self.port.readline()
+        return data
+
+    def errors(self):
+        found = []
+        while True:
+            error = self.query("SYST:ERR?")
+            if error.startswith("0,"):
+                return found
+            found.append(error)
+
+    def waveform(self, channel):
+        """The times in s and the voltages in V of a channel's capture."""
+        self.write("WAV:SOUR CHAN%d" % channel)
+        preamble = self.query("WAV:PRE?")
+        if preamble == "NAN":
+            return None
+        fields = preamble.split(",")
+        points = int(fields[2])
+        x_increment, x_origin, x_reference = (float(f) for f in fields[4:7])
+        y_increment, y_origin, y_reference = (float(f) for f in fields[7:10])
+        data = self.block("WAV:DATA?")
+        # A capture that came between the two has other points; rare.
+        points = min(points, len(data))
+        times = [x_origin + (i - x_reference) * x_increment for i in range(points)]
+        volts = [(b - y_origin - y_reference) * y_increment for b in data[:points]]
+        return times, volts
+
+
+def write_csv(scope, path):
+    channels = {}
+    for n in (1, 2):
+        if scope.query("CHAN%d:DISP?" % n) == "1":
+            waveform = scope.waveform(n)
+            if waveform:
+                channels[n] = waveform
+    if not channels:
+        print("No capture to save.", file=sys.stderr)
+        return
+    times = next(iter(channels.values()))[0]
+    out = sys.stdout if path == "-" else open(path, "w")
+    with out:
+        out.write("time_s," + ",".join("ch%d_v" % n for n in channels) + "\n")
+        for i, t in enumerate(times):
+            row = ["%.6g" % v[1][i] if i < len(v[1]) else "" for v in channels.values()]
+            out.write("%.9g,%s\n" % (t, ",".join(row)))
+    if path != "-":
+        print("%s: %d points of %s" % (path, len(times), ", ".join("CH%d" % n for n in channels)))
+
+
+def log(scope):
+    scope.write("SYST:LOG ON")
+    scope.port.timeout = 0.2
+    try:
+        while True:
+            data = scope.port.read(4096)
+            sys.stdout.write(data.decode("ascii", "replace"))
+            sys.stdout.flush()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        scope.write("SYST:LOG OFF")
+
+
+USAGE = """usage: scpi.py [-p PORT] [-t SECONDS] [--log] [LINE | --csv FILE]...
+
+  LINE          a line to send; its reply is printed if it has a query in it
+  --csv FILE    save the capture of the channels that are on; - is the
+                standard output
+  -p PORT       the serial port; found by its USB IDs if not given
+  -t SECONDS    how long to wait for a reply (5)
+  --log         after everything else, print the console output until Ctrl-C
+
+Lines and --csv are done in the order given.
+"""
+
+
+def main():
+    port, timeout, show_log, steps = None, 5.0, False, []
+    args = sys.argv[1:]
+    while args:
+        arg = args.pop(0)
+        if arg in ("-h", "--help"):
+            sys.exit(USAGE)
+        elif arg in ("-p", "--port", "-t", "--timeout", "--csv"):
+            if not args:
+                sys.exit("%s needs a value.\n\n%s" % (arg, USAGE))
+            value = args.pop(0)
+            if arg in ("-p", "--port"):
+                port = value
+            elif arg == "--csv":
+                steps.append(("csv", value))
+            else:
+                timeout = float(value)
+        elif arg == "--log":
+            show_log = True
+        else:
+            steps.append(("line", arg))
+
+    scope = Scope(port or find_port(), timeout)
+    for kind, value in steps:
+        if kind == "csv":
+            write_csv(scope, value)
+        elif "?" in value:
+            print(scope.query(value))
+        else:
+            scope.write(value)
+    errors = scope.errors()
+    for error in errors:
+        print("error: " + error, file=sys.stderr)
+    if show_log:
+        log(scope)
+    sys.exit(1 if errors else 0)
+
+
+if __name__ == "__main__":
+    main()

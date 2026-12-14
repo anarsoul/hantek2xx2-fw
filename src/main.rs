@@ -15,6 +15,7 @@ mod keys;
 mod lcd;
 mod mcu;
 mod power;
+mod scpi;
 mod timebase;
 mod ufm;
 mod ui;
@@ -109,6 +110,7 @@ async fn main(spawner: Spawner) {
         charge_low: p.PC2,
     });
     spawner.spawn(buzzer::task(p.TIM8, p.PC7).unwrap());
+    spawner.spawn(scpi::task().unwrap());
     spawner.spawn(
         keys::task(keys::Pins {
             rows: [

@@ -2,8 +2,10 @@
 //! "Charging" in `docs/power.md`. The driver of the peripheral is
 //! `usb_driver.rs`; the stack is embassy-usb.
 //!
-//! The port carries what the console prints while a program has it open.
-//! What comes in is dropped so far; SCPI is to take it.
+//! The port is the remote control: what comes in goes to `scpi`, and its
+//! replies go out. It carries what the console prints too, while a
+//! program has it open, if `set_logging` turned that on; lines of the
+//! console and replies are then mixed.
 //!
 //! The pins, as the stock firmware drives them:
 //!
@@ -15,10 +17,11 @@
 //!   the charge current.
 //! - PC2: low.
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_executor::InterruptExecutor;
 use embassy_futures::join::{join, join5};
+use embassy_futures::select::{Either, select};
 use embassy_stm32::Peri;
 use embassy_stm32::gpio::{Input, Level, Output, Pull, Speed};
 use embassy_stm32::interrupt;
@@ -26,7 +29,7 @@ use embassy_stm32::interrupt::{InterruptExt, Priority};
 use embassy_stm32::peripherals::{PA11, PA12, PC0, PC1, PC2, PC15, USB};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::pipe::Pipe;
-use embassy_time::{Duration, Instant, Ticker, Timer};
+use embassy_time::{Duration, Instant, Ticker, Timer, with_timeout};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_usb::{Builder, Config, Handler};
 
@@ -49,17 +52,61 @@ const CABLE_PERIOD: Duration = Duration::from_millis(50);
 
 /// Console output on its way to the host. What does not fit is lost.
 static LOG: Pipe<CriticalSectionRawMutex, 1024> = Pipe::new();
+/// What the host sent, for `scpi`. The host waits while it is full.
+pub static RECEIVED: Pipe<CriticalSectionRawMutex, 128> = Pipe::new();
+/// Replies of `scpi` on their way to the host.
+static REPLIES: Pipe<CriticalSectionRawMutex, 256> = Pipe::new();
+/// How long a reply waits for the host to take it before it is dropped.
+const REPLY_PATIENCE: Duration = Duration::from_secs(2);
 /// A program has the port open: the host set DTR.
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// How often the port was opened.
+static SESSION: AtomicU32 = AtomicU32::new(0);
+/// Console output goes to the host too.
+static LOGGING: AtomicBool = AtomicBool::new(false);
 /// External power is there.
 static EXTERNAL: AtomicBool = AtomicBool::new(false);
 /// A host gave the device an address since the cable was put in.
 static HOST: AtomicBool = AtomicBool::new(false);
 
+/// Turns the copy of the console output to the host on or off. Off at
+/// start, so that a program gets nothing but replies.
+pub fn set_logging(on: bool) {
+    LOGGING.store(on, Ordering::Relaxed);
+}
+
+pub fn logging() -> bool {
+    LOGGING.load(Ordering::Relaxed)
+}
+
+/// Another number every time a program opens the port: what is left of
+/// the line of the one before is not for it.
+pub fn session() -> u32 {
+    SESSION.load(Ordering::Relaxed)
+}
+
+/// Sends a reply to the host, and waits until all of it is on its way.
+/// False if the host did not take it in time; what was left of it, and
+/// of the replies before it, is dropped then. Not by DTR: not every
+/// program sets it.
+pub async fn reply(mut bytes: &[u8]) -> bool {
+    while !bytes.is_empty() {
+        match with_timeout(REPLY_PATIENCE, REPLIES.write(bytes)).await {
+            Ok(n) => bytes = &bytes[n..],
+            Err(_) => {
+                REPLIES.clear();
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Takes console output for the host. Does not wait: what the port has
-/// no room for is dropped, and all of it while nobody has the port open.
+/// no room for is dropped, and all of it while nobody has the port open
+/// or logging is off.
 pub fn log(mut bytes: &[u8]) {
-    if !OPEN.load(Ordering::Relaxed) {
+    if !OPEN.load(Ordering::Relaxed) || !LOGGING.load(Ordering::Relaxed) {
         return;
     }
     while !bytes.is_empty() {
@@ -212,21 +259,30 @@ async fn task(pins: Pins) {
                 if dtr {
                     // Nothing old to a new reader.
                     LOG.clear();
+                    REPLIES.clear();
+                    SESSION.fetch_add(1, Ordering::Relaxed);
                 }
                 println!("usb: port open = {}", dtr);
             }
         }
     };
 
-    // Console output to the host.
+    // Replies and console output to the host, replies first.
     let send = async {
         // One byte less than a packet: a transfer that ends with a full
         // packet is not over for the host until an empty one follows.
         let mut packet = [0; PACKET - 1];
+        let mut printed = [0; PACKET - 1];
         loop {
             sender.wait_connection().await;
             loop {
-                let n = LOG.read(&mut packet).await;
+                let n = match select(REPLIES.read(&mut packet), LOG.read(&mut printed)).await {
+                    Either::First(n) => n,
+                    Either::Second(n) => {
+                        packet[..n].copy_from_slice(&printed[..n]);
+                        n
+                    }
+                };
                 if sender.write_packet(&packet[..n]).await.is_err() {
                     break;
                 }
@@ -234,12 +290,14 @@ async fn task(pins: Pins) {
         }
     };
 
-    // What the host sends: read, so that it does not wait, and dropped.
+    // What the host sends, for `scpi`.
     let receive = async {
         let mut packet = [0; PACKET];
         loop {
             receiver.wait_connection().await;
-            while receiver.read_packet(&mut packet).await.is_ok() {}
+            while let Ok(n) = receiver.read_packet(&mut packet).await {
+                RECEIVED.write_all(&packet[..n]).await;
+            }
         }
     };
 

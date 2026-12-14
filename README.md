@@ -37,6 +37,15 @@ Then write the firmware; the device leaves DFU mode and starts it:
 `python3`), for ST's DfuSe Demo on Windows or for
 `dfu-util -a 0 -D target/hantek2xx2-fw.dfu`.
 
+## Remote control
+
+The scope accepts SCPI commands on its USB serial port. See
+[docs/scpi.md](docs/scpi.md) for the commands. `tools/scpi.py` (needs
+pyserial) sends them from the command line and saves a capture as CSV:
+
+    tools/scpi.py '*IDN?'
+    tools/scpi.py SING '*OPC?' --csv capture.csv
+
 ## Going back to the stock firmware
 
 The bootloader checks F1 before it looks at the application, so DFU mode

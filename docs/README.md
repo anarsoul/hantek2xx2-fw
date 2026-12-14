@@ -31,6 +31,7 @@ firmware prints.
 | [dmm.md](dmm.md) | The multimeter chip and its switches. |
 | [power.md](power.md) | Power, battery, backlight, buzzer, timers, interrupts, debug output. |
 | [storage.md](storage.md) | What the stock firmware keeps in the flash of the processor. |
+| [scpi.md](scpi.md) | The remote control of this firmware: SCPI commands on the USB serial port. |
 
 [../README.md](../README.md) has the USB side of the stock firmware and
 what is known of its misbehaviour; the USB protocol itself is in

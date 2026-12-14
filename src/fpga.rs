@@ -13,7 +13,7 @@
 //! and can do nothing else; this module lends it the SPI once, at start.
 //! See "Not erasing the FPGA" in `docs/fpga.md`.
 
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::ops::Range;
 
 use embassy_stm32::Peri;
@@ -26,9 +26,11 @@ use embassy_stm32::time::Hertz;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
+use embassy_sync::mutex::Mutex as AsyncMutex;
+use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
 
-use crate::calibration::Calibration;
+use crate::calibration::{Calibration, Serial};
 use crate::timebase;
 use crate::ufm;
 use crate::ui::{EVENTS, Event};
@@ -107,7 +109,7 @@ const TRIGGER_HYSTERESIS: u8 = 10;
 /// The trigger level is this far from the middle of the screen at most,
 /// in counts of the screen, 25 to a division: four divisions, as in the
 /// stock firmware.
-const LEVEL_LIMIT: i8 = 100;
+pub const LEVEL_LIMIT: i8 = 100;
 /// What a key changes the level by: a fifth of a division.
 const LEVEL_STEP: i8 = 5;
 /// A sweep that gave no capture for this long, besides the time a
@@ -123,7 +125,7 @@ const PATIENCE: Duration = Duration::from_millis(300);
 /// for those that are too slow. Not
 /// 10 MHz: the output is a quarter of its size there, see "The
 /// generator" in `docs/fpga.md`.
-const TEST_SIGNALS: [(u32, &str); 4] = [
+pub const TEST_SIGNALS: [(u32, &str); 4] = [
     (1, "1 Hz"),
     (1_000, "1 kHz"),
     (100_000, "100 kHz"),
@@ -149,7 +151,7 @@ const SCALE_NAMES: [&str; SCALES] = [
     "10 mV", "20 mV", "50 mV", "100 mV", "200 mV", "500 mV", "1 V", "2 V", "5 V", "10 V",
 ];
 /// The same in mV.
-const SCALE_MV: [i32; SCALES] = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
+pub const SCALE_MV: [i32; SCALES] = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
 /// The first scale that is on the high relay coil: 500 mV/div.
 const SCALE_HIGH: usize = 5;
 
@@ -180,7 +182,7 @@ const MEMORY: usize = 6144;
 /// Samples of a capture: before and after the trigger.
 const PRE: u16 = 1536;
 const POST: u16 = 1536;
-const DEPTH: usize = (PRE + POST) as usize;
+pub const DEPTH: usize = (PRE + POST) as usize;
 /// The fewest samples before the trigger, and after it: enough to look
 /// for the edge that triggered.
 const PRE_LEAST: usize = 40;
@@ -197,7 +199,7 @@ const OFFSET_MIDDLE: [u16; SCALES] = [
 
 /// The sample of a trace at the middle with one channel on, which the
 /// gain correction leaves where it is.
-const MIDDLE: i32 = 128;
+pub const MIDDLE: i32 = 128;
 /// Where the samples are with coupling GND, from the middle, on the one
 /// 2C72 whose calibration was read. Used if this device gives none.
 const GND_LEVEL: i32 = -116;
@@ -218,7 +220,7 @@ pub const COLUMNS: usize = 300;
 /// so nothing is written to the FPGA for it. The stock firmware shows
 /// the middle of the capture and changes `pre` and `bak` instead, as
 /// is done here at the slow time bases, see `Settings::pre`.
-const POSITION_LIMIT: i16 = 225;
+pub const POSITION_LIMIT: i16 = 225;
 /// What a key moves the trigger by: a division.
 const POSITION_STEP: i16 = 25;
 
@@ -531,7 +533,7 @@ impl Settings {
     }
 
     /// Time from one sample of a channel to the next in ps.
-    fn sample_period(&self) -> u64 {
+    pub fn sample_period(&self) -> u64 {
         timebase::sample_period(self.timebase, self.interleaved())
     }
 
@@ -600,6 +602,8 @@ pub enum Command {
     Roll,
     /// A change of the trigger.
     Trigger(TriggerChange),
+    /// From the remote control. `ANSWER` tells how it went.
+    Remote(Remote),
     /// The trigger a division to the right or to the left on the screen.
     Position { right: bool },
     /// The trigger to the middle of the screen.
@@ -623,6 +627,107 @@ pub enum TriggerChange {
 }
 
 pub static COMMANDS: Channel<CriticalSectionRawMutex, Command, 4> = Channel::new();
+
+/// What the remote control asks for: settings as values, not as steps
+/// from what is set, and the samples of a capture. Channels are 0 or 1.
+#[derive(Clone, Copy)]
+pub enum Remote {
+    /// Runs or stops.
+    Run(bool),
+    /// Makes the sweep a single one and runs.
+    Single,
+    /// The settings of the start, and runs.
+    Reset,
+    /// Not off if the other channel is off.
+    Display {
+        channel: usize,
+        on: bool,
+    },
+    Coupling {
+        channel: usize,
+        coupling: Coupling,
+    },
+    /// V/div as an index of `SCALE_MV`.
+    Scale {
+        channel: usize,
+        scale: u8,
+    },
+    /// As `timebase` counts them.
+    Timebase(u8),
+    /// The trigger on the screen, in columns right of the middle.
+    Position(i16),
+    /// Not on below `timebase::SCAN_FROM`.
+    Roll(bool),
+    Sweep(Sweep),
+    /// Not a channel that is off.
+    Source(usize),
+    Slope(Slope),
+    /// In counts of the screen from the middle.
+    Level(i8),
+    /// An index of `TEST_SIGNALS`.
+    TestSignal(u8),
+    /// Puts the samples of a channel of the capture that is held into
+    /// `WAVEFORM`.
+    Waveform {
+        channel: usize,
+    },
+}
+
+/// Why a `Remote` was not done.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// Not with what is set otherwise.
+    Conflict,
+    /// There is no capture, or not of that channel.
+    NoData,
+}
+
+/// The answer to the last `Remote`. One asks at a time.
+pub static ANSWER: Signal<CriticalSectionRawMutex, Result<(), Refused>> = Signal::new();
+
+/// What the scope is set to and what it is doing, for the remote control.
+#[derive(Clone, Copy)]
+pub struct Status {
+    pub settings: Settings,
+    pub running: bool,
+    pub state: State,
+    /// `None` until the UFM was read, and if it has none.
+    pub serial: Option<Serial>,
+}
+
+static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::new(Status {
+    settings: Settings::START,
+    running: false,
+    state: State::Stopped,
+    serial: None,
+}));
+
+/// As of the last pass of the task, and of the last `ANSWER`.
+pub fn status() -> Status {
+    STATUS.lock(|s| s.get())
+}
+
+/// The samples of one channel of a capture, with the correction, as they
+/// are shown: `MIDDLE` is 0 V and a division is 25.
+pub struct Waveform {
+    pub samples: [u8; DEPTH],
+    /// How many of `samples` there are.
+    pub points: usize,
+    /// What the capture was taken with.
+    pub settings: Settings,
+    /// Which of the samples the trigger is, were the first one 0. Past
+    /// the last one in the roll, which has no trigger; negative if the
+    /// samples before the trigger are not there.
+    pub trigger: i32,
+}
+
+/// Filled by `Remote::Waveform`, which is refused while it is locked.
+pub static WAVEFORM: AsyncMutex<CriticalSectionRawMutex, Waveform> = AsyncMutex::new(Waveform {
+    samples: [0; DEPTH],
+    points: 0,
+    settings: Settings::START,
+    trigger: 0,
+});
 
 pub struct Pins {
     pub spi: Peri<'static, SPI1>,
@@ -1037,6 +1142,83 @@ impl Fpga {
         self.write_level();
     }
 
+    /// Makes `new` the settings and, while running, writes what is other
+    /// in them than before and starts anew, as the keys do for each
+    /// setting. While stopped only the generator is written, which is
+    /// not a part of an acquisition: the run sets up the rest.
+    async fn apply(&mut self, new: Settings, running: bool) {
+        let old = self.settings;
+        self.settings = new;
+        if new.test_signal != old.test_signal {
+            self.set_test_signal();
+        }
+        if !running {
+            return;
+        }
+        let on = |s: &Settings| s.channels.map(|c| c.on);
+        let mut start = true;
+        if on(&new) != on(&old) {
+            // The offsets and gains of both channels are others with
+            // two channels on.
+            self.set_up().await;
+        } else {
+            for ch in 0..2 {
+                if new.channels[ch] != old.channels[ch] {
+                    self.set_input(ch).await;
+                }
+            }
+            let trigger = new.trigger != old.trigger;
+            let roll = new.roll != old.roll;
+            // In the roll a move of the trigger writes nothing.
+            let pre = !new.roll && new.pre_post() != old.pre_post();
+            if new.timebase != old.timebase {
+                self.set_timebase().await;
+            } else if roll || pre {
+                self.write_pre_post();
+            }
+            if trigger {
+                self.set_trigger();
+            }
+            start = new.channels != old.channels
+                || new.timebase != old.timebase
+                || trigger
+                || roll
+                || pre;
+        }
+        if start {
+            self.start();
+        }
+    }
+
+    /// Copies the samples of a channel of `capture`, which `samples`
+    /// holds, into `WAVEFORM`.
+    fn waveform(
+        &self,
+        samples: &[u8; MEMORY],
+        capture: Option<&Capture>,
+        channel: usize,
+    ) -> Result<(), Refused> {
+        let capture = capture.ok_or(Refused::NoData)?;
+        let settings = &capture.settings;
+        let layout = settings.layout(channel).ok_or(Refused::NoData)?;
+        let correction = self.correction(settings, channel);
+        // Being sent to the host.
+        let mut waveform = WAVEFORM.try_lock().map_err(|_| Refused::Conflict)?;
+        let (first, end) = (usize::from(capture.valid.0), usize::from(capture.valid.1));
+        let points = end.saturating_sub(first).min(DEPTH);
+        for (n, sample) in waveform.samples[..points].iter_mut().enumerate() {
+            *sample = corrected(raw(samples, layout, correction, first + n), correction);
+        }
+        waveform.points = points;
+        waveform.settings = *settings;
+        waveform.trigger = if settings.roll {
+            points as i32
+        } else {
+            settings.pre() as i32 + i32::from(capture.crossing) - first as i32
+        };
+        Ok(())
+    }
+
     /// Starts an acquisition: 1 for an auto sweep, 0 for one that waits
     /// for its trigger. A guess of `docs/fpga.md` that it is this write
     /// that does it.
@@ -1325,6 +1507,41 @@ fn corrected(sample: i32, correction: Correction) -> u8 {
     (((from_middle + GAIN_ONE / 2) >> GAIN_BITS) + MIDDLE).clamp(0, 255) as u8
 }
 
+/// The sample `i` of a channel as the FPGA gave it, with what the
+/// calibration adds to every second one with the interleaved sampling.
+/// The capture begins at an even address, so `i` is odd where the
+/// address is. The half of the calibration is the other one, seen on a
+/// device: with 1 there and -6 the even samples are 6 above the odd ones.
+fn raw(samples: &[u8; MEMORY], layout: Layout, correction: Correction, i: usize) -> i32 {
+    let s = i32::from(samples[layout.first + i * layout.step]);
+    match correction.interleave {
+        Some((half, add)) if i % 2 != half => s + add,
+        _ => s,
+    }
+}
+
+/// Shows on the two LEDs whether the scope runs, and sets it up and
+/// starts it if it does: the relays too, as the stock firmware does on a
+/// run.
+async fn run(
+    fpga: &mut Fpga,
+    led_run: &mut Output<'static>,
+    led_stop: &mut Output<'static>,
+    on: bool,
+) {
+    if on {
+        fpga.set_up().await;
+        fpga.start();
+        led_stop.set_low();
+        led_run.set_high();
+        println!("scope: running");
+    } else {
+        led_run.set_low();
+        led_stop.set_high();
+        println!("scope: stopped");
+    }
+}
+
 /// A capture as columns of the screen, with the correction and with
 /// the sample `crossing` after where the trigger should be as the first
 /// of the column `position` right of the middle. A roll has its newest
@@ -1376,15 +1593,7 @@ fn to_trace(
             // Within the capture by `POSITION_LIMIT`; kept there anyway.
             let sample = |i: i32| {
                 let i = i.clamp(0, DEPTH as i32 - 1) as usize;
-                let s = i32::from(samples[layout.first + i * layout.step]);
-                // The capture begins at an even address, so `i` is odd
-                // where the address is. The half of the calibration
-                // is the other one, seen on a device: with 1 there
-                // and -6 the even samples are 6 above the odd ones.
-                match correction.interleave {
-                    Some((half, add)) if i % 2 != half => s + add,
-                    _ => s,
-                }
+                raw(samples, layout, correction, i)
             };
             let between = |point: i32| {
                 let (i, part) = (point.div_euclid(unit), point.rem_euclid(unit));
@@ -1495,19 +1704,150 @@ pub async fn task(pins: Pins) {
                     } else {
                         State::Stopped
                     };
-                    if running {
-                        // The relays too, as the stock firmware does on a
-                        // run.
-                        fpga.set_up().await;
-                        fpga.start();
-                        led_stop.set_low();
-                        led_run.set_high();
-                        println!("scope: running");
-                    } else {
-                        led_run.set_low();
-                        led_stop.set_high();
-                        println!("scope: stopped");
+                    run(&mut fpga, &mut led_run, &mut led_stop, running).await;
+                }
+                Command::Remote(remote) => {
+                    let old = fpga.settings;
+                    let mut new = old;
+                    // Whether it is to run after this, if that is asked.
+                    let mut run_to = None;
+                    let result = match remote {
+                        Remote::Run(on) => {
+                            run_to = Some(on);
+                            Ok(())
+                        }
+                        Remote::Single => {
+                            new.trigger.sweep = Sweep::Single;
+                            run_to = Some(true);
+                            Ok(())
+                        }
+                        Remote::Reset => {
+                            new = Settings::START;
+                            run_to = Some(true);
+                            Ok(())
+                        }
+                        Remote::Display { channel, on } => {
+                            if !on && !new.channels[1 - channel].on {
+                                Err(Refused::Conflict)
+                            } else {
+                                new.channels[channel].on = on;
+                                Ok(())
+                            }
+                        }
+                        Remote::Coupling { channel, coupling } => {
+                            new.channels[channel].coupling = coupling;
+                            Ok(())
+                        }
+                        Remote::Scale { channel, scale } => {
+                            new.channels[channel].scale = scale.min(SCALES as u8 - 1);
+                            Ok(())
+                        }
+                        Remote::Timebase(timebase) => {
+                            new.timebase = timebase.min(timebase::SLOWEST);
+                            if new.timebase < timebase::SCAN_FROM {
+                                new.roll = false;
+                            }
+                            Ok(())
+                        }
+                        Remote::Position(position) => {
+                            new.position = position.clamp(-POSITION_LIMIT, POSITION_LIMIT);
+                            Ok(())
+                        }
+                        Remote::Roll(on) => {
+                            if on && new.timebase < timebase::SCAN_FROM {
+                                Err(Refused::Conflict)
+                            } else {
+                                new.roll = on;
+                                Ok(())
+                            }
+                        }
+                        Remote::Sweep(sweep) => {
+                            new.trigger.sweep = sweep;
+                            Ok(())
+                        }
+                        Remote::Source(channel) => {
+                            if new.channels[channel].on {
+                                new.trigger.source = channel as u8;
+                                Ok(())
+                            } else {
+                                Err(Refused::Conflict)
+                            }
+                        }
+                        Remote::Slope(slope) => {
+                            new.trigger.slope = slope;
+                            Ok(())
+                        }
+                        Remote::Level(level) => {
+                            new.trigger.level = level.clamp(-LEVEL_LIMIT, LEVEL_LIMIT);
+                            Ok(())
+                        }
+                        Remote::TestSignal(signal) => {
+                            new.test_signal = signal.min(TEST_SIGNALS.len() as u8 - 1);
+                            Ok(())
+                        }
+                        Remote::Waveform { channel } => {
+                            fpga.waveform(&samples, held.as_ref(), channel)
+                        }
+                    };
+                    if result.is_ok() {
+                        match run_to {
+                            Some(false) if running => {
+                                running = false;
+                                state = State::Stopped;
+                                run(&mut fpga, &mut led_run, &mut led_stop, false).await;
+                            }
+                            // The run sets everything up.
+                            Some(true) if !running => {
+                                fpga.settings = new;
+                                running = true;
+                                state = State::Waiting;
+                                run(&mut fpga, &mut led_run, &mut led_stop, true).await;
+                            }
+                            _ => fpga.apply(new, running).await,
+                        }
+                        if new != old {
+                            println!(
+                                "scope: set by remote: CH1 {} {} {}, CH2 {} {} {}, {}/div, trigger on CH{}, {}, {}, level {}, position {}, roll {}, test signal {}",
+                                if new.channels[0].on { "on" } else { "off" },
+                                new.channels[0].scale_name(),
+                                new.channels[0].coupling.name(),
+                                if new.channels[1].on { "on" } else { "off" },
+                                new.channels[1].scale_name(),
+                                new.channels[1].coupling.name(),
+                                timebase::name(new.timebase),
+                                new.trigger_channel() + 1,
+                                new.trigger.slope.name(),
+                                new.trigger.sweep.name(),
+                                new.trigger.level,
+                                new.position,
+                                new.roll,
+                                new.test_signal_name()
+                            );
+                            EVENTS.send(Event::Settings(new)).await;
+                        }
+                        // The capture that is here is shown anew, as
+                        // after the keys that move the trigger.
+                        if new.position != old.position
+                            && let Some(capture) = held
+                        {
+                            to_trace(
+                                &samples,
+                                &capture,
+                                [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
+                                new.position,
+                            );
+                            EVENTS.send(Event::Capture(capture)).await;
+                        }
                     }
+                    STATUS.lock(|s| {
+                        s.set(Status {
+                            settings: fpga.settings,
+                            running,
+                            state,
+                            serial,
+                        })
+                    });
+                    ANSWER.signal(result);
                 }
                 Command::Scale { channel, coarser } => {
                     let old = fpga.settings.channels[channel].scale;
@@ -1841,6 +2181,15 @@ pub async fn task(pins: Pins) {
                 }
             }
         }
+        STATUS.lock(|s| {
+            s.set(Status {
+                settings: fpga.settings,
+                running,
+                state,
+                serial,
+            })
+        });
+
         // Not more often than captures: with a signal that triggers now
         // and then the state changes with every one.
         if state != state_sent.0

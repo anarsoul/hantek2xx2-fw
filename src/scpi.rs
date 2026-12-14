@@ -1,0 +1,876 @@
+//! The remote control: SCPI on the serial port of `usb.rs`. See
+//! `docs/scpi.md` for the commands.
+//!
+//! The commands and the form of the replies are those of OpenOSC where
+//! this firmware has what they are about, and so those of a Rigol
+//! DS1000Z, which OpenOSC follows. Lines end with LF or CR LF, `;` is
+//! between the commands of a line, and every command is written from the
+//! root: `CHAN1:DISP ON;CHAN1:COUP DC`, not `CHAN1:DISP ON;COUP DC`.
+//!
+//! The task runs in the main executor, so a command may wait; the USB
+//! task only moves the bytes. Settings go to `fpga::task` as
+//! `fpga::Remote` and are in force when the reply is sent. The keys work
+//! at the same time.
+
+use core::fmt::{self, Write};
+
+use embassy_time::{Duration, Timer};
+
+use crate::fpga::{self, Coupling, Refused, Remote, Slope, State, Sweep};
+use crate::{timebase, usb};
+
+/// Bytes of a line. A longer one is not executed.
+const LINE: usize = 128;
+/// Errors that are kept for `SYST:ERR?`.
+const ERRORS: usize = 8;
+/// How often `*OPC?` and `*WAI` look whether the single sweep is over.
+const WAIT_PERIOD: Duration = Duration::from_millis(20);
+
+const INVALID_CHARACTER: i16 = -101;
+const DATA_TYPE: i16 = -104;
+const MISSING_PARAMETER: i16 = -109;
+const UNDEFINED_HEADER: i16 = -113;
+const SUFFIX_OUT_OF_RANGE: i16 = -114;
+const INVALID_UNIT: i16 = -131;
+const CONFLICT: i16 = -221;
+const OUT_OF_RANGE: i16 = -222;
+const TOO_MUCH_DATA: i16 = -223;
+const ILLEGAL_VALUE: i16 = -224;
+const NO_DATA: i16 = -230;
+const QUEUE_OVERFLOW: i16 = -350;
+
+/// The text of an error, as the SCPI standard has it.
+fn message(code: i16) -> &'static str {
+    match code {
+        0 => "No error",
+        INVALID_CHARACTER => "Invalid character",
+        DATA_TYPE => "Data type error",
+        MISSING_PARAMETER => "Missing parameter",
+        UNDEFINED_HEADER => "Undefined header",
+        SUFFIX_OUT_OF_RANGE => "Header suffix out of range",
+        INVALID_UNIT => "Invalid suffix",
+        CONFLICT => "Settings conflict",
+        OUT_OF_RANGE => "Data out of range",
+        TOO_MUCH_DATA => "Too much data",
+        ILLEGAL_VALUE => "Illegal parameter value",
+        NO_DATA => "Data corrupt or stale",
+        QUEUE_OVERFLOW => "Queue overflow",
+        _ => "Error",
+    }
+}
+
+/// Bits of the standard event status register, `*ESR?`.
+const ESR_OPERATION_COMPLETE: u8 = 0x01;
+const ESR_DEVICE_ERROR: u8 = 0x08;
+const ESR_EXECUTION_ERROR: u8 = 0x10;
+const ESR_COMMAND_ERROR: u8 = 0x20;
+/// Bits of the status byte, `*STB?`.
+const STB_ERRORS: u8 = 0x04;
+const STB_EVENTS: u8 = 0x20;
+
+#[derive(Clone, Copy)]
+enum Cmd {
+    Idn,
+    Rst,
+    Cls,
+    Esr,
+    Stb,
+    Opc,
+    Wai,
+    Error,
+    Log,
+    Run,
+    Stop,
+    Single,
+    TriggerState,
+    Display,
+    Coupling,
+    Scale,
+    TimeScale,
+    TimeOffset,
+    SampleRate,
+    Depth,
+    Roll,
+    Sweep,
+    Source,
+    Slope,
+    Level,
+    WaveSource,
+    WaveMode,
+    WaveFormat,
+    WaveStart,
+    WaveStop,
+    Preamble,
+    Data,
+    Frequency,
+}
+
+/// The headers. The capitals are the short form; `#` is where the number
+/// of a channel goes.
+const COMMANDS: [(&str, Cmd); 39] = [
+    ("*IDN", Cmd::Idn),
+    ("*RST", Cmd::Rst),
+    ("*CLS", Cmd::Cls),
+    ("*ESR", Cmd::Esr),
+    ("*STB", Cmd::Stb),
+    ("*OPC", Cmd::Opc),
+    ("*WAI", Cmd::Wai),
+    ("SYSTem:ERRor", Cmd::Error),
+    ("SYSTem:ERRor:NEXT", Cmd::Error),
+    ("SYSTem:LOG", Cmd::Log),
+    ("RUN", Cmd::Run),
+    ("STOP", Cmd::Stop),
+    ("SINGle", Cmd::Single),
+    ("TRIGger:STATus", Cmd::TriggerState),
+    ("CHANnel#:DISPlay", Cmd::Display),
+    ("CHANnel#:COUPling", Cmd::Coupling),
+    ("CHANnel#:SCALe", Cmd::Scale),
+    ("TIMebase:SCALe", Cmd::TimeScale),
+    ("TIMebase:MAIN:SCALe", Cmd::TimeScale),
+    ("TIMebase:OFFSet", Cmd::TimeOffset),
+    ("TIMebase:MAIN:OFFSet", Cmd::TimeOffset),
+    ("ACQuire:SRATe", Cmd::SampleRate),
+    ("ACQuire:MDEPth", Cmd::Depth),
+    ("ACQuire:ROLL", Cmd::Roll),
+    ("TRIGger:SWEep", Cmd::Sweep),
+    ("TRIGger:EDGE:SOURce", Cmd::Source),
+    ("TRIGger:EDGE:SLOPe", Cmd::Slope),
+    ("TRIGger:EDGE:LEVel", Cmd::Level),
+    ("WAVeform:SOURce", Cmd::WaveSource),
+    ("WAVeform:MODE", Cmd::WaveMode),
+    ("WAVeform:FORMat", Cmd::WaveFormat),
+    ("WAVeform:STARt", Cmd::WaveStart),
+    ("WAVeform:STOP", Cmd::WaveStop),
+    ("WAVeform:PREamble", Cmd::Preamble),
+    ("WAVeform:DATA", Cmd::Data),
+    ("SOURce:FREQuency", Cmd::Frequency),
+    ("SOURce1:FREQuency", Cmd::Frequency),
+    ("FREQuency", Cmd::Frequency),
+    ("SYSTem:ERRor:ALL", Cmd::Error),
+];
+
+/// Units and their powers of ten. `M` is milli but for Hz, as in SCPI.
+const TIME: [(&str, i32); 5] = [("S", 0), ("MS", -3), ("US", -6), ("NS", -9), ("PS", -12)];
+const VOLTS: [(&str, i32); 3] = [("V", 0), ("MV", -3), ("UV", -6)];
+const FREQUENCY: [(&str, i32); 3] = [("HZ", 0), ("KHZ", 3), ("MHZ", 6)];
+
+/// Whether `word` is the keyword `pattern`, in its short form (the
+/// capitals) or the long one, in any case. With `#` at the end of the
+/// pattern a number may follow the word; it is given back, 0 if there
+/// is none.
+fn keyword(pattern: &str, word: &str) -> Option<usize> {
+    let (pattern, word, number) = match pattern.strip_suffix('#') {
+        Some(pattern) => {
+            let name = word.trim_end_matches(|c: char| c.is_ascii_digit());
+            let number = match &word[name.len()..] {
+                "" => 0,
+                digits => digits.parse().ok()?,
+            };
+            (pattern, name, number)
+        }
+        None => (pattern, word, 0),
+    };
+    let short = pattern.trim_end_matches(|c: char| c.is_ascii_lowercase());
+    (word.eq_ignore_ascii_case(short) || word.eq_ignore_ascii_case(pattern)).then_some(number)
+}
+
+/// The command of a header, without its `?`, and the number in it.
+fn find(header: &str) -> Option<(Cmd, usize)> {
+    COMMANDS.iter().find_map(|&(pattern, cmd)| {
+        let mut words = header.split(':');
+        let mut number = 0;
+        for node in pattern.split(':') {
+            number += keyword(node, words.next()?)?;
+        }
+        words.next().is_none().then_some((cmd, number))
+    })
+}
+
+/// `a / b` to the nearest whole number; `b` is above 0.
+fn div_round(a: i64, b: i64) -> i64 {
+    if a >= 0 {
+        (a + b / 2) / b
+    } else {
+        -((-a + b / 2) / b)
+    }
+}
+
+/// A decimal number, with an exponent or one of `units` or neither, as a
+/// whole number of 10^`exponent`: "1e-3", "2.5 ms", "500mV".
+fn number(text: &str, units: &[(&str, i32)], exponent: i32) -> Result<i64, i16> {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    let negative = match bytes.first() {
+        Some(b'-') => {
+            at = 1;
+            true
+        }
+        Some(b'+') => {
+            at = 1;
+            false
+        }
+        _ => false,
+    };
+    let mut mantissa: i64 = 0;
+    let mut power = -exponent;
+    let mut digits = 0;
+    let mut fraction = false;
+    while let Some(&b) = bytes.get(at) {
+        match b {
+            b'0'..=b'9' => {
+                digits += 1;
+                // What a 64 bit number holds; the rest only counts.
+                if mantissa < 100_000_000_000_000_000 {
+                    mantissa = mantissa * 10 + i64::from(b - b'0');
+                    power -= i32::from(fraction);
+                } else {
+                    power += i32::from(!fraction);
+                }
+            }
+            b'.' if !fraction => fraction = true,
+            _ => break,
+        }
+        at += 1;
+    }
+    if digits == 0 {
+        return Err(DATA_TYPE);
+    }
+    // An exponent, if digits follow the `e`: no unit begins with one.
+    if let Some(b'e' | b'E') = bytes.get(at) {
+        let rest = &text[at + 1..];
+        let end = rest
+            .char_indices()
+            .find(|&(i, c)| !(c.is_ascii_digit() || i == 0 && (c == '-' || c == '+')))
+            .map_or(rest.len(), |(i, _)| i);
+        let given: i32 = rest[..end]
+            .trim_start_matches('+')
+            .parse()
+            .map_err(|_| DATA_TYPE)?;
+        power = power.saturating_add(given);
+        at += 1 + end;
+    }
+    let unit = text[at..].trim();
+    if !unit.is_empty() {
+        let &(_, of_unit) = units
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(unit))
+            .ok_or(INVALID_UNIT)?;
+        power = power.saturating_add(of_unit);
+    }
+    let value = match power {
+        0.. => 10i64
+            .checked_pow(power as u32)
+            .and_then(|p| mantissa.checked_mul(p))
+            .ok_or(OUT_OF_RANGE)?,
+        -18..0 => div_round(mantissa, 10i64.pow(power.unsigned_abs())),
+        _ => 0,
+    };
+    Ok(if negative { -value } else { value })
+}
+
+/// A number of 10^exponent as SCPI writes it, with seven digits at the
+/// most: "2.5e-03".
+struct Sci(i64, i32);
+
+impl fmt::Display for Sci {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut digits = [0u8; 20];
+        let mut count = 0;
+        let mut rest = self.0.unsigned_abs();
+        while rest != 0 {
+            digits[count] = b'0' + (rest % 10) as u8;
+            rest /= 10;
+            count += 1;
+        }
+        if count == 0 {
+            return f.write_str("0.0e+00");
+        }
+        // The first digit is the last of `digits`.
+        let exponent = self.1 + count as i32 - 1;
+        let mut last = count.saturating_sub(7);
+        while last + 1 < count && digits[last] == b'0' {
+            last += 1;
+        }
+        if self.0 < 0 {
+            f.write_char('-')?;
+        }
+        f.write_char(char::from(digits[count - 1]))?;
+        f.write_char('.')?;
+        if last + 1 == count {
+            f.write_char('0')?;
+        }
+        for &d in digits[last..count - 1].iter().rev() {
+            f.write_char(char::from(d))?;
+        }
+        let sign = if exponent < 0 { '-' } else { '+' };
+        write!(f, "e{}{:02}", sign, exponent.unsigned_abs())
+    }
+}
+
+/// The index of the step nearest to `value`, of `count` steps that grow:
+/// the nearest as a ratio, so that 3 is nearer to 2 than to 5.
+fn nearest(value: u64, count: usize, step: impl Fn(usize) -> u64) -> usize {
+    match (0..count).find(|&i| step(i) >= value) {
+        None => count - 1,
+        Some(0) => 0,
+        Some(i) => {
+            let square = u128::from(value) * u128::from(value);
+            if square < u128::from(step(i - 1)) * u128::from(step(i)) {
+                i - 1
+            } else {
+                i
+            }
+        }
+    }
+}
+
+fn on_off(arg: &str) -> Result<bool, i16> {
+    match arg {
+        "1" => Ok(true),
+        "0" => Ok(false),
+        _ if keyword("ON", arg).is_some() => Ok(true),
+        _ if keyword("OFF", arg).is_some() => Ok(false),
+        _ => Err(ILLEGAL_VALUE),
+    }
+}
+
+/// A channel from the number in a header or in `CHAN<n>`; none is 1.
+fn channel(number: usize) -> Result<usize, i16> {
+    match number {
+        0 | 1 => Ok(0),
+        2 => Ok(1),
+        _ => Err(SUFFIX_OUT_OF_RANGE),
+    }
+}
+
+fn channel_arg(arg: &str) -> Result<usize, i16> {
+    channel(keyword("CHANnel#", arg).ok_or(ILLEGAL_VALUE)?)
+}
+
+/// Has `fpga::task` do something, and waits for it.
+async fn remote(remote: Remote) -> Result<(), i16> {
+    fpga::ANSWER.reset();
+    fpga::COMMANDS.send(fpga::Command::Remote(remote)).await;
+    fpga::ANSWER.wait().await.map_err(|refused| match refused {
+        Refused::Conflict => CONFLICT,
+        Refused::NoData => NO_DATA,
+    })
+}
+
+/// A reply before it is sent. What does not fit is dropped; none is as
+/// long.
+struct Out {
+    bytes: [u8; 128],
+    len: usize,
+}
+
+impl Out {
+    async fn flush(&mut self) {
+        if self.len != 0 {
+            usb::reply(&self.bytes[..self.len]).await;
+            self.len = 0;
+        }
+    }
+}
+
+impl Write for Out {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let n = s.len().min(self.bytes.len() - self.len);
+        self.bytes[self.len..self.len + n].copy_from_slice(&s.as_bytes()[..n]);
+        self.len += n;
+        Ok(())
+    }
+}
+
+struct Scpi {
+    /// The oldest first.
+    errors: [i16; ERRORS],
+    count: usize,
+    esr: u8,
+    /// A reply was written for the line that is executed.
+    replied: bool,
+    out: Out,
+    /// What `WAV:PRE?` and `WAV:DATA?` give: the channel, and the first
+    /// and the last point, counted from 1.
+    wave_source: usize,
+    wave_start: usize,
+    wave_stop: usize,
+}
+
+impl Scpi {
+    fn new() -> Self {
+        Self {
+            errors: [0; ERRORS],
+            count: 0,
+            esr: 0,
+            replied: false,
+            out: Out {
+                bytes: [0; 128],
+                len: 0,
+            },
+            wave_source: 0,
+            wave_start: 1,
+            wave_stop: fpga::DEPTH,
+        }
+    }
+
+    fn error(&mut self, code: i16) {
+        self.esr |= match code {
+            -199..=-100 => ESR_COMMAND_ERROR,
+            -299..=-200 => ESR_EXECUTION_ERROR,
+            _ => ESR_DEVICE_ERROR,
+        };
+        if self.count < ERRORS {
+            self.errors[self.count] = code;
+            self.count += 1;
+        } else {
+            self.errors[ERRORS - 1] = QUEUE_OVERFLOW;
+        }
+    }
+
+    /// Where a reply is written: after a `;` if it is not the first of
+    /// its line.
+    fn answer(&mut self) -> &mut Out {
+        if self.replied {
+            let _ = self.out.write_char(';');
+        }
+        self.replied = true;
+        &mut self.out
+    }
+
+    /// Waits for a single sweep to be over, or for the port to be opened
+    /// anew, which is the way out if no trigger comes.
+    async fn wait(&self) {
+        let session = usb::session();
+        loop {
+            let status = fpga::status();
+            let single = status.settings.trigger.sweep == Sweep::Single;
+            if !(status.running && single) || usb::session() != session {
+                return;
+            }
+            Timer::after(WAIT_PERIOD).await;
+        }
+    }
+
+    /// The points of the waveform that `WAV:STAR` and `WAV:STOP` choose,
+    /// of the capture that is held now.
+    async fn waveform(
+        &self,
+    ) -> Result<
+        (
+            embassy_sync::mutex::MutexGuard<
+                'static,
+                embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+                fpga::Waveform,
+            >,
+            core::ops::Range<usize>,
+        ),
+        i16,
+    > {
+        remote(Remote::Waveform {
+            channel: self.wave_source,
+        })
+        .await?;
+        let waveform = fpga::WAVEFORM.lock().await;
+        let range = self.wave_start - 1..self.wave_stop.min(waveform.points);
+        if range.is_empty() {
+            return Err(NO_DATA);
+        }
+        Ok((waveform, range))
+    }
+
+    async fn execute(&mut self, cmd: Cmd, n: usize, query: bool, arg: &str) -> Result<(), i16> {
+        // A value for every command that sets something.
+        let value = || {
+            if arg.is_empty() {
+                Err(MISSING_PARAMETER)
+            } else {
+                Ok(arg)
+            }
+        };
+        let status = fpga::status();
+        let settings = status.settings;
+        match (cmd, query) {
+            (Cmd::Idn, true) => {
+                let serial = status.serial;
+                let serial = serial.as_ref().map_or("0", |s| s.as_str());
+                let _ = write!(
+                    self.answer(),
+                    "hantek2xx2-fw,2xx2,{},{}",
+                    serial,
+                    env!("CARGO_PKG_VERSION")
+                );
+            }
+            (Cmd::Rst, false) => {
+                self.wave_source = 0;
+                self.wave_start = 1;
+                self.wave_stop = fpga::DEPTH;
+                remote(Remote::Reset).await?;
+            }
+            (Cmd::Cls, false) => {
+                self.count = 0;
+                self.esr = 0;
+            }
+            (Cmd::Esr, true) => {
+                let esr = core::mem::take(&mut self.esr);
+                let _ = write!(self.answer(), "{}", esr);
+            }
+            (Cmd::Stb, true) => {
+                let errors = if self.count != 0 { STB_ERRORS } else { 0 };
+                let events = if self.esr != 0 { STB_EVENTS } else { 0 };
+                let _ = write!(self.answer(), "{}", errors | events);
+            }
+            (Cmd::Opc, false) => {
+                self.wait().await;
+                self.esr |= ESR_OPERATION_COMPLETE;
+            }
+            (Cmd::Opc, true) => {
+                self.wait().await;
+                let _ = self.answer().write_char('1');
+            }
+            (Cmd::Wai, false) => self.wait().await,
+            (Cmd::Error, true) => {
+                let code = if self.count == 0 {
+                    0
+                } else {
+                    let code = self.errors[0];
+                    self.errors.copy_within(1.., 0);
+                    self.count -= 1;
+                    code
+                };
+                let _ = write!(self.answer(), "{},\"{}\"", code, message(code));
+            }
+            (Cmd::Log, false) => usb::set_logging(on_off(value()?)?),
+            (Cmd::Log, true) => {
+                let _ = write!(self.answer(), "{}", u8::from(usb::logging()));
+            }
+            (Cmd::Run, false) => remote(Remote::Run(true)).await?,
+            (Cmd::Stop, false) => remote(Remote::Run(false)).await?,
+            (Cmd::Single, false) => remote(Remote::Single).await?,
+            (Cmd::TriggerState, true) => {
+                let _ = self.answer().write_str(match status.state {
+                    State::Stopped => "STOP",
+                    State::Waiting => "WAIT",
+                    State::Auto => "AUTO",
+                    State::Triggered => "TD",
+                    State::Roll => "RUN",
+                });
+            }
+            (Cmd::Display, false) => {
+                let on = on_off(value()?)?;
+                let channel = channel(n)?;
+                remote(Remote::Display { channel, on }).await?;
+            }
+            (Cmd::Display, true) => {
+                let on = settings.channels[channel(n)?].on;
+                let _ = write!(self.answer(), "{}", u8::from(on));
+            }
+            (Cmd::Coupling, false) => {
+                let arg = value()?;
+                let coupling = [Coupling::Dc, Coupling::Ac, Coupling::Gnd]
+                    .into_iter()
+                    .find(|c| arg.eq_ignore_ascii_case(c.name()))
+                    .ok_or(ILLEGAL_VALUE)?;
+                let channel = channel(n)?;
+                remote(Remote::Coupling { channel, coupling }).await?;
+            }
+            (Cmd::Coupling, true) => {
+                let coupling = settings.channels[channel(n)?].coupling;
+                let _ = self.answer().write_str(coupling.name());
+            }
+            (Cmd::Scale, false) => {
+                let uv = number(value()?, &VOLTS, -6)?;
+                if uv <= 0 {
+                    return Err(OUT_OF_RANGE);
+                }
+                let scale =
+                    nearest(uv as u64, fpga::SCALES, |i| fpga::SCALE_MV[i] as u64 * 1000) as u8;
+                let channel = channel(n)?;
+                remote(Remote::Scale { channel, scale }).await?;
+            }
+            (Cmd::Scale, true) => {
+                let scale = usize::from(settings.channels[channel(n)?].scale);
+                let mv = fpga::SCALE_MV[scale.min(fpga::SCALES - 1)];
+                let _ = write!(self.answer(), "{}", Sci(i64::from(mv), -3));
+            }
+            (Cmd::TimeScale, false) => {
+                let ps = number(value()?, &TIME, -12)?;
+                if ps <= 0 {
+                    return Err(OUT_OF_RANGE);
+                }
+                let timebase = nearest(ps as u64, timebase::COUNT, |i| {
+                    timebase::per_division(i as u8) * 1000
+                }) as u8;
+                remote(Remote::Timebase(timebase)).await?;
+            }
+            (Cmd::TimeScale, true) => {
+                let ns = timebase::per_division(settings.timebase) as i64;
+                let _ = write!(self.answer(), "{}", Sci(ns, -9));
+            }
+            // The time of the middle of the screen, counted from the
+            // trigger: above 0 with the trigger left of the middle.
+            (Cmd::TimeOffset, false) => {
+                let ps = number(value()?, &TIME, -12)?;
+                let column = timebase::per_division(settings.timebase) as i64 * 40;
+                let limit = i64::from(fpga::POSITION_LIMIT);
+                if ps.abs() > (limit + 1) * column {
+                    return Err(OUT_OF_RANGE);
+                }
+                let position = -div_round(ps, column);
+                if position.abs() > limit {
+                    return Err(OUT_OF_RANGE);
+                }
+                remote(Remote::Position(position as i16)).await?;
+            }
+            (Cmd::TimeOffset, true) => {
+                let column = timebase::per_division(settings.timebase) as i64 * 40;
+                let ps = -i64::from(settings.position) * column;
+                let _ = write!(self.answer(), "{}", Sci(ps, -12));
+            }
+            (Cmd::SampleRate, true) => {
+                let period = settings.sample_period().max(1) as i64;
+                let rate = Sci(1_000_000_000_000_000_000 / period, -6);
+                let _ = write!(self.answer(), "{}", rate);
+            }
+            (Cmd::Depth, true) => {
+                let _ = write!(self.answer(), "{}", fpga::DEPTH);
+            }
+            (Cmd::Roll, false) => remote(Remote::Roll(on_off(value()?)?)).await?,
+            (Cmd::Roll, true) => {
+                let _ = write!(self.answer(), "{}", u8::from(settings.roll));
+            }
+            (Cmd::Sweep, false) => {
+                let arg = value()?;
+                let sweep = if keyword("AUTO", arg).is_some() {
+                    Sweep::Auto
+                } else if keyword("NORMal", arg).is_some() {
+                    Sweep::Normal
+                } else if keyword("SINGle", arg).is_some() {
+                    Sweep::Single
+                } else {
+                    return Err(ILLEGAL_VALUE);
+                };
+                remote(Remote::Sweep(sweep)).await?;
+            }
+            (Cmd::Sweep, true) => {
+                let _ = self.answer().write_str(match settings.trigger.sweep {
+                    Sweep::Auto => "AUTO",
+                    Sweep::Normal => "NORM",
+                    Sweep::Single => "SING",
+                });
+            }
+            (Cmd::Source, false) => remote(Remote::Source(channel_arg(value()?)?)).await?,
+            (Cmd::Source, true) => {
+                let _ = write!(self.answer(), "CHAN{}", settings.trigger_channel() + 1);
+            }
+            (Cmd::Slope, false) => {
+                let arg = value()?;
+                let slope = if keyword("POSitive", arg).is_some() {
+                    Slope::Rising
+                } else if keyword("NEGative", arg).is_some() {
+                    Slope::Falling
+                } else if keyword("RFALl", arg).is_some() {
+                    Slope::Either
+                } else {
+                    return Err(ILLEGAL_VALUE);
+                };
+                remote(Remote::Slope(slope)).await?;
+            }
+            (Cmd::Slope, true) => {
+                let _ = self.answer().write_str(match settings.trigger.slope {
+                    Slope::Rising => "POS",
+                    Slope::Falling => "NEG",
+                    Slope::Either => "RFAL",
+                });
+            }
+            // 0 V is the middle of the screen, and a division 25 counts.
+            (Cmd::Level, false) => {
+                let uv = number(value()?, &VOLTS, -6)?;
+                let scale = usize::from(settings.channels[settings.trigger_channel()].scale);
+                let division = i64::from(fpga::SCALE_MV[scale.min(fpga::SCALES - 1)]) * 1000;
+                let limit = i64::from(fpga::LEVEL_LIMIT);
+                if uv.abs() > (limit + 1) * division / 25 {
+                    return Err(OUT_OF_RANGE);
+                }
+                let level = div_round(uv * 25, division);
+                if level.abs() > limit {
+                    return Err(OUT_OF_RANGE);
+                }
+                remote(Remote::Level(level as i8)).await?;
+            }
+            (Cmd::Level, true) => {
+                let mv = i64::from(settings.trigger_level_mv());
+                let _ = write!(self.answer(), "{}", Sci(mv, -3));
+            }
+            (Cmd::WaveSource, false) => self.wave_source = channel_arg(value()?)?,
+            (Cmd::WaveSource, true) => {
+                let n = self.wave_source + 1;
+                let _ = write!(self.answer(), "CHAN{}", n);
+            }
+            // All of them are the whole capture.
+            (Cmd::WaveMode, false) => {
+                let arg = value()?;
+                if !["NORMal", "MAXimum", "RAW"]
+                    .iter()
+                    .any(|mode| keyword(mode, arg).is_some())
+                {
+                    return Err(ILLEGAL_VALUE);
+                }
+            }
+            (Cmd::WaveMode, true) => {
+                let _ = self.answer().write_str("RAW");
+            }
+            (Cmd::WaveFormat, false) => {
+                keyword("BYTE", value()?).ok_or(ILLEGAL_VALUE)?;
+            }
+            (Cmd::WaveFormat, true) => {
+                let _ = self.answer().write_str("BYTE");
+            }
+            (Cmd::WaveStart | Cmd::WaveStop, false) => {
+                let point = number(value()?, &[], 0)?;
+                if !(1..=fpga::DEPTH as i64).contains(&point) {
+                    return Err(OUT_OF_RANGE);
+                }
+                match cmd {
+                    Cmd::WaveStart => self.wave_start = point as usize,
+                    _ => self.wave_stop = point as usize,
+                }
+            }
+            (Cmd::WaveStart, true) => {
+                let point = self.wave_start;
+                let _ = write!(self.answer(), "{}", point);
+            }
+            (Cmd::WaveStop, true) => {
+                let point = self.wave_stop;
+                let _ = write!(self.answer(), "{}", point);
+            }
+            // As a Rigol DS1000Z has it: format (0 is a byte a point),
+            // type (2 is raw), points, count, then the time between two
+            // points, the time of the first from the trigger and the
+            // reference of the time, then the volts of a count and the
+            // offset and the reference of the counts. The voltage of a
+            // byte is (byte - offset - reference) * volts of a count.
+            (Cmd::Preamble, true) => {
+                let (waveform, range) = self.waveform().await?;
+                let period = waveform.settings.sample_period() as i64;
+                let first = (range.start as i64 - i64::from(waveform.trigger)) * period;
+                let scale = usize::from(waveform.settings.channels[self.wave_source].scale);
+                // 25 counts to a division: 40 uV for every mV/div.
+                let count = i64::from(fpga::SCALE_MV[scale.min(fpga::SCALES - 1)]) * 40;
+                drop(waveform);
+                let _ = write!(
+                    self.answer(),
+                    "0,2,{},1,{},{},0,{},0,{}",
+                    range.len(),
+                    Sci(period, -12),
+                    Sci(first, -12),
+                    Sci(count, -6),
+                    fpga::MIDDLE
+                );
+            }
+            // A block of IEEE 488.2: `#9`, the number of bytes in nine
+            // digits, the bytes.
+            (Cmd::Data, true) => {
+                let (waveform, range) = self.waveform().await?;
+                let _ = write!(self.answer(), "#9{:09}", range.len());
+                self.out.flush().await;
+                usb::reply(&waveform.samples[range]).await;
+            }
+            (Cmd::Frequency, false) => {
+                let hz = number(value()?, &FREQUENCY, 0)?;
+                let signal = fpga::TEST_SIGNALS
+                    .iter()
+                    .position(|&(f, _)| i64::from(f) == hz)
+                    .ok_or(ILLEGAL_VALUE)?;
+                remote(Remote::TestSignal(signal as u8)).await?;
+            }
+            (Cmd::Frequency, true) => {
+                let signal = usize::from(settings.test_signal);
+                let (hz, _) = fpga::TEST_SIGNALS[signal.min(fpga::TEST_SIGNALS.len() - 1)];
+                let _ = write!(self.answer(), "{}", hz);
+            }
+            _ => return Err(UNDEFINED_HEADER),
+        }
+        Ok(())
+    }
+
+    /// One command: a header, and after a space what it is given.
+    async fn unit(&mut self, unit: &str) {
+        let (header, arg) = match unit.find(|c: char| c.is_ascii_whitespace()) {
+            Some(at) => (&unit[..at], unit[at..].trim()),
+            None => (unit, ""),
+        };
+        let header = header.strip_prefix(':').unwrap_or(header);
+        let (header, query) = match header.strip_suffix('?') {
+            Some(header) => (header, true),
+            None => (header, false),
+        };
+        let result = match find(header) {
+            Some((cmd, n)) => self.execute(cmd, n, query, arg).await,
+            None => Err(UNDEFINED_HEADER),
+        };
+        if let Err(code) = result {
+            self.error(code);
+            // So that the program that asked does not wait for nothing.
+            if query {
+                let _ = self.answer().write_str("NAN");
+            }
+        }
+    }
+
+    async fn line(&mut self, line: &str) {
+        self.replied = false;
+        for unit in line.split(';') {
+            let unit = unit.trim();
+            if !unit.is_empty() {
+                self.unit(unit).await;
+                self.out.flush().await;
+            }
+        }
+        if self.replied {
+            let _ = self.out.write_char('\n');
+            self.out.flush().await;
+        }
+    }
+}
+
+/// Executes the lines the host sends. Does not return.
+#[embassy_executor::task]
+pub async fn task() {
+    let mut scpi = Scpi::new();
+    let mut line = [0u8; LINE];
+    let mut len = 0;
+    let mut too_long = false;
+    let mut session = usb::session();
+    let mut bytes = [0u8; 64];
+    loop {
+        let n = usb::RECEIVED.read(&mut bytes).await;
+        // What another program left of a line is not for this one.
+        if usb::session() != session {
+            session = usb::session();
+            len = 0;
+            too_long = false;
+        }
+        for &b in &bytes[..n] {
+            if b != b'\n' {
+                if len < LINE {
+                    line[len] = b;
+                    len += 1;
+                } else {
+                    too_long = true;
+                }
+                continue;
+            }
+            if too_long {
+                scpi.error(TOO_MUCH_DATA);
+            } else {
+                match core::str::from_utf8(&line[..len]) {
+                    Ok(text) => scpi.line(text).await,
+                    Err(_) => scpi.error(INVALID_CHARACTER),
+                }
+            }
+            len = 0;
+            too_long = false;
+        }
+    }
+}

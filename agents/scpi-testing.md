@@ -1,0 +1,141 @@
+# Testing the firmware on a device over SCPI
+
+How an agent tries a change on a real scope from the command line, with
+`tools/scpi.py`. The commands are in [docs/scpi.md](../docs/scpi.md); the
+code is `src/scpi.rs`.
+
+## What needs a person
+
+Ask the user for these; none can be done from the computer.
+
+- **Flashing.** The device enters DFU mode only with `F1` held while it
+  is turned on. Ask the user to do that, check with `lsusb` that
+  `0483:df11` is there, then `cargo run --release`. Do not flash without
+  the user knowing: they may be in the middle of a measurement.
+- **Turning the device on**, and on again after the firmware turned it
+  off (battery below 3.1 V, a panic, a hard fault).
+- **The signal.** Ask what is connected to CH1 and CH2 (the test
+  signal, something else, nothing) before reading anything into a
+  capture. The backlog says CH2 had nothing connected in the runs so
+  far.
+- **The screen and the keys.** There is no screenshot and no key command
+  yet. If a change is about what is drawn, ask the user to look.
+
+## Is the device there
+
+    lsusb | grep 1209:0001          # this firmware, running
+    lsusb | grep 0483:df11          # the bootloader, DFU mode
+    tools/scpi.py '*IDN?'           # hantek2xx2-fw,2xx2,<serial>,<version>
+
+`tools/scpi.py` finds the port by the USB IDs; give `-p /dev/ttyACM1` if
+there are more. It needs pyserial. The version in `*IDN?` is that of
+`Cargo.toml`, which does not change with every build: to know that the
+new build runs, look at the console output after flashing or try the
+command that the change added.
+
+## The tool
+
+    tools/scpi.py LINE... [--csv FILE] [--log]
+
+- Every argument is one line. Quote them: `'*IDN?'`, `'TIM:SCAL 1e-3'`.
+- The reply of a line with `?` in it is printed, one line each.
+- Lines and `--csv` are done in the order given.
+- At the end it reads the error queue, prints what is in it on stderr and
+  exits with 1 if there was an error. So one call is one check:
+  `tools/scpi.py 'CHAN1:SCAL 0.5' 'CHAN1:SCAL?'` prints `5.0e-01` and
+  exits with 0.
+- `--csv FILE` saves the capture of the channels that are on, as
+  `time_s,ch1_v[,ch2_v]`; `-` is the standard output.
+- `-t SECONDS` is how long a reply is waited for (5). Give more for
+  `*OPC?` at slow time bases: a capture at 100 ms/div takes 3 s, at
+  1 s/div 30 s.
+
+## A known state first
+
+Settings stay as the last test or the keys left them. Begin with
+
+    tools/scpi.py '*RST' '*CLS'
+
+which gives CH1 alone, DC, 500 mV/div, 1 ms/div, test signal 1 kHz,
+trigger on CH1 rising at 1 V, auto sweep, running.
+
+## Recipes
+
+Set and read back, for a new setting or a changed one:
+
+    tools/scpi.py 'TIM:SCAL 2e-4' 'TIM:SCAL?' 'ACQ:SRAT?' 'TRIG:STAT?'
+
+One capture, and what is in it. With the test signal on CH1 the capture
+tells whether the sample rate and the gain are right: 1 kHz, 0 V to 2 V,
+an edge at 0 s.
+
+    tools/scpi.py '*RST' SING '*OPC?' --csv /tmp/capture.csv
+    python3 - <<'EOF'
+    import csv
+    rows = [(float(t), float(v)) for t, v in list(csv.reader(open('/tmp/capture.csv')))[1:]]
+    volts = [v for _, v in rows]
+    middle = (min(volts) + max(volts)) / 2
+    rising = [rows[i][0] for i in range(1, len(rows)) if rows[i - 1][1] < middle <= rows[i][1]]
+    print('min %.3f V, max %.3f V' % (min(volts), max(volts)))
+    print('rising edges at', ['%.6f' % t for t in rising[:5]])
+    if len(rising) > 1:
+        print('period %.6g s' % ((rising[-1] - rising[0]) / (len(rising) - 1)))
+    EOF
+
+Use `SING` and `*OPC?`, or `STOP`, before reading: while it runs,
+`WAV:PRE?` and `WAV:DATA?` may be of two captures.
+
+A time base other than 1 ms/div: set the test signal so that a few
+periods fit, `SOUR:FREQ 1e6` for the fast ones (below 10 us/div),
+`SOUR:FREQ 1e5` up to 100 us/div, `SOUR:FREQ 1` from 100 ms/div on.
+
+All the time bases or all the V/div in a loop: one call of the tool for
+each value, and stop at the first that exits with 1 or reads back
+something else.
+
+Whether it still captures after a change: `TRIG:STAT?` a second later.
+`TD` or `AUTO` is a capture that came; `WAIT` is none for a while.
+
+## The console
+
+What the firmware prints (`println!`) goes to USART1, which only a
+serial adapter on PA9 shows, and to the USB port after `SYST:LOG ON`:
+
+    tools/scpi.py --log                        # until Ctrl-C
+    timeout 5 tools/scpi.py 'TIM:SCAL 1e-3' --log
+
+The second form is the way to see what a command made the firmware
+print: the line `scope: set by remote: ...`, the status line once a
+second with the counters of the FPGA link (`unanswered`, `failed`,
+`dropped`), the `written again` and `started again` of the quirks.
+`timeout` kills the tool before it turns the log off again, so send
+`SYST:LOG OFF` afterwards. Console lines and replies are mixed while it
+is on: do not parse replies then.
+
+What is printed before the port is open, the start-up and the
+calibration dump among it, is seen on the serial adapter only. Ask the
+user for a log if it is needed.
+
+## When it does not answer
+
+- No `1209:0001` in `lsusb`: the device is off, in DFU mode, or the
+  firmware did not get as far as USB. Ask the user what the screen
+  shows.
+- The tool says `no reply`: the firmware hangs in a command, most likely
+  `*OPC?` with no trigger. `*OPC?` gives up when the port is opened anew,
+  so run `tools/scpi.py STOP` and try again.
+- A reply that is `NAN`: the reason is in the error queue, which the tool
+  prints at the end.
+- Garbage in the replies: the log is on (`SYST:LOG OFF`), or another
+  program has the port open too (ModemManager, a terminal).
+- The power key held for 3 s turns the device off whatever the firmware
+  does; only the user can do that.
+
+## Afterwards
+
+- Say in the commit message what was run on the device and what was
+  only built.
+- Take out of `BACKLOG.md` what was seen to work, and write what was
+  seen where it belongs in `docs/`, marked "seen on a device".
+- A new setting gets a command in `src/scpi.rs` and a line in
+  `docs/scpi.md`, so that the next change to it can be tried this way.
