@@ -58,3 +58,9 @@ take the image out of the file first:
 
 Do not unplug the device before dfu-util reports "File downloaded
 successfully".
+
+## License
+
+The firmware is under GPL-3.0-or-later, see [LICENSE](LICENSE). The
+documentation in `docs/` is under CC-BY-SA 4.0, see
+[docs/LICENSE](docs/LICENSE).

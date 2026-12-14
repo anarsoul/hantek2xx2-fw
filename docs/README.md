@@ -273,3 +273,7 @@ flash writes in [storage.md](storage.md), the LCD in
 - PA1, PA2, PB8, PC2: configured and never used.
 - Whether PE1, PB9, PC0, PC1, PB7 and PC15 are what the code suggests. A
   look at the board settles each in a minute.
+
+## License
+
+These files are under CC-BY-SA 4.0, see [LICENSE](LICENSE).
