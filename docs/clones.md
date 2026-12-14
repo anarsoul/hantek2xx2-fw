@@ -124,9 +124,17 @@ Kind 3, with this firmware:
   results are right. The stock firmware, ST's library, never writes the
   flag: it starts, waits for EOC and reads the result.
 - embassy's driver of the ADC (embassy-stm32 0.6.0) gave about one
-  reading in ten with some conversions of the two channels exchanged. Why
-  was not found, and whether it does so on a processor from ST was not
-  tried.
+  reading in ten with some conversions of the two channels exchanged.
+  Likely why, not confirmed on a device: its `read` writes `ADC_CR2`
+  before every conversion with the same values as the time before, and on
+  the ADC of the STM32F1 a write that sets ADON again and changes no other
+  bit of the register starts a conversion (the reference manual: no
+  conversion is started if another bit changes in the same write; [a post
+  on ST's forum](https://community.st.com/t5/stm32-mcus-products/stm32f103-adc-accidental-trigger-if-cr2-value-does-not-change/td-p/811102)
+  describes the same with DMA). That conversion is of the channel before,
+  and when it ends at the wrong moment its result is taken for the one
+  asked for. If so, it is a fault of the driver on a processor from ST as
+  well and nothing of this kind; that was not tried.
 - `PWR_CSR` has bit 3 set after a wake-up from standby, a bit ST does not
   define. See [power.md](power.md).
 

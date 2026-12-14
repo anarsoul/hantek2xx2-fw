@@ -58,7 +58,7 @@ fn battery_mv(battery: u32, reference: u32, kind: Kind) -> u32 {
 ///
 /// Not embassy's driver. Seen on a device with it: about one reading in
 /// ten had some conversions of the reference in place of those of the
-/// battery, or the reverse. Why was not found.
+/// battery, or the reverse. `docs/clones.md` has the likely reason.
 struct Adc {
     _adc: Peri<'static, ADC1>,
     _battery: Peri<'static, PC5>,
