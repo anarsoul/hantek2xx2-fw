@@ -216,8 +216,8 @@ saves a capture as CSV:
 
 ## Multimeter
 
-The names are those of OpenOSC. The screen does not show the multimeter
-yet: it is used over SCPI only.
+The names are those of OpenOSC. The `DMM` and `Scope` keys do what
+`SYST:MODE` does, and the screen shows the reading.
 
 | Command | What it does |
 | --- | --- |
@@ -239,6 +239,9 @@ that is selected in the oscilloscope mode is set when the multimeter is
 selected. `MEAS?`, `READ?` and `SYST:DMM:PACK?` give error `-230` if there
 is no reading: in the oscilloscope mode, or before the first one after a
 function was selected. `*RST` selects the oscilloscope and DC voltage.
+`RUN`, `SING`, `AUT` and `CAL:ZERO` give error `-221` while the multimeter
+is selected; the settings of the oscilloscope can be changed and are in
+force when it is selected again.
 
 The multimeter chip sends about three readings a second.
 

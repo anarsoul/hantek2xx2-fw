@@ -2283,6 +2283,16 @@ pub async fn task(pins: Pins) {
 
         while let Ok(command) = COMMANDS.try_receive() {
             heard = Instant::now();
+            // The keys of the scope are not for the multimeter. The test
+            // signal is in the settings list, which it has too.
+            if suspended
+                && !matches!(
+                    command,
+                    Command::Suspend(_) | Command::Remote(_) | Command::TestSignal
+                )
+            {
+                continue;
+            }
             match command {
                 Command::RunStop => {
                     running = !running;
@@ -2343,6 +2353,15 @@ pub async fn task(pins: Pins) {
                     // Whether it is to run after this, if that is asked.
                     let mut run_to = None;
                     let result = match remote {
+                        // Not while the multimeter is on.
+                        Remote::Run(true)
+                        | Remote::Single
+                        | Remote::ZeroCalibration
+                        | Remote::AutoSet
+                            if suspended =>
+                        {
+                            Err(Refused::Conflict)
+                        }
                         Remote::Run(on) => {
                             run_to = Some(on);
                             Ok(())
@@ -2958,53 +2977,56 @@ pub async fn task(pins: Pins) {
         if reported.elapsed() >= Duration::from_secs(1) {
             reported = Instant::now();
             let c = fpga.counters;
-            match (status, last) {
-                (Some(s), Some(l)) => {
-                    print!(
-                        "scope: status {:02x}, {} captures, {} dropped, {} skipped,",
-                        s, c.captures, c.dropped, c.skipped
-                    );
-                    for (ch, stats) in l.channels.iter().enumerate() {
-                        if let Some(stats) = stats {
+            // Only while it runs: stopped, it is the same line again.
+            if running {
+                match (status, last) {
+                    (Some(s), Some(l)) => {
+                        print!(
+                            "scope: status {:02x}, {} captures, {} dropped, {} skipped,",
+                            s, c.captures, c.dropped, c.skipped
+                        );
+                        for (ch, stats) in l.channels.iter().enumerate() {
+                            if let Some(stats) = stats {
+                                print!(
+                                    " CH{} {}..{} mean {},",
+                                    ch + 1,
+                                    stats.min,
+                                    stats.max,
+                                    stats.mean
+                                );
+                            }
+                        }
+                        if let Some(p) = l.period {
                             print!(
-                                " CH{} {}..{} mean {},",
-                                ch + 1,
-                                stats.min,
-                                stats.max,
-                                stats.mean
+                                " period {}.{} samples, {} ns,",
+                                p / 10,
+                                p % 10,
+                                u64::from(p) * l.settings.sample_period() / 10_000
                             );
                         }
-                    }
-                    if let Some(p) = l.period {
-                        print!(
-                            " period {}.{} samples, {} ns,",
-                            p / 10,
-                            p % 10,
-                            u64::from(p) * l.settings.sample_period() / 10_000
-                        );
-                    }
-                    if let Some(first) = l.first_edge {
-                        print!(" first edge {},", first);
-                    }
-                    if let Some(halves) = l.halves {
-                        print!(" even less odd");
-                        for (level, difference) in halves.iter().flatten() {
-                            print!(" {}/10 at {},", difference, level);
+                        if let Some(first) = l.first_edge {
+                            print!(" first edge {},", first);
                         }
-                        print!(
-                            " calibration {:?},",
-                            fpga.interleave(l.settings.trigger_channel())
+                        if let Some(halves) = l.halves {
+                            print!(" even less odd");
+                            for (level, difference) in halves.iter().flatten() {
+                                print!(" {}/10 at {},", difference, level);
+                            }
+                            print!(
+                                " calibration {:?},",
+                                fpga.interleave(l.settings.trigger_channel())
+                            );
+                        }
+                        println!(
+                            " edge {}..{} ({} without); {} transfers, {} unanswered, {} failed",
+                            edges.0, edges.1, edges.2, c.transfers, c.unanswered, c.failed
                         );
                     }
-                    println!(
-                        " edge {}..{} ({} without); {} transfers, {} unanswered, {} failed",
-                        edges.0, edges.1, edges.2, c.transfers, c.unanswered, c.failed
-                    );
+                    _ => println!(
+                        "scope: status {:02x?}, no capture; {} transfers, {} unanswered, {} failed",
+                        status, c.transfers, c.unanswered, c.failed
+                    ),
                 }
-                _ => println!(
-                    "scope: status {:02x?}, no capture; {} transfers, {} unanswered, {} failed",
-                    status, c.transfers, c.unanswered, c.failed
-                ),
             }
             edges = (i8::MAX, i8::MIN, 0);
             let _ = EVENTS.try_send(Event::FpgaStatus {

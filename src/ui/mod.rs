@@ -13,6 +13,7 @@ use embassy_time::{Duration, Instant, Timer};
 
 mod bars;
 mod menu;
+mod meter;
 mod scope;
 mod strip;
 mod text;
@@ -20,12 +21,14 @@ mod theme;
 
 use bars::{Bars, Cell, Field};
 use menu::Menu;
+use meter::Meter;
 use scope::Scope;
 use text::{Label, PerDivision, Si, Volts};
 use theme::{CHANNEL_COLOURS, ERROR, GOOD, TEXT, TEXT_DIM, TRIGGER};
 
 use crate::buzzer;
 use crate::calibration::Serial;
+use crate::dmm::{self, Function};
 use crate::fpga::{self, Command, TriggerChange};
 use crate::keys;
 use crate::lcd::{self, Lcd};
@@ -73,6 +76,9 @@ pub enum Event {
     Backlight(u8),
     /// The remote control set the persistence.
     Persistence,
+    /// `dmm::status()` is another now: the multimeter was entered or
+    /// left, or its function or its reading changed.
+    Meter,
     /// The remote control asks for the picture on the screen. It is sent
     /// with `usb::reply`, and `SCREEN_SENT` tells when it is.
     Screen,
@@ -171,6 +177,71 @@ enum Focus {
     Trigger,
     /// The settings list is open.
     Menu,
+    /// The multimeter is on the screen.
+    Meter,
+}
+
+/// The functions of the multimeter as `F1`, `Up` and `Down` go through
+/// them. `F2` chooses AC where there is one.
+const METER_FUNCTIONS: [Function; 8] = [
+    Function::DcV,
+    Function::DcMv,
+    Function::Resistance,
+    Function::Continuity,
+    Function::Diode,
+    Function::Capacitance,
+    Function::DcA,
+    Function::DcMa,
+];
+
+/// The same function for the other of AC and DC, if it has one.
+fn meter_other(function: Function) -> Option<Function> {
+    Some(match function {
+        Function::DcV => Function::AcV,
+        Function::AcV => Function::DcV,
+        Function::DcA => Function::AcA,
+        Function::AcA => Function::DcA,
+        Function::DcMa => Function::AcMa,
+        Function::AcMa => Function::DcMa,
+        _ => return None,
+    })
+}
+
+/// A function as `METER_FUNCTIONS` has it: for DC.
+fn meter_dc(function: Function) -> Function {
+    match function {
+        Function::AcV | Function::AcA | Function::AcMa => meter_other(function).unwrap_or(function),
+        _ => function,
+    }
+}
+
+/// The function after or before this one, round again after the last.
+fn meter_step(function: Function, forward: bool) -> Function {
+    let count = METER_FUNCTIONS.len();
+    let at = METER_FUNCTIONS
+        .iter()
+        .position(|&f| f == meter_dc(function))
+        .unwrap_or(0);
+    METER_FUNCTIONS[(at + if forward { 1 } else { count - 1 }) % count]
+}
+
+/// The labels of `F1` to `F4` with the multimeter on the screen.
+fn meter_keys(function: Function) -> [Option<Cell>; 4] {
+    let cell = |name, value: &str| {
+        Some(Cell {
+            name,
+            value: Label::of(format_args!("{}", value)),
+            colour: TEXT,
+        })
+    };
+    let name = meter_dc(function).name();
+    let ac = matches!(function, Function::AcV | Function::AcA | Function::AcMa);
+    [
+        cell("Function", name.strip_prefix("DC ").unwrap_or(name)),
+        meter_other(function).and_then(|_| cell("AC/DC", if ac { "AC" } else { "DC" })),
+        None,
+        None,
+    ]
 }
 
 /// What an arrow key or `Enter` does. As in the stock firmware: an arrow
@@ -277,7 +348,7 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
                 )),
             ]
         }
-        Focus::Menu => [None, None, None, None],
+        Focus::Menu | Focus::Meter => [None, None, None, None],
         Focus::Trigger => {
             let trigger = &settings.trigger;
             let source = settings.trigger_channel();
@@ -322,6 +393,21 @@ struct View {
     battery: Option<(u32, bool, bool)>,
     /// The segments of the battery icon.
     battery_level: u8,
+    /// The function of the multimeter, if that is on.
+    meter: Option<Function>,
+}
+
+fn draw_battery(lcd: &mut Lcd, bars: &mut Bars, view: &View) {
+    if let Some((mv, external, charging)) = view.battery {
+        bars.battery(
+            lcd,
+            bars::Battery {
+                level: view.battery_level,
+                low: mv < BATTERY_LOW && !external,
+                charging,
+            },
+        );
+    }
 }
 
 /// Brings the status bar and the labels of the function keys up to date.
@@ -331,6 +417,27 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         colour,
         outlined: false,
     };
+    // The multimeter has none of the fields of the scope.
+    if let Some(function) = view.meter {
+        bars.field(
+            lcd,
+            bars::STATE,
+            plain(Label::of(format_args!("DMM")), GOOD),
+        );
+        for n in [bars::CH1, bars::CH2, bars::TIME, bars::TRIGGER] {
+            bars.field(lcd, n, plain(Label::new(), TEXT));
+        }
+        draw_battery(lcd, bars, view);
+        let keys = if view.focus == Focus::Menu {
+            [None; 4]
+        } else {
+            meter_keys(function)
+        };
+        for (n, cell) in keys.into_iter().enumerate() {
+            bars.cell(lcd, n, cell);
+        }
+        return;
+    }
     let state = if view.answered {
         let colour = match view.state {
             fpga::State::Stopped => ERROR,
@@ -384,16 +491,7 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         outlined: view.focus == Focus::Trigger,
     };
     bars.field(lcd, bars::TRIGGER, trigger);
-    if let Some((mv, external, charging)) = view.battery {
-        bars.battery(
-            lcd,
-            bars::Battery {
-                level: view.battery_level,
-                low: mv < BATTERY_LOW && !external,
-                charging,
-            },
-        );
-    }
+    draw_battery(lcd, bars, view);
 
     for (n, key) in function_keys(view.focus, settings).into_iter().enumerate() {
         bars.cell(lcd, n, key.map(|(cell, _)| cell));
@@ -740,6 +838,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         focus: Focus::Channel(channel),
         battery: None,
         battery_level: 0,
+        meter: None,
     };
     let mut bars = Bars::new(&mut lcd);
     draw_bars(&mut lcd, &mut bars, &view, &settings);
@@ -775,6 +874,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     // Open while `view.focus` is `Focus::Menu`, which `before` was not.
     let mut menu: Option<Menu> = None;
     let mut before = view.focus;
+    // The screen of the multimeter, while that is on, and what the keys
+    // acted on before it was.
+    let mut meter: Option<Meter> = None;
+    let mut before_meter = view.focus;
     // The message over the traces, and until when it stays: for good
     // if `None`, which is until what it tells of is over.
     let mut message: Option<(scope::Message, Option<Instant>)> = None;
@@ -782,14 +885,16 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let mut message_set: Option<scope::Message> = None;
 
     loop {
-        if let Some(menu) = &mut menu {
-            menu.draw(&mut lcd, &menu_values(&settings, &view, &info));
+        match (&mut menu, &mut meter) {
+            (Some(menu), _) => menu.draw(&mut lcd, &menu_values(&settings, &view, &info)),
+            (None, Some(meter)) => meter.draw(&mut lcd, &dmm::status()),
+            (None, None) => {}
         }
         // The persistence, if the list or the remote control set
         // another: the next redraw has it.
         if scope.persistence() != persistence() {
             scope.set_persistence(persistence());
-            if menu.is_none() {
+            if menu.is_none() && meter.is_none() {
                 let measured = scope.measured();
                 redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
             }
@@ -800,7 +905,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         if now != message_set {
             message_set = now;
             scope.set_message(now);
-            if menu.is_none() {
+            if menu.is_none() && meter.is_none() {
                 let measured = scope.measured();
                 redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
             }
@@ -863,6 +968,39 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 SCREEN_SENT.signal(());
             }
             Event::Backlight(steps) => set_backlight(&mut lcd, steps),
+            // Drawn at the top of the loop.
+            Event::Meter => {
+                let status = dmm::status();
+                view.meter = status.on.then_some(status.function);
+                if status.on && meter.is_none() {
+                    // The list is closed for it.
+                    if menu.take().is_some() {
+                        view.focus = before;
+                    }
+                    before_meter = view.focus;
+                    view.focus = Focus::Meter;
+                    meter = Some(Meter::new());
+                    held = None;
+                    draw_bars(&mut lcd, &mut bars, &view, &settings);
+                } else if !status.on && meter.take().is_some() {
+                    menu = None;
+                    view.focus = before_meter;
+                    draw_bars(&mut lcd, &mut bars, &view, &settings);
+                    scope.invalidate();
+                    redraws.add(
+                        scope
+                            .draw(
+                                &mut lcd,
+                                &settings,
+                                channel,
+                                measure(measure_set, channel, measured_of.as_ref(), &settings),
+                            )
+                            .await,
+                    );
+                } else {
+                    draw_bars(&mut lcd, &mut bars, &view, &settings);
+                }
+            }
             // Set at the top of the loop.
             Event::Persistence => {}
             Event::Calibrated(ok) => {
@@ -880,6 +1018,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     view.focus = before;
                     draw_bars(&mut lcd, &mut bars, &view, &settings);
                     scope.invalidate();
+                    if let Some(meter) = &mut meter {
+                        meter.invalidate();
+                    }
                     message_set = None;
                     scope.set_message(None);
                 }
@@ -919,6 +1060,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 // stay when stopped.
                 if let Some(mean) = average.take()
                     && menu.is_none()
+                    && meter.is_none()
                 {
                     measured_of = Some(mean);
                     measured_at = Instant::now();
@@ -929,7 +1071,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             // The list is where the traces are while it is open.
             Event::Capture(new) => {
                 average.add(&new);
-                if menu.is_none() {
+                if menu.is_none() && meter.is_none() {
                     // Numbers that change ten times a second cannot be
                     // read, and take time to draw: the mean of the
                     // captures of half a second is shown.
@@ -947,7 +1089,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 settings = new;
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
                 // The marks, if they are others now.
-                if menu.is_none() {
+                if menu.is_none() && meter.is_none() {
                     redraws.add(
                         scope
                             .draw(
@@ -974,7 +1116,33 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 if message.is_some_and(|(_, until)| until.is_some()) {
                     message = None;
                 }
+                // The scope or the multimeter: `dmm` tells when it is so.
+                if let "DMM" | "Scope" = name {
+                    let _ = dmm::COMMANDS.try_send(dmm::Command::On(name == "DMM"));
+                    continue;
+                }
+                // The keys of the multimeter. The settings list, when it
+                // is open, has the keys it has with the scope.
+                if meter.is_some() && menu.is_none() {
+                    let function = dmm::status().function;
+                    let to = match name {
+                        "F1" | "Down" => Some(meter_step(function, true)),
+                        "Up" => Some(meter_step(function, false)),
+                        "F2" => meter_other(function),
+                        _ => None,
+                    };
+                    // Lost if two are waiting already: a function takes
+                    // a second to be set.
+                    if let Some(function) = to {
+                        let _ = dmm::COMMANDS.try_send(dmm::Command::Function(function));
+                    }
+                    if name != "Menu" {
+                        continue;
+                    }
+                }
                 let focus = match (name, view.focus) {
+                    // Of the scope, which is not on the screen.
+                    ("Channel" | "Time" | "Trig", focus) if meter.is_some() => focus,
                     // `Channel` again is the other channel.
                     ("Channel", Focus::Channel(_)) => {
                         channel = 1 - channel;
@@ -1003,17 +1171,27 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         // over the other.
                         if menu.take().is_some() {
                             scope.invalidate();
+                            if let Some(meter) = &mut meter {
+                                meter.invalidate();
+                            }
                         }
-                        redraws.add(
-                            scope
-                                .draw(
-                                    &mut lcd,
-                                    &settings,
-                                    channel,
-                                    measure(measure_set, channel, measured_of.as_ref(), &settings),
-                                )
-                                .await,
-                        );
+                        if meter.is_none() {
+                            redraws.add(
+                                scope
+                                    .draw(
+                                        &mut lcd,
+                                        &settings,
+                                        channel,
+                                        measure(
+                                            measure_set,
+                                            channel,
+                                            measured_of.as_ref(),
+                                            &settings,
+                                        ),
+                                    )
+                                    .await,
+                            );
+                        }
                     }
                 }
                 let command = match name {
@@ -1024,7 +1202,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     "Multi" => {
                         measure_set = (measure_set + 1) % MEASURE_SETS;
                         MEASURE_SET.store(measure_set, Ordering::Relaxed);
-                        if menu.is_none() {
+                        if menu.is_none() && meter.is_none() {
                             let measured =
                                 measure(measure_set, channel, measured_of.as_ref(), &settings);
                             redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);

@@ -33,6 +33,7 @@ use embassy_time::{Duration, Timer, with_timeout};
 
 use crate::fpga;
 use crate::println;
+use crate::ui;
 
 /// Bytes of a frame. The high nibble of each is its number, from 1.
 pub const FRAME: usize = 14;
@@ -324,7 +325,9 @@ struct Hex<'a>(&'a Frame);
 
 impl fmt::Display for Hex<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.iter().try_for_each(|byte| write!(f, " {:02x}", byte))
+        self.0
+            .iter()
+            .try_for_each(|byte| write!(f, " {:02x}", byte))
     }
 }
 
@@ -639,6 +642,7 @@ impl Dmm {
                 ..s.get()
             })
         });
+        changed();
     }
 
     /// What the stock firmware does when the multimeter is entered
@@ -656,6 +660,9 @@ impl Dmm {
                 println!("dmm: on");
                 self.on = true;
                 self.restarts = 0;
+                // The screen first: the chip takes a second to start.
+                self.forget();
+                ui::EVENTS.send(ui::Event::Meter).await;
                 fpga::COMMANDS.send(fpga::Command::Suspend(true)).await;
                 wave(true);
                 Timer::after_millis(300).await;
@@ -671,6 +678,7 @@ impl Dmm {
                 wave(false);
                 self.forget();
                 fpga::COMMANDS.send(fpga::Command::Suspend(false)).await;
+                ui::EVENTS.send(ui::Event::Meter).await;
             }
             Command::On(_) => {}
             Command::Function(function) => {
@@ -691,7 +699,8 @@ impl Dmm {
         if reading.is_none() {
             self.bad += 1;
         }
-        if self.last != Some(frame) {
+        let new = self.last != Some(frame);
+        if new {
             self.last = Some(frame);
             match reading {
                 Some(reading) => println!("[dmm{}] {}", Hex(&frame), reading),
@@ -708,6 +717,9 @@ impl Dmm {
                 frames: was.frames.wrapping_add(1),
             })
         });
+        if new {
+            changed();
+        }
     }
 
     /// No frame came for `SILENCE`.
@@ -725,6 +737,14 @@ impl Dmm {
         );
         self.start().await;
     }
+}
+
+/// Tells the screen that `status()` is another now. If its queue is
+/// full it is not told, and shows it with the next thing it hears of:
+/// the battery, once a second, if nothing else. That the multimeter was
+/// entered or left is sent so that it is not lost.
+fn changed() {
+    let _ = ui::EVENTS.try_send(ui::Event::Meter);
 }
 
 /// The pulse that has a register take what was shifted in.

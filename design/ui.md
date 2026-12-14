@@ -114,7 +114,11 @@ Rules:
 - DMM: the reading in large digits over the middle of the screen, the
   range and mode above it, min/max/hold below, and a strip chart of the
   last seconds of readings at the bottom. `F1`–`F4`: function, range
-  (auto/manual), hold, relative.
+  (auto/manual), hold, relative. Built so far (`src/ui/meter.rs`): the
+  reading in digits of seven segments with its unit, the function and
+  `AUTO` above; `F1` the function, `F2` AC or DC. The chip chooses the
+  range; whether its RANGE key can be reached is not known, see
+  `docs/dmm.md`.
 - AWG: a list of parameters (type, frequency, amplitude, offset, duty
   and the trapezium's times where they apply). Up/Down choose a
   parameter, Left/Right change it. For digit entry: `Enter` enters edit

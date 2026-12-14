@@ -201,7 +201,10 @@ const COMMANDS: [(&str, Cmd); 71] = [
     ("CONFigure:RESistance", Cmd::Configure(Function::Resistance)),
     ("CONFigure:CONTinuity", Cmd::Configure(Function::Continuity)),
     ("CONFigure:DIODe", Cmd::Configure(Function::Diode)),
-    ("CONFigure:CAPacitance", Cmd::Configure(Function::Capacitance)),
+    (
+        "CONFigure:CAPacitance",
+        Cmd::Configure(Function::Capacitance),
+    ),
     ("CONFigure:CURRent:DC", Cmd::Configure(Function::DcA)),
     ("CONFigure:CURRent:AC", Cmd::Configure(Function::AcA)),
     ("CONFigure:MCURrent:DC", Cmd::Configure(Function::DcMa)),

@@ -11,8 +11,7 @@ the chip sends over its serial output.
 
 ## What the datasheets say
 
-The datasheet of the CS7721 (`CS7721 Datasheet - EN.pdf` at the top of this
-repository) is two pages: 4000 counts, three conversions a second, a supply
+The datasheet of the CS7721 (`CS7721 Datasheet - EN.pdf`) is two pages: 4000 counts, three conversions a second, a supply
 of 2.4 to 3.6 V, a 4 MHz crystal, a buzzer driver of about 2.7 kHz, a serial
 output. It has no pins and no protocol. The CS7721 is said to be pin
 compatible with the FS9721_LP3 of Fortune Semiconductor, whose datasheet
@@ -181,6 +180,9 @@ stock firmware in [uart-2c72.log](uart-2c72.log) have them: `0.000 V DC
 AUTO`, `V AC AUTO`, `mV DC` without `AUTO`, `OL Ohm AUTO`, `OL Ohm` with the
 continuity flag, `OL V` with the diode flag, `0.000 nF AUTO`, `A` and `mA`
 as DC, and as AC after the one press of SELECT. No byte was out of step.
-The scope ran again after the multimeter was left. Not seen yet: a reading
-of something known, the beep in continuity, whether the pulse of bit 7 is
-needed, the level of PB15 while the multimeter is off.
+The scope ran again after the multimeter was left. With the screen
+(`src/ui/meter.rs`) and the keys a voltage, a resistance, continuity, a
+capacitance and the drop of a p-n junction in the diode test were measured
+and found right; the values were not written down. Not seen yet: the
+current functions with a current, whether the pulse of bit 7 is needed, the
+level of PB15 while the multimeter is off.
