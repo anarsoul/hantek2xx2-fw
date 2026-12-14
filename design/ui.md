@@ -143,6 +143,9 @@ order is not the one this file had at first.
    sets V/div, position, time base and trigger by the signal. Later:
    DMM and AWG screens.
 
+11. Done: the X-Y mode, the third value of `Mode` on `F1` of the time
+    base.
+
 The offset of a channel (Up / Down in its focus) was done before the
 status bar, when it was asked for.
 

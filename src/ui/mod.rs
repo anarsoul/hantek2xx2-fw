@@ -215,9 +215,13 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
             [
                 cell(
                     "Mode",
-                    if settings.roll { "Roll" } else { "Y-T" },
+                    match (settings.roll, settings.xy) {
+                        (_, true) => "X-Y",
+                        (true, _) => "Roll",
+                        _ => "Y-T",
+                    },
                     TEXT,
-                    Some(Command::Roll),
+                    Some(Command::Mode),
                 ),
                 cell(
                     "Test signal",

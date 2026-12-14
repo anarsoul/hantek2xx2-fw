@@ -119,6 +119,7 @@ the port and open it again, then send `STOP`.
 | `ACQ:SRAT?` | Sample rate of each channel in Sa/s. |
 | `ACQ:MDEP?` | Memory depth: 3072 points for each channel. |
 | `ACQ:ROLL ON\|OFF` | Roll mode. Available from 100 ms/div on; `-221` at a faster time base. A faster time base turns it off. |
+| `TIM:MODE MAIN\|ROLL\|XY` | Display mode: Y-T, roll mode or X-Y. X-Y shows channel 2 against channel 1 and turns both channels on; turning a channel off goes back to Y-T. `ROLL` as `ACQ:ROLL ON`. |
 
 After `SING` the sweep stays single: `RUN` takes one more capture. Send
 `TRIG:SWE AUTO` or `TRIG:SWE NORM` to go back.

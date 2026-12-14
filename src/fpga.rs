@@ -283,6 +283,25 @@ pub type Trace = [[(u8, u8); COLUMNS]; 2];
 pub static TRACE: Mutex<CriticalSectionRawMutex, RefCell<Trace>> =
     Mutex::new(RefCell::new([[NO_COLUMN; COLUMNS]; 2]));
 
+/// The points of the X-Y mode at the most.
+pub const XY_POINTS: usize = 600;
+
+/// The samples of the two channels that are on the screen in time, one
+/// after the other: channel 1, which goes along x, and channel 2, as
+/// they are shown. The lines between them are the figure.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Xy {
+    pub points: [(u8, u8); XY_POINTS],
+    pub len: usize,
+}
+
+/// Those of the last capture sent to the screen. None unless the X-Y
+/// mode is on.
+pub static XY: Mutex<CriticalSectionRawMutex, RefCell<Xy>> = Mutex::new(RefCell::new(Xy {
+    points: [(0, 0); XY_POINTS],
+    len: 0,
+}));
+
 /// The wait between two looks at the FPGA, in which the other tasks of
 /// the main executor run.
 const POLL: Duration = Duration::from_millis(5);
@@ -490,6 +509,10 @@ pub struct Settings {
     /// Bit 1 of the start register is set, which is the roll mode of the
     /// stock firmware. Only from `timebase::SCAN_FROM` on.
     pub roll: bool,
+    /// The X-Y mode: channel 2 over channel 1 in place of both over the
+    /// time. Only with both channels on and not in the roll. Nothing of
+    /// the acquisition is other for it.
+    pub xy: bool,
     pub trigger: Trigger,
     /// Where the trigger is on the screen, in columns right of the
     /// middle: `-POSITION_LIMIT` to `POSITION_LIMIT`.
@@ -520,6 +543,7 @@ impl Settings {
         timebase: timebase::START,
         test_signal: TEST_SIGNAL_START,
         roll: false,
+        xy: false,
         trigger: Trigger {
             source: 0,
             slope: Slope::Rising,
@@ -678,8 +702,9 @@ pub enum Command {
     Timebase { slower: bool },
     /// The next frequency of the test signal, round again after the last.
     TestSignal,
-    /// The roll mode on or off.
-    Roll,
+    /// The next mode: Y-T, the roll where there is one, X-Y and round
+    /// again.
+    Mode,
     /// A change of the trigger.
     Trigger(TriggerChange),
     /// From the remote control. `ANSWER` tells how it went.
@@ -752,8 +777,10 @@ pub enum Remote {
     Timebase(u8),
     /// The trigger on the screen, in columns right of the middle.
     Position(i16),
-    /// Not on below `timebase::SCAN_FROM`.
+    /// Not on below `timebase::SCAN_FROM`. Ends the X-Y mode.
     Roll(bool),
+    /// The X-Y mode, which turns both channels on and ends the roll.
+    Xy(bool),
     Sweep(Sweep),
     /// Not a channel that is off.
     Source(usize),
@@ -2073,6 +2100,7 @@ fn to_trace(
     capture: &Capture,
     corrections: [Correction; 2],
     position: i16,
+    xy: bool,
 ) {
     let settings = &capture.settings;
     // A column is `step` long and a sample `unit`, in the same measure.
@@ -2089,6 +2117,30 @@ fn to_trace(
             COLUMNS as i32 / 2 + position,
         )
     };
+    XY.lock(|points| {
+        let mut points = points.borrow_mut();
+        points.len = 0;
+        let (Some(x), Some(y), true) = (settings.layout(0), settings.layout(1), xy) else {
+            return;
+        };
+        // The samples of the columns of the screen, of those there are.
+        let at = |column: i32| ((trigger - 1) * unit + (column - middle) * step).div_euclid(unit);
+        let first = at(0).max(i32::from(capture.valid.0)).max(0);
+        let end = (at(COLUMNS as i32) + 1)
+            .min(i32::from(capture.valid.1))
+            .min(DEPTH as i32);
+        if first >= end {
+            return;
+        }
+        let every = ((end - first) as usize).div_ceil(XY_POINTS);
+        for (n, i) in (first as usize..end as usize).step_by(every).enumerate() {
+            points.points[n] = (
+                corrected(raw(samples, x, corrections[0], i), corrections[0]),
+                corrected(raw(samples, y, corrections[1], i), corrections[1]),
+            );
+            points.len = n + 1;
+        }
+    });
     TRACE.lock(|trace| {
         let mut trace = trace.borrow_mut();
         for (ch, columns) in trace.iter_mut().enumerate() {
@@ -2275,6 +2327,7 @@ pub async fn task(pins: Pins) {
                                 Err(Refused::Conflict)
                             } else {
                                 new.channels[channel].on = on;
+                                new.xy &= on;
                                 Ok(())
                             }
                         }
@@ -2311,8 +2364,18 @@ pub async fn task(pins: Pins) {
                                 Err(Refused::Conflict)
                             } else {
                                 new.roll = on;
+                                new.xy &= !on;
                                 Ok(())
                             }
+                        }
+                        Remote::Xy(on) => {
+                            new.xy = on;
+                            if on {
+                                new.roll = false;
+                                new.channels[0].on = true;
+                                new.channels[1].on = true;
+                            }
+                            Ok(())
                         }
                         Remote::Sweep(sweep) => {
                             new.trigger.sweep = sweep;
@@ -2416,7 +2479,7 @@ pub async fn task(pins: Pins) {
                         }
                         // The capture that is here is shown anew, as
                         // after the keys that move the trigger.
-                        if new.position != old.position
+                        if (new.position != old.position || new.xy != old.xy)
                             && let Some(capture) = held
                         {
                             to_trace(
@@ -2424,6 +2487,7 @@ pub async fn task(pins: Pins) {
                                 &capture,
                                 [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                                 new.position,
+                                new.xy,
                             );
                             EVENTS.send(Event::Capture(capture)).await;
                         }
@@ -2518,6 +2582,7 @@ pub async fn task(pins: Pins) {
                         continue;
                     }
                     fpga.settings.channels[channel].on = on;
+                    fpga.settings.xy &= on;
                     println!(
                         "scope: CH{} {}, mode register {:02x}, trigger on CH{}, offsets {} {}",
                         channel + 1,
@@ -2607,24 +2672,41 @@ pub async fn task(pins: Pins) {
                             &capture,
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             new,
+                            fpga.settings.xy,
                         );
                         EVENTS.send(Event::Capture(capture)).await;
                     }
                 }
-                Command::Roll => {
-                    if fpga.settings.timebase < timebase::SCAN_FROM {
-                        println!("scope: no roll mode below 100 ms/div");
-                        continue;
+                Command::Mode => {
+                    let old = fpga.settings;
+                    let mut new = old;
+                    let can_roll = old.timebase >= timebase::SCAN_FROM;
+                    (new.roll, new.xy) = match (old.roll, old.xy) {
+                        (false, false) if can_roll => (true, false),
+                        (_, false) => (false, true),
+                        _ => (false, false),
+                    };
+                    if new.xy {
+                        new.channels[0].on = true;
+                        new.channels[1].on = true;
                     }
-                    fpga.settings.roll = !fpga.settings.roll;
-                    println!("scope: roll {}", fpga.settings.roll);
-                    if running {
-                        // The trigger may have been moved in the roll,
-                        // which writes nothing.
-                        fpga.write_pre_post();
-                        fpga.start();
+                    println!("scope: roll {}, X-Y {}", new.roll, new.xy);
+                    // The other channel on, or the roll, where the
+                    // trigger may have been moved, which writes nothing.
+                    fpga.apply(new, running).await;
+                    EVENTS.send(Event::Settings(new)).await;
+                    // Nothing for the FPGA otherwise: the capture that
+                    // is here is shown anew.
+                    if let Some(capture) = held {
+                        to_trace(
+                            &samples,
+                            &capture,
+                            [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
+                            new.position,
+                            new.xy,
+                        );
+                        EVENTS.send(Event::Capture(capture)).await;
                     }
-                    EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
                 Command::Trigger(change) => {
                     let channel = fpga.settings.trigger_channel();
@@ -2701,6 +2783,7 @@ pub async fn task(pins: Pins) {
                         &capture,
                         [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                         fpga.settings.position,
+                        fpga.settings.xy,
                     );
                     let _ = EVENTS.try_send(Event::Capture(capture));
                 }
@@ -2763,6 +2846,7 @@ pub async fn task(pins: Pins) {
                             &capture,
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             fpga.settings.position,
+                            fpga.settings.xy,
                         );
                         if done {
                             EVENTS.send(Event::Capture(capture)).await;
@@ -2792,6 +2876,7 @@ pub async fn task(pins: Pins) {
                             &capture,
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             fpga.settings.position,
+                            fpga.settings.xy,
                         );
                         let _ = EVENTS.try_send(Event::Capture(capture));
                     }

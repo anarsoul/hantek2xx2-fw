@@ -372,7 +372,8 @@ impl Saved {
         bytes[2 * INPUT_BYTES..].copy_from_slice(&[
             s.timebase,
             s.test_signal,
-            u8::from(s.roll),
+            // One byte for the mode: 2 is X-Y.
+            if s.xy { 2 } else { u8::from(s.roll) },
             s.trigger.source,
             match s.trigger.slope {
                 Slope::Rising => 0,
@@ -439,8 +440,12 @@ impl Saved {
         };
         let level = level as i8;
         let position = i16::from_le_bytes([position_low, position_high]);
-        let roll = flag(roll)?;
+        let (roll, xy) = match roll {
+            2 => (false, true),
+            mode => (flag(mode)?, false),
+        };
         let good = (channels[0].on || channels[1].on)
+            && (!xy || (channels[0].on && channels[1].on))
             && timebase <= timebase::SLOWEST
             && (!roll || timebase >= timebase::SCAN_FROM)
             && usize::from(test_signal) < fpga::TEST_SIGNALS.len()
@@ -457,6 +462,7 @@ impl Saved {
                 timebase,
                 test_signal,
                 roll,
+                xy,
                 trigger: Trigger {
                     source,
                     slope: match slope {

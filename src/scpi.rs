@@ -101,6 +101,7 @@ enum Cmd {
     SampleRate,
     Depth,
     Roll,
+    TimeMode,
     Sweep,
     Source,
     Slope,
@@ -125,7 +126,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 50] = [
+const COMMANDS: [(&str, Cmd); 51] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -152,6 +153,7 @@ const COMMANDS: [(&str, Cmd); 50] = [
     ("ACQuire:SRATe", Cmd::SampleRate),
     ("ACQuire:MDEPth", Cmd::Depth),
     ("ACQuire:ROLL", Cmd::Roll),
+    ("TIMebase:MODE", Cmd::TimeMode),
     ("TRIGger:SWEep", Cmd::Sweep),
     ("TRIGger:EDGE:SOURce", Cmd::Source),
     ("TRIGger:EDGE:SLOPe", Cmd::Slope),
@@ -733,6 +735,26 @@ impl Scpi {
                 let _ = write!(self.answer(), "{}", fpga::DEPTH);
             }
             (Cmd::Roll, false) => remote(Remote::Roll(on_off(value()?)?)).await?,
+            (Cmd::TimeMode, false) => {
+                let arg = value()?;
+                if keyword("XY", arg).is_some() {
+                    remote(Remote::Xy(true)).await?;
+                } else if keyword("ROLL", arg).is_some() {
+                    remote(Remote::Roll(true)).await?;
+                } else if keyword("MAIN", arg).is_some() {
+                    remote(Remote::Xy(false)).await?;
+                    remote(Remote::Roll(false)).await?;
+                } else {
+                    return Err(ILLEGAL_VALUE);
+                }
+            }
+            (Cmd::TimeMode, true) => {
+                let _ = self.answer().write_str(match (settings.roll, settings.xy) {
+                    (_, true) => "XY",
+                    (true, _) => "ROLL",
+                    _ => "MAIN",
+                });
+            }
             (Cmd::Roll, true) => {
                 let _ = write!(self.answer(), "{}", u8::from(settings.roll));
             }

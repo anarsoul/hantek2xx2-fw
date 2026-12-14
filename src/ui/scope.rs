@@ -39,6 +39,9 @@ struct Marks {
     /// is in time, in columns from the middle. None in the roll, which
     /// has no trigger.
     trigger: Option<(i8, i16)>,
+    /// The X-Y mode: 0 V of channel 1 is marked above the grid, and
+    /// the trigger not at all.
+    xy: bool,
 }
 
 impl Marks {
@@ -46,14 +49,27 @@ impl Marks {
         Self {
             zero: settings.channels.map(|c| c.on.then_some(c.position)),
             front,
-            trigger: (!settings.roll).then_some((settings.trigger.level, settings.position)),
+            trigger: (!settings.roll && !settings.xy)
+                .then_some((settings.trigger.level, settings.position)),
+            xy: settings.xy,
         }
     }
 
     fn draw(&self, strip: &mut Strip) {
         // 0 V of each channel: a flag left of the grid that points at it.
         for ch in [1 - self.front, self.front] {
-            if let Some(position) = self.zero[ch] {
+            if let (Some(position), true, 0) = (self.zero[ch], self.xy, ch) {
+                // Along x: a triangle that hangs from the top.
+                let x = figure_x(fpga::MIDDLE + i32::from(position));
+                for dx in -MARK..=MARK {
+                    strip.line(
+                        x + dx,
+                        AREA_TOP + 1,
+                        AREA_TOP + 2 + MARK - dx.abs(),
+                        CHANNEL_COLOURS[ch],
+                    );
+                }
+            } else if let Some(position) = self.zero[ch] {
                 let y = sample_y(fpga::MIDDLE + i32::from(position));
                 for x in 1..GRID_LEFT - 1 {
                     let half = (GRID_LEFT - 2 - x).min(MARK);
@@ -130,6 +146,46 @@ fn trace(strip: &mut Strip, columns: &[(u8, u8); fpga::COLUMNS], colour: Rgb565)
                 sample_y(i32::from(min)) + 1,
                 colour,
             );
+        }
+    }
+}
+
+/// The column of the screen for a sample of channel 1 in the X-Y mode:
+/// a count is a pixel, as it is along y, and the middle of the ADC is
+/// the middle of the grid.
+fn figure_x(sample: i32) -> i32 {
+    GRID_LEFT + GRID_WIDTH / 2 + (sample - fpga::MIDDLE)
+}
+
+/// The figure of the X-Y mode in the columns of the strip: the lines
+/// between the points, each column of a line from where the line comes
+/// into it to where it leaves it, so that they meet.
+fn figure(strip: &mut Strip, xy: &fpga::Xy, colour: Rgb565) {
+    let place = |&(x, y): &(u8, u8)| (figure_x(i32::from(x)), sample_y(i32::from(y)));
+    let points = &xy.points[..xy.len.min(fpga::XY_POINTS)];
+    if let [point] = points {
+        let (x, y) = place(point);
+        strip.pixel(x, y, colour);
+    }
+    let columns = strip.columns();
+    for pair in points.windows(2) {
+        let (a, b) = (place(&pair[0]), place(&pair[1]));
+        let ((x0, y0), (x1, y1)) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+        if x1 < columns.start || x0 >= columns.end {
+            continue;
+        }
+        if x0 == x1 {
+            strip.line(x0, y0.min(y1), y0.max(y1) + 1, colour);
+            continue;
+        }
+        // In halves of a column, so that the borders of one are whole.
+        let at = |x2: i32| {
+            let x2 = x2.clamp(2 * x0, 2 * x1);
+            y0 + (y1 - y0) * (x2 - 2 * x0) / (2 * (x1 - x0))
+        };
+        for x in x0.max(columns.start)..=x1.min(columns.end - 1) {
+            let (from, to) = (at(2 * x - 1), at(2 * x + 1));
+            strip.line(x, from.min(to), from.max(to) + 1, colour);
         }
     }
 }
@@ -220,6 +276,8 @@ pub struct Scope {
     shown: fpga::Trace,
     marks: Option<Marks>,
     measured: Measurements,
+    /// The figure of the X-Y mode that is on the screen.
+    xy: fpga::Xy,
     /// The message to show, and the one that is on the screen.
     message: Option<Message>,
     message_shown: Option<Message>,
@@ -233,6 +291,10 @@ impl Scope {
             shown: [[fpga::NO_COLUMN; fpga::COLUMNS]; 2],
             marks: None,
             measured: None,
+            xy: fpga::Xy {
+                points: [(0, 0); fpga::XY_POINTS],
+                len: 0,
+            },
             message: None,
             message_shown: None,
         }
@@ -278,7 +340,17 @@ impl Scope {
         // A copy: the trace may be another one after a strip.
         let new = fpga::TRACE.lock(|t| *t.borrow());
         let marks = Marks::of(settings, front);
-        let all = self.marks != Some(marks);
+        // The figure is in any strip: all of them if it is another.
+        let figure_changed = settings.xy
+            && fpga::XY.lock(|xy| {
+                let xy = xy.borrow();
+                let changed = *xy != self.xy;
+                if changed {
+                    self.xy = *xy;
+                }
+                changed
+            });
+        let all = self.marks != Some(marks) || figure_changed;
         self.marks = Some(marks);
         let mut redraw = Redraw {
             strips: 0,
@@ -296,7 +368,7 @@ impl Scope {
                 .iter()
                 .flatten()
                 .any(|&(left, width, ..)| x < left + width && x + strip::WIDTH > left);
-            if same && !all && !of_box && !of_message {
+            if (same || settings.xy) && !all && !of_box && !of_message {
                 continue;
             }
             let start = Instant::now();
@@ -308,8 +380,12 @@ impl Scope {
             self.next = 1 - self.next;
             strip.start(x, BACKGROUND);
             grid(strip);
-            for ch in [1 - marks.front, marks.front] {
-                trace(strip, &new[ch], CHANNEL_COLOURS[ch]);
+            if settings.xy {
+                figure(strip, &self.xy, CHANNEL_COLOURS[marks.front]);
+            } else {
+                for ch in [1 - marks.front, marks.front] {
+                    trace(strip, &new[ch], CHANNEL_COLOURS[ch]);
+                }
             }
             marks.draw(strip);
             if let Some(measured) = &self.measured {
