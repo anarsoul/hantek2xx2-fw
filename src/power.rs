@@ -30,6 +30,9 @@ const PRESS: Duration = Duration::from_millis(100);
 /// Held for this long the key turns the device off even if the main
 /// executor does not answer. As in the stock firmware too.
 const HOLD: Duration = Duration::from_millis(3000);
+/// Polls in a row that have to find the key up after power-on before
+/// it counts.
+const RELEASED: u32 = 3;
 /// Between the key going up and power off: for the key to stop
 /// bouncing and for the beep to end.
 const SETTLE: Duration = Duration::from_millis(60);
@@ -152,9 +155,12 @@ async fn key_task(pin: Peri<'static, PA0>) {
     let mut ticker = Ticker::every(POLL);
 
     // The press that turned the device on does not count: the key has to
-    // be let go first.
-    while key.is_high() {
+    // be let go first, and seen up a few times in a row, since it may
+    // bounce while it is down. The stock firmware asks for three too.
+    let mut up = 0;
+    while up < RELEASED {
         ticker.next().await;
+        up = if key.is_low() { up + 1 } else { 0 };
     }
 
     let mut pressed_since: Option<Instant> = None;
