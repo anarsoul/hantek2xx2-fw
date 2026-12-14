@@ -583,6 +583,35 @@ second from the start by register `17` to the end:
   comes right after another write, or the write of register `17` is
   lost then, see [quirks.md](quirks.md).
 
+**`pre` and `bak` other than the halves, seen on the same device** at
+200 ms/div, 500 S/s, with the generator at 1 Hz: with 632 and 2440
+written to registers `06` and `08`, and with 332 and 2740, the edge that
+triggered is at sample 631 and 331 of the 3072, one before `pre`, as it
+is with 1536; the captures were complete and the scan showed them from
+the trigger on. So the FPGA takes these counts as they are, and the open
+firmware writes, from 100 ms/div on, only as many samples before the
+trigger as the screen has left of it, which is the wait before the scan
+shows anything; that is 40 to 1532 by where the trigger is.
+
+With the trigger moved right in three steps a second apart, `pre` 732,
+832 and 932, each a write of both registers and a start, every capture
+from then on, a dozen of them, had its edge at sample 832 of what was
+read as the capture, while the scan, which reckons from the address of
+the trigger, had shown it at 931: the end came 2240 samples after the
+trigger, not 2140. So the third write of register `08` was not heard,
+see [quirks.md](quirks.md), and no start put it right. The open firmware
+now takes the two addresses of a complete capture at these time bases,
+and if they are not `bak` apart it drops the capture and writes both
+registers again.
+
+At 200 ms/div, 500 S/s, the auto sweep went on without a trigger in
+about every second capture of the 1 Hz signal, status `0c`, with the
+last rising edge some 310 samples, 0.62 s, before the point it took for
+the trigger. An edge comes every 505 samples there, so the wait is
+shorter than that. **[G]** The wait of the auto sweep is a time, the
+0.53 s that were 536 samples at 1 kS/s, not a count of samples. A signal
+slower than 2 Hz needs the normal sweep.
+
 **The roll, seen on the same device**, with 3 written to register `17`
 at 1 s/div and at 200 ms/div, and the same reads four times a second:
 the write address is 0 at the start and goes up with the sample rate,
