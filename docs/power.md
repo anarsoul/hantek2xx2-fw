@@ -119,10 +119,14 @@ then.
 
 Seen on a device of kind 3 with this firmware, a battery in and on USB:
 PC1 high, PB7 low, and the battery at 4.17 V by the formula of kind 3
-(`adc = 3680, ref = 1058`), steady over many seconds. That fits PC1 as
-external power and PB7 as charging, but the other state of either pin
-(no cable, charge finished) was not looked at, and the voltage was not
-compared with a voltmeter.
+(`adc = 3680, ref = 1058`), steady over many seconds. With the cable
+pulled both pins change within a second, PC1 to low and PB7 to high, and
+the input falls to `adc = 3590`: 4.07 V by the formula, 3.97 V after the
+0.103 V the stock firmware takes off on battery power. So PC1 is
+external power, and PB7 follows it as a charging output would. PB7 at the
+end of a charge with the cable still in was not looked at, and the
+voltage was not compared with a voltmeter, so whether taking 0.103 V off
+makes it more or less right is not known.
 
 What the firmware does with the four pins (set up at `0x0801f8a8`):
 
