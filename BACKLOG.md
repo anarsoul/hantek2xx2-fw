@@ -50,6 +50,15 @@ The zero calibration (`Zero calibration` in the settings list,
   `CAL:ZERO`.
 - Started while the scope is stopped.
 
+The settings and the zero calibration in the flash (`src/storage.rs`):
+
+- The change to the second page of a pair, when the first is full:
+  after some 60 times off and on for the settings, 23 zero
+  calibrations for the other.
+- A page with something else in it, a record cut short, and a record
+  of another version.
+- The save by an empty battery.
+
 The screen (`src/ui/`):
 
 - The measurements with both channels on, of CH2, at other time bases
@@ -91,14 +100,15 @@ capture of CH1 read with `tools/scpi.py --csv` were run on a device:
 
 ## Known and not done
 
-- What the zero calibration finds is lost when the device is turned
-  off, as the settings are.
 - The frequency and the period are measured of the channel the trigger
   is on only, from the edges through the trigger level; there is no
   RMS, rise time or duty cycle, and no command of the remote control
   for any measurement.
-- The settings are lost when the device is turned off: nothing is
-  saved yet.
+- The settings are saved by the power key and by an empty battery
+  only: not when the supply goes away, and not by a hold of 3 s with a
+  main executor that hangs.
+- The settings list has no row that puts the settings back to those of
+  the start; `*RST` does it for those of the scope.
 
 - A start that is not heard below 1 ms/div, where a capture is shorter
   than the 20 ms after which it is looked for: the capture of before is

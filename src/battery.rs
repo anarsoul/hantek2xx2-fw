@@ -205,6 +205,7 @@ pub async fn task(pins: Pins, kind: Kind) {
             empty += 1;
             if empty >= EMPTY_READINGS {
                 println!("battery empty, power off");
+                crate::storage::save_settings();
                 power::off();
             }
         }

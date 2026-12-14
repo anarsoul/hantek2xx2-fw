@@ -31,6 +31,7 @@ use crate::keys;
 use crate::lcd::{self, Lcd};
 use crate::mcu::{Kind, Mcu};
 use crate::println;
+use crate::storage;
 use crate::timebase;
 use crate::usb;
 
@@ -75,7 +76,21 @@ pub static SCREEN_SENT: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 /// The backlight as it is set, 1 to 10, for the remote control.
 static BACKLIGHT: AtomicU8 = AtomicU8::new(BACKLIGHT_STEPS);
-const BACKLIGHT_STEPS: u8 = 10;
+pub const BACKLIGHT_STEPS: u8 = 10;
+/// The set of measurements that is shown and the channel the keys act
+/// on, for `storage`.
+static MEASURE_SET: AtomicU8 = AtomicU8::new(0);
+static KEYS_CHANNEL: AtomicU8 = AtomicU8::new(0);
+
+/// What is saved of the screen: the backlight, 1 to 10, the set of
+/// measurements and the channel the keys act on.
+pub fn saved() -> (u8, u8, u8) {
+    (
+        BACKLIGHT.load(Ordering::Relaxed),
+        MEASURE_SET.load(Ordering::Relaxed),
+        KEYS_CHANNEL.load(Ordering::Relaxed),
+    )
+}
 
 /// The backlight in percent.
 pub fn backlight() -> u8 {
@@ -443,7 +458,7 @@ fn act(name: &str, focus: Focus, menu: &mut Option<Menu>, lcd: &mut Lcd) -> Opti
 
 /// The sets of measurements the multi-function key goes through; none
 /// at first.
-const MEASURE_SETS: u8 = 4;
+pub const MEASURE_SETS: u8 = 4;
 
 /// The two lines of measurements of a channel in a capture, by the set
 /// chosen. The frequency and the period are those of the channel the
@@ -577,9 +592,15 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         mcu.kind,
         mcu.j_id
     );
-    let mut settings = fpga::Settings::START;
+    // As they were when the device was turned off, if that was saved.
+    let saved = storage::settings();
+    let mut settings = saved.map_or(fpga::Settings::START, |s| s.settings);
     // The channel the keys act on, or did before the time base.
-    let mut channel = 0;
+    let mut channel = saved.map_or(0, |s| usize::from(s.channel));
+    KEYS_CHANNEL.store(channel as u8, Ordering::Relaxed);
+    if let Some(saved) = saved {
+        set_backlight(&mut lcd, saved.backlight);
+    }
     let mut view = View {
         state: fpga::State::Waiting,
         answered: true,
@@ -589,7 +610,8 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let mut bars = Bars::new(&mut lcd);
     draw_bars(&mut lcd, &mut bars, &view, &settings);
     let mut capture: Option<fpga::Capture> = None;
-    let mut measure_set = 0;
+    let mut measure_set = saved.map_or(0, |s| s.measure);
+    MEASURE_SET.store(measure_set, Ordering::Relaxed);
     let mut scope = Scope::new();
     let mut redraws = Redraws::new();
     redraws.add(
@@ -731,6 +753,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     // `Channel` again is the other channel.
                     ("Channel", Focus::Channel(_)) => {
                         channel = 1 - channel;
+                        KEYS_CHANNEL.store(channel as u8, Ordering::Relaxed);
                         Focus::Channel(channel)
                     }
                     ("Channel", _) => Focus::Channel(channel),
@@ -773,6 +796,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     "AWG" => Some(Command::TestSignal),
                     "Multi" => {
                         measure_set = (measure_set + 1) % MEASURE_SETS;
+                        MEASURE_SET.store(measure_set, Ordering::Relaxed);
                         if menu.is_none() {
                             let measured =
                                 measure(measure_set, channel, capture.as_ref(), &settings);

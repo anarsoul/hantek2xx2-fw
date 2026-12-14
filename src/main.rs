@@ -16,6 +16,7 @@ mod lcd;
 mod mcu;
 mod power;
 mod scpi;
+mod storage;
 mod timebase;
 mod ufm;
 mod ui;
@@ -87,6 +88,11 @@ async fn main(spawner: Spawner) {
     let mcu = mcu::detect();
     println!("j_id = {}: {:?}", mcu.j_id, mcu.kind);
     power::print_reset_cause();
+
+    storage::init();
+    if let Some(saved) = storage::settings() {
+        buzzer::set_sound(saved.sound);
+    }
 
     power::start(spawner, p.PA0);
     spawner.spawn(

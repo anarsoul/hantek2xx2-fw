@@ -139,7 +139,7 @@ order is not the one this file had at first.
 7. Done: the measurements, two lines in a box, three sets on the
    multi-function key. Not done: messages in a box; nothing has one to
    show yet but the empty battery.
-8. Done: DMA and the second strip buffer. Later: persistence, DMM and AWG
+8. Done: DMA and the second strip buffer. Done: the settings saved at power off. Later: DMM and AWG
    screens, `Auto`.
 
 The offset of a channel (Up / Down in its focus) was done before the

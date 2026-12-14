@@ -737,6 +737,8 @@ pub enum Remote {
     TestSignal(u8),
     /// The zero calibration; refused if an input is not at 0 V.
     ZeroCalibration,
+    /// Drops what the zero calibration found, in the flash too.
+    ZeroClear,
     /// Puts the samples of a channel of the capture that is held into
     /// `WAVEFORM`.
     Waveform {
@@ -1799,6 +1801,8 @@ async fn zero(fpga: &mut Fpga, samples: &mut [u8; MEMORY], running: bool) -> boo
         "scope: zero calibration {}",
         if ok { "done" } else { "failed" }
     );
+    // What was found is kept in any case, as it is used.
+    crate::storage::save_zero(&fpga.zero_trim);
     if running {
         fpga.set_up().await;
         fpga.start();
@@ -1894,6 +1898,19 @@ fn to_trace(
 #[embassy_executor::task]
 pub async fn task(pins: Pins) {
     let mut fpga = Fpga::new(pins.spi, pins.sck, pins.mosi, pins.miso, pins.cs);
+    // As they were when the device was turned off.
+    if let Some(saved) = crate::storage::settings() {
+        fpga.settings = saved.settings;
+        STATUS.lock(|s| {
+            s.set(Status {
+                settings: saved.settings,
+                ..s.get()
+            })
+        });
+    }
+    if let Some(trim) = crate::storage::zero_trim() {
+        fpga.zero_trim = trim;
+    }
     let mut led_run = pins.led_run;
     let mut led_stop = pins.led_stop;
     // Held for good: dropping it would turn PB4 into an input.
@@ -2068,6 +2085,14 @@ pub async fn task(pins: Pins) {
                         }
                         Remote::Waveform { channel } => {
                             fpga.waveform(&samples, held.as_ref(), channel)
+                        }
+                        Remote::ZeroClear => {
+                            fpga.zero_trim = [[[0; SCALES]; 2]; 2];
+                            crate::storage::save_zero(&fpga.zero_trim);
+                            if running {
+                                fpga.write_offsets();
+                            }
+                            Ok(())
                         }
                         Remote::ZeroCalibration => {
                             let ok = zero(&mut fpga, &mut samples, running).await;

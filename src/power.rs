@@ -24,6 +24,7 @@ use crate::buzzer;
 use crate::console;
 use crate::console::Emergency;
 use crate::println;
+use crate::storage;
 
 /// A press of the power key, as in the stock firmware: down for this
 /// long.
@@ -187,13 +188,15 @@ async fn key_task(pin: Peri<'static, PA0>) {
     }
 }
 
-/// Turns the device off in good order when the power key was pressed.
-/// Where settings get saved, once there are any.
+/// Turns the device off in good order when the power key was pressed:
+/// saves the settings first. A hold of 3 s with a main executor that
+/// hangs turns it off without.
 #[embassy_executor::task]
 async fn off_task() {
     OFF_ASKED.wait().await;
     println!("power key, power off");
     buzzer::beep();
+    storage::save_settings();
     // Not before the key is let go: a rising edge on it is what wakes the
     // processor from standby, and a key that bounces on its way up would
     // turn the device on again. A key that stays down ends in the forced

@@ -115,11 +115,13 @@ enum Cmd {
     Brightness,
     Beeper,
     Zero,
+    ZeroClear,
+    Storage,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 47] = [
+const COMMANDS: [(&str, Cmd); 49] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -167,6 +169,8 @@ const COMMANDS: [(&str, Cmd); 47] = [
     ("SYSTem:BEEPer:STATe", Cmd::Beeper),
     ("SYSTem:BEEPer", Cmd::Beeper),
     ("CALibrate:ZERO", Cmd::Zero),
+    ("SYSTem:STORage", Cmd::Storage),
+    ("CALibrate:ZERO:CLEar", Cmd::ZeroClear),
 ];
 
 /// Units and their powers of ten. `M` is milli but for Hz, as in SCPI.
@@ -919,7 +923,9 @@ impl Scpi {
             (Cmd::Brightness, true) => {
                 let _ = write!(self.answer(), "{}", ui::backlight());
             }
+            (Cmd::Storage, true) => crate::storage::describe(&mut self.answer()),
             (Cmd::Zero, false) => remote(Remote::ZeroCalibration).await?,
+            (Cmd::ZeroClear, false) => remote(Remote::ZeroClear).await?,
             (Cmd::Beeper, false) => buzzer::set_sound(on_off(value()?)?),
             (Cmd::Beeper, true) => {
                 let _ = write!(self.answer(), "{}", u8::from(buzzer::sound()));

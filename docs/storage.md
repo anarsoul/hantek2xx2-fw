@@ -58,3 +58,47 @@ samples of the bad capture read that [../README.md](../README.md) tells of.
 Serial number: in `CaliParam + 0xb8` (RAM `0x2000c69c`), from the UFM, or
 from `0x08059800`. Language: within the system settings block; offset not
 read.
+
+## This firmware
+
+Seen on a device (2C72, processor of kind 3), as far as the first page
+of each pair: the settings set over SCPI were the same after the power
+key turned the device off and on, and a record of 30 bytes was added
+each time (`SYST:STOR?`: 34, 64, 94 bytes used); the zero was within
+half a count after off and on with a zero calibration saved, 1 to 4
+counts off after `CAL:ZERO:CLE`. The change to the second page, with
+its erase, was not seen.
+
+The open firmware writes none of the above. It keeps its own in four
+pages of the area that the stock application leaves blank,
+`0x0805e000` to `0x08060000` (`src/storage.rs`): the first two for the
+settings, the other two for what its zero calibration found.
+
+A page in use begins with the word `0x4853` and a word that counts the
+pages of its pair as they are taken into use; the one with the higher
+count is the newer. Records follow, each of whole words, low byte
+first:
+
+| Word | |
+| --- | --- |
+| 0 | `0xa5` in the high byte, the version of the contents in the low one. |
+| 1 | Length of the contents in bytes, 96 at the most. |
+| 2... | The contents, filled up to a word with 0. |
+| last | CRC-16 (CCITT, `0x1021`, start `0xffff`) of all words before it, each low byte first. |
+
+The last record with a good CRC of the newer page counts. A record is
+added after the last one, and not at all if it would be the same; when
+the page is full the other one is erased and taken into use. A page in
+which something follows the records that is not blank, as a write cut
+short leaves it, is taken for full.
+
+The settings, version 1, 23 bytes: for each channel on, coupling (0 DC,
+1 AC, 2 GND), V/div (0 to 9), position and probe (0 to 3); then the time
+base, the test signal, roll, the trigger's channel, slope (0 rising, 1
+falling, 2 either), sweep (0 auto, 1 normal; single is saved as normal),
+level, the trigger's position on the screen (two bytes), the backlight
+(1 to 10), sound, the set of measurements and the channel the keys act
+on.
+
+The zero calibration, version 1, 80 bytes: 40 values of 16 bits, by
+channel mode (alone, both), channel and V/div.
