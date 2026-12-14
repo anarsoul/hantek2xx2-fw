@@ -13,21 +13,23 @@ use crate::lcd::{self, Lcd};
 pub const BACKLIGHT: usize = 0;
 pub const SOUND: usize = 1;
 pub const TEST_SIGNAL: usize = 2;
-const SETTINGS: usize = 3;
+pub const ZERO: usize = 3;
+const SETTINGS: usize = 4;
 /// The rows that only tell something.
-pub const FIRMWARE: usize = 3;
-pub const PROCESSOR: usize = 4;
-pub const FPGA: usize = 5;
-pub const SERIAL: usize = 6;
-pub const BATTERY: usize = 7;
-pub const UNANSWERED: usize = 8;
-pub const DROPPED: usize = 9;
-pub const ROWS: usize = 10;
+pub const FIRMWARE: usize = 4;
+pub const PROCESSOR: usize = 5;
+pub const FPGA: usize = 6;
+pub const SERIAL: usize = 7;
+pub const BATTERY: usize = 8;
+pub const UNANSWERED: usize = 9;
+pub const DROPPED: usize = 10;
+pub const ROWS: usize = 11;
 
 const NAMES: [&str; ROWS] = [
     "Backlight",
     "Sound",
     "Test signal",
+    "Zero calibration",
     "Firmware",
     "Processor",
     "FPGA",

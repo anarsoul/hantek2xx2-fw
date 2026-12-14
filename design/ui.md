@@ -145,7 +145,8 @@ order is not the one this file had at first.
 The offset of a channel (Up / Down in its focus) was done before the
 status bar, when it was asked for.
 
-9. Last: zero calibration, an item of the settings list. With the
+9. Done, with the corrections in RAM: zero calibration, an item of
+   the settings list. With the
    inputs shorted the firmware goes through every V/div with one
    channel on and with both, takes the mean of a capture and corrects
    the offset DAC value, whose step is 5 to 100 times finer than a

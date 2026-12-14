@@ -61,6 +61,8 @@ pub enum Event {
     Settings(fpga::Settings),
     /// What the scope is doing changed.
     State(fpga::State),
+    /// The zero calibration is over; whether it found 0 V at the inputs.
+    Calibrated(bool),
     /// The remote control sets the backlight, 1 to 10.
     Backlight(u8),
     /// The remote control asks for the picture on the screen. It is sent
@@ -264,7 +266,7 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
     let state = if view.answered {
         let colour = match view.state {
             fpga::State::Stopped => ERROR,
-            fpga::State::Waiting => TRIGGER,
+            fpga::State::Waiting | fpga::State::Calibrating => TRIGGER,
             _ => GOOD,
         };
         plain(Label::of(format_args!("{}", view.state.name())), colour)
@@ -342,6 +344,8 @@ struct Info {
     serial: Option<Serial>,
     /// Whether the FPGA answered the last time, and how its reads went.
     link: Option<(bool, fpga::Counters)>,
+    /// How the last zero calibration went.
+    zero: Option<bool>,
 }
 
 /// The values of the rows of the settings list.
@@ -350,6 +354,15 @@ fn menu_values(settings: &fpga::Settings, view: &View, info: &Info) -> [Label; m
     values[menu::BACKLIGHT] = Label::of(format_args!("{} %", backlight()));
     values[menu::SOUND] = Label::of(format_args!("{}", on_off(buzzer::sound())));
     values[menu::TEST_SIGNAL] = Label::of(format_args!("{}", settings.test_signal_name()));
+    values[menu::ZERO] = Label::of(format_args!(
+        "{}",
+        match (view.state, info.zero) {
+            (fpga::State::Calibrating, _) => "Running",
+            (_, Some(true)) => "Done",
+            (_, Some(false)) => "Failed: inputs open?",
+            (_, None) => "Short inputs, Enter",
+        }
+    ));
     values[menu::FIRMWARE] = Label::of(format_args!("{}", env!("CARGO_PKG_VERSION")));
     values[menu::PROCESSOR] = Label::of(format_args!(
         "{}",
@@ -406,6 +419,7 @@ fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
         ("Enter", menu::BACKLIGHT) => set_backlight(lcd, steps % BACKLIGHT_STEPS + 1),
         ("Left" | "Right" | "Enter", menu::SOUND) => buzzer::set_sound(!buzzer::sound()),
         ("Left" | "Right" | "Enter", menu::TEST_SIGNAL) => return Some(Command::TestSignal),
+        ("Enter", menu::ZERO) => return Some(Command::ZeroCalibration),
         _ => {}
     }
     None
@@ -573,6 +587,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         fpga: None,
         serial: None,
         link: None,
+        zero: None,
     };
     // Open while `view.focus` is `Focus::Menu`, which `before` was not.
     let mut menu: Option<Menu> = None;
@@ -626,6 +641,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 SCREEN_SENT.signal(());
             }
             Event::Backlight(steps) => set_backlight(&mut lcd, steps),
+            Event::Calibrated(ok) => info.zero = Some(ok),
             Event::FpgaStatus { status, counters } => {
                 info.link = Some((status.is_some(), counters));
             }

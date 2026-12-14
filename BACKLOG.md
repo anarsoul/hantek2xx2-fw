@@ -41,6 +41,15 @@ Time base and trigger:
 - How the two halves of the ADC differ on CH2 with the interleaved
   sampling, and its correction from the calibration.
 
+The zero calibration (`Zero calibration` in the settings list,
+`CAL:ZERO`):
+
+- That it fails with a signal on an input, and what the settings list
+  says then.
+- Started with `Enter` in the settings list; it was started with
+  `CAL:ZERO`.
+- Started while the scope is stopped.
+
 The screen (`src/ui/`):
 
 - The measurements with both channels on, of CH2, at other time bases
@@ -82,10 +91,8 @@ capture of CH1 read with `tools/scpi.py --csv` were run on a device:
 
 ## Known and not done
 
-- 0 V is 1 to 3 counts above the middle, 5 at 10 mV/div: the table is
-  in "How it is applied" in `docs/calibration.md`, and the zero
-  calibration that is to mend it the last item of the order of work in
-  `design/ui.md`.
+- What the zero calibration finds is lost when the device is turned
+  off, as the settings are.
 - The frequency and the period are measured of the channel the trigger
   is on only, from the edges through the trigger level; there is no
   RMS, rise time or duty cycle, and no command of the remote control

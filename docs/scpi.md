@@ -53,6 +53,7 @@ answers `NAN`. Read the queue with `SYST:ERR?` until it answers
 | `-223` | The line is too long. |
 | `-224` | The value is not one of those allowed. |
 | `-230` | There is no capture to read. |
+| `-340` | The zero calibration failed: an input was not at 0 V. |
 | `-350` | The error queue was full; errors were lost. |
 
 The keys of the scope work during remote control. A setting changed with
@@ -75,6 +76,12 @@ a key is what a query answers afterwards.
 | `DISP:DATA?` | The screen as a block: `#9`, the number of bytes as 9 digits, a BMP file, LF. |
 | `DISP:BRIG <percent>` | Backlight brightness, 10 to 100 in steps of 10. Another value is rounded to the nearest step. |
 | `SYST:BEEP:STAT ON\|OFF` | Turn the key sound on or off. |
+| `CAL:ZERO` | Run the zero calibration. Short both inputs to ground first. It takes about 30 s; the next reply comes when it is finished. An input that is not at 0 V gives `-340`. |
+
+The zero calibration sets every V/div, with each channel alone and with
+both channels on, and corrects the offset so that 0 V is at the channel's
+zero mark. The relays click while it runs. The corrections are lost when
+the scope is turned off.
 
 The keys are named as on the front panel: `F1`, `F2`, `F3`, `F4`, `Menu`,
 `AWG`, `DMM`, `Scope`, `Enter`, `Up`, `Down`, `Left`, `Right`, `Auto`,

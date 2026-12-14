@@ -40,6 +40,7 @@ const OUT_OF_RANGE: i16 = -222;
 const TOO_MUCH_DATA: i16 = -223;
 const ILLEGAL_VALUE: i16 = -224;
 const NO_DATA: i16 = -230;
+const CALIBRATION_FAILED: i16 = -340;
 const QUEUE_OVERFLOW: i16 = -350;
 
 /// The text of an error, as the SCPI standard has it.
@@ -57,6 +58,7 @@ fn message(code: i16) -> &'static str {
         TOO_MUCH_DATA => "Too much data",
         ILLEGAL_VALUE => "Illegal parameter value",
         NO_DATA => "Data corrupt or stale",
+        CALIBRATION_FAILED => "Calibration failed",
         QUEUE_OVERFLOW => "Queue overflow",
         _ => "Error",
     }
@@ -111,11 +113,12 @@ enum Cmd {
     Screen,
     Brightness,
     Beeper,
+    Zero,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 45] = [
+const COMMANDS: [(&str, Cmd); 46] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -161,6 +164,7 @@ const COMMANDS: [(&str, Cmd); 45] = [
     ("DISPlay:BRIGhtness", Cmd::Brightness),
     ("SYSTem:BEEPer:STATe", Cmd::Beeper),
     ("SYSTem:BEEPer", Cmd::Beeper),
+    ("CALibrate:ZERO", Cmd::Zero),
 ];
 
 /// Units and their powers of ten. `M` is milli but for Hz, as in SCPI.
@@ -396,6 +400,7 @@ async fn remote(remote: Remote) -> Result<(), i16> {
     fpga::ANSWER.wait().await.map_err(|refused| match refused {
         Refused::Conflict => CONFLICT,
         Refused::NoData => NO_DATA,
+        Refused::Failed => CALIBRATION_FAILED,
     })
 }
 
@@ -596,6 +601,7 @@ impl Scpi {
                     State::Auto => "AUTO",
                     State::Triggered => "TD",
                     State::Roll => "RUN",
+                    State::Calibrating => "WAIT",
                 });
             }
             (Cmd::Display, false) => {
@@ -900,6 +906,7 @@ impl Scpi {
             (Cmd::Brightness, true) => {
                 let _ = write!(self.answer(), "{}", ui::backlight());
             }
+            (Cmd::Zero, false) => remote(Remote::ZeroCalibration).await?,
             (Cmd::Beeper, false) => buzzer::set_sound(on_off(value()?)?),
             (Cmd::Beeper, true) => {
                 let _ = write!(self.answer(), "{}", u8::from(buzzer::sound()));

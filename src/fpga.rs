@@ -204,6 +204,16 @@ const OFFSET_MIDDLE: [u16; SCALES] = [
 /// the same is a guess. Used if this device gives none.
 const OFFSET_SPAN: [u16; SCALES] = [512, 1024, 2560, 5184, 10368, 512, 1024, 2560, 5184, 10368];
 
+/// The zero calibration: after each new offset DAC value, before the
+/// capture that tells what it did, as the stock firmware waits in its
+/// self-calibration.
+const OFFSET_SETTLE: Duration = Duration::from_millis(50);
+/// Captures of each setting: the last one only tells what is left.
+const ZERO_PASSES: usize = 3;
+/// A mean this far from the middle, in tenths of a count, is not that
+/// of a grounded input: nothing is corrected by it.
+const ZERO_FAR: i32 = 150;
+
 /// The sample of a trace at the middle of the screen, where 0 V is with
 /// a channel at position 0.
 pub const MIDDLE: i32 = 128;
@@ -403,6 +413,8 @@ pub enum State {
     Triggered,
     /// The roll mode: samples are shown as they come, without a trigger.
     Roll,
+    /// The zero calibration runs.
+    Calibrating,
 }
 
 impl State {
@@ -413,6 +425,7 @@ impl State {
             State::Auto => "Auto",
             State::Triggered => "Trig'd",
             State::Roll => "Roll",
+            State::Calibrating => "Cal",
         }
     }
 }
@@ -630,6 +643,8 @@ pub enum Command {
     Position { right: bool },
     /// The trigger to the middle of the screen.
     PositionMiddle,
+    /// The zero calibration, see `Fpga::calibrate_zero`.
+    ZeroCalibration,
 }
 
 pub enum TriggerChange {
@@ -694,6 +709,8 @@ pub enum Remote {
     Level(i8),
     /// An index of `TEST_SIGNALS`.
     TestSignal(u8),
+    /// The zero calibration; refused if an input is not at 0 V.
+    ZeroCalibration,
     /// Puts the samples of a channel of the capture that is held into
     /// `WAVEFORM`.
     Waveform {
@@ -706,6 +723,8 @@ pub enum Remote {
 pub enum Refused {
     /// Not with what is set otherwise.
     Conflict,
+    /// The zero calibration did not find 0 V at an input.
+    Failed,
     /// There is no capture, or not of that channel.
     NoData,
 }
@@ -872,6 +891,10 @@ struct Fpga {
     unsure: bool,
     /// `None` if the UFM could not be read.
     calibration: Option<Calibration>,
+    /// What the zero calibration adds to the offset DAC value, by the
+    /// channel mode, the channel and the scale. Lost when the device is
+    /// turned off.
+    zero_trim: [[[i16; SCALES]; 2]; 2],
 }
 
 impl Fpga {
@@ -897,6 +920,7 @@ impl Fpga {
             wrote: false,
             unsure: false,
             calibration: None,
+            zero_trim: [[[0; SCALES]; 2]; 2],
         }
     }
 
@@ -918,30 +942,124 @@ impl Fpga {
         result.map(|()| Calibration::new(record))
     }
 
-    /// Offset DAC value that puts the trace of a channel at its
-    /// position: between that of the middle and that of four divisions
-    /// up or down, as the stock firmware has it, see "How it is applied"
-    /// in `docs/calibration.md`.
-    fn offset(&self, ch: usize) -> u16 {
-        let input = &self.settings.channels[ch];
-        let scale = usize::from(input.scale);
+    /// Of the calibration, for a channel as it is set: the offset DAC
+    /// value that puts its trace at the middle, and what that changes by
+    /// when the trace goes four divisions up, and down.
+    fn bias(&self, ch: usize) -> (i32, i32, i32) {
+        let scale = usize::from(self.settings.channels[ch].scale);
         let mode = self.settings.mode();
         let calibration = self.calibration.as_ref();
         let zero = calibration
             .and_then(|c| c.bias_zero(mode, ch, scale))
             .map_or(i32::from(OFFSET_MIDDLE[scale]), i32::from);
+        let span = i32::from(OFFSET_SPAN[scale]);
+        let up = calibration
+            .and_then(|c| c.bias_up(mode, ch, scale))
+            .map_or(span, |up| i32::from(up) - zero);
+        let down = calibration
+            .and_then(|c| c.bias_dn(mode, ch, scale))
+            .map_or(span, |dn| zero - i32::from(dn));
+        (zero, up, down)
+    }
+
+    /// Offset DAC value that puts the trace of a channel at its
+    /// position: between that of the middle and that of four divisions
+    /// up or down, as the stock firmware has it, see "How it is applied"
+    /// in `docs/calibration.md`, and what the zero calibration of this
+    /// firmware found to be missing.
+    fn offset(&self, ch: usize) -> u16 {
+        let input = &self.settings.channels[ch];
+        let (zero, up, down) = self.bias(ch);
+        let trim = self.zero_trim[self.settings.mode()][ch][usize::from(input.scale)];
         let position = i32::from(input.position);
-        let span = if position >= 0 {
-            calibration
-                .and_then(|c| c.bias_up(mode, ch, scale))
-                .map(|up| i32::from(up) - zero)
-        } else {
-            calibration
-                .and_then(|c| c.bias_dn(mode, ch, scale))
-                .map(|dn| zero - i32::from(dn))
+        let span = if position >= 0 { up } else { down };
+        (zero + i32::from(trim) + position * span / i32::from(VERTICAL_LIMIT)).clamp(0, 0xffff)
+            as u16
+    }
+
+    /// One acquisition with what is set, and its capture. `None` if none
+    /// came in a second.
+    async fn single(&mut self, samples: &mut [u8; MEMORY]) -> Option<Capture> {
+        self.start();
+        Timer::after(START_HEARD).await;
+        // A capture takes longer than that: one that is complete now is
+        // the one of before, and the start was not heard.
+        if self.status()? & STATUS_COMPLETE != 0 {
+            self.start();
         }
-        .unwrap_or(i32::from(OFFSET_SPAN[scale]));
-        (zero + position * span / i32::from(VERTICAL_LIMIT)).clamp(0, 0xffff) as u16
+        for _ in 0..50 {
+            Timer::after(START_HEARD).await;
+            if self.status()? & STATUS_COMPLETE != 0 {
+                return self.capture(samples);
+            }
+        }
+        None
+    }
+
+    /// The zero calibration: with both inputs at 0 V, as with the probes
+    /// shorted, it puts the mean of a capture at the middle for every
+    /// V/div, with each channel alone and with both, by adding to the
+    /// offset DAC value of the calibration. What it adds is kept in RAM
+    /// until the device is turned off; the calibration in the UFM is not
+    /// touched. False if a capture did not come or an input was not at
+    /// 0 V; what was found for the others is kept.
+    async fn calibrate_zero(&mut self, samples: &mut [u8; MEMORY]) -> bool {
+        let keep = self.settings;
+        let mut all = true;
+        println!("scope: zero calibration");
+        for on in [[true, false], [false, true], [true, true]] {
+            for scale in 0..SCALES as u8 {
+                let mut settings = Settings::START;
+                settings.test_signal = keep.test_signal;
+                // No trigger comes from a flat line.
+                settings.trigger.force = true;
+                for (input, on) in settings.channels.iter_mut().zip(on) {
+                    input.on = on;
+                    input.scale = scale;
+                }
+                self.settings = settings;
+                self.set_up().await;
+                let mode = settings.mode();
+                // What is left of each channel, in tenths of a count.
+                let mut left = [None; 2];
+                for pass in 0..ZERO_PASSES {
+                    Timer::after(OFFSET_SETTLE).await;
+                    let Some(capture) = self.single(samples).await else {
+                        all = false;
+                        break;
+                    };
+                    for ch in 0..2 {
+                        let Some(levels) = capture.levels[ch] else {
+                            continue;
+                        };
+                        left[ch] = Some(levels.mean);
+                        if levels.mean.abs() > ZERO_FAR {
+                            all = false;
+                        } else if pass + 1 < ZERO_PASSES {
+                            let (_, up, down) = self.bias(ch);
+                            let span = if levels.mean < 0 { up } else { down };
+                            // The span is that of 100 counts.
+                            let trim = &mut self.zero_trim[mode][ch][usize::from(scale)];
+                            *trim = (i32::from(*trim) - levels.mean * span / 1000)
+                                .clamp(-span / 2, span / 2)
+                                as i16;
+                        }
+                    }
+                    self.write_offsets();
+                }
+                println!(
+                    "scope: zero CH1 {} CH2 {}, {}/div: left {:?} tenths of a count, added {} {}",
+                    on[0],
+                    on[1],
+                    settings.channels[0].scale_name(),
+                    left,
+                    self.zero_trim[mode][0][usize::from(scale)],
+                    self.zero_trim[mode][1][usize::from(scale)]
+                );
+            }
+        }
+        self.settings = keep;
+        all
     }
 
     /// The gain correction of a channel for a capture taken with
@@ -1645,6 +1763,24 @@ async fn run(
     }
 }
 
+/// Does the zero calibration and goes on as before: tells the screen
+/// that it runs and how it went, and drops the keys pressed meanwhile.
+async fn zero(fpga: &mut Fpga, samples: &mut [u8; MEMORY], running: bool) -> bool {
+    EVENTS.send(Event::State(State::Calibrating)).await;
+    let ok = fpga.calibrate_zero(samples).await;
+    println!(
+        "scope: zero calibration {}",
+        if ok { "done" } else { "failed" }
+    );
+    if running {
+        fpga.set_up().await;
+        fpga.start();
+    }
+    while COMMANDS.try_receive().is_ok() {}
+    EVENTS.send(Event::Calibrated(ok)).await;
+    ok
+}
+
 /// A capture as columns of the screen, with the correction and with
 /// the sample `crossing` after where the trigger should be as the first
 /// of the column `position` right of the middle. A roll has its newest
@@ -1809,6 +1945,12 @@ pub async fn task(pins: Pins) {
                     };
                     run(&mut fpga, &mut led_run, &mut led_stop, running).await;
                 }
+                Command::ZeroCalibration => {
+                    zero(&mut fpga, &mut samples, running).await;
+                    held = None;
+                    heard = Instant::now();
+                    state_sent.0 = State::Calibrating;
+                }
                 Command::Remote(remote) => {
                     let old = fpga.settings;
                     let mut new = old;
@@ -1895,6 +2037,13 @@ pub async fn task(pins: Pins) {
                         }
                         Remote::Waveform { channel } => {
                             fpga.waveform(&samples, held.as_ref(), channel)
+                        }
+                        Remote::ZeroCalibration => {
+                            let ok = zero(&mut fpga, &mut samples, running).await;
+                            held = None;
+                            heard = Instant::now();
+                            state_sent.0 = State::Calibrating;
+                            if ok { Ok(()) } else { Err(Refused::Failed) }
                         }
                     };
                     if result.is_ok() {

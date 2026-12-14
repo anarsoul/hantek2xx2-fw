@@ -143,8 +143,17 @@ and with both on:
 | 5 V | +1.0 | +2.1 | +1.0 | +0.7 |
 | 10 V | +1.0 | +0.9 | +0.9 | +0.2 |
 
-The open firmware does nothing about it yet; a zero calibration of its
-own is the last item of the order of work in `design/ui.md`.
+The open firmware has a zero calibration of its own for it
+(`Fpga::calibrate_zero`): with the inputs at 0 V it adds to `bias_zero`,
+for each of these 30 settings, what brings the mean to 128, and keeps
+that in RAM. The record of the UFM is not written.
+
+Seen on that device, with the same on the inputs: it takes 18 s, adds
+between -155 and +40 to the offset DAC values, and leaves half a count
+at the most in its own last capture. Measured again afterwards as for
+the table above, the mean is within 0.2 counts of 128 on channel 1 at
+every V/div, alone and with both on, and within 0.4 on channel 2, but
+for 0.9 at 10 mV/div with both on.
 
 then, with one channel on and the time base index below 7 (interleaved
 sampling), `CaliResult[492 + 4 * ch]` is added to every second sample:
