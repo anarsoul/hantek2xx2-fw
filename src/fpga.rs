@@ -163,6 +163,8 @@ const SCALE_HIGH: usize = 5;
 const STAGE_COIL_LOW: u8 = 0x01;
 const STAGE_OFF: u8 = 0x02;
 const STAGE_COIL_HIGH: u8 = 0x08;
+/// The bandwidth limit, by `docs/fpga.md`.
+const STAGE_LIMIT: u8 = 0x04;
 /// Coupling 1 of the stock firmware, which is DC, seen on a device; AC
 /// without it.
 const STAGE_DC: u8 = 0x10;
@@ -364,6 +366,8 @@ pub struct Input {
     /// The attenuation of the probe, as an index of `PROBES`. It changes
     /// what the voltages are shown as and nothing in the scope.
     pub probe: u8,
+    /// The bandwidth limit of the input stage, 20 MHz by the manual.
+    pub limit: bool,
 }
 
 impl Input {
@@ -392,6 +396,7 @@ impl Input {
             STAGE_COIL_HIGH
         };
         let off = if self.on { 0 } else { STAGE_OFF };
+        let limit = if self.limit { STAGE_LIMIT } else { 0 };
         // The stock firmware leaves the coupling bit as it was for GND;
         // here it is that of DC then.
         let coupling = match self.coupling {
@@ -399,7 +404,7 @@ impl Input {
             Coupling::Ac => STAGE_GAIN[scale],
             Coupling::Gnd => STAGE_DC | STAGE_GAIN_GND,
         };
-        (off | coupling, coil)
+        (off | limit | coupling, coil)
     }
 }
 
@@ -544,6 +549,7 @@ impl Settings {
                 scale: 5,
                 position: 0,
                 probe: 0,
+                limit: false,
             },
             Input {
                 on: false,
@@ -551,6 +557,7 @@ impl Settings {
                 scale: 5,
                 position: 0,
                 probe: 0,
+                limit: false,
             },
         ],
         timebase: timebase::START,
@@ -695,6 +702,8 @@ pub enum Command {
     /// The next attenuation of the probe of a channel, round again
     /// after the last.
     Probe { channel: usize },
+    /// The bandwidth limit on or off.
+    Limit { channel: usize },
     /// A channel a step up or down on the screen.
     Vertical { channel: usize, up: bool },
     /// A channel to the middle of the screen.
@@ -868,6 +877,13 @@ pub enum Remote {
     Waveform {
         channel: usize,
     },
+    Limit {
+        channel: usize,
+        on: bool,
+    },
+    /// Has the FPGA take one capture without a trigger. Not while
+    /// stopped.
+    Force,
     /// Keeps the capture that is held, so that both its channels can be
     /// taken with `Waveform`, one after the other: no other is read
     /// until this is taken back, or for `LEASE` at the most.
@@ -2746,6 +2762,8 @@ pub async fn task(pins: Pins) {
     // The capture that `samples` holds, if it is a good one.
     let mut held: Option<Capture> = None;
     let mut sequence = 0u32;
+    // `Remote::Force` set the bit of the trigger for one capture.
+    let mut force_once = false;
     // Since when `Remote::Lease` keeps it.
     let mut leased: Option<Instant> = None;
     // What the screen was told, and when.
@@ -2927,6 +2945,21 @@ pub async fn task(pins: Pins) {
                         Remote::Coupling { channel, coupling } => {
                             new.channels[channel].coupling = coupling;
                             Ok(())
+                        }
+                        Remote::Limit { channel, on } => {
+                            new.channels[channel].limit = on;
+                            Ok(())
+                        }
+                        // One capture without a trigger: the bit is
+                        // taken back when it came.
+                        Remote::Force => {
+                            if !running {
+                                Err(Refused::Conflict)
+                            } else {
+                                force_once |= !new.trigger.force;
+                                new.trigger.force = true;
+                                Ok(())
+                            }
                         }
                         Remote::Scale { channel, scale } => {
                             new.channels[channel].scale = scale.min(SCALES as u8 - 1);
@@ -3132,6 +3165,22 @@ pub async fn task(pins: Pins) {
                         "scope: CH{} {}, input stage {:02x}",
                         channel + 1,
                         input.coupling.name(),
+                        stage
+                    );
+                    if running {
+                        fpga.set_input(channel).await;
+                        fpga.start();
+                    }
+                    EVENTS.send(Event::Settings(fpga.settings)).await;
+                }
+                Command::Limit { channel } => {
+                    let input = &mut fpga.settings.channels[channel];
+                    input.limit = !input.limit;
+                    let (stage, _) = input.stage();
+                    println!(
+                        "scope: CH{} bandwidth limit {}, input stage {:02x}",
+                        channel + 1,
+                        input.limit,
                         stage
                     );
                     if running {
@@ -3457,6 +3506,14 @@ pub async fn task(pins: Pins) {
                 let capture = fpga.capture(&mut samples);
                 held = capture;
                 sequence = sequence.wrapping_add(u32::from(capture.is_some()));
+                // The one capture `Remote::Force` asked for. The start
+                // that follows, or the next run, has the trigger again.
+                if force_once && capture.is_some_and(|c| c.settings.trigger.force) {
+                    force_once = false;
+                    fpga.settings.trigger.force = false;
+                    fpga.set_trigger();
+                    let _ = EVENTS.try_send(Event::Settings(fpga.settings));
+                }
                 // A single sweep ends with its capture, if that is good.
                 let done = capture.is_some_and(|c| c.settings.trigger.sweep == Sweep::Single);
                 if done {

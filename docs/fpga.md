@@ -79,7 +79,7 @@ The firmware keeps the last value written to each register in RAM, from
 | 0 | Relay coil for the scales 10 mV to 200 mV (index 0 to 4) |
 | 3 | Relay coil for the scales 500 mV to 10 V (index 5 to 9) |
 | 1 | Set while the channel is off |
-| 2 | Bandwidth limit on |
+| 2 | Bandwidth limit on (seen on a device, below) |
 | 4 | Set for coupling 1, DC, clear for coupling 0, AC (seen on a device, below). Coupling 2 (GND) leaves it and sets bits 5 to 7 |
 | 5 to 7 | Gain code by scale index 0 to 9: `80 c0 20 00 60 80 c0 40 00 60`. `e0` for GND |
 
@@ -87,6 +87,13 @@ A write of one of these is always the pair of `0x0801e20e`: the byte with its
 coil bit, 50 ms, the byte with bits 0 and 3 cleared (`& 0xf6`), 50 ms. The
 relay is a latching one: the coil is only pulsed. **[C]** for the sequence,
 **[G]** for latching.
+
+Seen on a device, a 2C72, with the open firmware, for bit 2: the test
+signal at 10 MHz on channel 1, 500 mV/div, 20 ns/div, is 0.40 V and
+0.42 V peak to peak with the bit clear and 0.36 V with it set, in two
+captures of each, and its RMS without the mean 118 mV and 116 mV against
+108 mV. That is 8 % less, where one pole at 20 MHz takes 11 % off a sine
+wave of 10 MHz. At 1 MHz nothing differs.
 
 Seen on a device, a 2C72, with the open firmware: channel 1 alone, coupling
 1, 1 ms/div, the test signal of 0 V to 2 V on the input, and each scale set

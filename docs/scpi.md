@@ -18,7 +18,8 @@ base", "Trigger", "Waveform data" and "Test signal", each value set and read bac
 and the errors of the table below but `-101`, `-340` and `100`. A capture of the test signal was read
 at every time base from 5 ns/div to 50 ms/div: its period was within
 0.03 % of what was set, and the trigger at 0 s. `SYST:KEY`, with and
-without a time, and `DISP:DATA?` on a panel that is an ST7789V. "Frames", `SYST:REM` and
+without a time, and `DISP:DATA?` on a panel that is an ST7789V. "Frames", `SYST:REM`,
+`TFOR`, `CHAN<n>:BWL`, `SYST:DMM:READ?` and
 "Measurements" were run with the test signal too: a frame has the bytes
 and the preambles that `WAV:DATA?` and `WAV:PRE?` give for the same
 capture, and the measurements are those of the test signal at 1 kHz to
@@ -71,13 +72,13 @@ a key is what a query answers afterwards.
 
 | Command | |
 | --- | --- |
-| `*IDN?` | `hantek2xx2-fw,2xx2,<serial number>,<version>`. The serial number is `0` if the scope has none. |
+| `*IDN?` | `hantek2xx2-fw,<model>,<serial number>,<version>`, for example `hantek2xx2-fw,2C72,CN22040082065948-70,0.1.0`. The serial number is `0` if the scope has none. See "The model" below. |
 | `*RST` | Restore the settings of power-on, those of the signal generator too, select the oscilloscope and run. |
 | `*CLS` | Clear the error queue and the event register. |
 | `SYST:ERR?` | Read and remove the oldest error: `-222,"Data out of range"`. |
 | `*ESR?` | Read and clear the event register: 1 operation complete, 8 device error, 16 execution error, 32 command error. |
 | `*STB?` | Read the status byte: 4 if the error queue is not empty, 32 if the event register is not 0. |
-| `*OPC?` | Wait for a single sweep to finish, then answer `1`. |
+| `*OPC?` | Wait for a single sweep to finish, then answer `1`. If the program sends anything while the scope waits, the wait ends and the answer is `0`; what was sent is executed after that. |
 | `*OPC`, `*WAI` | Wait for a single sweep to finish. `*OPC` then sets 1 in the event register. |
 | `SYST:LOG ON\|OFF` | Send the debug console output to the port too. It is off after power-on. Its lines are mixed with the replies. |
 | `SYST:REM ON\|OFF` | Turn the remote mode on or off. In the remote mode the scope does not draw the traces and shows `Remote control is active.`, so that a program can read captures faster with `WAV:FRAM?`: see "Frames". The keys of the front panel are locked while a program has the port open, except the power key; `SYST:KEY` works. The remote mode ends with `SYST:REM OFF`, with `*RST`, and when the program closes the port. If no program has the port open, any key ends it, and does nothing else. It is off after power-on. The query answers `1` or `0`. |
@@ -116,8 +117,16 @@ pixel (5 red, 6 green, 5 blue), 153666 bytes. The pixels are read back
 from the display, which takes about 1 s. The screen and the keys do not
 respond during that time, and the acquisition waits.
 
-`*OPC?`, `*OPC` and `*WAI` do not time out. If no trigger comes, close
-the port and open it again, then send `STOP`.
+`*OPC?`, `*OPC` and `*WAI` do not time out. If no trigger comes, send
+`STOP` to end `*OPC?`: it answers `0`, and the scope stops. `*OPC` and
+`*WAI` hold back the lines that follow them, so a line does not end
+them: close the port and open it again, then send `STOP`.
+
+The model in `*IDN?` is `2C42`, `2C72`, `2D42` or `2D72`. The letter is
+`D` if the scope has a signal generator. The third character is `4` for
+40 MHz and `7` for 70 MHz, taken from the end of the serial number,
+`-40` or `-70`; it is `x` if the scope has no serial number or another
+ending, as in `2Cx2`.
 
 ## Acquisition
 
@@ -160,6 +169,7 @@ What `AUT` sets:
 | `CHAN<n>:COUP DC\|AC\|GND` | Coupling. |
 | `CHAN<n>:PROB <ratio>` | Probe attenuation: 1, 10, 100 or 1000. Another value gives `-224`. All voltages of the channel are multiplied by it: V/div, vertical position, trigger level, measurements and the waveform preamble. |
 | `CHAN<n>:SCAL <V/div>` | V/div at the probe tip: 10 mV to 10 V in steps of 1, 2, 5 with a 1X probe, 100 mV to 100 V with a 10X probe. Another value is rounded to the nearest step. A value outside the range sets the smallest or the largest V/div, without an error. |
+| `CHAN<n>:BWL 20M\|OFF` | Bandwidth limit of 20 MHz. `ON` is accepted for `20M`. The query answers `20M` or `OFF`. `F4` of the channel does the same. Seen on a device: a signal of 10 MHz is 8 % smaller with the limit. |
 | `CHAN<n>:OFFS <V>` | Vertical position: the voltage by which 0 V is above the middle of the screen. The range is 4 divisions each way, the step 1/25 of a division. The position is kept in divisions: a new V/div changes the value in V. |
 
 ## Time base
@@ -176,6 +186,7 @@ What `AUT` sets:
 | `TRIG:SWE AUTO\|NORM\|SING` | Sweep. |
 | `TRIG:EDGE:SOUR CHAN1\|CHAN2` | Trigger channel. A channel that is off gives `-221`. |
 | `TRIG:EDGE:SLOP POS\|NEG\|RFAL` | Rising edge, falling edge or both. |
+| `TFOR` | Take one capture without a trigger (`TFORce`; `TRIG:FORC` is the same). Use it with the normal or the single sweep when no trigger comes. While the scope is stopped it gives `-221`. |
 | `TRIG:EDGE:LEV <V>` | Trigger level. The range is 4 divisions each way from the middle of the screen, at the trigger channel's V/div and vertical position; the step 1/25 of a division. |
 
 The level is kept as a position on the screen. It stays there when V/div
@@ -420,6 +431,7 @@ The names are those of OpenOSC. The `DMM` and `Scope` keys do what
 | `FUNC?` | Answers the function as in its command: `VOLT:DC`, `MVOL:DC`, `RES`, `CURR:AC`. |
 | `MEAS?`, `FETC?` | Answers the last reading in V, A, ohm or F, for example `1.234e+00`. Answers `9.9e+37` if the reading is over the range, which an open input is in resistance, continuity and the diode test. |
 | `READ?` | Waits for the next reading, 2 s at the most, and answers it. |
+| `SYST:DMM:READ?` | Answers the reading as the screen shows it: `<digits>,<decimals>,<prefix>,<unit>,<flags>`. See below. |
 | `SYST:DMM:PACK?` | Answers the last frame of the multimeter chip, 14 bytes as 28 hexadecimal digits. |
 | `SYST:DMM:HOLD ON\|OFF` | Holds the reading, or releases it. The `Run/Stop` key does the same. Gives error `-221` in the oscilloscope mode. |
 | `SYST:DMM:HOLD?` | Answers `1` while the reading is held, `0` otherwise. |
@@ -445,13 +457,35 @@ hold and the relative mode and starts the minimum and the maximum anew; so
 does a change of the relative mode for the minimum and the maximum. The
 mode and the function are saved with the settings.
 
+`SYST:DMM:READ?` gives what a program needs to show the reading as a
+meter does, `125.0 mV` and not `1.25e-01`:
+
+    1250,1,-3,V,DC AUTO        125.0 mV, DC, auto range
+    -47,2,0,V,DC AUTO HOLD     -0.47 V, held
+    OL,1,6,Ohm,AUTO            over the range, in MOhm
+
+- `<digits>` is the number that the four digits show, without the
+  decimal point and with a `-` if the screen shows one, or `OL` if the
+  reading is over the range. A reading of zero may have the sign:
+  `-0`.
+- `<decimals>` is the number of digits after the decimal point.
+- `<prefix>` is the power of ten of the unit's prefix: `-9` for n, `-6`
+  for u, `-3` for m, `0` for none, `3` for k, `6` for M.
+- `<unit>` is `V`, `A`, `Ohm`, `F`, `Hz`, `%` or empty.
+- `<flags>` are separated by spaces: `DC`, `AC`, `AUTO` (auto range),
+  `HOLD`, `REL` (relative mode), `DIOD`, `CONT` and `BAT` (the supply
+  of the multimeter chip is low). The field is empty if none applies.
+
+The value is `<digits>` / 10^`<decimals>` × 10^`<prefix>`, in the unit.
+It gives error `-230` if there is no reading, as `MEAS?` does.
+
 > **The USB port is not isolated from the multimeter inputs either.** Do
 > not measure a circuit that has another ground potential with the cable
 > connected.
 
 ## Not there yet
 
-`TFORce`, `TRIG:POS`,
+`TRIG:POS`,
 `WAV:POIN`, `WAV:ENV?`, the frequency counter
 (`CHAN<n>:FCNT?`), `AUTO`, `RANGE` and the other
 commands of the multimeter, and the arbitrary waveforms of the

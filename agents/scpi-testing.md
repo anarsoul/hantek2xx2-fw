@@ -26,7 +26,7 @@ Ask the user for these; none can be done from the computer.
 
     lsusb | grep 1209:0001          # this firmware, running
     lsusb | grep 0483:df11          # the bootloader, DFU mode
-    tools/scpi.py '*IDN?'           # hantek2xx2-fw,2xx2,<serial>,<version>
+    tools/scpi.py '*IDN?'           # hantek2xx2-fw,2C72,<serial>,<version>
 
 `tools/scpi.py` finds the port by the USB IDs; give `-p /dev/ttyACM1` if
 there are more. It needs pyserial. The version in `*IDN?` is that of
@@ -151,8 +151,8 @@ user for a log if it is needed.
   firmware did not get as far as USB. Ask the user what the screen
   shows.
 - The tool says `no reply`: the firmware hangs in a command, most likely
-  `*OPC?` with no trigger. `*OPC?` gives up when the port is opened anew,
-  so run `tools/scpi.py STOP` and try again.
+  `*OPC?` with no trigger. `*OPC?` gives up when the port is opened anew
+  or a line comes, so run `tools/scpi.py STOP` and try again.
 - A reply that is `NAN`: the reason is in the error queue, which the tool
   prints at the end.
 - Garbage in the replies: the log is on (`SYST:LOG OFF`), or another

@@ -435,7 +435,12 @@ fn function_keys(
                     colour,
                     Some(Command::Probe { channel }),
                 ),
-                None,
+                cell(
+                    "BW limit",
+                    if input.limit { "20 MHz" } else { "Off" },
+                    colour,
+                    Some(Command::Limit { channel }),
+                ),
             ]
         }
         Focus::Time => {

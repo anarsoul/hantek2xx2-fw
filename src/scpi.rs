@@ -101,6 +101,12 @@ enum Cmd {
     TriggerState,
     Display,
     Coupling,
+    /// The bandwidth limit of a channel.
+    Limit,
+    /// One capture without a trigger.
+    TriggerForce,
+    /// The reading of the multimeter as the screen has it.
+    Reading,
     Scale,
     Offset,
     Probe,
@@ -170,7 +176,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 97] = [
+const COMMANDS: [(&str, Cmd); 101] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -187,6 +193,10 @@ const COMMANDS: [(&str, Cmd); 97] = [
     ("TRIGger:STATus", Cmd::TriggerState),
     ("CHANnel#:DISPlay", Cmd::Display),
     ("CHANnel#:COUPling", Cmd::Coupling),
+    ("CHANnel#:BWLimit", Cmd::Limit),
+    ("TFORce", Cmd::TriggerForce),
+    ("TRIGger:FORCe", Cmd::TriggerForce),
+    ("SYSTem:DMM:READing", Cmd::Reading),
     ("CHANnel#:SCALe", Cmd::Scale),
     ("CHANnel#:OFFSet", Cmd::Offset),
     ("CHANnel#:PROBe", Cmd::Probe),
@@ -733,15 +743,21 @@ impl Scpi {
         &mut self.out
     }
 
-    /// Waits for a single sweep to be over, or for the port to be opened
-    /// anew, which is the way out if no trigger comes.
-    async fn wait(&self) {
+    /// Waits for a single sweep to be over: true when it is. False if
+    /// the host opened the port anew, or, with `heard`, sent something
+    /// meanwhile, a `STOP` for one: the way out if no trigger comes.
+    /// That is for `*OPC?`, whose reply the host waits for; what
+    /// follows `*OPC` and `*WAI` is what they are to hold back.
+    async fn wait(&self, heard: bool) -> bool {
         let session = usb::session();
         loop {
             let status = fpga::status();
             let single = status.settings.trigger.sweep == Sweep::Single;
-            if !(status.running && single) || usb::session() != session {
-                return;
+            if !(status.running && single) {
+                return true;
+            }
+            if usb::session() != session || heard && !usb::RECEIVED.is_empty() {
+                return false;
             }
             Timer::after(WAIT_PERIOD).await;
         }
@@ -887,9 +903,26 @@ impl Scpi {
             (Cmd::Idn, true) => {
                 let serial = status.serial;
                 let serial = serial.as_ref().map_or("0", |s| s.as_str());
+                // The model: D with a generator, which the FPGA tells,
+                // and 4 or 7 for 40 MHz or 70 MHz, which only the end
+                // of the serial number tells, `-40` or `-70`; `x` if
+                // there is none.
+                let generator = fpga::generator();
+                let letter = if generator.present && !generator.forced {
+                    'D'
+                } else {
+                    'C'
+                };
+                let digit = match serial.rsplit_once('-') {
+                    Some((_, "40")) => '4',
+                    Some((_, "70")) => '7',
+                    _ => 'x',
+                };
                 let _ = write!(
                     self.answer(),
-                    "hantek2xx2-fw,2xx2,{},{}",
+                    "hantek2xx2-fw,2{}{}2,{},{}",
+                    letter,
+                    digit,
                     serial,
                     env!("CARGO_PKG_VERSION")
                 );
@@ -919,14 +952,17 @@ impl Scpi {
                 let _ = write!(self.answer(), "{}", errors | events);
             }
             (Cmd::Opc, false) => {
-                self.wait().await;
-                self.esr |= ESR_OPERATION_COMPLETE;
+                if self.wait(false).await {
+                    self.esr |= ESR_OPERATION_COMPLETE;
+                }
             }
             (Cmd::Opc, true) => {
-                self.wait().await;
-                let _ = self.answer().write_char('1');
+                let done = self.wait(true).await;
+                let _ = self.answer().write_char(if done { '1' } else { '0' });
             }
-            (Cmd::Wai, false) => self.wait().await,
+            (Cmd::Wai, false) => {
+                self.wait(false).await;
+            }
             (Cmd::Error, true) => {
                 let code = if self.count == 0 {
                     0
@@ -972,6 +1008,61 @@ impl Scpi {
                     .ok_or(ILLEGAL_VALUE)?;
                 let channel = channel(n)?;
                 remote(Remote::Coupling { channel, coupling }).await?;
+            }
+            // As a Rigol DS1000Z has it, `20M` and `OFF`, and `ON` too.
+            (Cmd::Limit, false) => {
+                let arg = value()?;
+                let on = if arg.eq_ignore_ascii_case("20M") {
+                    true
+                } else {
+                    on_off(arg)?
+                };
+                remote(Remote::Limit {
+                    channel: channel(n)?,
+                    on,
+                })
+                .await?;
+            }
+            (Cmd::Limit, true) => {
+                let on = settings.channels[channel(n)?].limit;
+                let _ = self.answer().write_str(if on { "20M" } else { "OFF" });
+            }
+            (Cmd::TriggerForce, false) => remote(Remote::Force).await?,
+            // The digits with their sign, how many of them are after
+            // the decimal point, the power of ten of the prefix, the
+            // unit and what else the screen shows, with spaces between.
+            (Cmd::Reading, true) => {
+                let meter = dmm::status();
+                let reading = meter.reading.ok_or(NO_DATA)?;
+                let out = self.answer();
+                let _ = match reading.digits {
+                    Some(digits) => {
+                        write!(out, "{}{}", if reading.negative { "-" } else { "" }, digits)
+                    }
+                    None => out.write_str("OL"),
+                };
+                let _ = write!(
+                    out,
+                    ",{},{},{},",
+                    reading.decimals,
+                    reading.prefix,
+                    reading.unit.name()
+                );
+                let flags = [
+                    (reading.dc, "DC"),
+                    (reading.ac, "AC"),
+                    (reading.auto, "AUTO"),
+                    (meter.hold, "HOLD"),
+                    (meter.relative, "REL"),
+                    (reading.diode, "DIOD"),
+                    (reading.continuity, "CONT"),
+                    (reading.low_battery, "BAT"),
+                ];
+                let mut first = true;
+                for (_, name) in flags.iter().filter(|(on, _)| *on) {
+                    let _ = write!(out, "{}{}", if first { "" } else { " " }, name);
+                    first = false;
+                }
             }
             (Cmd::Coupling, true) => {
                 let coupling = settings.channels[channel(n)?].coupling;

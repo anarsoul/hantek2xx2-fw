@@ -359,9 +359,9 @@ pub struct Saved {
 /// The version of the record of the settings: another one when what
 /// `Saved::bytes` writes changes. A record of another version is not
 /// read, and the settings are those of the start.
-const SETTINGS_VERSION: u8 = 5;
+const SETTINGS_VERSION: u8 = 6;
 const SETTINGS_BYTES: usize = 2 * INPUT_BYTES + SCOPE_BYTES + GENERATOR_BYTES;
-const INPUT_BYTES: usize = 5;
+const INPUT_BYTES: usize = 6;
 /// The bytes after those of the inputs, to those of the generator.
 const SCOPE_BYTES: usize = 15;
 const GENERATOR_BYTES: usize = 16;
@@ -381,6 +381,7 @@ impl Saved {
                 input.scale,
                 input.position as u8,
                 input.probe,
+                u8::from(input.limit),
             ]);
         }
         let position = s.position.to_le_bytes();
@@ -456,6 +457,7 @@ impl Saved {
                 scale: Some(bytes[2]).filter(|&s| usize::from(s) < fpga::SCALES)?,
                 position: Some(position).filter(|p| p.abs() <= fpga::VERTICAL_LIMIT)?,
                 probe: Some(bytes[4]).filter(|&p| usize::from(p) < fpga::PROBES.len())?,
+                limit: flag(bytes[5])?,
             })
         };
         let channels = [input(&bytes[..INPUT_BYTES])?, input(&bytes[INPUT_BYTES..])?];

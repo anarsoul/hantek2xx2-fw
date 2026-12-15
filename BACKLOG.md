@@ -225,6 +225,22 @@ the range; the five sets were seen on the screen. Not tried:
 - A signal on CH2, and the measurements of both channels on the screen.
 - A probe other than 1X.
 
+The bandwidth limit (`F4` after `Channel`, `CHAN<n>:BWL`) was run on
+CH1 with the test signal at 10 MHz, which it made 8 % smaller, see
+"Registers 00 and 01" in `docs/fpga.md`, and set with `F4` on CH2; it
+was there again after the device was off, and the device started with
+the record of the settings of before this change in its flash, which
+is of another version. Not tried: a signal on CH2 and a signal above
+20 MHz. The status bar does not tell that it is on.
+
+`TFOR`, `*OPC?` ended by a line, the model in `*IDN?` and
+`SYST:DMM:READ?` were run: one capture without a trigger in the normal
+and in the single sweep, `0` from `*OPC?` 9 ms after a `STOP`, `2C72`
+with a serial number that ends in `-70`, and the reading of eight
+functions with nothing at the inputs. Not tried: a device with a
+generator or without a serial number, a reading with a prefix other
+than m and n, and one that is held with something at the inputs.
+
 Frames and the remote mode (`WAV:FRAM?`, `WAV:SEQ?`, `WAV:SNAP`,
 `SYST:REM`) were run with a script, see "Frames" in `docs/scpi.md` for
 the rates. Not tried:
@@ -251,13 +267,11 @@ the rates. Not tried:
 - `SING` and `*OPC?` at 100 ms/div with the test signal of 1 Hz did not
   come back within 60 s, twice in some 250 runs; 4 s is usual. Not
   caught: 240 runs after that, with the console on and without, all
-  ended. `*OPC?` has no way out but the port being opened anew.
+  ended. A line ends `*OPC?` now; `*OPC` and `*WAI` still have no way
+  out but the port being opened anew.
 - What the session of the desktop program asked for and is not done
   (`comments.md` and `responses.md` of 2026-12-14, not in the
-  repository): a counter of the settings changed with the keys, a line
-  that ends `*OPC?` and `*WAI`, the model in `*IDN?`, the reading of
-  the multimeter as the screen has it, `TFOR`, and the 20 MHz bandwidth
-  limit, which the hardware has and this firmware does not set.
+  repository): a counter of the settings changed with the keys.
 - The settings are saved by the power key and by an empty battery
   only: not when the supply goes away, and not by a hold of 3 s with a
   main executor that hangs.
