@@ -9,6 +9,11 @@ describes the hardware and the stock firmware.
 
 ## Building
 
+Every commit on `main` is built by GitHub Actions
+(`.github/workflows/build.yml`). The run's artifact has the `.dfu` file,
+the plain image and the ELF file: open the run under "Actions" on GitHub
+and download it. To build the firmware yourself:
+
 Needs [rustup](https://rustup.rs); it installs the toolchain and the target
 named in `rust-toolchain.toml` on the first build.
 

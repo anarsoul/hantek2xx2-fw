@@ -1,0 +1,82 @@
+# Builds the firmware and keeps the image as an artifact of the run:
+# the .dfu file for dfu-util or ST's DfuSe Demo, the plain image, and
+# the ELF with its debug information.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # The toolchain and the target are those of rust-toolchain.toml.
+      - name: Install the Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup component add clippy
+          rustc --version
+          cargo --version
+
+      # For tools/elf2bin.sh.
+      - name: Install objcopy
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends binutils-arm-none-eabi
+
+      - uses: Swatinem/rust-cache@v2
+
+      # `cargo test` cannot build for the target: these two modules have
+      # no dependencies and are tested as programs of the runner.
+      - name: Test on the host
+        run: |
+          for module in awg measure; do
+            rustc --edition 2024 --test "src/$module.rs" -o "$RUNNER_TEMP/$module"
+            "$RUNNER_TEMP/$module"
+          done
+
+      - name: Lint
+        run: cargo clippy --release --locked -- -D warnings
+
+      - name: Build
+        run: cargo build --release --locked
+
+      # Checks that the image fits between the bootloader and the data
+      # of the stock firmware, see memory.x.
+      - name: Pack the .dfu file
+        run: tools/build-dfu.sh
+
+      - name: Collect the files
+        id: files
+        run: |
+          name=hantek2xx2-fw
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          tag="$version-$(git rev-parse --short HEAD)"
+          mkdir out
+          cp "target/$name.dfu" "out/$name-$tag.dfu"
+          cp "target/thumbv7m-none-eabi/release/$name.bin" "out/$name-$tag.bin"
+          cp "target/thumbv7m-none-eabi/release/$name" "out/$name-$tag.elf"
+          (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          ls -l out
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hantek2xx2-fw-${{ steps.files.outputs.tag }}
+          path: out/
+          if-no-files-found: error

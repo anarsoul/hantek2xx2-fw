@@ -16,6 +16,8 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 - `tools/build-dfu.sh`: build and pack `target/hantek2xx2-fw.dfu` (ST's DfuSe format, for DfuSe Demo or `dfu-util -a 0 -D`).
 - `tools/scpi.py`: send SCPI commands to a running device, save a capture as CSV and the screen as a PNG (needs pyserial). It is how a change is tried on a device without the keys: see [agents/scpi-testing.md](agents/scpi-testing.md).
 
+`.github/workflows/build.yml` runs the host tests of `src/awg.rs` and `src/measure.rs`, clippy with warnings as errors, the build and `tools/build-dfu.sh` on every push to `main` and every pull request, and keeps the `.dfu` file, the plain image and the ELF as the artifact of the run. Keep it in step when a module gets host tests or a build step is added.
+
 There are no tests: `cargo test` cannot build for this `no_std` target. The scripts need `dfu-util`, `python3`, and `arm-none-eabi-objcopy` or `rust-objcopy`.
 
 ## Things that can brick a device
