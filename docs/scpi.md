@@ -8,7 +8,10 @@ does not matter.
 The USB device descriptor has the model as the product string,
 `Hantek 2C72`, and the serial number of the scope as the serial number
 string, both as in `*IDN?`, so a program can tell one scope from another
-without opening the port. A scope without a serial number has no serial
+without opening the port. The manufacturer string is `hantek2xx2-fw`.
+Programs recognize this firmware by it: `1209:0001` is a test number that
+other devices may use too and that will change, and the manufacturer
+string will stay the same. A scope without a serial number has no serial
 number string. `SYST:AWG:FORC` does not change the model. The port
 appears about 2 s after the scope is turned on, when the scope has read
 both (seen on a device: the host sees the device 0.9 s after the
@@ -23,14 +26,15 @@ with this firmware's own name, so a program that checks for OpenOSC may
 not recognize the scope.
 
 Seen on a device, a 2C72 with the test signal on CH1 and nothing on
-CH2: every command of "Common commands" but `CAL:ZERO` and
+CH2: every command of "Common commands" but `CAL:ZERO`,
 `CAL:ZERO:CLE`, and every command of "Acquisition", "Channels", "Time
 base", "Trigger", "Waveform data" and "Test signal", each value set and read back,
 and the errors of the table below but `-101`, `-340` and `100`. A capture of the test signal was read
 at every time base from 5 ns/div to 50 ms/div: its period was within
 0.03 % of what was set, and the trigger at 0 s. `SYST:KEY`, with and
 without a time, and `DISP:DATA?` on a panel that is an ST7789V. "Frames", `SYST:REM`,
-`TFOR`, `CHAN<n>:BWL`, `SYST:DMM:READ?` and
+`TFOR`, `CHAN<n>:BWL`, `SYST:DMM:READ?`, `SYST:DMM:RES?`,
+`SYST:DMM:STAT?` and
 "Measurements" were run with the test signal too, and `ACQ:SRAT:LIM` and
 `WAV:RAW?` with a PDM stream of 4 Mbit/s: a frame has the bytes
 and the preambles that `WAV:DATA?` and `WAV:PRE?` give for the same
@@ -85,10 +89,12 @@ a key is what a query answers afterwards.
 | Command | |
 | --- | --- |
 | `*IDN?` | `hantek2xx2-fw,<model>,<serial number>,<version>`, for example `hantek2xx2-fw,2C72,CN22040012345678-70,v0.1.0-12-g4a513f1`. The version is what `git describe` said at the build: the last tag, the number of commits since it and the commit, or the commit alone while there is no tag, with a `+` at the end if the files were not as committed. The serial number is `0` if the scope has none. See "The model" below. |
+| `SYST:CAP?` | The functions of this firmware in one line, for a program that has to know what it can ask for. See "Capabilities" below. |
 | `*RST` | Restore the settings of power-on, those of the signal generator too, select the oscilloscope and run. |
 | `*CLS` | Clear the error queue and the event register. |
 | `SYST:ERR?` | Read and remove the oldest error: `-222,"Data out of range"`. |
 | `*ESR?` | Read and clear the event register: 1 operation complete, 8 device error, 16 execution error, 32 command error. |
+| `*ESE <value>` | Set the event enable register, 0 to 255. It is 0 after power-on, and `*RST` and `*CLS` do not change it. Another value gives `-222`. This firmware only stores the value: it does not change the answer to `*STB?`. After a timeout, a program can use it to find out which reply belongs to which query: set a new value, then read lines until that value arrives. The query answers the value. |
 | `*STB?` | Read the status byte: 4 if the error queue is not empty, 32 if the event register is not 0. |
 | `*OPC?` | Wait for a single sweep to finish, then answer `1`. If the program sends anything while the scope waits, the wait ends and the answer is `0`; what was sent is executed after that. |
 | `*OPC`, `*WAI` | Wait for a single sweep to finish. `*OPC` then sets 1 in the event register. |
@@ -145,6 +151,26 @@ The model in `*IDN?` is `2C42`, `2C72`, `2D42` or `2D72`. The letter is
 40 MHz and `7` for 70 MHz, taken from the end of the serial number,
 `-40` or `-70`; it is `x` if the scope has no serial number or another
 ending, as in `2Cx2`.
+
+### Capabilities
+
+`SYST:CAP?` answers in every mode with fields `KEY=value`, separated by
+commas. A value that is a list has `;` between its items:
+
+    MODEL=2C72,FW=v0.1.0-12-g4a513f1,CHAN=2,GEN=PIN,DATA=FRAM;MEAS
+
+| Field | |
+| --- | --- |
+| `MODEL`, `FW` | The model and the version, as in `*IDN?`. |
+| `CHAN` | The number of oscilloscope channels. |
+| `GEN` | `AWG` if the scope has a signal generator, and after `SYST:AWG:FORC ON`. `PIN` if it has the test signal only: a square wave of which the frequency and the duty cycle can be set. |
+| `DATA` | What the scope sends: `FRAM` is `WAV:FRAM?`, `MEAS` is `WAV:MEAS?`. |
+
+The command is that of OpenOSC. Its values for `GEN` are `DAC` and
+`SERIAL`. `PIN` is the value that zoyi_gui, a program for OpenOSC, knows
+for such an output, and `AWG` and `FRAM` are this firmware's own. `WAVE` of OpenOSC is not in the list because it includes
+`WAV:POIN`, which this firmware does not have. Ignore the fields and the
+values that your program does not know: later versions may add some.
 
 ## Acquisition
 
@@ -452,13 +478,14 @@ The names are those of OpenOSC. The `DMM` and `Scope` keys do what
 | `MEAS?`, `FETC?` | Answers the last reading in V, A, ohm or F, for example `1.234e+00`. Answers `9.9e+37` if the reading is over the range, which an open input is in resistance, continuity and the diode test. |
 | `READ?` | Waits for the next reading, 2 s at the most, and answers it. |
 | `SYST:DMM:READ?` | Answers the reading as the screen shows it: `<digits>,<decimals>,<prefix>,<unit>,<flags>`. See below. |
+| `SYST:DMM:RES?` | Answers the function, the reading and its status in one line. It also answers if there is no reading. See below. |
 | `SYST:DMM:PACK?` | Answers the last frame of the multimeter chip, 14 bytes as 28 hexadecimal digits. |
 | `SYST:DMM:HOLD ON\|OFF` | Holds the reading, or releases it. The `Run/Stop` key does the same. Gives error `-221` in the oscilloscope mode. |
 | `SYST:DMM:HOLD?` | Answers `1` while the reading is held, `0` otherwise. |
 | `SYST:DMM:REL ON\|OFF` | Takes the present reading as the reference and shows the difference to it, or shows the readings again. Gives error `-230` if there is no reading. |
 | `SYST:DMM:REL?` | Answers `1` in the relative mode, `0` otherwise. |
-| `SYST:DMM:STAT?` | Answers the minimum and the maximum reading, for example `1.2e-02,3.3e+00`. Gives error `-230` if there was no reading. |
-| `SYST:DMM:STAT:RES` | Starts the minimum and the maximum anew. |
+| `SYST:DMM:STAT?` | Answers the statistics of the readings: `<count>,<minimum>,<maximum>,<mean>,<quantity>,<sequence>`, for example `12,1.2e-02,3.3e+00,1.504e+00,0,4711`. See below. |
+| `SYST:DMM:STAT:RES` | Starts the statistics anew. |
 
 A function takes up to 2 s to be set, and the reply to the next query
 comes after that. The multimeter chooses the range by itself. A function
@@ -473,8 +500,8 @@ force when it is selected again.
 The multimeter chip sends about three readings a second. `MEAS?` and
 `READ?` answer the reading as the screen shows it: held, and as the
 difference to the reference in the relative mode. A new function ends the
-hold and the relative mode and starts the minimum and the maximum anew; so
-does a change of the relative mode for the minimum and the maximum. The
+hold and the relative mode and starts the statistics anew. A change of the
+relative mode starts the statistics anew too. The
 mode and the function are saved with the settings.
 
 `SYST:DMM:READ?` gives what a program needs to show the reading as a
@@ -498,6 +525,42 @@ meter does, `125.0 mV` and not `1.25e-01`:
 
 The value is `<digits>` / 10^`<decimals>` × 10^`<prefix>`, in the unit.
 It gives error `-230` if there is no reading, as `MEAS?` does.
+
+`SYST:DMM:RES?` is for a program that reads the multimeter again and
+again. The reply has the 11 fields of OpenOSC:
+
+    <function>,<reading>,<status>,NAN,0,<range>,<auto range>,<hold>,<relative>,<sequence>,<time>
+
+    0,1.25e-01,0,NAN,0,0,1,0,0,4711,1570333871      0.125 V DC, auto range
+    2,NAN,6,NAN,0,0,1,0,0,4790,1596710425           resistance, over the range
+    2,NAN,1,NAN,0,0,-1,0,0,4790,0                   resistance, no reading yet
+
+- `<function>` is 0 `VOLT:DC`, 1 `VOLT:AC`, 2 `RES`, 3 `CONT`, 4 `DIOD`,
+  5 `CAP`, 6 `CURR:DC`, 7 `CURR:AC`, 8 `MVOL:DC`, 10 `MCUR:DC` or
+  11 `MCUR:AC`.
+- `<reading>` is the number that `MEAS?` answers, in V, A, ohm or F. It is
+  `NAN` if `<status>` is not 0.
+- `<status>` is 0 if the reading is valid, 1 if there is no reading, 6 if
+  the reading is over the range and 14 if the multimeter chip shows no
+  number.
+- The next two fields are the second reading of OpenOSC, which this
+  firmware does not have.
+- `<range>` is always 0: the range is not known.
+- `<auto range>` is 1 if the multimeter shows `AUTO` and -1 if not. The
+  value 0, a range selected by hand, does not occur.
+- `<hold>` and `<relative>` are 1 if the mode is on.
+- `<sequence>` increases by 1 with every new reading. It does not change
+  while the reading is held, so a program that records the readings can
+  skip a reading it already has.
+- `<time>` is the time of the reading in us after power-on, or 0 if there
+  is no reading.
+
+In `SYST:DMM:STAT?`, `<count>` is the number of readings since the
+statistics were started. Readings over the range are not counted, and
+neither are readings that arrive while the reading is held. `<quantity>`
+is always 0, and `<sequence>` is that of `SYST:DMM:RES?`. If no reading
+was counted, the count is 0 and the minimum, the maximum and the mean are
+`NAN`; this is not an error.
 
 > **The USB port is not isolated from the multimeter inputs either.** Do
 > not measure a circuit that has another ground potential with the cable

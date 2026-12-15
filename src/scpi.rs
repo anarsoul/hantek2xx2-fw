@@ -90,6 +90,7 @@ enum Cmd {
     Rst,
     Cls,
     Esr,
+    Ese,
     Stb,
     Opc,
     Wai,
@@ -108,6 +109,8 @@ enum Cmd {
     TriggerForce,
     /// The reading of the multimeter as the screen has it.
     Reading,
+    Result,
+    Capabilities,
     Scale,
     Offset,
     Probe,
@@ -188,11 +191,12 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 111] = [
+const COMMANDS: [(&str, Cmd); 114] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
     ("*ESR", Cmd::Esr),
+    ("*ESE", Cmd::Ese),
     ("*STB", Cmd::Stb),
     ("*OPC", Cmd::Opc),
     ("*WAI", Cmd::Wai),
@@ -209,6 +213,8 @@ const COMMANDS: [(&str, Cmd); 111] = [
     ("TFORce", Cmd::TriggerForce),
     ("TRIGger:FORCe", Cmd::TriggerForce),
     ("SYSTem:DMM:READing", Cmd::Reading),
+    ("SYSTem:DMM:RESult", Cmd::Result),
+    ("SYSTem:CAPabilities", Cmd::Capabilities),
     ("CHANnel#:SCALe", Cmd::Scale),
     ("CHANnel#:OFFSet", Cmd::Offset),
     ("CHANnel#:PROBe", Cmd::Probe),
@@ -333,6 +339,31 @@ fn function_name(function: Function) -> &'static str {
         Function::AcMa => "MCUR:AC",
     }
 }
+
+/// The number OpenOSC has for a function, in `SYST:DMM:RES?`. Its 9 is
+/// AC mV and its 12 the temperature, which are not here.
+fn function_number(function: Function) -> u8 {
+    match function {
+        Function::DcV => 0,
+        Function::AcV => 1,
+        Function::Resistance => 2,
+        Function::Continuity => 3,
+        Function::Diode => 4,
+        Function::Capacitance => 5,
+        Function::DcA => 6,
+        Function::AcA => 7,
+        Function::DcMv => 8,
+        Function::DcMa => 10,
+        Function::AcMa => 11,
+    }
+}
+
+/// How a reading is, as OpenOSC numbers it in `SYST:DMM:RES?`.
+const HEALTH_OK: u8 = 0;
+const HEALTH_NO_DATA: u8 = 1;
+const HEALTH_OVERLOAD: u8 = 6;
+/// A frame came, but it shows no number.
+const HEALTH_NO_READING: u8 = 14;
 
 /// How long `READ?` waits for a new reading. The chip sends three a
 /// second.
@@ -672,6 +703,13 @@ fn channel_arg(arg: &str) -> Result<usize, i16> {
     channel(keyword("CHANnel#", arg).ok_or(ILLEGAL_VALUE)?)
 }
 
+/// The letter and the digit of the model. Not D for a generator that
+/// `SYST:AWG:FORC` made up.
+fn model(serial: &str) -> (char, char) {
+    let generator = fpga::generator();
+    fpga::model(generator.present && !generator.forced, serial)
+}
+
 /// Has `fpga::task` do something, and waits for it.
 async fn remote(remote: Remote) -> Result<(), i16> {
     fpga::ANSWER.reset();
@@ -731,6 +769,8 @@ struct Scpi {
     errors: [i16; ERRORS],
     count: usize,
     esr: u8,
+    /// What `*ESE` set. It is only kept: `*STB?` does not depend on it.
+    ese: u8,
     /// A reply was written for the line that is executed.
     replied: bool,
     out: Out,
@@ -749,6 +789,7 @@ impl Scpi {
             errors: [0; ERRORS],
             count: 0,
             esr: 0,
+            ese: 0,
             replied: false,
             out: Out::new(),
             frame_sent: None,
@@ -944,10 +985,7 @@ impl Scpi {
             (Cmd::Idn, true) => {
                 let serial = status.serial;
                 let serial = serial.as_ref().map_or("0", |s| s.as_str());
-                // Not D for a generator that `SYST:AWG:FORC` made up.
-                let generator = fpga::generator();
-                let (letter, digit) =
-                    fpga::model(generator.present && !generator.forced, serial);
+                let (letter, digit) = model(serial);
                 let _ = write!(
                     self.answer(),
                     "hantek2xx2-fw,2{}{}2,{},{}",
@@ -955,6 +993,26 @@ impl Scpi {
                     digit,
                     serial,
                     crate::VERSION
+                );
+            }
+            // `PIN` is what zoyi_gui knows for a square wave of which only
+            // the frequency and the duty cycle can be set; OpenOSC itself
+            // has `DAC` and `SERIAL`. `AWG` and `FRAM`, `WAV:FRAM?` without
+            // `WAV:POIN`, are this firmware's own: `WAVE` would promise
+            // both.
+            (Cmd::Capabilities, true) => {
+                let (letter, digit) = model(status.serial.as_ref().map_or("0", |s| s.as_str()));
+                let _ = write!(
+                    self.answer(),
+                    "MODEL=2{}{}2,FW={},CHAN=2,GEN={},DATA=FRAM;MEAS",
+                    letter,
+                    digit,
+                    crate::VERSION,
+                    if fpga::generator().present {
+                        "AWG"
+                    } else {
+                        "PIN"
+                    }
                 );
             }
             (Cmd::Rst, false) => {
@@ -976,6 +1034,16 @@ impl Scpi {
             (Cmd::Esr, true) => {
                 let esr = core::mem::take(&mut self.esr);
                 let _ = write!(self.answer(), "{}", esr);
+            }
+            // A program finds its way back to the replies after a timeout
+            // with it: it sets a number and reads until it comes back.
+            (Cmd::Ese, false) => {
+                let ese = number(value()?, &[], 0)?;
+                self.ese = u8::try_from(ese).map_err(|_| OUT_OF_RANGE)?;
+            }
+            (Cmd::Ese, true) => {
+                let ese = self.ese;
+                let _ = write!(self.answer(), "{}", ese);
             }
             (Cmd::Stb, true) => {
                 let errors = if self.count != 0 { STB_ERRORS } else { 0 };
@@ -1094,6 +1162,40 @@ impl Scpi {
                     let _ = write!(out, "{}{}", if first { "" } else { " " }, name);
                     first = false;
                 }
+            }
+            // As OpenOSC has it: the function, the reading, how it is, a
+            // second reading and its quantity, the range, which are not
+            // known here, auto range, hold, relative mode, the number
+            // of the reading and its time in us. Not an error without a
+            // reading: the function is told then too.
+            (Cmd::Result, true) => {
+                let meter = dmm::status();
+                let value = meter.reading.and_then(|r| r.value());
+                let health = match (meter.frame, meter.reading) {
+                    (None, _) => HEALTH_NO_DATA,
+                    (_, None) => HEALTH_NO_READING,
+                    _ if value.is_none() => HEALTH_OVERLOAD,
+                    _ => HEALTH_OK,
+                };
+                // Never 0, a range that was chosen by hand: nothing here
+                // does that, and a function with one range has no `AUTO`.
+                let auto = if meter.reading.is_some_and(|r| r.auto) {
+                    1
+                } else {
+                    -1
+                };
+                let _ = write!(
+                    self.answer(),
+                    "{},{},{},NAN,0,0,{},{},{},{},{}",
+                    function_number(meter.function),
+                    OrNan(value.map(|(value, exponent)| Sci(i64::from(value), exponent))),
+                    health,
+                    auto,
+                    u8::from(meter.hold),
+                    u8::from(meter.relative),
+                    meter.sequence,
+                    meter.time
+                );
             }
             (Cmd::Coupling, true) => {
                 let coupling = settings.channels[channel(n)?].coupling;
@@ -1732,15 +1834,26 @@ impl Scpi {
                 let _ = write!(self.answer(), "{}", u8::from(dmm::status().relative));
             }
             (Cmd::Statistics, true) => {
-                let (min, max) = dmm::status().extremes.ok_or(NO_DATA)?;
+                // As OpenOSC has it: how many, the least, the most, the
+                // mean, the quantity, which is not told here, and the
+                // number of the last reading.
+                let meter = dmm::status();
+                let statistics = meter.statistics;
+                let sci = |(value, exponent)| Sci(i64::from(value), exponent);
                 let _ = write!(
                     self.answer(),
-                    "{},{}",
-                    Sci(i64::from(min.0), min.1),
-                    Sci(i64::from(max.0), max.1)
+                    "{},{},{},{},0,{}",
+                    statistics.map_or(0, |s| s.count),
+                    OrNan(statistics.map(|s| sci(s.min))),
+                    OrNan(statistics.map(|s| sci(s.max))),
+                    OrNan(statistics.map(|s| {
+                        let (mean, exponent) = s.mean();
+                        Sci(mean, exponent)
+                    })),
+                    meter.sequence
                 );
             }
-            (Cmd::StatisticsReset, false) => meter(dmm::Command::ResetExtremes).await,
+            (Cmd::StatisticsReset, false) => meter(dmm::Command::ResetStatistics).await,
             (Cmd::Packet, true) => {
                 let frame = dmm::status().frame.ok_or(NO_DATA)?;
                 let out = self.answer();

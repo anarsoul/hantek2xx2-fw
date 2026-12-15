@@ -6,6 +6,17 @@ seen on a device, and write what was seen where it belongs in `docs/`.
 
 ## Not tried on a device
 
+The commands for zoyi_gui (`*ESE`, `SYST:CAP?`, `SYST:DMM:RES?`,
+`SYST:DMM:STAT?`) were run on a 2C72 with nothing at the inputs of the
+multimeter: every function, an open input, the hold, where the sequence
+stands, the relative mode, 2.86 readings a second, and a count and a
+mean that are those of the readings a program took itself. After
+replies that were left unread, a frame in the middle of them, `*ESE`
+brought a program back to the replies at the first try. A known
+voltage and a known resistance were measured right. Not tried: a change
+of the range in the statistics (tried on the computer only), a frame
+without a number (14), a D model, and zoyi_gui itself.
+
 The cursors (`src/cursors.rs`, `Overlay` in `src/ui/scope.rs`; the
 multi-function key, `CURS:...`) were run on a 2C72 with `SYST:KEY` and
 pictures of the screen: with the test signal of 1 kHz and cursors on

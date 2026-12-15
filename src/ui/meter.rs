@@ -327,7 +327,7 @@ impl Shown {
             (None, _) => [WAITING; 4],
         };
         let of_unit = status.reading.map_or(Unit::None, |reading| reading.unit);
-        let (min, max) = status.extremes.unzip();
+        let (min, max) = status.statistics.map(|s| (s.min, s.max)).unzip();
         Self {
             function: status.function,
             digits,

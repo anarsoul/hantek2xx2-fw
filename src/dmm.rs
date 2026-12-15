@@ -29,7 +29,7 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 
 use crate::fpga;
 use crate::println;
@@ -75,6 +75,18 @@ pub enum Function {
     AcA,
     DcMa,
     AcMa,
+}
+
+impl Function {
+    /// The power of ten of the least step of its readings in any range,
+    /// in V, A, ohm or F.
+    fn exponent(self) -> i32 {
+        match self {
+            Function::Resistance | Function::Continuity => -3,
+            Function::Capacitance => -12,
+            _ => -6,
+        }
+    }
 }
 
 /// What setting a function is made of.
@@ -290,6 +302,52 @@ fn scaled((value, own): Value, exponent: i32) -> i64 {
     }
 }
 
+/// The readings since the function was set, the relative mode was changed
+/// or they were reset; those that are over the range are not in it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Statistics {
+    pub count: u32,
+    pub min: Value,
+    pub max: Value,
+    /// In ten to the power of `exponent`, the least step of the
+    /// function, so that a change of the range loses nothing.
+    sum: i64,
+    exponent: i32,
+}
+
+impl Statistics {
+    /// `exponent` is that of the function, `Function::exponent`.
+    fn add(was: Option<Self>, value: Value, exponent: i32) -> Self {
+        let was = was.unwrap_or(Self {
+            count: 0,
+            min: value,
+            max: value,
+            sum: 0,
+            exponent,
+        });
+        Self {
+            count: was.count.saturating_add(1),
+            min: if less(value, was.min) { value } else { was.min },
+            max: if less(was.max, value) { value } else { was.max },
+            sum: was.sum.saturating_add(scaled(value, was.exponent)),
+            exponent: was.exponent,
+        }
+    }
+
+    /// The mean as a number of a power of ten, with three digits more
+    /// than the least step has.
+    pub fn mean(&self) -> (i64, i32) {
+        let count = i64::from(self.count.max(1));
+        let (whole, rest) = (self.sum / count, self.sum % count);
+        (
+            whole
+                .saturating_mul(1000)
+                .saturating_add(rest * 1000 / count),
+            self.exponent - 3,
+        )
+    }
+}
+
 /// Whether `a` is less than `b`.
 fn less(a: Value, b: Value) -> bool {
     let exponent = a.1.min(b.1);
@@ -473,8 +531,8 @@ pub enum Command {
     /// Shows the difference to the reading that is here now, or the
     /// readings again. Not without a reading.
     Relative(bool),
-    /// Begins the least and the most reading anew.
-    ResetExtremes,
+    /// Begins the statistics anew, the least and the most reading.
+    ResetStatistics,
 }
 
 pub static COMMANDS: Channel<CriticalSectionRawMutex, Command, 2> = Channel::new();
@@ -499,11 +557,15 @@ pub struct Status {
     /// `frame` and `reading` are kept as they are.
     pub hold: bool,
     pub relative: bool,
-    /// The least and the most reading since the function was set, the
-    /// relative mode was changed or they were reset.
-    pub extremes: Option<(Value, Value)>,
-    /// Frames since the start.
+    /// `None` before the first reading that has a value.
+    pub statistics: Option<Statistics>,
+    /// Frames since the start, those that came during a hold too.
     pub frames: u32,
+    /// Frames since the start that were taken for `reading`, so it
+    /// stands during a hold.
+    pub sequence: u32,
+    /// When `frame` came, in us since the start; 0 without one.
+    pub time: u64,
 }
 
 static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::new(Status {
@@ -514,8 +576,10 @@ static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::n
     processed: false,
     hold: false,
     relative: false,
-    extremes: None,
+    statistics: None,
     frames: 0,
+    sequence: 0,
+    time: 0,
 }));
 
 pub fn status() -> Status {
@@ -609,7 +673,7 @@ struct Dmm {
     plain: Option<Value>,
     /// What the relative mode takes off the readings.
     reference: Option<Value>,
-    extremes: Option<(Value, Value)>,
+    statistics: Option<Statistics>,
 }
 
 /// Puts the wave on PB15 or holds the pin low. The timer runs for the
@@ -672,7 +736,7 @@ impl Dmm {
             hold: false,
             plain: None,
             reference: None,
-            extremes: None,
+            statistics: None,
         }
     }
 
@@ -755,14 +819,14 @@ impl Dmm {
     }
 
     /// Drops the frame that is here and what it showed, and with it the
-    /// hold, the relative mode and the least and the most reading.
+    /// hold, the relative mode and the statistics.
     fn forget(&mut self) {
         FRAMES.reset();
         self.last = None;
         self.set_hold(false);
         self.plain = None;
         self.reference = None;
-        self.extremes = None;
+        self.statistics = None;
         STATUS.lock(|s| {
             s.set(Status {
                 on: self.on,
@@ -772,8 +836,10 @@ impl Dmm {
                 processed: false,
                 hold: false,
                 relative: false,
-                extremes: None,
+                statistics: None,
                 frames: s.get().frames,
+                sequence: s.get().sequence,
+                time: 0,
             })
         });
         changed();
@@ -789,14 +855,14 @@ impl Dmm {
         }
     }
 
-    /// Brings the hold, the relative mode and the extremes of
+    /// Brings the hold, the relative mode and the statistics of
     /// `status()` up to date.
     fn publish(&mut self) {
         STATUS.lock(|s| {
             s.set(Status {
                 hold: self.hold,
                 relative: self.reference.is_some(),
-                extremes: self.extremes,
+                statistics: self.statistics,
                 ..s.get()
             })
         });
@@ -859,12 +925,12 @@ impl Dmm {
                 let reference = if on { self.plain } else { None };
                 if reference != self.reference {
                     self.reference = reference;
-                    self.extremes = None;
+                    self.statistics = None;
                     self.publish();
                 }
             }
-            Command::ResetExtremes => {
-                self.extremes = None;
+            Command::ResetStatistics => {
+                self.statistics = None;
                 self.publish();
             }
         }
@@ -905,13 +971,8 @@ impl Dmm {
                 processed = true;
             }
             if let Some(value) = reading.value() {
-                self.extremes = Some(match self.extremes {
-                    Some((min, max)) => (
-                        if less(value, min) { value } else { min },
-                        if less(max, value) { value } else { max },
-                    ),
-                    None => (value, value),
-                });
+                let exponent = self.function.exponent();
+                self.statistics = Some(Statistics::add(self.statistics, value, exponent));
             }
         } else {
             self.plain = None;
@@ -924,11 +985,16 @@ impl Dmm {
                 frame: Some(frame),
                 reading,
                 processed,
-                extremes: self.extremes,
+                statistics: self.statistics,
                 frames: was.frames.wrapping_add(1),
+                sequence: was.sequence.wrapping_add(1),
+                time: Instant::now().as_micros(),
                 ..was
             });
-            was.frame != Some(frame) || was.reading != reading || was.extremes != self.extremes
+            let extremes = |s: Option<Statistics>| s.map(|s| (s.min, s.max));
+            was.frame != Some(frame)
+                || was.reading != reading
+                || extremes(was.statistics) != extremes(self.statistics)
         });
         if differs {
             changed();

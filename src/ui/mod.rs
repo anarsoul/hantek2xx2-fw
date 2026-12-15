@@ -1704,7 +1704,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         "Up" => function(meter_step(status.function, false)),
                         "F2" => meter_other(status.function).and_then(function),
                         "F3" => Some(dmm::Command::Relative(!status.relative)),
-                        "F4" => Some(dmm::Command::ResetExtremes),
+                        "F4" => Some(dmm::Command::ResetStatistics),
                         "Run/Stop" => Some(dmm::Command::Hold(!status.hold)),
                         _ => None,
                     };
