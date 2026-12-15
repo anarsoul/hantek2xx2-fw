@@ -1,0 +1,553 @@
+//! The form of what `storage` saves, without the flash and without the
+//! firmware's own types: how the records are in a page, and which bytes
+//! of the settings are which. See "This firmware" in `docs/storage.md`.
+//!
+//! Its tests run on the computer: `rustc --edition 2024 --test
+//! src/record.rs -o /tmp/record && /tmp/record`.
+
+pub const PAGE: usize = 0x800;
+/// The first word of a page that is in use, then a word that counts the
+/// pages of its pair as they are taken into use.
+pub const SIGNATURE: u16 = 0x4853;
+pub const HEADER: usize = 4;
+/// The high byte of the first word of a record; the low one is the
+/// version of what it holds. Then its length in bytes, the bytes, filled
+/// up to a word, and the CRC of all that.
+const RECORD: u16 = 0xa500;
+/// The longest contents that are taken for a record. More than any build
+/// writes: one that cannot read the longer record of a later build would
+/// lose the settings when it is put back.
+pub const LONGEST: usize = 256;
+
+/// CRC-16 as of CCITT, a word at a time, low byte first.
+fn crc(crc: u16, word: u16) -> u16 {
+    word.to_le_bytes().iter().fold(crc, |crc, &byte| {
+        (0..8).fold(crc ^ u16::from(byte) << 8, |crc, _| {
+            if crc & 0x8000 != 0 {
+                crc << 1 ^ 0x1021
+            } else {
+                crc << 1
+            }
+        })
+    })
+}
+
+/// A record in a page: where its bytes are, how many, and its version.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Found {
+    pub offset: usize,
+    pub len: usize,
+    pub version: u8,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Blank,
+    /// One of this firmware: its count, where the next record goes
+    /// (`PAGE` if there is no more room, or something is wrong after the
+    /// records), and the last good record.
+    Ours {
+        count: u16,
+        free: usize,
+        last: Option<Found>,
+    },
+    Foreign,
+}
+
+/// What is in a page, of which `read` gives the word at an even offset
+/// below `PAGE`.
+pub fn look(read: impl Fn(usize) -> u16) -> Page {
+    let blank = |from: usize| (from..PAGE).step_by(2).all(|o| read(o) == 0xffff);
+    if blank(0) {
+        return Page::Blank;
+    }
+    if read(0) != SIGNATURE {
+        return Page::Foreign;
+    }
+    let count = read(2);
+    let mut last = None;
+    let mut offset = HEADER;
+    let free = loop {
+        if offset + 6 > PAGE {
+            break PAGE;
+        }
+        let head = read(offset);
+        if head == 0xffff {
+            // What a write that was cut short left is not written over.
+            break if blank(offset) { offset } else { PAGE };
+        }
+        let len = usize::from(read(offset + 2));
+        let end = offset + 4 + len.next_multiple_of(2);
+        if head & 0xff00 != RECORD || len > LONGEST || end + 2 > PAGE {
+            break PAGE;
+        }
+        let sum = (offset..end)
+            .step_by(2)
+            .fold(0xffff, |sum, o| crc(sum, read(o)));
+        if sum == read(end) {
+            last = Some(Found {
+                offset: offset + 4,
+                len,
+                version: head as u8,
+            });
+        }
+        offset = end + 2;
+    };
+    Page::Ours { count, free, last }
+}
+
+/// The bytes a record of `len` bytes takes in a page.
+pub const fn size(len: usize) -> usize {
+    4 + len.next_multiple_of(2) + 2
+}
+
+/// The words of a record, in the order they are written.
+pub fn words(version: u8, bytes: &[u8]) -> impl Iterator<Item = u16> {
+    let contents = move || {
+        [RECORD | u16::from(version), bytes.len() as u16]
+            .into_iter()
+            .chain(
+                bytes
+                    .chunks(2)
+                    .map(|pair| u16::from_le_bytes([pair[0], pair.get(1).copied().unwrap_or(0)])),
+            )
+    };
+    contents().chain(core::iter::once_with(move || contents().fold(0xffff, crc)))
+}
+
+/// Something with a fixed number of bytes in a record.
+pub trait Field: Sized {
+    const LEN: usize;
+    /// `to` has `LEN` bytes.
+    fn put(&self, to: &mut [u8]);
+    /// `from` has `LEN` bytes.
+    fn get(from: &[u8]) -> Self;
+}
+
+macro_rules! numbers {
+    ($($number:ty),*) => {$(
+        impl Field for $number {
+            const LEN: usize = size_of::<$number>();
+            fn put(&self, to: &mut [u8]) {
+                to.copy_from_slice(&self.to_le_bytes());
+            }
+            fn get(from: &[u8]) -> Self {
+                let mut bytes = [0; size_of::<$number>()];
+                bytes.copy_from_slice(from);
+                Self::from_le_bytes(bytes)
+            }
+        }
+    )*};
+}
+numbers!(u8, i8, u16, i16, u32);
+
+impl<T: Field, const N: usize> Field for [T; N] {
+    const LEN: usize = N * T::LEN;
+    fn put(&self, to: &mut [u8]) {
+        for (value, to) in self.iter().zip(to.chunks_mut(T::LEN)) {
+            value.put(to);
+        }
+    }
+    fn get(from: &[u8]) -> Self {
+        core::array::from_fn(|i| T::get(&from[i * T::LEN..][..T::LEN]))
+    }
+}
+
+/// A struct whose fields are in a record one after the other, as they
+/// are listed, without gaps.
+macro_rules! layout {
+    ($(#[$about:meta])* $name:ident { $($(#[$note:meta])* $field:ident: $kind:ty,)* }) => {
+        $(#[$about])*
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub struct $name {
+            $($(#[$note])* pub $field: $kind,)*
+        }
+
+        impl Field for $name {
+            const LEN: usize = 0 $(+ <$kind>::LEN)*;
+            fn put(&self, to: &mut [u8]) {
+                let mut rest = to;
+                $(
+                    let (bytes, after) = rest.split_at_mut(<$kind>::LEN);
+                    self.$field.put(bytes);
+                    rest = after;
+                )*
+                let _ = rest;
+            }
+            fn get(from: &[u8]) -> Self {
+                let mut rest = from;
+                $(
+                    let (bytes, after) = rest.split_at(<$kind>::LEN);
+                    let $field = <$kind>::get(bytes);
+                    rest = after;
+                )*
+                let _ = rest;
+                Self { $($field),* }
+            }
+        }
+
+        impl $name {
+            /// The fields that are in `from` whole, and those of
+            /// `others` for the rest. What `from` has after the last
+            /// field is ignored.
+            #[allow(dead_code)]
+            pub fn read(from: &[u8], others: &Self) -> Self {
+                let mut rest = Some(from);
+                $(
+                    let $field = match rest.and_then(|r| r.split_at_checked(<$kind>::LEN)) {
+                        Some((bytes, after)) => {
+                            rest = Some(after);
+                            <$kind>::get(bytes)
+                        }
+                        None => {
+                            rest = None;
+                            others.$field
+                        }
+                    };
+                )*
+                let _ = rest;
+                Self { $($field),* }
+            }
+        }
+    };
+}
+
+layout! {
+    /// What is saved of a channel. It is in the middle of `Settings`:
+    /// nothing can be added here, see there.
+    Input {
+        on: u8,
+        /// 0 DC, 1 AC, 2 GND.
+        coupling: u8,
+        scale: u8,
+        position: i8,
+        probe: u8,
+        limit: u8,
+    }
+}
+
+layout! {
+    /// The record of the settings, as it is in the flash. Every build
+    /// has to read the record of every other one, older or newer, so:
+    ///
+    /// - A field is added at the end of this list, and nowhere else.
+    /// - No field is removed, moved, given another size or another
+    ///   meaning. One that is not used any more stays, as reserved
+    ///   bytes; one whose meaning would change stays too, not read, and
+    ///   a new one at the end takes its place.
+    /// - A new field is not a new `storage::SETTINGS_VERSION`. That is
+    ///   for a break of these rules, which should not happen.
+    /// - A record that is shorter than this, of an older build, gives
+    ///   the fields that it has; the others get their defaults
+    ///   (`Saved::START` in `storage`). Of a longer one, of a newer
+    ///   build, the fields that are known here are read.
+    /// - A field may get a new value, as another function of the
+    ///   multimeter. A build that does not know it takes the default of
+    ///   that field, and so it does with any value that cannot be set.
+    /// - What is written is always all of it.
+    Settings {
+        channels: [Input; 2],
+        timebase: u8,
+        /// 0 Y-T, 1 roll, 2 X-Y.
+        mode: u8,
+        source: u8,
+        /// 0 rising, 1 falling, 2 either.
+        slope: u8,
+        /// 0 auto, 1 normal.
+        sweep: u8,
+        level: i8,
+        position: i16,
+        /// 1 to 10.
+        backlight: u8,
+        sound: u8,
+        measure: u8,
+        channel: u8,
+        persistence: u8,
+        meter: u8,
+        function: u8,
+        rate_limit: u8,
+        cursor_mode: u8,
+        cursor_x: [i16; 2],
+        cursor_y: [i8; 2],
+        awg: u8,
+        output: u8,
+        wave: u8,
+        frequency: u32,
+        amplitude: u16,
+        offset: i16,
+        duty: u8,
+        symmetry: u8,
+        trapezoid: [u8; 3],
+    }
+}
+
+/// How long the record of version 8 was when the rules above were made:
+/// it never gets shorter.
+const _: () = assert!(Settings::LEN >= 51 && Settings::LEN <= LONGEST);
+
+impl Settings {
+    pub fn bytes(&self) -> [u8; Self::LEN] {
+        let mut bytes = [0; Self::LEN];
+        self.put(&mut bytes);
+        bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INPUT: Input = Input {
+        on: 1,
+        coupling: 2,
+        scale: 3,
+        position: -4,
+        probe: 5,
+        limit: 6,
+    };
+    const SOME: Settings = Settings {
+        channels: [INPUT, Input { on: 7, ..INPUT }],
+        timebase: 8,
+        mode: 9,
+        source: 10,
+        slope: 11,
+        sweep: 12,
+        level: -13,
+        position: -1400,
+        backlight: 15,
+        sound: 16,
+        measure: 17,
+        channel: 18,
+        persistence: 19,
+        meter: 20,
+        function: 21,
+        rate_limit: 22,
+        cursor_mode: 23,
+        cursor_x: [-2400, 2500],
+        cursor_y: [-26, 27],
+        awg: 28,
+        output: 29,
+        wave: 30,
+        frequency: 0x0102_0304,
+        amplitude: 0x0506,
+        offset: -3000,
+        duty: 31,
+        symmetry: 32,
+        trapezoid: [33, 34, 35],
+    };
+    /// No field as in `SOME`.
+    const OTHERS: Settings = Settings {
+        channels: [Input {
+            on: 100,
+            coupling: 100,
+            scale: 100,
+            position: 100,
+            probe: 100,
+            limit: 100,
+        }; 2],
+        timebase: 100,
+        mode: 100,
+        source: 100,
+        slope: 100,
+        sweep: 100,
+        level: 100,
+        position: 100,
+        backlight: 100,
+        sound: 100,
+        measure: 100,
+        channel: 100,
+        persistence: 100,
+        meter: 100,
+        function: 100,
+        rate_limit: 100,
+        cursor_mode: 100,
+        cursor_x: [100; 2],
+        cursor_y: [100; 2],
+        awg: 100,
+        output: 100,
+        wave: 100,
+        frequency: 100,
+        amplitude: 100,
+        offset: 100,
+        duty: 100,
+        symmetry: 100,
+        trapezoid: [100; 3],
+    };
+
+    /// A page in RAM that is written as the flash is.
+    struct Flash {
+        words: Vec<u16>,
+        at: usize,
+    }
+
+    impl Flash {
+        fn new() -> Self {
+            let mut words = vec![0xffff; PAGE / 2];
+            words[0] = SIGNATURE;
+            words[1] = 7;
+            Self { words, at: HEADER }
+        }
+
+        fn add(&mut self, version: u8, bytes: &[u8]) {
+            let start = self.at;
+            for word in words(version, bytes) {
+                self.words[self.at / 2] = word;
+                self.at += 2;
+            }
+            assert_eq!(self.at - start, size(bytes.len()));
+        }
+
+        fn look(&self) -> Page {
+            look(|offset| self.words[offset / 2])
+        }
+
+        fn last(&self) -> Option<(u8, Vec<u8>)> {
+            let Page::Ours { last, .. } = self.look() else {
+                panic!("not ours");
+            };
+            last.map(|found| {
+                let bytes = self.words[found.offset / 2..]
+                    .iter()
+                    .flat_map(|word| word.to_le_bytes())
+                    .take(found.len)
+                    .collect();
+                (found.version, bytes)
+            })
+        }
+
+        fn free(&self) -> usize {
+            match self.look() {
+                Page::Ours { free, .. } => free,
+                _ => panic!("not ours"),
+            }
+        }
+    }
+
+    /// The bytes as the firmware of before this file wrote them.
+    #[test]
+    fn version_8_is_the_same() {
+        assert_eq!(
+            SOME.bytes()[..51],
+            [
+                1, 2, 3, 252, 5, 6, 7, 2, 3, 252, 5, 6, // the channels
+                8, 9, 10, 11, 12, 243, 0x88, 0xfa, 15, 16, 17, 18, 19, 20, 21, 22, //
+                23, 0xa0, 0xf6, 0xc4, 0x09, 230, 27, // the cursors
+                28, 29, 30, 4, 3, 2, 1, 6, 5, 0x48, 0xf4, 31, 32, 33, 34, 35,
+            ]
+        );
+    }
+
+    #[test]
+    fn round_trip() {
+        let mut flash = Flash::new();
+        flash.add(8, &OTHERS.bytes());
+        flash.add(8, &SOME.bytes());
+        let (version, bytes) = flash.last().unwrap();
+        assert_eq!(version, 8);
+        assert_eq!(Settings::read(&bytes, &OTHERS), SOME);
+        assert_eq!(flash.free(), flash.at);
+    }
+
+    /// Whatever the length, a field is either the one that was saved or
+    /// the default, and those that are there are the first ones.
+    #[test]
+    fn shorter_gets_defaults() {
+        let bytes = SOME.bytes();
+        for len in 0..=bytes.len() {
+            let read = Settings::read(&bytes[..len], &OTHERS).bytes();
+            let same = read.iter().zip(&bytes).take_while(|(a, b)| a == b).count();
+            // The longest field, the two channels, is 12 bytes.
+            assert!(same <= len && len - same < 12, "{same} of {len}");
+            assert_eq!(read[same..], OTHERS.bytes()[same..]);
+        }
+        // Up to the limit of the sample rate, then a half of the cursors.
+        let read = Settings::read(&bytes[..30], &OTHERS);
+        assert_eq!(read.rate_limit, SOME.rate_limit);
+        assert_eq!(read.cursor_mode, SOME.cursor_mode);
+        assert_eq!(read.cursor_x, OTHERS.cursor_x);
+        assert_eq!(read.cursor_y, OTHERS.cursor_y);
+        assert_eq!(read.trapezoid, OTHERS.trapezoid);
+    }
+
+    #[test]
+    fn longer_is_read() {
+        let mut bytes = SOME.bytes().to_vec();
+        bytes.resize(LONGEST, 0xaa);
+        let mut flash = Flash::new();
+        flash.add(8, &bytes);
+        let (_, bytes) = flash.last().unwrap();
+        assert_eq!(bytes.len(), LONGEST);
+        assert_eq!(Settings::read(&bytes, &OTHERS), SOME);
+    }
+
+    #[test]
+    fn odd_length() {
+        let mut flash = Flash::new();
+        flash.add(8, &[1, 2, 3]);
+        assert_eq!(flash.last(), Some((8, vec![1, 2, 3])));
+        assert_eq!(flash.free(), HEADER + 10);
+    }
+
+    #[test]
+    fn length_past_the_page() {
+        let mut flash = Flash::new();
+        flash.add(8, &SOME.bytes());
+        // So that records of less than `LONGEST` are near the end.
+        while flash.at + size(200) <= PAGE {
+            flash.add(8, &SOME.bytes());
+        }
+        let good = flash.last();
+        let start = flash.at;
+        flash.words[start / 2] = RECORD | 9;
+        flash.words[start / 2 + 1] = (PAGE - start) as u16;
+        assert!(PAGE - start <= LONGEST);
+        assert_eq!(flash.last(), good);
+        // Nothing is written after it.
+        assert_eq!(flash.free(), PAGE);
+        // And one that is longer than any.
+        for len in [LONGEST as u16 + 1, 0xfffe, 0xffff] {
+            let mut flash = Flash::new();
+            flash.words[HEADER / 2] = RECORD | 8;
+            flash.words[HEADER / 2 + 1] = len;
+            assert_eq!(flash.last(), None);
+            assert_eq!(flash.free(), PAGE);
+        }
+    }
+
+    #[test]
+    fn bad_sum_and_cut_short() {
+        let mut flash = Flash::new();
+        flash.add(8, &SOME.bytes());
+        let start = flash.at;
+        flash.add(8, &OTHERS.bytes());
+        flash.words[start / 2 + 3] ^= 1;
+        assert_eq!(flash.last(), Some((8, SOME.bytes().to_vec())));
+        assert_eq!(flash.free(), flash.at);
+        // The head alone was written: the length reads `0xffff`.
+        let mut flash = Flash::new();
+        flash.add(8, &SOME.bytes());
+        flash.words[flash.at / 2] = RECORD | 8;
+        assert_eq!(flash.last(), Some((8, SOME.bytes().to_vec())));
+        assert_eq!(flash.free(), PAGE);
+    }
+
+    #[test]
+    fn full_to_the_last_word() {
+        let mut flash = Flash::new();
+        while flash.at < PAGE {
+            let left = PAGE - flash.at;
+            flash.add(8, &vec![1; (left - 6).min(100)]);
+            if PAGE - flash.at < 6 {
+                break;
+            }
+        }
+        assert!(flash.last().is_some());
+        assert_eq!(flash.free(), PAGE);
+    }
+
+    #[test]
+    fn blank_and_foreign() {
+        assert_eq!(look(|_| 0xffff), Page::Blank);
+        assert_eq!(look(|_| 0), Page::Foreign);
+    }
+}

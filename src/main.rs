@@ -19,6 +19,7 @@ mod lcd;
 mod mcu;
 mod measure;
 mod power;
+mod record;
 mod scpi;
 mod stack;
 mod storage;

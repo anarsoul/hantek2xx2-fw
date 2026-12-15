@@ -9,6 +9,9 @@
 //! number, 0 to 3, `address` makes the address of it and refuses any
 //! that is not in the four pages, and nothing but `erase` and `program`
 //! writes, both by way of `address`. Keep it so.
+//!
+//! Which bytes are what is in `record.rs`, with the rules for adding a
+//! setting.
 
 use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -21,13 +24,13 @@ use crate::awg::{Generator, Wave};
 use crate::cursors::{self, Cursors};
 use crate::fpga::{self, Coupling, Input, Settings, Slope, Sweep, Trigger};
 use crate::println;
+use crate::record::{self, HEADER, LONGEST, PAGE, Page, SIGNATURE};
 use crate::timebase;
 use crate::{buzzer, dmm, ui};
 
 /// The first of the pages: the start of what the stock firmware leaves
 /// blank after its saved data.
 const BASE: u32 = 0x0805_e000;
-const PAGE: usize = 0x800;
 const PAGES: usize = 4;
 const END: u32 = BASE + (PAGE * PAGES) as u32;
 
@@ -39,16 +42,6 @@ const _: () = assert!(BASE.is_multiple_of(PAGE as u32));
 /// The pages of the settings and those of the zero calibration.
 const SETTINGS: usize = 0;
 const ZERO: usize = 1;
-
-/// The first word of a page that is in use, then a word that counts the
-/// pages of its pair as they are taken into use.
-const SIGNATURE: u16 = 0x4853;
-const HEADER: usize = 4;
-/// The high byte of the first word of a record; the low one is the
-/// version of what it holds. Then its length in bytes, the bytes, filled
-/// up to a word, and the CRC of all that.
-const RECORD: u16 = 0xa500;
-const LONGEST: usize = 96;
 
 /// After each word, with interrupts off. The stock firmware waits 1 ms,
 /// for no reason that is known ("Flash" in `docs/clones.md`); the word
@@ -149,89 +142,26 @@ fn blank(page: usize, offset: usize) -> bool {
     (offset..PAGE).step_by(2).all(|o| read(page, o) == 0xffff)
 }
 
-/// CRC-16 as of CCITT, a word at a time, low byte first.
-fn crc(crc: u16, word: u16) -> u16 {
-    word.to_le_bytes().iter().fold(crc, |crc, &byte| {
-        (0..8).fold(crc ^ u16::from(byte) << 8, |crc, _| {
-            if crc & 0x8000 != 0 {
-                crc << 1 ^ 0x1021
-            } else {
-                crc << 1
-            }
-        })
-    })
-}
-
-/// A record in a page: where its bytes are, how many, and its version.
+/// A record in the flash: the page, and where it is there.
 #[derive(Clone, Copy)]
 struct Record {
     page: usize,
-    offset: usize,
-    len: usize,
-    version: u8,
+    found: record::Found,
 }
 
 impl Record {
-    fn copy(&self, to: &mut [u8; LONGEST]) -> usize {
-        for (i, pair) in to[..self.len.next_multiple_of(2)].chunks_mut(2).enumerate() {
-            pair.copy_from_slice(&read(self.page, self.offset + 2 * i).to_le_bytes());
+    /// Its bytes, of which it has no more than `LONGEST`.
+    fn copy<'a>(&self, to: &'a mut [u8; LONGEST]) -> &'a [u8] {
+        let len = self.found.len;
+        for (i, pair) in to[..len.next_multiple_of(2)].chunks_mut(2).enumerate() {
+            pair.copy_from_slice(&read(self.page, self.found.offset + 2 * i).to_le_bytes());
         }
-        self.len
+        &to[..len]
     }
-}
-
-#[derive(Clone, Copy)]
-enum Page {
-    Blank,
-    /// One of this firmware: its count, where the next record goes
-    /// (`PAGE` if there is no more room, or something is wrong after the
-    /// records), and the last good record.
-    Ours {
-        count: u16,
-        free: usize,
-        last: Option<Record>,
-    },
-    Foreign,
 }
 
 fn look(page: usize) -> Page {
-    if blank(page, 0) {
-        return Page::Blank;
-    }
-    if read(page, 0) != SIGNATURE {
-        return Page::Foreign;
-    }
-    let count = read(page, 2);
-    let mut last = None;
-    let mut offset = HEADER;
-    let free = loop {
-        if offset + 6 > PAGE {
-            break PAGE;
-        }
-        let head = read(page, offset);
-        if head == 0xffff {
-            // What a write that was cut short left is not written over.
-            break if blank(page, offset) { offset } else { PAGE };
-        }
-        let len = usize::from(read(page, offset + 2));
-        let end = offset + 4 + len.next_multiple_of(2);
-        if head & 0xff00 != RECORD || len > LONGEST || end + 2 > PAGE {
-            break PAGE;
-        }
-        let sum = (offset..end)
-            .step_by(2)
-            .fold(0xffff, |sum, o| crc(sum, read(page, o)));
-        if sum == read(page, end) {
-            last = Some(Record {
-                page,
-                offset: offset + 4,
-                len,
-                version: head as u8,
-            });
-        }
-        offset = end + 2;
-    };
-    Page::Ours { count, free, last }
+    record::look(|offset| read(page, offset))
 }
 
 /// The two pages of a pair, the one taken into use last first.
@@ -251,16 +181,18 @@ fn pair(which: usize) -> [(usize, Page); 2] {
 
 /// The last record that was saved in a pair of pages.
 fn newest(which: usize) -> Option<Record> {
-    pair(which).iter().find_map(|(_, page)| match page {
-        Page::Ours { last, .. } => *last,
+    pair(which).iter().find_map(|&(page, state)| match state {
+        Page::Ours { last, .. } => last.map(|found| Record { page, found }),
         _ => None,
     })
 }
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 
-/// Adds a record to a pair of pages, unless the last one is the same.
-/// A page is erased only when the other one is full.
+/// Adds a record to a pair of pages, unless the last one is the same, or
+/// the same with more after it: a later build wrote that, and what it
+/// has there stays for it as long as nothing else changes. A page is
+/// erased only when the other one is full.
 fn save(which: usize, version: u8, bytes: &[u8]) -> Result<bool, Error> {
     if BUSY.swap(true, Ordering::Acquire) {
         return Err(Error::Busy);
@@ -278,12 +210,11 @@ fn save_locked(which: usize, version: u8, bytes: &[u8]) -> Result<bool, Error> {
     }
     if let Some(record) = newest(which) {
         let mut old = [0; LONGEST];
-        let len = record.copy(&mut old);
-        if record.version == version && old[..len] == *bytes {
+        if record.found.version == version && record.copy(&mut old).starts_with(bytes) {
             return Ok(false);
         }
     }
-    let size = 4 + bytes.len().next_multiple_of(2) + 2;
+    let size = record::size(bytes.len());
 
     unlock();
     let result = (|| {
@@ -308,23 +239,10 @@ fn save_locked(which: usize, version: u8, bytes: &[u8]) -> Result<bool, Error> {
                 (page, HEADER)
             }
         };
-        let head = [RECORD | u16::from(version), bytes.len() as u16];
-        let words = head.into_iter().chain(
-            bytes
-                .chunks(2)
-                .map(|pair| u16::from_le_bytes([pair[0], pair.get(1).copied().unwrap_or(0)])),
-        );
-        let mut sum = 0xffff;
-        let mut at = offset;
-        for word in words {
-            sum = crc(sum, word);
-            if !program(page, at, word) {
+        for (i, word) in record::words(version, bytes).enumerate() {
+            if !program(page, offset + 2 * i, word) {
                 return Err(Error::Flash);
             }
-            at += 2;
-        }
-        if !program(page, at, sum) {
-            return Err(Error::Flash);
         }
         Ok(true)
     })();
@@ -360,242 +278,226 @@ pub struct Saved {
     pub cursors: Cursors,
 }
 
-/// The version of the record of the settings: another one when what
-/// `Saved::bytes` writes changes. A record of another version is not
-/// read, and the settings are those of the start.
+/// The version of the record of the settings. A new setting is not a new
+/// version: see the rules at `record::Settings`. A record of another
+/// version is not read.
 const SETTINGS_VERSION: u8 = 8;
-const SETTINGS_BYTES: usize = 2 * INPUT_BYTES + SCOPE_BYTES + GENERATOR_BYTES;
-const INPUT_BYTES: usize = 6;
-/// The bytes after those of the inputs, to those of the generator.
-const SCOPE_BYTES: usize = 23;
-const GENERATOR_BYTES: usize = 16;
+
+fn flag(byte: u8) -> Option<bool> {
+    match byte {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
 
 impl Saved {
-    fn bytes(&self) -> [u8; SETTINGS_BYTES] {
+    /// What a setting is that is not in the record, or has a value there
+    /// that cannot be set: as it is at start with nothing saved.
+    const START: Self = Self {
+        settings: Settings::START,
+        backlight: ui::BACKLIGHT_STEPS,
+        sound: true,
+        measure: 0,
+        channel: 0,
+        persistence: 0,
+        meter: false,
+        function: 0,
+        awg: false,
+        generator: Generator::START,
+        cursors: Cursors::START,
+    };
+
+    fn record(&self) -> record::Settings {
         let s = &self.settings;
-        let mut bytes = [0; SETTINGS_BYTES];
-        for (input, bytes) in s.channels.iter().zip(bytes.chunks_mut(INPUT_BYTES)) {
-            bytes.copy_from_slice(&[
-                u8::from(input.on),
-                match input.coupling {
+        let generator = &self.generator;
+        record::Settings {
+            channels: s.channels.map(|input| record::Input {
+                on: u8::from(input.on),
+                coupling: match input.coupling {
                     Coupling::Dc => 0,
                     Coupling::Ac => 1,
                     Coupling::Gnd => 2,
                 },
-                input.scale,
-                input.position as u8,
-                input.probe,
-                u8::from(input.limit),
-            ]);
-        }
-        let position = s.position.to_le_bytes();
-        let cursor_x = self.cursors.x.map(i16::to_le_bytes);
-        let generator = &self.generator;
-        let frequency = generator.frequency.to_le_bytes();
-        let amplitude = generator.amplitude.to_le_bytes();
-        let offset = generator.offset.to_le_bytes();
-        bytes[2 * INPUT_BYTES + SCOPE_BYTES..].copy_from_slice(&[
-            u8::from(self.awg),
-            u8::from(generator.output),
-            generator.wave.index(),
-            frequency[0],
-            frequency[1],
-            frequency[2],
-            frequency[3],
-            amplitude[0],
-            amplitude[1],
-            offset[0],
-            offset[1],
-            generator.duty,
-            generator.symmetry,
-            generator.trapezoid[0],
-            generator.trapezoid[1],
-            generator.trapezoid[2],
-        ]);
-        bytes[2 * INPUT_BYTES..2 * INPUT_BYTES + SCOPE_BYTES].copy_from_slice(&[
-            s.timebase,
-            // One byte for the mode: 2 is X-Y.
-            if s.xy { 2 } else { u8::from(s.roll) },
-            s.trigger.source,
-            match s.trigger.slope {
+                scale: input.scale,
+                position: input.position,
+                probe: input.probe,
+                limit: u8::from(input.limit),
+            }),
+            timebase: s.timebase,
+            mode: if s.xy { 2 } else { u8::from(s.roll) },
+            source: s.trigger.source,
+            slope: match s.trigger.slope {
                 Slope::Rising => 0,
                 Slope::Falling => 1,
                 Slope::Either => 2,
             },
             // A single sweep is over when the device is turned on again.
-            match s.trigger.sweep {
+            sweep: match s.trigger.sweep {
                 Sweep::Auto => 0,
                 Sweep::Normal | Sweep::Single => 1,
             },
-            s.trigger.level as u8,
-            position[0],
-            position[1],
-            self.backlight,
-            u8::from(self.sound),
-            self.measure,
-            self.channel,
-            self.persistence,
-            u8::from(self.meter),
-            self.function,
-            u8::from(s.rate_limit),
-            self.cursors.mode.index(),
-            cursor_x[0][0],
-            cursor_x[0][1],
-            cursor_x[1][0],
-            cursor_x[1][1],
-            self.cursors.y[0] as i8 as u8,
-            self.cursors.y[1] as i8 as u8,
-        ]);
-        bytes
+            level: s.trigger.level,
+            position: s.position,
+            backlight: self.backlight,
+            sound: u8::from(self.sound),
+            measure: self.measure,
+            channel: self.channel,
+            persistence: self.persistence,
+            meter: u8::from(self.meter),
+            function: self.function,
+            rate_limit: u8::from(s.rate_limit),
+            cursor_mode: self.cursors.mode.index(),
+            cursor_x: self.cursors.x,
+            cursor_y: self.cursors.y.map(|y| y as i8),
+            awg: u8::from(self.awg),
+            output: u8::from(generator.output),
+            wave: generator.wave.index(),
+            frequency: generator.frequency,
+            amplitude: generator.amplitude,
+            offset: generator.offset,
+            duty: generator.duty,
+            symmetry: generator.symmetry,
+            trapezoid: generator.trapezoid,
+        }
     }
 
-    /// `None` if a value is not one that can be set.
-    fn of(bytes: &[u8]) -> Option<Self> {
-        let bytes: &[u8; SETTINGS_BYTES] = bytes.try_into().ok()?;
-        let flag = |byte: u8| match byte {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        };
-        let input = |bytes: &[u8]| {
-            let position = bytes[3] as i8;
-            Some(Input {
-                on: flag(bytes[0])?,
-                coupling: match bytes[1] {
+    /// The settings of a record. A value that cannot be set is the one
+    /// of `START`, and no other is lost for it.
+    fn of(bytes: &[u8]) -> Self {
+        let start = Self::START;
+        let r = record::Settings::read(bytes, &start.record());
+        let mut channels = start.settings.channels;
+        for (input, r) in channels.iter_mut().zip(&r.channels) {
+            *input = Input {
+                on: flag(r.on).unwrap_or(input.on),
+                coupling: match r.coupling {
                     0 => Coupling::Dc,
                     1 => Coupling::Ac,
                     2 => Coupling::Gnd,
-                    _ => return None,
+                    _ => input.coupling,
                 },
-                scale: Some(bytes[2]).filter(|&s| usize::from(s) < fpga::SCALES)?,
-                position: Some(position).filter(|p| p.abs() <= fpga::VERTICAL_LIMIT)?,
-                probe: Some(bytes[4]).filter(|&p| usize::from(p) < fpga::PROBES.len())?,
-                limit: flag(bytes[5])?,
-            })
+                scale: if usize::from(r.scale) < fpga::SCALES {
+                    r.scale
+                } else {
+                    input.scale
+                },
+                position: if r.position.unsigned_abs() <= fpga::VERTICAL_LIMIT as u8 {
+                    r.position
+                } else {
+                    input.position
+                },
+                probe: if usize::from(r.probe) < fpga::PROBES.len() {
+                    r.probe
+                } else {
+                    input.probe
+                },
+                limit: flag(r.limit).unwrap_or(input.limit),
+            };
+        }
+        // One of them is on at all times.
+        channels[0].on |= !channels[1].on;
+        let timebase = if r.timebase <= timebase::SLOWEST {
+            r.timebase
+        } else {
+            start.settings.timebase
         };
-        let channels = [input(&bytes[..INPUT_BYTES])?, input(&bytes[INPUT_BYTES..])?];
-        let [
+        let trigger = start.settings.trigger;
+        let settings = Settings {
+            channels,
             timebase,
-            roll,
-            source,
-            slope,
-            sweep,
-            level,
-            position_low,
-            position_high,
-            backlight,
-            sound,
-            measure,
-            channel,
-            persistence,
-            meter,
-            function,
-            rate_limit,
-            cursor_mode,
-            xa_low,
-            xa_high,
-            xb_low,
-            xb_high,
-            ya,
-            yb,
-        ] = bytes[2 * INPUT_BYTES..2 * INPUT_BYTES + SCOPE_BYTES]
-        else {
-            return None;
-        };
-        let [
-            awg,
-            output,
-            wave,
-            f0,
-            f1,
-            f2,
-            f3,
-            a0,
-            a1,
-            o0,
-            o1,
-            duty,
-            symmetry,
-            rise,
-            high,
-            fall,
-        ] = bytes[2 * INPUT_BYTES + SCOPE_BYTES..]
-        else {
-            return None;
-        };
-        let generator = Generator {
-            output: flag(output)?,
-            wave: *Wave::ALL.get(usize::from(wave))?,
-            frequency: u32::from_le_bytes([f0, f1, f2, f3]),
-            amplitude: u16::from_le_bytes([a0, a1]),
-            offset: i16::from_le_bytes([o0, o1]),
-            duty,
-            symmetry,
-            trapezoid: [rise, high, fall],
-        };
-        generator.valid().then_some(())?;
-        let cursors = Cursors {
-            mode: *cursors::Mode::ALL.get(usize::from(cursor_mode))?,
-            moved: Cursors::START.moved,
-            x: [[xa_low, xa_high], [xb_low, xb_high]].map(i16::from_le_bytes),
-            y: [ya, yb].map(|y| i16::from(y as i8)),
-        };
-        cursors.valid().then_some(())?;
-        let level = level as i8;
-        let position = i16::from_le_bytes([position_low, position_high]);
-        let (roll, xy) = match roll {
-            2 => (false, true),
-            mode => (flag(mode)?, false),
-        };
-        let good = (channels[0].on || channels[1].on)
-            && (!xy || (channels[0].on && channels[1].on))
-            && timebase <= timebase::SLOWEST
-            && (!roll || timebase >= timebase::SCAN_FROM)
-            && source < 2
-            && level.abs() <= fpga::LEVEL_LIMIT
-            && position.abs() <= fpga::POSITION_LIMIT
-            && (1..=ui::BACKLIGHT_STEPS).contains(&backlight)
-            && measure < ui::MEASURE_SETS
-            && channel < 2
-            && usize::from(persistence) < ui::PERSISTENCE.len()
-            && usize::from(function) < dmm::Function::ALL.len();
-        good.then_some(())?;
-        Some(Self {
-            settings: Settings {
-                channels,
-                timebase,
-                roll,
-                xy,
-                trigger: Trigger {
-                    source,
-                    slope: match slope {
-                        0 => Slope::Rising,
-                        1 => Slope::Falling,
-                        2 => Slope::Either,
-                        _ => return None,
-                    },
-                    sweep: match sweep {
-                        0 => Sweep::Auto,
-                        1 => Sweep::Normal,
-                        _ => return None,
-                    },
-                    level,
-                    force: false,
+            roll: r.mode == 1 && timebase >= timebase::SCAN_FROM,
+            xy: r.mode == 2 && channels[0].on && channels[1].on,
+            trigger: Trigger {
+                source: if r.source < 2 {
+                    r.source
+                } else {
+                    trigger.source
                 },
-                position,
-                rate_limit: flag(rate_limit)?,
+                slope: match r.slope {
+                    0 => Slope::Rising,
+                    1 => Slope::Falling,
+                    2 => Slope::Either,
+                    _ => trigger.slope,
+                },
+                sweep: match r.sweep {
+                    0 => Sweep::Auto,
+                    1 => Sweep::Normal,
+                    _ => trigger.sweep,
+                },
+                level: if r.level.unsigned_abs() <= fpga::LEVEL_LIMIT as u8 {
+                    r.level
+                } else {
+                    trigger.level
+                },
+                force: false,
             },
-            backlight,
-            sound: flag(sound)?,
-            measure,
-            channel,
-            persistence,
-            meter: flag(meter)?,
-            function,
-            awg: flag(awg)?,
+            position: if r.position.unsigned_abs() <= fpga::POSITION_LIMIT as u16 {
+                r.position
+            } else {
+                start.settings.position
+            },
+            rate_limit: flag(r.rate_limit).unwrap_or(start.settings.rate_limit),
+        };
+        // The numbers of the generator go together, and so do those of
+        // the cursors.
+        let generator = Wave::ALL
+            .get(usize::from(r.wave))
+            .map(|&wave| Generator {
+                output: r.output == 1,
+                wave,
+                frequency: r.frequency,
+                amplitude: r.amplitude,
+                offset: r.offset,
+                duty: r.duty,
+                symmetry: r.symmetry,
+                trapezoid: r.trapezoid,
+            })
+            .filter(Generator::valid)
+            .unwrap_or(start.generator);
+        let cursors = cursors::Mode::ALL
+            .get(usize::from(r.cursor_mode))
+            .map(|&mode| Cursors {
+                mode,
+                moved: start.cursors.moved,
+                x: r.cursor_x,
+                y: r.cursor_y.map(i16::from),
+            })
+            .filter(Cursors::valid)
+            .unwrap_or(start.cursors);
+        Self {
+            settings,
+            backlight: if (1..=ui::BACKLIGHT_STEPS).contains(&r.backlight) {
+                r.backlight
+            } else {
+                start.backlight
+            },
+            sound: flag(r.sound).unwrap_or(start.sound),
+            measure: if r.measure < ui::MEASURE_SETS {
+                r.measure
+            } else {
+                start.measure
+            },
+            channel: if r.channel < 2 {
+                r.channel
+            } else {
+                start.channel
+            },
+            persistence: if usize::from(r.persistence) < ui::PERSISTENCE.len() {
+                r.persistence
+            } else {
+                start.persistence
+            },
+            meter: flag(r.meter).unwrap_or(start.meter),
+            function: if usize::from(r.function) < dmm::Function::ALL.len() {
+                r.function
+            } else {
+                start.function
+            },
+            awg: flag(r.awg).unwrap_or(start.awg),
             generator,
             cursors,
-        })
+        }
     }
 }
 
@@ -605,7 +507,9 @@ pub type ZeroTrim = [[[i16; fpga::SCALES]; 2]; 2];
 /// What the zero calibration found of the interleaved sampling, by
 /// channel, as `fpga::Fpga` has it: `None` if it was not measured.
 pub type Interleave = [Option<[[i16; 2]; 2]>; 2];
-/// What is saved of the zero calibration.
+/// What is saved of the zero calibration, in a record of its own, which a
+/// change of the settings does not touch. The rules for it are those of
+/// `record::Settings`: something new goes after what is there.
 #[derive(Clone, Copy)]
 pub struct Zero {
     pub trim: ZeroTrim,
@@ -619,7 +523,7 @@ const ZERO_BYTES: usize = TRIM_BYTES + 2 * 2 * 2 * 2;
 /// In place of a value of the interleaved sampling that was not
 /// measured.
 const NOT_MEASURED: i16 = i16::MIN;
-const _: () = assert!(ZERO_BYTES <= LONGEST && SETTINGS_BYTES <= LONGEST);
+const _: () = assert!(ZERO_BYTES <= LONGEST);
 
 /// What `init` found, for the tasks that start after it.
 type Found = (Option<Saved>, Option<Zero>);
@@ -651,21 +555,20 @@ pub fn init() {
     }
     let mut bytes = [0; LONGEST];
     let saved = newest(SETTINGS)
-        .filter(|record| record.version == SETTINGS_VERSION)
-        .and_then(|record| {
-            let len = record.copy(&mut bytes);
-            Saved::of(&bytes[..len])
-        });
+        .filter(|record| record.found.version == SETTINGS_VERSION)
+        .map(|record| Saved::of(record.copy(&mut bytes)));
     let zero = newest(ZERO)
         .filter(|record| {
-            (record.version == ZERO_VERSION && record.len == ZERO_BYTES)
-                || (record.version == TRIM_VERSION && record.len == TRIM_BYTES)
+            matches!(record.found.version, TRIM_VERSION | ZERO_VERSION)
+                && record.found.len >= TRIM_BYTES
         })
         .map(|record| {
-            let len = record.copy(&mut bytes);
-            let mut values = bytes[..len]
-                .chunks(2)
-                .map(|pair| i16::from_le_bytes([pair[0], pair[1]]));
+            let mut values = record
+                .copy(&mut bytes)
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| i16::from_le_bytes(pair));
             let mut trim: ZeroTrim = [[[0; fpga::SCALES]; 2]; 2];
             for value in trim.iter_mut().flatten().flatten() {
                 *value = values.next().unwrap_or(0);
@@ -731,7 +634,10 @@ pub fn save_settings() {
         channel,
         persistence,
     };
-    report("settings", save(SETTINGS, SETTINGS_VERSION, &saved.bytes()));
+    report(
+        "settings",
+        save(SETTINGS, SETTINGS_VERSION, &saved.record().bytes()),
+    );
 }
 
 /// Saves what the zero calibration found.

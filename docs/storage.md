@@ -66,8 +66,11 @@ of each pair: the settings set over SCPI were the same after the power
 key turned the device off and on, and a record of 30 bytes was added
 each time (`SYST:STOR?`: 34, 64, 94 bytes used); the zero was within
 half a count after off and on with a zero calibration saved, 1 to 4
-counts off after `CAL:ZERO:CLE`. The change to the second page, with
-its erase, was not seen.
+counts off after `CAL:ZERO:CLE`. The change of the settings to the
+second page was seen too: with 2020 bytes of the first page used, the
+next record of 58 bytes went to the second one, which was blank
+(`SYST:STOR?`: `0:2020,1:62`), and was the one read at the next start.
+The erase of a page that is full was not seen.
 
 The open firmware writes none of the above. It keeps its own in four
 pages of the area that the stock application leaves blank,
@@ -82,7 +85,7 @@ first:
 | Word | |
 | --- | --- |
 | 0 | `0xa5` in the high byte, the version of the contents in the low one. |
-| 1 | Length of the contents in bytes, 96 at the most. |
+| 1 | Length of the contents in bytes, 256 at the most (96 in the builds before `src/record.rs`). |
 | 2... | The contents, filled up to a word with 0. |
 | last | CRC-16 (CCITT, `0x1021`, start `0xffff`) of all words before it, each low byte first. |
 
@@ -92,7 +95,20 @@ the page is full the other one is erased and taken into use. A page in
 which something follows the records that is not blank, as a write cut
 short leaves it, is taken for full.
 
-The settings, version 3, 26 bytes: for each channel on, coupling (0 DC,
+The settings are one list of fields, which is only ever added to at its
+end (`Settings` in `src/record.rs`, with the rules), and the version
+stays 8. A build reads the fields it knows: those that a shorter record
+of an older build does not have get their defaults, what a longer one of
+a newer build has after them is ignored, and a value that cannot be set
+is replaced by the default of that setting alone. A record that begins
+with what would be written is left as the last one, so that going to an
+older build and back loses nothing if no setting was changed. Seen on a
+device: the record that the build before wrote, of the same 51 bytes,
+was read with every setting as it was. Shorter and longer records were
+seen on the computer only, with the tests of `src/record.rs`.
+
+Builds before that had versions 1 to 8 and read their own only. The
+settings, version 3, 26 bytes: for each channel on, coupling (0 DC,
 1 AC, 2 GND), V/div (0 to 9), position and probe (0 to 3); then the time
 base, the test signal, the mode (0 Y-T, 1 roll, 2 X-Y), the trigger's channel, slope (0 rising, 1
 falling, 2 either), sweep (0 auto, 1 normal; single is saved as normal),
@@ -108,7 +124,8 @@ after the function of the multimeter: 1 if the sample rate is limited
 for the cursors: which are on (0 none, 1 time, 2 voltage, 3 both), the
 columns of time cursors A and B from the middle of the grid (two bytes
 each) and the counts of voltage cursors A and B above it (one byte
-each).
+each), and is 51 bytes long with those of the generator after them. The
+order of all of them is that of `record::Settings`.
 
 The zero calibration, version 2, 96 bytes: 40 values of 16 bits, by
 channel mode (alone, both), channel and V/div, and eight more for the

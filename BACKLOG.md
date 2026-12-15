@@ -218,11 +218,13 @@ The zero calibration (`Zero calibration` in the settings list,
 
 The settings and the zero calibration in the flash (`src/storage.rs`):
 
-- The change to the second page of a pair, when the first is full:
-  after some 60 times off and on for the settings, 23 zero
-  calibrations for the other.
+- The change to the second page of a pair for the zero calibration,
+  after 23 of them, and the way back to the first page of a pair, which
+  is the first time a page is erased. The change to the second page was
+  seen for the settings.
 - A page with something else in it, a record cut short, and a record
-  of another version.
+  that is shorter or longer than that of the build: on the computer
+  only, with the tests of `src/record.rs`.
 - The save by an empty battery.
 
 The margin of the stack in `tools/size.sh` is from a run through the
