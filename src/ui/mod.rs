@@ -444,7 +444,7 @@ fn function_keys(
             ]
         }
         Focus::Time => {
-            let rate = timebase::rate(settings.timebase, settings.interleaved());
+            let rate = timebase::rate(settings.sample_period());
             let rate = Label::of(format_args!("{}", rate));
             [
                 cell(
@@ -683,7 +683,7 @@ struct Info {
 }
 
 /// The values of the rows of the settings list.
-fn menu_values(view: &View, info: &Info) -> [Label; menu::ROWS] {
+fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; menu::ROWS] {
     let mut values = [Label::new(); menu::ROWS];
     values[menu::BACKLIGHT] = Label::of(format_args!("{} %", backlight()));
     values[menu::SOUND] = Label::of(format_args!("{}", on_off(buzzer::sound())));
@@ -694,6 +694,15 @@ fn menu_values(view: &View, info: &Info) -> [Label; menu::ROWS] {
     values[menu::PERSISTENCE] = Label::of(format_args!(
         "{}",
         PERSISTENCE[usize::from(persistence()) % PERSISTENCE.len()].0
+    ));
+    // With one channel; half of it for each of two.
+    values[menu::RATE_LIMIT] = Label::of(format_args!(
+        "{}",
+        if settings.rate_limit {
+            "200 MS/s"
+        } else {
+            "250 MS/s"
+        }
     ));
     values[menu::ZERO] = Label::of(format_args!(
         "{}",
@@ -771,6 +780,7 @@ fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
             (persistence() + 1) % PERSISTENCE.len() as u8,
             Ordering::Relaxed,
         ),
+        ("Left" | "Right" | "Enter", menu::RATE_LIMIT) => return Some(Command::RateLimit),
         ("Enter", menu::ZERO) => return Some(Command::ZeroCalibration),
         _ => {}
     }
@@ -1136,7 +1146,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         // The list or the multimeter, whichever is where the traces
         // are, with the message over the multimeter.
         match (&mut menu, &mut meter, &mut awg) {
-            (Some(menu), ..) => menu.draw(&mut lcd, &menu_values(&view, &info)),
+            (Some(menu), ..) => menu.draw(&mut lcd, &menu_values(&view, &info, &settings)),
             (None, Some(meter), _) => {
                 meter.set_message(message_set);
                 meter.draw(&mut lcd, &dmm::status());

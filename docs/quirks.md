@@ -210,6 +210,27 @@ ON`) and not the bandwidth limit. **[G]** The ADC beyond its rate, or
 the FPGA latching its outputs too late; the stock firmware uses the
 same rates, so it has them too. Not seen at 100 MS/s for each half.
 
+The open firmware can keep each half at 100 MS/s (`Max sample rate` in
+the settings list, `ACQ:SRAT:LIM`): the time bases below 500 ns/div get
+the clock divider and the mode register of 500 ns/div, and the screen
+is made of the samples by their period of 5 ns. Seen on the same device
+at 200 ns/div with it: no code is rare, a level reads its code and the
+one or two next to it; the shortest period of the signal is 495 ns as
+it is with 250 MS/s (496 ns), and the edge that triggered is 5 ns to
+10 ns after the trigger (4 ns to 8 ns without). With both channels on
+it is 100 MS/s for each: no code of channel 1 is rare, 1.0 % of its
+samples are two or more codes from the most frequent against 3.3 % at
+125 MS/s, and the shortest period of the signal is 490 ns to 500 ns.
+
+The zero calibration with the limit on, seen on the same device with
+channel 1 at 0 V: it measures the two halves at 250 MS/s and at
+200 MS/s as without it (-2.7 and 4.1, -3.8 and 4.2 for the even and
+the odd samples) and leaves the limit on. Afterwards, at 50 mV/div,
+500 mV/div and 2 V/div: with the limit the even samples less the odd
+ones are 0.1 to 0.3 counts at 50 ns/div, 200 ns/div and 500 ns/div,
+the same at all three, and -0.2 to -0.4 at 200 ns/div without it; the
+mean is within 1.9 counts of 0 V with it and without.
+
 ## The stock application over USB
 
 Read from its code, and each seen on the device. None of this is the

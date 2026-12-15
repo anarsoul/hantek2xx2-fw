@@ -80,17 +80,17 @@ pub const fn sample_period(timebase: u8, interleaved: bool) -> u64 {
 /// A sample rate, in samples per 1000 s. Shown as "100 kS/s".
 pub struct Rate(u64);
 
-/// The sample rate of a time base, of each channel.
-pub const fn rate(timebase: u8, interleaved: bool) -> Rate {
-    Rate(1_000_000_000_000_000 / sample_period(timebase, interleaved))
+/// The sample rate of a channel whose samples are `period` ps apart.
+pub const fn rate(period: u64) -> Rate {
+    Rate(1_000_000_000_000_000 / period)
 }
 
 /// How many samples there are to a column of the screen, of which a
 /// division has 25, as a fraction: 4 from 1 us/div on, down to 1/40 at
-/// 5 ns/div.
-pub const fn samples_per_column(timebase: u8, interleaved: bool) -> (i32, i32) {
+/// 5 ns/div. `sample` is the time from one sample to the next in ps,
+/// which is not that of the time base while the sample rate is limited.
+pub const fn samples_per_column(timebase: u8, sample: u64) -> (i32, i32) {
     let column = per_division(timebase) * 40;
-    let sample = sample_period(timebase, interleaved);
     let (mut a, mut b) = (column, sample);
     while b != 0 {
         (a, b) = (b, a % b);

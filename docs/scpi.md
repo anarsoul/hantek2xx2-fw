@@ -20,7 +20,8 @@ at every time base from 5 ns/div to 50 ms/div: its period was within
 0.03 % of what was set, and the trigger at 0 s. `SYST:KEY`, with and
 without a time, and `DISP:DATA?` on a panel that is an ST7789V. "Frames", `SYST:REM`,
 `TFOR`, `CHAN<n>:BWL`, `SYST:DMM:READ?` and
-"Measurements" were run with the test signal too: a frame has the bytes
+"Measurements" were run with the test signal too, and `ACQ:SRAT:LIM` and
+`WAV:RAW?` with a PDM stream of 4 Mbit/s: a frame has the bytes
 and the preambles that `WAV:DATA?` and `WAV:PRE?` give for the same
 capture, and the measurements are those of the test signal at 1 kHz to
 1 MHz and duty cycles of 25 %, 50 % and 80 %. For the rest see
@@ -137,6 +138,7 @@ ending, as in `2Cx2`.
 | `SING` | Set the sweep to single and start. The scope stops after one triggered capture. |
 | `TRIG:STAT?` | `STOP`, `WAIT` (running, no capture for the time that one takes and 0.3 s more), `TD` (the last capture was triggered), `AUTO` (the last capture was taken without a trigger) or `RUN` (roll mode). |
 | `ACQ:SRAT?` | Sample rate of each channel in Sa/s. |
+| `ACQ:SRAT:LIM ON\|OFF` | Limit the sample rate to 200 MSa/s with one channel on and to 100 MSa/s with two. Without the limit the scope samples at 250 MSa/s and at 125 MSa/s at 200 ns/div and faster, and the ADC skips some codes at these rates: flat parts of a signal show spikes of 2 or 3 counts. With the limit the time bases from 5 ns/div to 200 ns/div have 20 % fewer points. The query answers `1` or `0`. The limit is off after `*RST`, and it is saved when the device is turned off. `Max sample rate` in the settings list does the same. |
 | `ACQ:MDEP?` | Memory depth: 3072 points for each channel. |
 | `ACQ:ROLL ON\|OFF` | Roll mode. Available from 100 ms/div on; `-221` at a faster time base. A faster time base turns it off. |
 | `TIM:MODE MAIN\|ROLL\|XY` | Display mode: Y-T, roll mode or X-Y. X-Y shows channel 2 against channel 1 and turns both channels on; turning a channel off goes back to Y-T. `ROLL` as `ACQ:ROLL ON`. |

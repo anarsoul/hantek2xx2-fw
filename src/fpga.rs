@@ -535,6 +535,12 @@ pub struct Settings {
     /// Where the trigger is on the screen, in columns right of the
     /// middle: `-POSITION_LIMIT` to `POSITION_LIMIT`.
     pub position: i16,
+    /// Each half of the ADC is clocked at 100 MS/s at the most, not at
+    /// 125 MS/s, which leaves codes out: see "At 125 MS/s a half of the
+    /// ADC leaves codes out" in `docs/quirks.md`. The time bases below
+    /// 500 ns/div have the clock of that one then, 200 MS/s with one
+    /// channel and 100 MS/s with two.
+    pub rate_limit: bool,
 }
 
 impl Settings {
@@ -571,6 +577,7 @@ impl Settings {
             force: false,
         },
         position: 0,
+        rate_limit: false,
     };
 
     /// The channel mode of the calibration: 0 with one channel on, 1 with
@@ -639,9 +646,19 @@ impl Settings {
         self.mode() == 0 && self.timebase < timebase::INTERLEAVED_BELOW
     }
 
+    /// The time base whose clock the ADC has: the one that is set, or
+    /// 500 ns/div for the faster ones while the sample rate is limited.
+    pub fn clock_timebase(&self) -> u8 {
+        if self.rate_limit {
+            self.timebase.max(timebase::FAST_BELOW)
+        } else {
+            self.timebase
+        }
+    }
+
     /// Time from one sample of a channel to the next in ps.
     pub fn sample_period(&self) -> u64 {
-        timebase::sample_period(self.timebase, self.interleaved())
+        timebase::sample_period(self.clock_timebase(), self.interleaved())
     }
 
     /// The acquisition mode register, see "Register 0e" in
@@ -649,7 +666,7 @@ impl Settings {
     /// bases need.
     fn mode_register(&self) -> u8 {
         let channels = u8::from(self.channels[0].on) << 2 | u8::from(self.channels[1].on) << 3;
-        let fast = u8::from(self.timebase < timebase::FAST_BELOW) << 1;
+        let fast = u8::from(self.clock_timebase() < timebase::FAST_BELOW) << 1;
         // Bit 0, and bit 4 or 5 for the channel that is sampled so.
         let interleaved = if self.interleaved() {
             MODE_INTERLEAVED | channels << 2
@@ -704,6 +721,9 @@ pub enum Command {
     Probe { channel: usize },
     /// The bandwidth limit on or off.
     Limit { channel: usize },
+    /// Limits the sample rate or not, `Settings::rate_limit`: the row
+    /// of the settings list.
+    RateLimit,
     /// A channel a step up or down on the screen.
     Vertical { channel: usize, up: bool },
     /// A channel to the middle of the screen.
@@ -872,6 +892,8 @@ pub enum Remote {
     ZeroClear,
     /// The auto set; refused if no channel that is on has a signal.
     AutoSet,
+    /// `Settings::rate_limit`.
+    RateLimit(bool),
     /// Puts the samples of a channel of the capture that is held into
     /// `WAVEFORM`: with the corrections, or `raw`, as the FPGA gave
     /// them.
@@ -1611,7 +1633,7 @@ impl Fpga {
             return Some(if half == 1 { [add, 0] } else { [0, add] });
         };
         let [even, odd] =
-            found[usize::from(settings.timebase >= timebase::FAST_BELOW)].map(i32::from);
+            found[usize::from(settings.clock_timebase() >= timebase::FAST_BELOW)].map(i32::from);
         // Whole counts: the difference of the two first, which is the
         // teeth on the trace, then the pair with it whose mean is the
         // nearest, which is where 0 V is.
@@ -1859,7 +1881,7 @@ impl Fpga {
     /// the acquisition mode. And the samples before and after the
     /// trigger, which are counted otherwise with the interleaved sampling.
     async fn set_timebase(&mut self) {
-        let timebase = self.settings.timebase;
+        let timebase = self.settings.clock_timebase();
         self.send(&[CLOCK[0], CLOCK[1], timebase::clock(timebase)]);
         Timer::after(CLOCK_SETTLE).await;
         self.write(REG_DIVIDER, &timebase::divider(timebase).to_le_bytes());
@@ -1992,7 +2014,8 @@ impl Fpga {
             let roll = new.roll != old.roll;
             // In the roll a move of the trigger writes nothing.
             let pre = !new.roll && new.pre_post() != old.pre_post();
-            if new.timebase != old.timebase {
+            let rate = new.rate_limit != old.rate_limit;
+            if new.timebase != old.timebase || rate {
                 self.set_timebase().await;
             } else if roll || pre {
                 self.write_pre_post();
@@ -2002,6 +2025,7 @@ impl Fpga {
             }
             start = new.channels != old.channels
                 || new.timebase != old.timebase
+                || rate
                 || trigger
                 || roll
                 || pre;
@@ -2580,7 +2604,7 @@ fn to_trace(
 ) {
     let settings = &capture.settings;
     // A column is `step` long and a sample `unit`, in the same measure.
-    let (step, unit) = timebase::samples_per_column(settings.timebase, settings.interleaved());
+    let (step, unit) = timebase::samples_per_column(settings.timebase, settings.sample_period());
     let position = i32::from(position.clamp(-POSITION_LIMIT, POSITION_LIMIT));
     // The sample that is the first of the column `middle`: the trigger,
     // or in the roll, which has none, the one after the newest, right of
@@ -2958,6 +2982,10 @@ pub async fn task(pins: Pins) {
                             new.channels[channel].limit = on;
                             Ok(())
                         }
+                        Remote::RateLimit(on) => {
+                            new.rate_limit = on;
+                            Ok(())
+                        }
                         // One capture without a trigger: the bit is
                         // taken back when it came.
                         Remote::Force => {
@@ -3181,6 +3209,21 @@ pub async fn task(pins: Pins) {
                     }
                     EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
+                Command::RateLimit => {
+                    fpga.settings.rate_limit = !fpga.settings.rate_limit;
+                    println!(
+                        "scope: sample rate limit {}, {}, clock divider {}, mode register {:02x}",
+                        fpga.settings.rate_limit,
+                        timebase::rate(fpga.settings.sample_period()),
+                        timebase::clock(fpga.settings.clock_timebase()),
+                        fpga.settings.mode_register()
+                    );
+                    if running {
+                        fpga.set_timebase().await;
+                        fpga.start();
+                    }
+                    EVENTS.send(Event::Settings(fpga.settings)).await;
+                }
                 Command::Limit { channel } => {
                     let input = &mut fpga.settings.channels[channel];
                     input.limit = !input.limit;
@@ -3270,9 +3313,9 @@ pub async fn task(pins: Pins) {
                     println!(
                         "scope: {}/div, {}, clock divider {}, sample divider {}, mode register {:02x}, pre {}",
                         timebase::name(new),
-                        timebase::rate(new, fpga.settings.interleaved()),
-                        timebase::clock(new),
-                        timebase::divider(new),
+                        timebase::rate(fpga.settings.sample_period()),
+                        timebase::clock(fpga.settings.clock_timebase()),
+                        timebase::divider(fpga.settings.clock_timebase()),
                         fpga.settings.mode_register(),
                         fpga.settings.pre_post().0
                     );

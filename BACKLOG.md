@@ -6,6 +6,14 @@ seen on a device, and write what was seen where it belongs in `docs/`.
 
 ## Not tried on a device
 
+The limit of the sample rate (`Max sample rate` in the settings list,
+`ACQ:SRAT:LIM`) was run with a PDM stream of 4 Mbit/s on CH1, see "At
+125 MS/s a half of the ADC leaves codes out" in `docs/quirks.md`. The
+row of the settings list was changed with `SYST:KEY`: `Left`, `Right`
+and `Enter` each change it, and the row and `ACQ:SRAT?` follow. It
+was there again after the device was off and on, and the zero
+calibration was run with it on.
+
 The multimeter (`src/dmm.rs`; `SYST:MODE DMM`, `CONF:...`, `MEAS?`,
 `READ?`, `SYST:DMM:PACK?`) was run with nothing at its inputs: every
 function comes up with its unit, AC and DC of the current functions as

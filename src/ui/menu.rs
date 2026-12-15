@@ -14,23 +14,25 @@ pub const BACKLIGHT: usize = 0;
 pub const SOUND: usize = 1;
 pub const TEST_SIGNAL: usize = 2;
 pub const PERSISTENCE: usize = 3;
-pub const ZERO: usize = 4;
-const SETTINGS: usize = 5;
+pub const RATE_LIMIT: usize = 4;
+pub const ZERO: usize = 5;
+const SETTINGS: usize = 6;
 /// The rows that only tell something.
-pub const FIRMWARE: usize = 5;
-pub const PROCESSOR: usize = 6;
-pub const FPGA: usize = 7;
-pub const SERIAL: usize = 8;
-pub const BATTERY: usize = 9;
-pub const UNANSWERED: usize = 10;
-pub const DROPPED: usize = 11;
-pub const ROWS: usize = 12;
+pub const FIRMWARE: usize = 6;
+pub const PROCESSOR: usize = 7;
+pub const FPGA: usize = 8;
+pub const SERIAL: usize = 9;
+pub const BATTERY: usize = 10;
+pub const UNANSWERED: usize = 11;
+pub const DROPPED: usize = 12;
+pub const ROWS: usize = 13;
 
 const NAMES: [&str; ROWS] = [
     "Backlight",
     "Sound",
     "Test signal",
     "Persistence",
+    "Max sample rate",
     "Zero calibration",
     "Firmware",
     "Processor",
@@ -46,7 +48,8 @@ const LEFT: i32 = 10;
 const NAME: usize = 17;
 const VALUE_LEFT: i32 = LEFT + NAME as i32 * CHAR_WIDTH;
 const TITLE_TOP: i32 = AREA_TOP + 4;
-const ROW_HEIGHT: i32 = 13;
+/// The font is as high: thirteen rows and the hint fit so.
+const ROW_HEIGHT: i32 = 12;
 const HINT_TOP: i32 = AREA_TOP + AREA_HEIGHT - 16;
 
 /// The top of a row. The rows that only tell something are set apart.

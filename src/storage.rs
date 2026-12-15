@@ -359,11 +359,11 @@ pub struct Saved {
 /// The version of the record of the settings: another one when what
 /// `Saved::bytes` writes changes. A record of another version is not
 /// read, and the settings are those of the start.
-const SETTINGS_VERSION: u8 = 6;
+const SETTINGS_VERSION: u8 = 7;
 const SETTINGS_BYTES: usize = 2 * INPUT_BYTES + SCOPE_BYTES + GENERATOR_BYTES;
 const INPUT_BYTES: usize = 6;
 /// The bytes after those of the inputs, to those of the generator.
-const SCOPE_BYTES: usize = 15;
+const SCOPE_BYTES: usize = 16;
 const GENERATOR_BYTES: usize = 16;
 
 impl Saved {
@@ -432,6 +432,7 @@ impl Saved {
             self.persistence,
             u8::from(self.meter),
             self.function,
+            u8::from(s.rate_limit),
         ]);
         bytes
     }
@@ -477,6 +478,7 @@ impl Saved {
             persistence,
             meter,
             function,
+            rate_limit,
         ] = bytes[2 * INPUT_BYTES..2 * INPUT_BYTES + SCOPE_BYTES]
         else {
             return None;
@@ -555,6 +557,7 @@ impl Saved {
                     force: false,
                 },
                 position,
+                rate_limit: flag(rate_limit)?,
             },
             backlight,
             sound: flag(sound)?,

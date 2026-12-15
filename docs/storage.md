@@ -102,7 +102,9 @@ on, the persistence (0 off, 1 for 1 s, 2 for 5 s, 3 infinite), whether
 the multimeter is on and its function (0 to 10: DC V, AC V, DC mV,
 resistance, continuity, diode, capacitance, DC A, AC A, DC mA, AC mA).
 Version 1 was without the persistence and version 2 without the
-multimeter; a record of them is not read.
+multimeter; a record of them is not read. Version 7 has one byte more
+after the function of the multimeter: 1 if the sample rate is limited
+(`Settings::rate_limit`).
 
 The zero calibration, version 2, 96 bytes: 40 values of 16 bits, by
 channel mode (alone, both), channel and V/div, and eight more for the

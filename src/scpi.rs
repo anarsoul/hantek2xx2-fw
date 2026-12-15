@@ -103,6 +103,7 @@ enum Cmd {
     Coupling,
     /// The bandwidth limit of a channel.
     Limit,
+    RateLimit,
     /// One capture without a trigger.
     TriggerForce,
     /// The reading of the multimeter as the screen has it.
@@ -177,7 +178,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 102] = [
+const COMMANDS: [(&str, Cmd); 103] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -206,6 +207,7 @@ const COMMANDS: [(&str, Cmd); 102] = [
     ("TIMebase:OFFSet", Cmd::TimeOffset),
     ("TIMebase:MAIN:OFFSet", Cmd::TimeOffset),
     ("ACQuire:SRATe", Cmd::SampleRate),
+    ("ACQuire:SRATe:LIMit", Cmd::RateLimit),
     ("ACQuire:MDEPth", Cmd::Depth),
     ("ACQuire:ROLL", Cmd::Roll),
     ("TIMebase:MODE", Cmd::TimeMode),
@@ -1162,6 +1164,12 @@ impl Scpi {
                 let period = settings.sample_period().max(1) as i64;
                 let rate = Sci(1_000_000_000_000_000_000 / period, -6);
                 let _ = write!(self.answer(), "{}", rate);
+            }
+            (Cmd::RateLimit, false) => {
+                remote(Remote::RateLimit(on_off(value()?)?)).await?;
+            }
+            (Cmd::RateLimit, true) => {
+                let _ = write!(self.answer(), "{}", u8::from(settings.rate_limit));
             }
             (Cmd::Depth, true) => {
                 let _ = write!(self.answer(), "{}", fpga::DEPTH);
