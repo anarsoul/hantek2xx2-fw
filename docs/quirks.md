@@ -301,7 +301,25 @@ which come up to 6 ns after the clock by the same table, is not ruled
 out.
 
 The open firmware keeps each half at 100 MS/s unless told otherwise
-(`Max sample rate` in the settings list, `ACQ:SRAT:LIM`): the time bases below 500 ns/div get
+(`Max sample rate` in the settings list, `ACQ:SRAT:LIM`, `ACQ:SRAT:MAX`).
+For the -40 it has a third limit, 76.9 MS/s: each half at 500 MHz / 13,
+38.5 MS/s, the fastest at or below 40 MS/s that whole dividers of
+500 MHz give (`c8 07` 12, register `0f` 0). Every time base whose clock
+is faster, 2 us/div and below, gets that clock then. Seen on a 2D42
+with a sine of 1 MHz from its generator on CH1, at every time base
+from 5 ns/div to 10 us/div with one channel and with two: `ACQ:SRAT?`
+says 76.9 MS/s (one channel, below 1 us/div), 38.5 MS/s (two channels,
+and one from 1 us/div to 2 us/div) and 20 MS/s and 10 MS/s at 5 us/div
+and 10 us/div as without the limit, and the frequency measured from the
+captures is 1000.0 kHz within 0.3 kHz at all of them, so `c8 07` 12 is
+taken and the period is right. The keys of the settings list step
+through the three limits as meant. That 2D42 has single samples 3
+counts above a flat level, about one in a thousand, at 5 MS/s as at
+every rate and with the stock firmware too: the limit does not take
+them away (4.3 in a thousand at 38.5 MS/s, 2.5 at 100 MS/s, on one
+level at 1 us/div). Which grade of the AD9288 it has was not read from
+the part. With the limit of
+200 MS/s the time bases below 500 ns/div get
 the clock divider and the mode register of 500 ns/div, and the screen
 is made of the samples by their period of 5 ns. Seen on the same device
 at 200 ns/div with it: no code is rare, a level reads its code and the

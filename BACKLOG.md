@@ -47,6 +47,14 @@ are a host with Windows or macOS, a scope without a serial number, a D
 model, and an FPGA that does not answer, where USB is to come up after
 5 s without the serial number.
 
+The limit of 76.9 MS/s (`RateLimit::Grade40`, the third value of `Max
+sample rate`, `ACQ:SRAT:MAX`), for the -40 grade of the AD9288, was run
+on a 2D42, see "At 125 MS/s a half of the ADC leaves codes out" in
+`docs/quirks.md`. Not tried: the setting being there again after the
+device was off; the zero calibration with it, which measures the
+interleaved halves at 250 and 200 MS/s only, so 76.9 MS/s uses the
+correction of 200 MS/s.
+
 The limit of the sample rate (`Max sample rate` in the settings list,
 `ACQ:SRAT:LIM`) was run with a PDM stream of 4 Mbit/s on CH1, see "At
 125 MS/s a half of the ADC leaves codes out" in `docs/quirks.md`. The
