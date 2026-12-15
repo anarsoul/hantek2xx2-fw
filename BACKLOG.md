@@ -359,9 +359,10 @@ the rates. Not tried:
   written again, since a single sweep started while stopped gave the
   capture of before at 200 us/div; 72 such sweeps were right after
   that.
-- A write of a register other than `06` and `08` that is not heard is
-  not found out, see "A write may not be heard either" in
-  `docs/quirks.md`.
+- Every write to the FPGA is sent twice, see "A write may not be heard
+  either" in `docs/quirks.md`. That it helps was not measured for the
+  input stages and for the amplitude, the offset and the table of the
+  generator, which need a D model.
 - The line of the console once a second still has `first edge` and
   `even less odd`, which were for finding out the interleaved sampling.
 - OpenOSC Panel (https://fyfar.github.io/openosc-panel/) does not find

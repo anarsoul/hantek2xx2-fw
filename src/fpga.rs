@@ -1741,12 +1741,28 @@ impl Fpga {
         self.cs.set_high();
     }
 
-    /// Writes a register of 1 to 4 bytes, low byte first.
+    /// The same frame twice. Seen on a device: the FPGA does not hear
+    /// one write in 214, and not one of 284000 that were sent twice was
+    /// lost, see "A write may not be heard either" in `docs/quirks.md`.
+    /// Not for what does something each time it is heard, as a start.
+    fn send_twice(&mut self, frame: &[u8]) {
+        self.send(frame);
+        self.send(frame);
+    }
+
+    /// Writes a register of 1 to 4 bytes, low byte first. Not the start,
+    /// see `write_start`.
     fn write(&mut self, reg: u8, value: &[u8]) {
         let mut frame = [WRITE, reg, 0, 0, 0, 0];
         frame[2..2 + value.len()].copy_from_slice(value);
-        self.send(&frame[..2 + value.len()]);
+        self.send_twice(&frame[..2 + value.len()]);
         self.wrote = true;
+    }
+
+    /// Writes register `17`, once: every write of it starts an
+    /// acquisition, and `start` sees by the status whether it was heard.
+    fn write_start(&mut self, value: u8) {
+        self.send(&[WRITE, REG_START, value]);
     }
 
     /// One frame that reads: the head, then `value` clocked in with `ff`
@@ -1885,15 +1901,17 @@ impl Fpga {
     }
 
     /// Writes one period of the wave: 16 bits a sample, the high byte
-    /// first, negated.
+    /// first, negated. Twice, as `send_twice` does.
     fn write_table(&mut self) {
         let signal = self.signal();
-        self.cs.set_low();
-        let _ = self.spi.blocking_write(&WAVE_TABLE);
-        for i in 0..awg::SAMPLES {
-            let _ = self.spi.blocking_write(&signal.table_bytes(i));
+        for _ in 0..2 {
+            self.cs.set_low();
+            let _ = self.spi.blocking_write(&WAVE_TABLE);
+            for i in 0..awg::SAMPLES {
+                let _ = self.spi.blocking_write(&signal.table_bytes(i));
+            }
+            self.cs.set_high();
         }
-        self.cs.set_high();
     }
 
     /// Tells the screen and the remote control what there is of a
@@ -1959,7 +1977,7 @@ impl Fpga {
     /// trigger, which are counted otherwise with the interleaved sampling.
     async fn set_timebase(&mut self) {
         let timebase = self.settings.clock_timebase();
-        self.send(&[CLOCK[0], CLOCK[1], timebase::clock(timebase)]);
+        self.send_twice(&[CLOCK[0], CLOCK[1], timebase::clock(timebase)]);
         Timer::after(CLOCK_SETTLE).await;
         self.write(REG_DIVIDER, &timebase::divider(timebase).to_le_bytes());
         self.write(REG_MODE, &[self.settings.mode_register()]);
@@ -2164,7 +2182,7 @@ impl Fpga {
         // was always heard, so such a start is written once more, see
         // `START_HEARD`.
         self.unsure = self.wrote;
-        self.write(REG_START, &[u8::from(auto) | roll]);
+        self.write_start(u8::from(auto) | roll);
         // Seen on a device: one that has nothing written before it is
         // not heard either, about once in two hundred, as a read is not
         // answered. The capture of before then stays complete in the
@@ -2179,7 +2197,7 @@ impl Fpga {
                 break;
             }
             self.counters.unheard += 1;
-            self.write(REG_START, &[u8::from(auto) | roll]);
+            self.write_start(u8::from(auto) | roll);
         }
         self.wrote = false;
     }

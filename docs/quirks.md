@@ -34,11 +34,34 @@ register ten times a second and writing nothing: 6 transfers of 607 not
 answered, 3 of 434 in another run. So it is not something the stock
 application does, and not a matter of how busy the FPGA is with writes.
 
-Not tried: a slower SPI clock than the stock 18 MHz, another SPI mode, a
-gap between the command bytes and the data. Whether the FPGA misses the
-falling edge of the chip select or the first clock is not known. These are
-the first things to try with a firmware of one's own, with a logic
-analyser on the four wires.
+Nothing that was tried on the processor's side changes it. Seen with the
+open firmware on a 2C72, frames of `WAV:FRAM?` with one channel on, for
+each row 4000 at 5 ns/div, 4000 at 2 us/div and 2000 at 1 ms/div:
+
+| What was other | Reads not answered | Starts not heard, of 10000 |
+| --- | --- | --- |
+| Nothing: 18 MHz, no gaps, pins at 50 MHz | 306 of 58360 | 54 |
+| 1 us with PA4 high before the start | 263 of 58306 | 43 |
+| 5 us | 286 of 58333 | 47 |
+| 20 us | 283 of 58324 | 41 |
+| SPI at 9 MHz | 278 of 58309 | 43 |
+| SPI at 4.5 MHz | 252 of 58304 | 58 |
+| 5 us between the command bytes and the data | 277 of 58314 | 43 |
+| PA4, PA5 and PA7 with the drive of 10 MHz | 276 of 58323 | 47 |
+| The same, 2 MHz | 302 of 58338 | 49 |
+| Nothing, once more at the end | 287 of 58342 | 55 |
+
+The rows differ by no more than chance. All together it is 2810 of
+583253 reads and 480 of 100000 starts, which is one in 208 for both. No
+read was given up after its retries, and no frame was the one before.
+A slower clock only costs time: with one channel 64 frames a second at
+2 us/div are 58 at 9 MHz and 50 at 4.5 MHz. So the clock stays at
+18 MHz without gaps, and the retries stay.
+
+Not tried: another SPI mode, and a logic analyser on the four wires.
+**[G]** That the clock, its edges and the length of the transfer do not
+matter speaks for the FPGA missing the chip select, or being busy with
+something of its own for a moment, and not for bits read wrong.
 
 What comes of an unanswered read depends on which one it is:
 
@@ -78,10 +101,47 @@ that, 8000 captures in a row were all good.
 
 ### 2. A write may not be heard either
 
-Not shown, but likely. Writes (`a8`) go the same way as reads, and the
-FPGA has no register to read a written value back from, so a write that
-was not heard is not noticed. Two things seen on the device would be
-explained by it:
+One write in 214 is not heard, as one read in 208 is not answered (the
+table in 1). Writes (`a8`) go the same way as reads, and the FPGA has no
+register to read a written value back from, so a write that was not heard
+is not noticed. **Sent twice, one after the other, none was lost.**
+
+Seen with the open firmware on a 2C72, a build for this test alone: a
+register is written in turn with two values that a capture tells apart,
+and a capture is looked at after each write, up to four times over 60 ms
+before the write counts as lost. "With omissions" has every hundredth
+write left out on purpose, all 360 of which were found, and the others
+written once.
+
+| Register | Values | With omissions, lost | Once, lost | Twice, lost | Twice, 100 us between, lost |
+| --- | --- | --- | --- | --- | --- |
+| `0a`, offset of channel 1 | a division down and up | 22 of 4950 | 96 of 20000 | 0 of 20000 | 0 of 20000 |
+| `02`, trigger | rising, falling | 29 of 4950 | 90 of 20000 | 0 of 20000 | 0 of 20000 |
+| `06`, `pre` | 1536, 512 | 36 of 4950 | 80 of 20000 | 0 of 20000 | 0 of 20000 |
+| `08`, `bak` | 1536, 512 | 31 of 4950 | 86 of 20000 | 0 of 20000 | 0 of 20000 |
+| `0f`, divider | 50 MS/s, 20 MS/s | 19 of 4950 | 93 of 20000 | 0 of 20000 | 0 of 20000 |
+| `0e`, mode | one channel, both | 25 of 4950 | 90 of 20000 | 0 of 20000 | 0 of 20000 |
+| `18`, frequency of the generator | 100 kHz, 250 kHz | 25 of 4950 | 96 of 20000 | 0 of 20000 | 0 of 20000 |
+| `c8`, clock divider | 4, 49 | 0 of 990 | 13 of 2000 | 0 of 2000 | 0 of 2000 |
+
+Together 831 of 177640 writes that were sent once were lost, and 0 of
+284000 sent twice. Were the two of a pair lost independently of each
+other, some six of those would have been. **[G]** So whatever makes the
+FPGA miss a transfer does not last until the next one, which begins
+within microseconds. A lost write never took effect later either: it is
+lost, not late. Not measured: `00` and `01`, the input stages, `1c` and
+`1e` and the table of the generator.
+
+So the open firmware sends every write twice (`Fpga::write`), but for
+register `17`, which starts an acquisition each time and has its own
+check, below. Seen with it on the same 2C72, over the remote control:
+3000 times another frequency of the test signal and another offset, every
+second time with another time base, and 1500 times another trigger level,
+register `03`, each looked at in a capture or the state of the trigger;
+none was lost. Some forty would have been, were each sent once.
+
+Two things seen on the device with the stock application would be
+explained by lost writes:
 
 - **Captures that count up**: every sample one more than the one before,
   through all values and round again. They came for a while, one in three
@@ -104,19 +164,25 @@ explained by it:
   capture takes 12 us. So the firmware reads the status after every
   start and writes the start again if the bit is still there
   (`Fpga::start`, counted as `starts unheard` on the console): 0 of 4000
-  frames were the one before with that.
+  frames were the one before with that, and 0 of 100000 in the runs of
+  the table in 1. A gap after the read of the capture, 1 us to 20 us,
+  makes no difference, so it is not that the FPGA needs time after it.
 
-That the first two come from writes that were not heard is a guess. A firmware of
-one's own can test it: write register `0e` twice at each restart and see
-whether the every-second-byte captures go away.
+That the first two come from writes that were not heard is a guess. For
+the second it is a good one: the write of register `0e` is lost as often
+as the others, see the table.
 
 **A new firmware** should in any case:
 
 - Check each capture of a single channel for zeros in every second byte
   and drop it. `hanteker_gui` does that today, for both firmwares.
-- Write a register again when in doubt: the writes are idempotent, except
-  the two that have side effects, the input stages (relay pulses, below)
-  and register `17`, which starts an acquisition.
+- Send every write twice, right after each other. The writes are
+  idempotent, except register `17`, which starts an acquisition: send
+  that once and read the status to see whether it was heard. The
+  input stages can be sent twice too: the same value again leaves the
+  coil of the relay as it is. Heard on the device: one click for a new
+  V/div, 2 s apart for twelve of them, and the mean of the signal was
+  right after each.
 
 ### 3. A restart needs the relays pulsed
 
