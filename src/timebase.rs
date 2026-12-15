@@ -70,10 +70,11 @@ pub const fn divider(timebase: u8) -> u32 {
     }
 }
 
-/// Time from one sample of a channel to the next in ps; half of it with
-/// the interleaved sampling of one channel.
-pub const fn sample_period(timebase: u8, interleaved: bool) -> u64 {
-    let period = 2000 * (clock(timebase) as u64 + 1) * (divider(timebase) as u64 + 1);
+/// Time from one sample of a channel to the next in ps with the two
+/// dividers of the clock, `clock` and `divider`; half of it with the
+/// interleaved sampling of one channel.
+pub const fn period(clock: u8, divider: u32, interleaved: bool) -> u64 {
+    let period = 2000 * (clock as u64 + 1) * (divider as u64 + 1);
     if interleaved { period / 2 } else { period }
 }
 

@@ -880,14 +880,7 @@ fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; m
     // With one channel; half of it for each of two. 250 MS/s is more
     // than any grade of the AD9288 is made for, see "At 125 MS/s a half
     // of the ADC leaves codes out" in `docs/quirks.md`.
-    values[menu::RATE_LIMIT] = Label::of(format_args!(
-        "{}",
-        if settings.rate_limit {
-            "200 MS/s"
-        } else {
-            "250 MS/s (over spec)"
-        }
-    ));
+    values[menu::RATE_LIMIT] = Label::of(format_args!("{}", settings.rate_limit.name()));
     values[menu::ZERO] = Label::of(format_args!(
         "{}",
         match (view.state, info.zero) {
@@ -964,7 +957,24 @@ fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
             (persistence() + 1) % PERSISTENCE.len() as u8,
             Ordering::Relaxed,
         ),
-        ("Left" | "Right" | "Enter", menu::RATE_LIMIT) => return Some(Command::RateLimit),
+        ("Left", menu::RATE_LIMIT) => {
+            return Some(Command::RateLimit {
+                slower: false,
+                round: false,
+            });
+        }
+        ("Right", menu::RATE_LIMIT) => {
+            return Some(Command::RateLimit {
+                slower: true,
+                round: false,
+            });
+        }
+        ("Enter", menu::RATE_LIMIT) => {
+            return Some(Command::RateLimit {
+                slower: true,
+                round: true,
+            });
+        }
         ("Enter", menu::ZERO) => return Some(Command::ZeroCalibration),
         ("Enter", menu::RESET) => {
             if menu.confirm_reset() {

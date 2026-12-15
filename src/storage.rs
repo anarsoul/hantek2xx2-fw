@@ -22,7 +22,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
 use crate::awg::{Generator, Wave};
 use crate::cursors::{self, Cursors};
-use crate::fpga::{self, Coupling, Input, Settings, Slope, Sweep, Trigger};
+use crate::fpga::{self, Coupling, Input, RateLimit, Settings, Slope, Sweep, Trigger};
 use crate::println;
 use crate::record::{self, HEADER, LONGEST, PAGE, Page, SIGNATURE};
 use crate::timebase;
@@ -346,7 +346,7 @@ impl Saved {
             persistence: self.persistence,
             meter: u8::from(self.meter),
             function: self.function,
-            rate_limit: u8::from(s.rate_limit),
+            rate_limit: s.rate_limit.index(),
             cursor_mode: self.cursors.mode.index(),
             cursor_x: self.cursors.x,
             cursor_y: self.cursors.y.map(|y| y as i8),
@@ -437,7 +437,7 @@ impl Saved {
             } else {
                 start.settings.position
             },
-            rate_limit: flag(r.rate_limit).unwrap_or(start.settings.rate_limit),
+            rate_limit: RateLimit::from_index(r.rate_limit).unwrap_or(start.settings.rate_limit),
         };
         // The numbers of the generator go together, and so do those of
         // the cursors.

@@ -119,8 +119,10 @@ the multimeter is on and its function (0 to 10: DC V, AC V, DC mV,
 resistance, continuity, diode, capacitance, DC A, AC A, DC mA, AC mA).
 Version 1 was without the persistence and version 2 without the
 multimeter; a record of them is not read. Version 7 has one byte more
-after the function of the multimeter: 1 if the sample rate is limited
-(`Settings::rate_limit`). Version 8 has seven bytes more after that,
+after the function of the multimeter: the limit of the sample rate
+(`Settings::rate_limit`), 0 for none, 1 for 200 MS/s, 2 for 76.9 MS/s.
+Builds before the third value read 2 as a byte that cannot be set and
+take the default, 200 MS/s. Version 8 has seven bytes more after that,
 for the cursors: which are on (0 none, 1 time, 2 voltage, 3 both), the
 columns of time cursors A and B from the middle of the grid (two bytes
 each) and the counts of voltage cursors A and B above it (one byte

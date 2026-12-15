@@ -18,7 +18,7 @@ use embassy_time::{Duration, Instant, Timer};
 
 use crate::awg::{Parameter, Wave};
 use crate::dmm::{self, Function};
-use crate::fpga::{self, Coupling, GeneratorSet, Refused, Remote, Slope, State, Sweep};
+use crate::fpga::{self, Coupling, GeneratorSet, RateLimit, Refused, Remote, Slope, State, Sweep};
 use crate::reduce::{Mode, Reduction};
 use crate::ui;
 use crate::{buzzer, cursors, keys, lcd, measure, timebase, usb};
@@ -114,6 +114,7 @@ enum Cmd {
     /// The bandwidth limit of a channel.
     Limit,
     RateLimit,
+    MaxRate,
     /// One capture without a trigger.
     TriggerForce,
     /// The reading of the multimeter as the screen has it.
@@ -208,7 +209,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 118] = [
+const COMMANDS: [(&str, Cmd); 119] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -242,6 +243,7 @@ const COMMANDS: [(&str, Cmd); 118] = [
     ("TRIGger:POSition", Cmd::TriggerPosition),
     ("ACQuire:SRATe", Cmd::SampleRate),
     ("ACQuire:SRATe:LIMit", Cmd::RateLimit),
+    ("ACQuire:SRATe:MAXimum", Cmd::MaxRate),
     ("ACQuire:MDEPth", Cmd::Depth),
     ("ACQuire:ROLL", Cmd::Roll),
     ("TIMebase:MODE", Cmd::TimeMode),
@@ -1423,10 +1425,29 @@ impl Scpi {
                 let _ = write!(self.answer(), "{}", rate);
             }
             (Cmd::RateLimit, false) => {
-                remote(Remote::RateLimit(on_off(value()?)?)).await?;
+                let limit = if on_off(value()?)? {
+                    RateLimit::Grade100
+                } else {
+                    RateLimit::Off
+                };
+                remote(Remote::RateLimit(limit)).await?;
             }
             (Cmd::RateLimit, true) => {
-                let _ = write!(self.answer(), "{}", u8::from(settings.rate_limit));
+                let on = settings.rate_limit != RateLimit::Off;
+                let _ = write!(self.answer(), "{}", u8::from(on));
+            }
+            (Cmd::MaxRate, false) => {
+                // The fastest limit that is not above the rate asked
+                // for; the slowest one if all are.
+                let asked = number(value()?, &[], 0)?;
+                let limit = RateLimit::ALL
+                    .into_iter()
+                    .find(|l| l.max_rate() <= asked)
+                    .unwrap_or(RateLimit::Grade40);
+                remote(Remote::RateLimit(limit)).await?;
+            }
+            (Cmd::MaxRate, true) => {
+                let _ = write!(self.answer(), "{}", Sci(settings.rate_limit.max_rate(), 0));
             }
             (Cmd::Depth, true) => {
                 let _ = write!(self.answer(), "{}", fpga::DEPTH);

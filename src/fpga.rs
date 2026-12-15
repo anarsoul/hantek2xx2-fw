@@ -585,6 +585,69 @@ struct Layout {
     step: usize,
 }
 
+/// How fast each half of the ADC may be clocked, by the grades of the
+/// AD9288: the maximum conversion rate of a half is 100 MS/s for the
+/// AD9288BST-100, 80 MS/s for the -80 and 40 MS/s for the -40. See "At
+/// 125 MS/s a half of the ADC leaves codes out" in `docs/quirks.md`. A
+/// time base whose clock is faster gets the one of the limit: 500 MHz
+/// divided by `least_division` or more.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RateLimit {
+    /// No limit: 125 MS/s for each half below 500 ns/div, as the stock
+    /// firmware does, which is over every grade.
+    Off,
+    /// 100 MS/s for each half, the -100: 200 MS/s with one channel.
+    Grade100,
+    /// 38.5 MS/s for each half (500 MHz / 13), under the 40 MS/s of the
+    /// -40: 76.9 MS/s with one channel. 500 MHz divided by a whole
+    /// number has no 40 MS/s.
+    Grade40,
+}
+
+impl RateLimit {
+    /// In the order of the settings list, the fastest first. The index
+    /// is what `storage` saves: 0 and 1 are what a flag of on and off
+    /// was before `Grade40` came.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Grade100, Self::Grade40];
+
+    pub fn index(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_index(index: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(index)).copied()
+    }
+
+    /// The least that the 500 MHz clock is divided by, both dividers
+    /// together, for a half of the ADC.
+    const fn least_division(self) -> u32 {
+        match self {
+            Self::Off => 1,
+            Self::Grade100 => 5,
+            Self::Grade40 => 13,
+        }
+    }
+
+    /// The highest sample rate with one channel, in S/s: 500 MHz over
+    /// the least division, twice that with the interleaved sampling, and
+    /// 250 MS/s without a limit, the fastest time base.
+    pub const fn max_rate(self) -> i64 {
+        match self {
+            Self::Off => 250_000_000,
+            _ => 1_000_000_000 / self.least_division() as i64,
+        }
+    }
+
+    /// The highest sample rate with one channel, as text.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "250 MS/s (over spec)",
+            Self::Grade100 => "200 MS/s",
+            Self::Grade40 => "76.9 MS/s",
+        }
+    }
+}
+
 /// What can be set of the scope.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -602,12 +665,12 @@ pub struct Settings {
     /// Where the trigger is on the screen, in columns right of the
     /// middle: `-POSITION_LIMIT` to `POSITION_LIMIT`.
     pub position: i16,
-    /// Each half of the ADC is clocked at 100 MS/s at the most, not at
-    /// 125 MS/s, which leaves codes out: see "At 125 MS/s a half of the
-    /// ADC leaves codes out" in `docs/quirks.md`. The time bases below
-    /// 500 ns/div have the clock of that one then, 200 MS/s with one
-    /// channel and 100 MS/s with two.
-    pub rate_limit: bool,
+    /// How fast each half of the ADC may be clocked. `Grade100`, the
+    /// default, keeps it at 100 MS/s, not at 125 MS/s, which leaves codes
+    /// out: the time bases below 500 ns/div have the clock of that one
+    /// then, 200 MS/s with one channel and 100 MS/s with two. `Grade40`
+    /// keeps it at 38.5 MS/s, from 2 us/div down.
+    pub rate_limit: RateLimit,
 }
 
 impl Settings {
@@ -644,7 +707,7 @@ impl Settings {
             force: false,
         },
         position: 0,
-        rate_limit: true,
+        rate_limit: RateLimit::Grade100,
     };
 
     /// The channel mode of the calibration: 0 with one channel on, 1 with
@@ -713,19 +776,32 @@ impl Settings {
         self.mode() == 0 && self.timebase < timebase::INTERLEAVED_BELOW
     }
 
-    /// The time base whose clock the ADC has: the one that is set, or
-    /// 500 ns/div for the faster ones while the sample rate is limited.
-    pub fn clock_timebase(&self) -> u8 {
-        if self.rate_limit {
-            self.timebase.max(timebase::FAST_BELOW)
+    /// The two dividers of the clock, what is written with `c8 07` and
+    /// to register `0f`: those of the time base, or, where they would
+    /// clock a half of the ADC faster than `rate_limit` lets it, the
+    /// divider of the limit and no second one. With `Grade100` that is
+    /// the clock of 500 ns/div.
+    pub fn clock(&self) -> (u8, u32) {
+        let clock = timebase::clock(self.timebase);
+        let divider = timebase::divider(self.timebase);
+        let least = self.rate_limit.least_division();
+        if (u32::from(clock) + 1) * (divider + 1) < least {
+            ((least - 1) as u8, 0)
         } else {
-            self.timebase
+            (clock, divider)
         }
+    }
+
+    /// The fastest clock, that of the time bases below 500 ns/div, for
+    /// which bit 1 of the acquisition mode register is set.
+    fn fast(&self) -> bool {
+        self.clock().0 < timebase::clock(timebase::FAST_BELOW)
     }
 
     /// Time from one sample of a channel to the next in ps.
     pub fn sample_period(&self) -> u64 {
-        timebase::sample_period(self.clock_timebase(), self.interleaved())
+        let (clock, divider) = self.clock();
+        timebase::period(clock, divider, self.interleaved())
     }
 
     /// The acquisition mode register, see "Register 0e" in
@@ -733,7 +809,7 @@ impl Settings {
     /// bases need.
     fn mode_register(&self) -> u8 {
         let channels = u8::from(self.channels[0].on) << 2 | u8::from(self.channels[1].on) << 3;
-        let fast = u8::from(self.clock_timebase() < timebase::FAST_BELOW) << 1;
+        let fast = u8::from(self.fast()) << 1;
         // Bit 0, and bit 4 or 5 for the channel that is sampled so.
         let interleaved = if self.interleaved() {
             MODE_INTERLEAVED | channels << 2
@@ -788,9 +864,11 @@ pub enum Command {
     Probe { channel: usize },
     /// The bandwidth limit on or off.
     Limit { channel: usize },
-    /// Limits the sample rate or not, `Settings::rate_limit`: the row
-    /// of the settings list.
-    RateLimit,
+    /// The next limit of the sample rate, `Settings::rate_limit`, in the
+    /// order of `RateLimit::ALL`: the slower one, the faster one, or the
+    /// slower one and round again after the last (`Enter`). The row of
+    /// the settings list.
+    RateLimit { slower: bool, round: bool },
     /// A channel a step up or down on the screen.
     Vertical { channel: usize, up: bool },
     /// A channel to the middle of the screen.
@@ -965,7 +1043,7 @@ pub enum Remote {
     /// The auto set; refused if no channel that is on has a signal.
     AutoSet,
     /// `Settings::rate_limit`.
-    RateLimit(bool),
+    RateLimit(RateLimit),
     /// Puts the samples of a channel of the capture that is held into
     /// `WAVEFORM`: with the corrections, or `raw`, as the FPGA gave
     /// them.
@@ -1707,8 +1785,7 @@ impl Fpga {
             let (half, add) = self.calibration.as_ref()?.interleave(ch)?;
             return Some(if half == 1 { [add, 0] } else { [0, add] });
         };
-        let [even, odd] =
-            found[usize::from(settings.clock_timebase() >= timebase::FAST_BELOW)].map(i32::from);
+        let [even, odd] = found[usize::from(!settings.fast())].map(i32::from);
         // Whole counts: the difference of the two first, which is the
         // teeth on the trace, then the pair with it whose mean is the
         // nearest, which is where 0 V is.
@@ -1976,10 +2053,10 @@ impl Fpga {
     /// the acquisition mode. And the samples before and after the
     /// trigger, which are counted otherwise with the interleaved sampling.
     async fn set_timebase(&mut self) {
-        let timebase = self.settings.clock_timebase();
-        self.send_twice(&[CLOCK[0], CLOCK[1], timebase::clock(timebase)]);
+        let (clock, divider) = self.settings.clock();
+        self.send_twice(&[CLOCK[0], CLOCK[1], clock]);
         Timer::after(CLOCK_SETTLE).await;
-        self.write(REG_DIVIDER, &timebase::divider(timebase).to_le_bytes());
+        self.write(REG_DIVIDER, &divider.to_le_bytes());
         self.write(REG_MODE, &[self.settings.mode_register()]);
         self.write_pre_post();
     }
@@ -3374,13 +3451,22 @@ pub async fn task(pins: Pins) {
                     }
                     EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
-                Command::RateLimit => {
-                    fpga.settings.rate_limit = !fpga.settings.rate_limit;
+                Command::RateLimit { slower, round } => {
+                    let last = RateLimit::ALL.len() as u8 - 1;
+                    let now = fpga.settings.rate_limit.index();
+                    let next = match (slower, round) {
+                        (true, true) if now == last => 0,
+                        (true, _) => (now + 1).min(last),
+                        (false, _) => now.saturating_sub(1),
+                    };
+                    fpga.settings.rate_limit =
+                        RateLimit::from_index(next).unwrap_or(RateLimit::Grade100);
                     println!(
-                        "scope: sample rate limit {}, {}, clock divider {}, mode register {:02x}",
-                        fpga.settings.rate_limit,
+                        "scope: max sample rate {}, now {}, clock divider {}, sample divider {}, mode register {:02x}",
+                        fpga.settings.rate_limit.name(),
                         timebase::rate(fpga.settings.sample_period()),
-                        timebase::clock(fpga.settings.clock_timebase()),
+                        fpga.settings.clock().0,
+                        fpga.settings.clock().1,
                         fpga.settings.mode_register()
                     );
                     if running {
@@ -3479,8 +3565,8 @@ pub async fn task(pins: Pins) {
                         "scope: {}/div, {}, clock divider {}, sample divider {}, mode register {:02x}, pre {}",
                         timebase::name(new),
                         timebase::rate(fpga.settings.sample_period()),
-                        timebase::clock(fpga.settings.clock_timebase()),
-                        timebase::divider(fpga.settings.clock_timebase()),
+                        fpga.settings.clock().0,
+                        fpga.settings.clock().1,
                         fpga.settings.mode_register(),
                         fpga.settings.pre_post().0
                     );
