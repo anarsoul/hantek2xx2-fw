@@ -59,6 +59,13 @@ impl Strip {
         }
     }
 
+    /// The first `len` pixels as memory for something else than a
+    /// strip. For one that the DMA is not sending; `start` begins it
+    /// anew before it is drawn.
+    pub fn scratch(&mut self, len: usize) -> &mut [u16] {
+        &mut self.pixels[..len]
+    }
+
     /// Begins the strip whose first column is `x`, all of one colour.
     pub fn start(&mut self, x: i32, colour: Rgb565) {
         self.x = x;

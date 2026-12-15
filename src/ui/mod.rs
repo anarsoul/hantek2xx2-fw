@@ -1417,16 +1417,18 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             // from the bottom, the low byte of a pixel first. Nothing
             // else is drawn meanwhile, and no key is heard.
             Event::Screen => {
-                let mut pixels = [0u16; lcd::WIDTH as usize];
-                let mut bytes = [0u8; 2 * lcd::WIDTH as usize];
+                let row = scope.row();
                 for y in (0..lcd::HEIGHT).rev() {
-                    lcd.read_row(y, &mut pixels);
-                    for (pair, pixel) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(pixels) {
-                        *pair = pixel.to_le_bytes();
+                    lcd.read_row(y, row);
+                    for pixel in row.iter_mut() {
+                        *pixel = pixel.to_le();
                     }
+                    // SAFETY: two bytes are in every `u16`, and any
+                    // byte is a `u8`.
+                    let bytes = unsafe { row.align_to::<u8>().1 };
                     // A host that does not take a row will not take the
                     // rest either, and the screen stands still for it.
-                    if !usb::reply(&bytes).await {
+                    if !usb::reply(bytes).await {
                         break;
                     }
                 }

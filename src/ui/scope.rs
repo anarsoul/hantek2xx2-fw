@@ -637,6 +637,13 @@ impl Scope {
         self.afterglow.of = None;
     }
 
+    /// Memory for a row of the screen, in the strip that was not sent
+    /// last, which nothing needs between two redraws: for the picture
+    /// of the screen, which the RAM has no buffer of its own for.
+    pub fn row(&mut self) -> &mut [u16] {
+        self.strips[self.next].scratch(crate::lcd::WIDTH as usize)
+    }
+
     /// The measurements that are shown.
     pub fn measured(&self) -> Measurements {
         self.measured

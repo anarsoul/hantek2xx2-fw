@@ -21,6 +21,16 @@ the cursors is not known. They were there again after the device was
 off and on. A held arrow moves 84 pixels in 3 s where 114 were meant,
 the redraws between the steps taking their time.
 
+The RAM that was freed (`fpga::Picture`, `fpga::shown()`, the rows of
+a screen picture in a strip) was run on a 2C72: the traces, the
+measurements, the X-Y mode entered and left while running and while
+stopped, the persistence, pictures of the scope, the settings list
+and the multimeter, the auto set, and 2264 frames of `WAV:FRAM?` in
+the remote mode without one repeated or left out. `SYST:STAC?` said
+9008 after these runs, of 14876 bytes of stack. Not tried: the means
+of the measurements with a signal that changes, and the zero
+calibration.
+
 The strings of the USB device descriptor (`usb::identify`): not tried
 are a host with Windows or macOS, a scope without a serial number, a D
 model, and an FPGA that does not answer, where USB is to come up after
