@@ -302,7 +302,16 @@ out.
 
 The open firmware keeps each half at 100 MS/s unless told otherwise
 (`Max sample rate` in the settings list, `ACQ:SRAT:LIM`, `ACQ:SRAT:MAX`).
-For the -40 it has a third limit, 76.9 MS/s: each half at 500 MHz / 13,
+For the -80 it has a limit of 142.9 MS/s: each half at 500 MHz / 7,
+71.4 MS/s, the fastest at or below 80 MS/s (`c8 07` 6, register `0f`
+0), for every time base of 1 us/div and faster. Seen on a 2C72 with
+the test signal at 1 MHz on CH1, from 5 ns/div to 5 us/div with one
+channel and with two: `ACQ:SRAT?` says 142.9 MS/s (one channel, below
+1 us/div) and 71.4 MS/s (two channels, and one at 1 us/div), and the
+frequency measured from the captures is 1 MHz within 0.02 % at all of
+them, so `c8 07` 6 is taken. The same run had all four limits give the
+rates they should, and 1 MHz within 0.02 % with each.
+For the -40 it has one more limit, 76.9 MS/s: each half at 500 MHz / 13,
 38.5 MS/s, the fastest at or below 40 MS/s that whole dividers of
 500 MHz give (`c8 07` 12, register `0f` 0). Every time base whose clock
 is faster, 2 us/div and below, gets that clock then. Seen on a 2D42

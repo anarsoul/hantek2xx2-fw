@@ -21,10 +21,12 @@ Oscilloscope:
   and 100 MS/s with two. `Max sample rate` in the settings list allows
   250 MS/s and 125 MS/s, as the stock firmware uses. That is above the
   rated speed of the ADC, and flat parts of a signal can show spikes of
-  2 or 3 counts. For a scope with the 40 MS/s grade of the ADC, the
-  same setting limits the rate to 76.9 MS/s with one channel and
-  38.5 MS/s with two, from 2 us/div down. The scope scans from 100 ms/div on, and has a
-  roll mode and an X-Y mode.
+  2 or 3 counts. The ADC, an AD9288, is made in grades of 100, 80 and
+  40 MS/s for each channel. For a scope with a slower grade, the same
+  setting limits the rate to 142.9 MS/s with one channel and 71.4 MS/s
+  with two (80 MS/s grade), or to 76.9 MS/s and 38.5 MS/s (40 MS/s
+  grade). The scope scans from 100 ms/div on, and has a roll mode and
+  an X-Y mode.
 - Edge trigger on either channel, rising or falling, with auto, normal
   and single sweep. `F4` forces a capture.
 - `Auto` finds V/div, the vertical position, the time base and the
