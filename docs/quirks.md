@@ -185,6 +185,31 @@ firmware measures the difference in its self-calibration and adds it to
 every second sample. Without it the trace has a sawtooth of that size on
 it. See [calibration.md](calibration.md).
 
+### 7a. At 125 MS/s a half of the ADC leaves codes out
+
+Seen on a device, a 2C72, with the open firmware and `WAV:RAW?`, a
+square wave on channel 1 whose flat parts were moved over the codes
+`68` to `8f` and `ab` to `d1` with the offset, a count at a time: for
+every level, told by the samples of the other half next to it, which
+codes a half gives.
+
+| Rate | Each half at | Codes that are rare between two frequent ones | Samples two or more codes from the most frequent |
+| --- | --- | --- | --- |
+| 100 MS/s, 1 us/div, one channel | 100 MS/s | none | 1.0 % |
+| 200 MS/s, 500 ns/div, one channel | 100 MS/s | none | 2.7 % and 1.2 % |
+| 125 MS/s, 200 ns/div, two channels | 125 MS/s | `6d` `6e` `ad` | 3.3 % |
+| 250 MS/s, 200 ns/div, one channel, even addresses | 125 MS/s | `77` `86` `8c` `b7` `c6` `cc` | 12.9 % |
+| 250 MS/s, the same, odd addresses | 125 MS/s | `6d` `6e` `86` `ad` `ae` `c6` | 7.7 % |
+
+So from 200 ns/div down, where each half of the AD9288 is clocked at
+125 MS/s, some codes nearly never come, the same ones 64 codes apart,
+and a level next to one of them reads two or three codes off now and
+then: a flat part of a signal that is there has spikes of that size,
+on the samples of one half. Not the screen (the same with `SYST:REM
+ON`) and not the bandwidth limit. **[G]** The ADC beyond its rate, or
+the FPGA latching its outputs too late; the stock firmware uses the
+same rates, so it has them too. Not seen at 100 MS/s for each half.
+
 ## The stock application over USB
 
 Read from its code, and each seen on the device. None of this is the

@@ -873,9 +873,11 @@ pub enum Remote {
     /// The auto set; refused if no channel that is on has a signal.
     AutoSet,
     /// Puts the samples of a channel of the capture that is held into
-    /// `WAVEFORM`.
+    /// `WAVEFORM`: with the corrections, or `raw`, as the FPGA gave
+    /// them.
     Waveform {
         channel: usize,
+        raw: bool,
     },
     Limit {
         channel: usize,
@@ -2010,12 +2012,14 @@ impl Fpga {
     }
 
     /// Copies the samples of a channel of `capture`, which `samples`
-    /// holds, into `WAVEFORM`.
+    /// holds, into `WAVEFORM`: as the screen has them, or, if `as_read`,
+    /// the bytes of the FPGA without any correction.
     fn waveform(
         &self,
         samples: &[u8; MEMORY],
         capture: Option<&Capture>,
         channel: usize,
+        as_read: bool,
     ) -> Result<(), Refused> {
         let capture = capture.ok_or(Refused::NoData)?;
         let settings = &capture.settings;
@@ -2026,7 +2030,11 @@ impl Fpga {
         let (first, end) = (usize::from(capture.valid.0), usize::from(capture.valid.1));
         let points = end.saturating_sub(first).min(DEPTH);
         for (n, sample) in waveform.samples[..points].iter_mut().enumerate() {
-            *sample = corrected(raw(samples, layout, correction, first + n), correction);
+            *sample = if as_read {
+                samples[layout.first + (first + n) * layout.step]
+            } else {
+                corrected(raw(samples, layout, correction, first + n), correction)
+            };
         }
         waveform.points = points;
         waveform.settings = *settings;
@@ -3023,8 +3031,8 @@ pub async fn task(pins: Pins) {
                             new.trigger.level = level.clamp(-LEVEL_LIMIT, LEVEL_LIMIT);
                             Ok(())
                         }
-                        Remote::Waveform { channel } => {
-                            fpga.waveform(&samples, held.as_ref(), channel)
+                        Remote::Waveform { channel, raw } => {
+                            fpga.waveform(&samples, held.as_ref(), channel, raw)
                         }
                         Remote::Lease(on) => {
                             leased = on.then(Instant::now);

@@ -127,6 +127,7 @@ enum Cmd {
     WaveStop,
     Preamble,
     Data,
+    RawData,
     /// All channels of one capture, and the number of the capture.
     Frame,
     Sequence,
@@ -176,7 +177,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 101] = [
+const COMMANDS: [(&str, Cmd); 102] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -219,6 +220,7 @@ const COMMANDS: [(&str, Cmd); 101] = [
     ("WAVeform:STOP", Cmd::WaveStop),
     ("WAVeform:PREamble", Cmd::Preamble),
     ("WAVeform:DATA", Cmd::Data),
+    ("WAVeform:RAW", Cmd::RawData),
     ("WAVeform:FRAMe", Cmd::Frame),
     ("WAVeform:SEQuence", Cmd::Sequence),
     ("WAVeform:SNAPshot", Cmd::Snap),
@@ -764,10 +766,12 @@ impl Scpi {
     }
 
     /// The points of the waveform that `WAV:STAR` and `WAV:STOP` choose,
-    /// of the capture that is held now.
+    /// of the capture that is held now: with the corrections, or `raw`,
+    /// as the FPGA gave them.
     async fn waveform(
         &self,
         channel: usize,
+        raw: bool,
     ) -> Result<
         (
             embassy_sync::mutex::MutexGuard<
@@ -779,7 +783,7 @@ impl Scpi {
         ),
         i16,
     > {
-        remote(Remote::Waveform { channel }).await?;
+        remote(Remote::Waveform { channel, raw }).await?;
         let waveform = fpga::WAVEFORM.lock().await;
         let range = self.wave_start - 1..self.wave_stop.min(waveform.points);
         if range.is_empty() {
@@ -825,7 +829,7 @@ impl Scpi {
             if sent > 0 && !channels[channel] {
                 continue;
             }
-            let waveform = match self.waveform(channel).await {
+            let waveform = match self.waveform(channel, false).await {
                 Ok((waveform, range)) => {
                     if sent == 0 {
                         // The length of the block is its first part,
@@ -876,7 +880,7 @@ impl Scpi {
     /// Measures the points of a channel of the capture that is held:
     /// all of them, or those that `WAV:STAR` and `WAV:STOP` choose.
     async fn measure(&self, channel: usize, record: bool) -> Result<Measurement, i16> {
-        let (waveform, range) = self.waveform(channel).await?;
+        let (waveform, range) = self.waveform(channel, false).await?;
         let range = if record { 0..waveform.points } else { range };
         let input = waveform.settings.channels[channel];
         let zero = fpga::MIDDLE + i32::from(input.position);
@@ -1300,7 +1304,7 @@ impl Scpi {
             // offset and the reference of the counts. The voltage of a
             // byte is (byte - offset - reference) * volts of a count.
             (Cmd::Preamble, true) => {
-                let (waveform, range) = self.waveform(self.wave_source).await?;
+                let (waveform, range) = self.waveform(self.wave_source, false).await?;
                 let (settings, trigger) = (waveform.settings, waveform.trigger);
                 drop(waveform);
                 let channel = self.wave_source;
@@ -1308,8 +1312,12 @@ impl Scpi {
             }
             // A block of IEEE 488.2: `#9`, the number of bytes in nine
             // digits, the bytes.
-            (Cmd::Data, true) => {
-                let (waveform, range) = self.waveform(self.wave_source).await?;
+            // `WAV:RAW?` has the bytes of the FPGA, without the gain and
+            // without what is added to the interleaved samples: for
+            // finding out what the ADC does.
+            (Cmd::Data | Cmd::RawData, true) => {
+                let raw = matches!(cmd, Cmd::RawData);
+                let (waveform, range) = self.waveform(self.wave_source, raw).await?;
                 let _ = write!(self.answer(), "#9{:09}", range.len());
                 self.out.flush().await;
                 usb::reply_block(&waveform.samples[range]).await;

@@ -201,6 +201,7 @@ changes, so its voltage changes: set V/div first, then the level.
 | `WAV:STAR <n>`, `WAV:STOP <n>` | First and last point to read, 1 to 3072; another number gives `-222`. After power-on: all of them. If the first point is after the last, `WAV:PRE?` and `WAV:DATA?` give `-230`. |
 | `WAV:PRE?` | Preamble: `<format>,<type>,<points>,<count>,<x increment>,<x origin>,<x reference>,<y increment>,<y origin>,<y reference>`. |
 | `WAV:DATA?` | The points as a block: `#9`, the number of bytes as 9 digits, the bytes, LF. |
+| `WAV:RAW?` | The points as `WAV:DATA?` gives them, but as the ADC gave them: without the gain correction and without the correction of the interleaved sampling. `WAV:PRE?` does not describe these bytes. For examining the ADC. |
 | `WAV:FRAM?` | All channels that are on, of one capture, as one block. See "Frames" below. |
 | `WAV:SEQ?` | The number of the capture that the scope holds. It counts up with every capture that is read. |
 | `WAV:SNAP` | Wait for a new capture while the scope runs. Send it before `WAV:PRE?`, `WAV:DATA?` or a measurement to read a capture that is newer than the command. |
