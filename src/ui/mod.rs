@@ -92,6 +92,9 @@ pub enum Event {
     Remote,
     /// The remote control set the cursors: `cursors()` has them.
     Cursors,
+    /// `Reset settings` of the settings list: `fpga::task` did its
+    /// part, and what is kept here is to be as at the first start.
+    Reset,
     /// The remote control asks for the picture on the screen. It is sent
     /// with `usb::reply`, and `SCREEN_SENT` tells when it is.
     Screen,
@@ -961,6 +964,12 @@ fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
         ),
         ("Left" | "Right" | "Enter", menu::RATE_LIMIT) => return Some(Command::RateLimit),
         ("Enter", menu::ZERO) => return Some(Command::ZeroCalibration),
+        ("Enter", menu::RESET) => {
+            if menu.confirm_reset() {
+                return Some(Command::Reset);
+            }
+        }
+        ("Left" | "Right", menu::RESET) => menu.cancel_reset(),
         _ => {}
     }
     None
@@ -1494,6 +1503,16 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             // Drawn at the top of the loop.
             Event::Cursors => {
                 view.cursors = cursors();
+                draw_bars(&mut lcd, &mut bars, &view, &settings);
+            }
+            // The settings of the scope came as `Event::Settings`.
+            Event::Reset => {
+                measure_set = 0;
+                view.measure_set = 0;
+                MEASURE_SET.store(0, Ordering::Relaxed);
+                PERSISTENCE_SET.store(0, Ordering::Relaxed);
+                view.cursors = Cursors::START;
+                CURSORS.lock(|c| c.set(view.cursors));
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
             Event::Calibrated(ok) => {

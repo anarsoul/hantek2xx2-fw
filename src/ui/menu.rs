@@ -16,16 +16,17 @@ pub const TEST_SIGNAL: usize = 2;
 pub const PERSISTENCE: usize = 3;
 pub const RATE_LIMIT: usize = 4;
 pub const ZERO: usize = 5;
-const SETTINGS: usize = 6;
+pub const RESET: usize = 6;
+const SETTINGS: usize = 7;
 /// The rows that only tell something.
-pub const FIRMWARE: usize = 6;
-pub const PROCESSOR: usize = 7;
-pub const FPGA: usize = 8;
-pub const SERIAL: usize = 9;
-pub const BATTERY: usize = 10;
-pub const UNANSWERED: usize = 11;
-pub const DROPPED: usize = 12;
-pub const ROWS: usize = 13;
+pub const FIRMWARE: usize = 7;
+pub const PROCESSOR: usize = 8;
+pub const FPGA: usize = 9;
+pub const SERIAL: usize = 10;
+pub const BATTERY: usize = 11;
+pub const UNANSWERED: usize = 12;
+pub const DROPPED: usize = 13;
+pub const ROWS: usize = 14;
 
 const NAMES: [&str; ROWS] = [
     "Backlight",
@@ -34,6 +35,7 @@ const NAMES: [&str; ROWS] = [
     "Persistence",
     "Max sample rate",
     "Zero calibration",
+    "Reset settings",
     "Firmware",
     "Processor",
     "FPGA",
@@ -47,15 +49,25 @@ const LEFT: i32 = 10;
 /// Characters of a name; the value begins after them.
 const NAME: usize = 17;
 const VALUE_LEFT: i32 = LEFT + NAME as i32 * CHAR_WIDTH;
-const TITLE_TOP: i32 = AREA_TOP + 4;
-/// The font is as high: thirteen rows and the hint fit so.
+const TITLE_TOP: i32 = AREA_TOP + 2;
+/// The font is as high: fourteen rows and the hint fit so, and no
+/// more.
 const ROW_HEIGHT: i32 = 12;
-const HINT_TOP: i32 = AREA_TOP + AREA_HEIGHT - 16;
+const HINT_TOP: i32 = AREA_TOP + AREA_HEIGHT - 12;
 
 /// The top of a row. The rows that only tell something are set apart.
 fn row_top(row: usize) -> i32 {
-    let gap = if row < SETTINGS { 0 } else { 8 };
-    TITLE_TOP + 16 + row as i32 * ROW_HEIGHT + gap
+    let gap = if row < SETTINGS { 0 } else { 4 };
+    TITLE_TOP + 14 + row as i32 * ROW_HEIGHT + gap
+}
+
+/// Where the row `Reset settings` is: `Enter` asks first, and does it
+/// when pressed again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reset {
+    Idle,
+    Asked,
+    Done,
 }
 
 pub struct Menu {
@@ -64,6 +76,7 @@ pub struct Menu {
     /// What is on the screen: the value of each row and whether it is
     /// drawn as the chosen one.
     shown: [Option<(Label, bool)>; ROWS],
+    reset: Reset,
 }
 
 impl Menu {
@@ -88,6 +101,23 @@ impl Menu {
         Self {
             selected: 0,
             shown: [None; ROWS],
+            reset: Reset::Idle,
+        }
+    }
+
+    /// `Enter` on the row `Reset settings`: true if it is the second
+    /// one, after which the settings are to be reset.
+    pub fn confirm_reset(&mut self) -> bool {
+        let confirmed = self.reset == Reset::Asked;
+        self.reset = if confirmed { Reset::Done } else { Reset::Asked };
+        confirmed
+    }
+
+    /// Another key than `Enter`: a reset that was asked for is not
+    /// done.
+    pub fn cancel_reset(&mut self) {
+        if self.reset == Reset::Asked {
+            self.reset = Reset::Idle;
         }
     }
 
@@ -97,13 +127,23 @@ impl Menu {
 
     /// Chooses the row above or below, round again at the ends.
     pub fn step(&mut self, down: bool) {
+        self.reset = Reset::Idle;
         let step = if down { 1 } else { SETTINGS - 1 };
         self.selected = (self.selected + step) % SETTINGS;
     }
 
     /// Makes the rows show `values`. Only rows that changed are drawn.
     pub fn draw(&mut self, lcd: &mut Lcd, values: &[Label; ROWS]) {
+        let reset = Label::of(format_args!(
+            "{}",
+            match self.reset {
+                Reset::Idle => "Press Enter",
+                Reset::Asked => "Press Enter again",
+                Reset::Done => "Done",
+            }
+        ));
         for (row, value) in values.iter().enumerate() {
+            let value = if row == RESET { &reset } else { value };
             let chosen = row == self.selected;
             let old = self.shown[row].replace((*value, chosen));
             if old == Some((*value, chosen)) {

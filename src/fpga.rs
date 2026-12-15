@@ -815,6 +815,11 @@ pub enum Command {
     PositionMiddle,
     /// The zero calibration, see `Fpga::calibrate_zero`.
     ZeroCalibration,
+    /// The row `Reset settings` of the settings list: the scope and the
+    /// generator as `*RST` sets them, and `Event::Reset` to the screen
+    /// for what that keeps. The scope runs after it, unless the
+    /// multimeter or the generator is on the screen.
+    Reset,
     /// The `Auto` key, see `Fpga::auto_set`.
     AutoSet,
     /// The multimeter is entered, which stops the scope, or left, after
@@ -2946,6 +2951,7 @@ pub async fn task(pins: Pins) {
                     Command::Suspend(_)
                         | Command::Hold(_)
                         | Command::Remote(_)
+                        | Command::Reset
                         | Command::TestSignal
                         | Command::Generator(_)
                 )
@@ -3039,7 +3045,26 @@ pub async fn task(pins: Pins) {
                     heard = Instant::now();
                     state_sent.0 = State::Searching;
                 }
-                Command::Remote(remote) => {
+                Command::Remote(_) | Command::Reset => {
+                    // The row of the settings list is `Remote::Reset`
+                    // with nobody who waits for an answer, and the
+                    // generator with it.
+                    let (remote, answer) = match command {
+                        Command::Remote(remote) => (remote, true),
+                        _ => (Remote::Reset, false),
+                    };
+                    if !answer {
+                        let _ = ask_generator(
+                            &mut fpga,
+                            GeneratorSet::Reset,
+                            &mut standby,
+                            &mut running,
+                            &mut state,
+                            &mut led_run,
+                            &mut led_stop,
+                        )
+                        .await;
+                    }
                     let old = fpga.settings;
                     let mut new = old;
                     // Whether it is to run after this, if that is asked.
@@ -3078,7 +3103,9 @@ pub async fn task(pins: Pins) {
                         }
                         Remote::Reset => {
                             new = Settings::START;
-                            run_to = Some(true);
+                            // `*RST` left the multimeter and the
+                            // generator before; the row does not.
+                            run_to = (answer || !suspended).then_some(true);
                             Ok(())
                         }
                         Remote::Display { channel, on } => {
@@ -3281,7 +3308,11 @@ pub async fn task(pins: Pins) {
                             held: held.is_some(),
                         })
                     });
-                    ANSWER.signal(result);
+                    if answer {
+                        ANSWER.signal(result);
+                    } else {
+                        EVENTS.send(Event::Reset).await;
+                    }
                 }
                 Command::Scale { channel, coarser } => {
                     let old = fpga.settings.channels[channel].scale;

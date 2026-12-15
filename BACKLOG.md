@@ -297,6 +297,22 @@ the rates. Not tried:
   5.1 KB of the stack were never used after these runs, 5.5 KB at
   start.
 
+## Before the first release
+
+- USB IDs of our own in place of the test number `1209:0001`, which
+  is not to be given out: a PID of pid.codes, asked for with a pull
+  request to `pidcodes/pidcodes.github.com` (`org/<name>/index.md` and
+  `1209/<PID>/index.md`; any free PID but `0xxx` and `1xxx`).
+  `tools/scpi.py`, `tools/flash.sh` and the programs on the host find
+  the scope by them.
+- A flasher of our own for Linux, Windows and macOS, in place of
+  dfu-util and of DfuSe Demo: a command line and a window (egui) on
+  nusb, which writes the `.dfu` file to `0483:df11` and checks the
+  addresses as `tools/mkdfu.py` does.
+- Worth doing, not needed: the auto power off and the backlight timer
+  of the stock firmware; an empty battery seen once, since 3.1 V is a
+  guess (`docs/power.md`).
+
 ## Known and not done
 
 - The measurements take the least and the greatest sample for the
@@ -315,8 +331,6 @@ the rates. Not tried:
 - The settings are saved by the power key and by an empty battery
   only: not when the supply goes away, and not by a hold of 3 s with a
   main executor that hangs.
-- The settings list has no row that puts the settings back to those of
-  the start; `*RST` does it for those of the scope.
 
 - A start that is not heard, without other writes before it, below
   1 ms/div, where a capture is shorter than the 20 ms after which it is

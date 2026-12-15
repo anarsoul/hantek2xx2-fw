@@ -31,6 +31,9 @@ Oscilloscope:
 - Persistence of 1 s, 5 s or infinite.
 - Zero calibration, started from the settings list. The factory
   calibration is read and never written.
+- `Reset settings` in the settings list restores the default settings
+  of the oscilloscope, the test signal, the cursors and the
+  measurements. Press `Enter` twice to confirm.
 
 Multimeter: DC and AC voltage, DC and AC current, resistance, continuity,
 the diode test and capacitance, with hold, the relative mode, and the
