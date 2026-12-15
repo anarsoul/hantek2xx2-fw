@@ -570,12 +570,27 @@ impl Saved {
 /// What the zero calibration adds to the offset DAC values, as
 /// `fpga::Fpga` has it.
 pub type ZeroTrim = [[[i16; fpga::SCALES]; 2]; 2];
-const ZERO_VERSION: u8 = 1;
-const ZERO_BYTES: usize = 2 * 2 * 2 * fpga::SCALES;
+/// What the zero calibration found of the interleaved sampling, by
+/// channel, as `fpga::Fpga` has it: `None` if it was not measured.
+pub type Interleave = [Option<[[i16; 2]; 2]>; 2];
+/// What is saved of the zero calibration.
+#[derive(Clone, Copy)]
+pub struct Zero {
+    pub trim: ZeroTrim,
+    pub interleave: Interleave,
+}
+const ZERO_VERSION: u8 = 2;
+/// Version 1 was the trim alone; a record of it is still read.
+const TRIM_VERSION: u8 = 1;
+const TRIM_BYTES: usize = 2 * 2 * 2 * fpga::SCALES;
+const ZERO_BYTES: usize = TRIM_BYTES + 2 * 2 * 2 * 2;
+/// In place of a value of the interleaved sampling that was not
+/// measured.
+const NOT_MEASURED: i16 = i16::MIN;
 const _: () = assert!(ZERO_BYTES <= LONGEST && SETTINGS_BYTES <= LONGEST);
 
 /// What `init` found, for the tasks that start after it.
-type Found = (Option<Saved>, Option<ZeroTrim>);
+type Found = (Option<Saved>, Option<Zero>);
 static FOUND: Mutex<CriticalSectionRawMutex, Cell<Found>> = Mutex::new(Cell::new((None, None)));
 
 /// Reads what was saved and says on the console what is in the pages.
@@ -610,17 +625,25 @@ pub fn init() {
             Saved::of(&bytes[..len])
         });
     let zero = newest(ZERO)
-        .filter(|record| record.version == ZERO_VERSION && record.len == ZERO_BYTES)
+        .filter(|record| {
+            (record.version == ZERO_VERSION && record.len == ZERO_BYTES)
+                || (record.version == TRIM_VERSION && record.len == TRIM_BYTES)
+        })
         .map(|record| {
-            record.copy(&mut bytes);
-            let mut values = bytes[..ZERO_BYTES]
+            let len = record.copy(&mut bytes);
+            let mut values = bytes[..len]
                 .chunks(2)
                 .map(|pair| i16::from_le_bytes([pair[0], pair[1]]));
             let mut trim: ZeroTrim = [[[0; fpga::SCALES]; 2]; 2];
             for value in trim.iter_mut().flatten().flatten() {
                 *value = values.next().unwrap_or(0);
             }
-            trim
+            let mut interleave: Interleave = [None; 2];
+            for channel in interleave.iter_mut() {
+                let found = [(); 2].map(|_| [(); 2].map(|_| values.next().unwrap_or(NOT_MEASURED)));
+                *channel = (!found.as_flattened().contains(&NOT_MEASURED)).then_some(found);
+            }
+            Zero { trim, interleave }
         });
     println!(
         "storage: settings {}, zero calibration {}",
@@ -653,7 +676,7 @@ pub fn settings() -> Option<Saved> {
 }
 
 /// What the last zero calibration found, if it was saved.
-pub fn zero_trim() -> Option<ZeroTrim> {
+pub fn zero() -> Option<Zero> {
     FOUND.lock(|found| found.get().1)
 }
 
@@ -679,9 +702,15 @@ pub fn save_settings() {
 }
 
 /// Saves what the zero calibration found.
-pub fn save_zero(trim: &ZeroTrim) {
+pub fn save_zero(zero: &Zero) {
     let mut bytes = [0; ZERO_BYTES];
-    for (value, pair) in trim.iter().flatten().flatten().zip(bytes.chunks_mut(2)) {
+    let trim = zero.trim.iter().flatten().flatten().copied();
+    let interleave = zero
+        .interleave
+        .iter()
+        .flat_map(|channel| channel.unwrap_or([[NOT_MEASURED; 2]; 2]))
+        .flatten();
+    for (value, pair) in trim.chain(interleave).zip(bytes.chunks_mut(2)) {
         pair.copy_from_slice(&value.to_le_bytes());
     }
     report("zero calibration", save(ZERO, ZERO_VERSION, &bytes));

@@ -124,6 +124,7 @@ enum Cmd {
     Beeper,
     Zero,
     ZeroClear,
+    ZeroInterleave,
     AutoScale,
     Storage,
     Stack,
@@ -155,7 +156,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 89] = [
+const COMMANDS: [(&str, Cmd); 90] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -208,6 +209,7 @@ const COMMANDS: [(&str, Cmd); 89] = [
     ("SYSTem:STORage", Cmd::Storage),
     ("SYSTem:STACk", Cmd::Stack),
     ("CALibrate:ZERO:CLEar", Cmd::ZeroClear),
+    ("CALibrate:ZERO:INTerleave", Cmd::ZeroInterleave),
     ("AUToscale", Cmd::AutoScale),
     ("SYSTem:MODE", Cmd::Mode),
     ("CONFigure:VOLTage:DC", Cmd::Configure(Function::DcV)),
@@ -1098,6 +1100,31 @@ impl Scpi {
             }
             (Cmd::Zero, false) => remote(Remote::ZeroCalibration).await?,
             (Cmd::ZeroClear, false) => remote(Remote::ZeroClear).await?,
+            (Cmd::ZeroInterleave, true) => {
+                let found = fpga::status().interleave;
+                let answer = self.answer();
+                for (i, tenths) in found
+                    .iter()
+                    .flat_map(|ch| {
+                        ch.map_or([None; 4], |f| {
+                            [f[0][0], f[0][1], f[1][0], f[1][1]].map(Some)
+                        })
+                    })
+                    .enumerate()
+                {
+                    let _ = answer.write_str(if i == 0 { "" } else { "," });
+                    let _ = match tenths {
+                        Some(t) => write!(
+                            answer,
+                            "{}{}.{}",
+                            if t < 0 { "-" } else { "" },
+                            t.unsigned_abs() / 10,
+                            t.unsigned_abs() % 10
+                        ),
+                        None => answer.write_str("NAN"),
+                    };
+                }
+            }
             (Cmd::AutoScale, false) => remote(Remote::AutoSet).await?,
             // The multimeter takes the place of the generator by itself.
             (Cmd::Mode, false) => {

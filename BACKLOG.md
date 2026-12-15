@@ -142,7 +142,9 @@ Time base and trigger:
 - The sample rates of 2 us/div, 10 us/div to 200 us/div and 2 ms/div to
   50 ms/div: captures came, the rate was not measured.
 - How the two halves of the ADC differ on CH2 with the interleaved
-  sampling, and its correction from the calibration.
+  sampling, and its correction from the calibration and from the zero
+  calibration (`CAL:ZERO:INT?`), which was run with CH1 alone.
+- That a record of version 1 of the zero calibration is read.
 
 The zero calibration (`Zero calibration` in the settings list,
 `CAL:ZERO`):

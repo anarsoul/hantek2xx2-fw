@@ -104,5 +104,10 @@ resistance, continuity, diode, capacitance, DC A, AC A, DC mA, AC mA).
 Version 1 was without the persistence and version 2 without the
 multimeter; a record of them is not read.
 
-The zero calibration, version 1, 80 bytes: 40 values of 16 bits, by
-channel mode (alone, both), channel and V/div.
+The zero calibration, version 2, 96 bytes: 40 values of 16 bits, by
+channel mode (alone, both), channel and V/div, and eight more for the
+interleaved sampling, by channel, sample rate (250 MS/s, 200 MS/s) and
+half: what is added to the samples at the even addresses and to the
+ones at the odd addresses, in tenths of a count, `0x8000` if not
+measured. Version 1 was the 40 values alone; a record of it is still
+read.

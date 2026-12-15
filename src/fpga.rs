@@ -35,6 +35,7 @@ use embassy_time::{Duration, Instant, Timer};
 
 use crate::awg::{self, Generator, Parameter, Wave};
 use crate::calibration::{Calibration, Serial};
+use crate::storage::Interleave;
 use crate::timebase;
 use crate::ufm;
 use crate::ui::{EVENTS, Event};
@@ -208,6 +209,17 @@ const ZERO_PASSES: usize = 3;
 /// A mean this far from the middle, in tenths of a count, is not that
 /// of a grounded input: nothing is corrected by it.
 const ZERO_FAR: i32 = 150;
+/// The time bases at which the zero calibration measures how the two
+/// halves of the ADC differ: one of 250 MS/s and the one of 200 MS/s.
+const INTERLEAVE_TIMEBASES: [u8; 2] = [timebase::FAST_BELOW - 1, timebase::FAST_BELOW];
+/// The captures of each that the difference is the mean of.
+const INTERLEAVE_CAPTURES: i32 = 4;
+/// A capture whose samples are further apart than this, in counts, is
+/// not of an input at 0 V: the halves and the noise are within it.
+const INTERLEAVE_FLAT: u8 = 40;
+/// A half further from the middle than this, in tenths of a count, is
+/// not taken.
+const INTERLEAVE_FAR: i32 = 200;
 
 /// The auto set looks for the levels at this time base, 2 ms/div: a
 /// capture of 61 ms, which has a whole period of 17 Hz and more.
@@ -881,6 +893,9 @@ pub struct Status {
     pub state: State,
     /// `None` until the UFM was read, and if it has none.
     pub serial: Option<Serial>,
+    /// What the zero calibration found of the interleaved sampling, see
+    /// `Fpga::interleave_trim`.
+    pub interleave: Interleave,
 }
 
 static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::new(Status {
@@ -888,6 +903,7 @@ static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::n
     running: false,
     state: State::Stopped,
     serial: None,
+    interleave: [None; 2],
 }));
 
 /// As of the last pass of the task, and of the last `ANSWER`.
@@ -1039,6 +1055,12 @@ struct Fpga {
     /// channel mode, the channel and the scale. Lost when the device is
     /// turned off.
     zero_trim: [[[i16; SCALES]; 2]; 2],
+    /// What the zero calibration found of the interleaved sampling, by
+    /// channel: what is added to the samples at the even addresses and
+    /// to the ones at the odd addresses, in tenths of a count, at
+    /// 250 MS/s and at 200 MS/s. `None` if it was not measured: the one
+    /// value of the UFM is used then.
+    interleave_trim: Interleave,
     /// What the generator is set to, on a model that has one.
     generator: Generator,
     /// The FPGA said at start that there is a generator.
@@ -1071,6 +1093,7 @@ impl Fpga {
             unsure: false,
             calibration: None,
             zero_trim: [[[0; SCALES]; 2]; 2],
+            interleave_trim: [None; 2],
             generator: Generator::START,
             has_generator: false,
             forced: false,
@@ -1393,9 +1416,89 @@ impl Fpga {
                     self.zero_trim[mode][1][usize::from(scale)]
                 );
             }
+            // The two halves of the ADC, of a channel that is on alone.
+            if let Some(ch) = (0..2).find(|&ch| on[ch] && !on[1 - ch]) {
+                match self.measure_interleave(samples, ch).await {
+                    Some(found) => self.interleave_trim[ch] = Some(found),
+                    None => all = false,
+                }
+            }
         }
         self.settings = keep;
         all
+    }
+
+    /// Where the two halves of the ADC are with the interleaved
+    /// sampling of channel `ch`, whose input is at 0 V and whose zero
+    /// was calibrated, so that it is at the middle without the
+    /// interleaved sampling: what brings the mean of the samples at the
+    /// even addresses to the middle, and that of the ones at the odd
+    /// addresses, in tenths of a count, of `INTERLEAVE_CAPTURES` captures
+    /// at each of the two sample rates. Neither half is at the middle,
+    /// and they are not the same at both rates, see "How it is applied"
+    /// in `docs/calibration.md`. `None` if a capture did not come, is
+    /// not flat, or a half is further from the middle than
+    /// `INTERLEAVE_FAR`.
+    async fn measure_interleave(
+        &mut self,
+        samples: &mut [u8; MEMORY],
+        ch: usize,
+    ) -> Option<[[i16; 2]; 2]> {
+        let mut found = [[0; 2]; 2];
+        for (found, timebase) in found.iter_mut().zip(INTERLEAVE_TIMEBASES) {
+            let mut settings = Settings::START;
+            // No trigger comes from a flat line.
+            settings.trigger.force = true;
+            settings.timebase = timebase;
+            for (i, input) in settings.channels.iter_mut().enumerate() {
+                input.on = i == ch;
+            }
+            self.settings = settings;
+            self.set_up().await;
+            Timer::after(OFFSET_SETTLE).await;
+            let mut sum = [0; 2];
+            for _ in 0..INTERLEAVE_CAPTURES {
+                self.single(samples).await?;
+                // Alone, every byte is a sample of the channel, and the
+                // capture begins at an even address.
+                let of_channel = &samples[..DEPTH];
+                let (min, max) = of_channel
+                    .iter()
+                    .fold((u8::MAX, u8::MIN), |(min, max), &s| {
+                        (min.min(s), max.max(s))
+                    });
+                if max - min > INTERLEAVE_FLAT {
+                    println!(
+                        "scope: interleave of CH{}: {}..{}, not flat",
+                        ch + 1,
+                        min,
+                        max
+                    );
+                    return None;
+                }
+                let mut sums = [0i32; 2];
+                for (i, &s) in of_channel.iter().enumerate() {
+                    sums[i % 2] += i32::from(s);
+                }
+                let half = (DEPTH / 2) as i32;
+                for (sum, of_half) in sum.iter_mut().zip(sums) {
+                    *sum += 10 * MIDDLE - of_half * 10 / half;
+                }
+            }
+            let add = sum.map(|sum| sum / INTERLEAVE_CAPTURES);
+            println!(
+                "scope: interleave of CH{} at {}/div: {}/10 to the even samples, {}/10 to the odd",
+                ch + 1,
+                timebase::name(timebase),
+                add[0],
+                add[1]
+            );
+            if add.iter().any(|add| add.abs() > INTERLEAVE_FAR) {
+                return None;
+            }
+            *found = add.map(|add| add as i16);
+        }
+        Some(found)
     }
 
     /// The gain correction of a channel for a capture taken with
@@ -1416,7 +1519,9 @@ impl Fpga {
     /// They stay there when the offset moves the trace (seen on a
     /// device), so the position is added to them.
     fn correction(&self, settings: &Settings, ch: usize) -> Correction {
-        let interleave = self.interleave(ch).filter(|_| settings.interleaved());
+        let interleave = self
+            .interleave(settings, ch)
+            .filter(|_| settings.interleaved());
         let position = i32::from(settings.channels[ch].position);
         let zero = MIDDLE + position;
         if settings.channels[ch].coupling == Coupling::Gnd {
@@ -1441,10 +1546,36 @@ impl Fpga {
         }
     }
 
-    /// The correction of the interleaved samples of a channel, as the
-    /// calibration has it. `None` if the device has none.
-    fn interleave(&self, ch: usize) -> Option<(usize, i32)> {
-        self.calibration.as_ref().and_then(|c| c.interleave(ch))
+    /// The correction of the interleaved samples of a channel at the
+    /// sample rate of `settings`: what is added to the samples at the
+    /// even addresses and to the ones at the odd addresses. What the
+    /// zero calibration found if it measured the channel. If not, what
+    /// the UFM has, which is for one half only, the other one than its
+    /// flag says (seen on a device: with 1 there and -6 the even samples
+    /// are 6 above the odd ones); the trace is a few counts off 0 V
+    /// then. `None` if the device has neither.
+    fn interleave(&self, settings: &Settings, ch: usize) -> Option<[i32; 2]> {
+        let Some(found) = self.interleave_trim[ch] else {
+            let (half, add) = self.calibration.as_ref()?.interleave(ch)?;
+            return Some(if half == 1 { [add, 0] } else { [0, add] });
+        };
+        let [even, odd] =
+            found[usize::from(settings.timebase >= timebase::FAST_BELOW)].map(i32::from);
+        // Whole counts: the difference of the two first, which is the
+        // teeth on the trace, then the pair with it whose mean is the
+        // nearest, which is where 0 V is.
+        let nearest = |tenths: i32, unit: i32| (tenths + unit / 2).div_euclid(unit);
+        let difference = nearest(odd - even, 10);
+        let even = nearest(even + odd - 10 * difference, 20);
+        Some([even, even + difference])
+    }
+
+    /// What the zero calibration found, as it is saved.
+    fn zero(&self) -> crate::storage::Zero {
+        crate::storage::Zero {
+            trim: self.zero_trim,
+            interleave: self.interleave_trim,
+        }
     }
 
     fn write_offsets(&mut self) {
@@ -2149,10 +2280,9 @@ struct Correction {
     shift: i32,
     zero: i32,
     gain: i32,
-    /// With the interleaved sampling: the half of the samples, 0 or 1,
-    /// that does not have something added before all else, the even ones
-    /// or the odd ones, and what is added to the other.
-    interleave: Option<(usize, i32)>,
+    /// With the interleaved sampling: what is added before all else to
+    /// the even samples and to the odd ones.
+    interleave: Option<[i32; 2]>,
 }
 
 /// A sample with the correction. The gain as the stock firmware does it
@@ -2162,17 +2292,13 @@ fn corrected(sample: i32, correction: Correction) -> u8 {
     (((from_zero + GAIN_ONE / 2) >> GAIN_BITS) + correction.zero).clamp(0, 255) as u8
 }
 
-/// The sample `i` of a channel as the FPGA gave it, with what the
-/// calibration adds to every second one with the interleaved sampling.
-/// The capture begins at an even address, so `i` is odd where the
-/// address is. The half of the calibration is the other one, seen on a
-/// device: with 1 there and -6 the even samples are 6 above the odd ones.
+/// The sample `i` of a channel as the FPGA gave it, with what is added
+/// to the even and to the odd ones with the interleaved sampling. The
+/// capture begins at an even address, so `i` is odd where the address
+/// is.
 fn raw(samples: &[u8; MEMORY], layout: Layout, correction: Correction, i: usize) -> i32 {
     let s = i32::from(samples[layout.first + i * layout.step]);
-    match correction.interleave {
-        Some((half, add)) if i % 2 != half => s + add,
-        _ => s,
-    }
+    correction.interleave.map_or(s, |add| s + add[i % 2])
 }
 
 /// Shows on the two LEDs whether the scope runs, and sets it up and
@@ -2332,7 +2458,7 @@ async fn zero(fpga: &mut Fpga, samples: &mut [u8; MEMORY], running: bool) -> boo
         if ok { "done" } else { "failed" }
     );
     // What was found is kept in any case, as it is used.
-    crate::storage::save_zero(&fpga.zero_trim);
+    crate::storage::save_zero(&fpga.zero());
     if running {
         fpga.set_up().await;
         fpga.start();
@@ -2485,8 +2611,9 @@ pub async fn task(pins: Pins) {
             })
         });
     }
-    if let Some(trim) = crate::storage::zero_trim() {
-        fpga.zero_trim = trim;
+    if let Some(zero) = crate::storage::zero() {
+        fpga.zero_trim = zero.trim;
+        fpga.interleave_trim = zero.interleave;
     }
     let saved = crate::storage::settings();
     if let Some(saved) = saved {
@@ -2824,7 +2951,8 @@ pub async fn task(pins: Pins) {
                         }
                         Remote::ZeroClear => {
                             fpga.zero_trim = [[[0; SCALES]; 2]; 2];
-                            crate::storage::save_zero(&fpga.zero_trim);
+                            fpga.interleave_trim = [None; 2];
+                            crate::storage::save_zero(&fpga.zero());
                             if running {
                                 fpga.write_offsets();
                             }
@@ -2915,6 +3043,7 @@ pub async fn task(pins: Pins) {
                             running,
                             state,
                             serial,
+                            interleave: fpga.interleave_trim,
                         })
                     });
                     ANSWER.signal(result);
@@ -3338,6 +3467,7 @@ pub async fn task(pins: Pins) {
                 running,
                 state,
                 serial,
+                interleave: fpga.interleave_trim,
             })
         });
 
@@ -3390,7 +3520,7 @@ pub async fn task(pins: Pins) {
                             }
                             print!(
                                 " calibration {:?},",
-                                fpga.interleave(l.settings.trigger_channel())
+                                fpga.interleave(&l.settings, l.settings.trigger_channel())
                             );
                         }
                         println!(

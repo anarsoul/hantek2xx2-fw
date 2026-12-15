@@ -78,8 +78,9 @@ a key is what a query answers afterwards.
 | `DISP:BRIG <percent>` | Backlight brightness, 10 to 100 in steps of 10. Another value is rounded to the nearest step. |
 | `DISP:PERS OFF\|1\|5\|INF` | Persistence: how long the earlier traces of the selected channel stay on the screen, in seconds, or `INF` to keep them until a setting changes. The query answers `OFF`, `1`, `5` or `INF`. Another time gives `-224`. |
 | `SYST:BEEP:STAT ON\|OFF` | Turn the key sound on or off. |
-| `CAL:ZERO` | Run the zero calibration of the channels that are on. Short their inputs to ground first. It takes about 20 s with both channels on and less with one; the next reply comes when it is finished. An input that is not at 0 V gives `-340`. |
-| `CAL:ZERO:CLE` | Discard the corrections of the zero calibration. |
+| `CAL:ZERO` | Run the zero calibration of the channels that are on. Short their inputs to ground first. It takes about 20 s with both channels on and less with one; the next reply comes when it is finished. An input that is not at 0 V gives `-340`. It also measures the two halves of the ADC for the interleaved sampling of a channel that is on alone, see `CAL:ZERO:INT?`. |
+| `CAL:ZERO:CLE` | Discard the corrections of the zero calibration, those of the interleaved sampling included. |
+| `CAL:ZERO:INT?` | The corrections that the zero calibration measured for the interleaved sampling (below 1 us/div with one channel on), in ADC counts: what is added to the even and to the odd samples of CH1 at 250 MS/s, of CH1 at 200 MS/s, of CH2 at 250 MS/s and of CH2 at 200 MS/s, as `-2.4,4.3,-3.6,4.6,NAN,NAN,NAN,NAN`. `NAN` is a channel that was not measured: the factory value is used for it. |
 | `SYST:STOR?` | The four flash pages that hold the settings (the first two) and the zero calibration: `blank`, `foreign` (not written by this firmware and left alone), or the page's sequence number and the bytes used, as `3:412`. |
 | `SYST:STAC?` | The bytes of the stack that were never used since power-on: what is left of the RAM. |
 

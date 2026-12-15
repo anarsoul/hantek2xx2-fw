@@ -188,6 +188,28 @@ stock screen. No teeth are seen on the trace of the open firmware with
 the -6 taken off, at either rate. Channel 2 alone works too; its
 difference was not measured.
 
+The open firmware measures the two halves itself in its zero
+calibration (`Fpga::measure_interleave`), with the input at 0 V and the
+trace at the middle, at 200 ns/div and at 500 ns/div: what brings the
+samples at the even addresses to the middle, and what the ones at the
+odd addresses. It adds both, in place of the value of the record, as
+whole counts whose difference is the nearest to the one measured
+(`Fpga::interleave`); `CAL:ZERO:INT?` tells what was measured. Neither
+half is where the channel is without the interleaved sampling: with one
+value added to one half, as the stock firmware does it, the trace is 3
+to 5 counts below 0 V.
+
+Seen on the same device, channel 1, 500 mV/div: -2.4 for the even and
+4.3 for the odd samples at 250 MS/s, -3.6 and 4.6 at 200 MS/s, so -3
+and 4, and -3 and 5 are added. With the input at 0 V, of 3072 samples:
+the mean is within 1.4 counts of 0 V from 5 ns/div to 500 ns/div and
+with the trace two divisions up or down, as it is without the
+interleaved sampling (0.5 counts at 1 ms/div, 1.9 at 1 us/div); the
+even samples less the odd ones are within 0.1 counts at 250 MS/s and
+0.8 at 200 MS/s, 0.7 at the most with the trace moved, against 2.6 at
+200 MS/s with the -6. The difference by level is not corrected. The
+values were the same after the device was off and on.
+
 The trigger level is not corrected: register 03 gets the level as it is.
 
 ## The self-calibration (`0x080177fc`)
