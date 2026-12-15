@@ -355,13 +355,30 @@ impl Picture {
     }
 }
 
-/// What `to_trace` made of the last capture sent to the screen.
-static PICTURE: Mutex<CriticalSectionRawMutex, RefCell<Picture>> =
-    Mutex::new(RefCell::new(Picture::new()));
+/// The last capture sent to the screen: what `to_trace` made of it.
+struct Screen {
+    picture: Picture,
+    /// What is known of it besides the samples, and a number that is
+    /// another one for every capture put here. Here and not in the
+    /// `Event` that tells of it: it is 156 bytes, which every place of
+    /// the queue of events would have.
+    capture: Option<(u32, Capture)>,
+}
+
+static SCREEN: Mutex<CriticalSectionRawMutex, RefCell<Screen>> = Mutex::new(RefCell::new(Screen {
+    picture: Picture::new(),
+    capture: None,
+}));
 
 /// The last capture sent to the screen, as it is to be drawn.
 pub fn picture() -> Picture {
-    PICTURE.lock(|p| *p.borrow())
+    SCREEN.lock(|s| s.borrow().picture)
+}
+
+/// The capture that `picture()` is of, with its number: what `ui`
+/// measures. `None` before the first one.
+pub fn shown() -> Option<(u32, Capture)> {
+    SCREEN.lock(|s| s.borrow().capture)
 }
 
 /// The wait between two looks at the FPGA, in which the other tasks of
@@ -2688,8 +2705,11 @@ fn to_trace(
             COLUMNS as i32 / 2 + position,
         )
     };
-    PICTURE.lock(|picture| {
-        let picture = &mut *picture.borrow_mut();
+    SCREEN.lock(|screen| {
+        let screen = &mut *screen.borrow_mut();
+        let number = screen.capture.map_or(0, |(number, _)| number.wrapping_add(1));
+        screen.capture = Some((number, *capture));
+        let picture = &mut screen.picture;
         if xy {
             picture.traces = false;
             picture.len = 0;
@@ -3247,7 +3267,7 @@ pub async fn task(pins: Pins) {
                                 new.position,
                                 new.xy,
                             );
-                            EVENTS.send(Event::Capture(capture)).await;
+                            EVENTS.send(Event::Capture).await;
                         }
                     }
                     STATUS.lock(|s| {
@@ -3479,7 +3499,7 @@ pub async fn task(pins: Pins) {
                             new,
                             fpga.settings.xy,
                         );
-                        EVENTS.send(Event::Capture(capture)).await;
+                        EVENTS.send(Event::Capture).await;
                     }
                 }
                 Command::Mode => {
@@ -3510,7 +3530,7 @@ pub async fn task(pins: Pins) {
                             new.position,
                             new.xy,
                         );
-                        EVENTS.send(Event::Capture(capture)).await;
+                        EVENTS.send(Event::Capture).await;
                     }
                 }
                 Command::Trigger(change) => {
@@ -3606,7 +3626,7 @@ pub async fn task(pins: Pins) {
                             fpga.settings.position,
                             fpga.settings.xy,
                         );
-                        let _ = EVENTS.try_send(Event::Capture(capture));
+                        let _ = EVENTS.try_send(Event::Capture);
                     }
                 }
             }
@@ -3697,10 +3717,10 @@ pub async fn task(pins: Pins) {
                             fpga.settings.xy,
                         );
                         if done {
-                            EVENTS.send(Event::Capture(capture)).await;
+                            EVENTS.send(Event::Capture).await;
                         } else {
                             // The screen can do without one if it is busy.
-                            let _ = EVENTS.try_send(Event::Capture(capture));
+                            let _ = EVENTS.try_send(Event::Capture);
                         }
                     }
                 }
@@ -3728,7 +3748,7 @@ pub async fn task(pins: Pins) {
                                 fpga.settings.position,
                                 fpga.settings.xy,
                             );
-                            let _ = EVENTS.try_send(Event::Capture(capture));
+                            let _ = EVENTS.try_send(Event::Capture);
                         }
                     }
                 }

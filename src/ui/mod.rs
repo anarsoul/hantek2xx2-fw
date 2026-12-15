@@ -64,8 +64,9 @@ pub enum Event {
         status: Option<u8>,
         counters: fpga::Counters,
     },
-    /// A capture is in `fpga::TRACE` to be drawn.
-    Capture(fpga::Capture),
+    /// A capture is to be drawn: `fpga::picture()` has its traces and
+    /// `fpga::shown()` what was measured of it.
+    Capture,
     /// A setting of the scope was changed.
     Settings(fpga::Settings),
     /// What the scope is doing changed.
@@ -1057,6 +1058,19 @@ impl Average {
         }
     }
 
+    /// Adds the capture that `fpga` sent to the screen last, unless
+    /// its number is `added`, that of the one added last. By itself,
+    /// so that the capture is on the stack only meanwhile and not in
+    /// the frame of `run`, which is under everything that is drawn.
+    #[inline(never)]
+    fn add_shown(&mut self, added: &mut Option<u32>) {
+        if let Some((number, capture)) = fpga::shown()
+            && added.replace(number) != Some(number)
+        {
+            self.add(&capture);
+        }
+    }
+
     /// The last capture with the means in the place of its own levels
     /// and timing, and a new beginning. `None` if none came.
     fn take(&mut self) -> Option<fpga::Capture> {
@@ -1279,6 +1293,8 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let mut average = Average::new();
     let mut measured_at = Instant::now();
     let mut measured_of: Option<fpga::Capture> = None;
+    // The number of the capture that was added to `average` last.
+    let mut added: Option<u32> = None;
     let mut held: Option<Held> = None;
     let mut info = Info {
         mcu,
@@ -1557,8 +1573,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 }
             }
             // The list is where the traces are while it is open.
-            Event::Capture(new) => {
-                average.add(&new);
+            Event::Capture => {
+                // Once: two events may tell of the same capture, when
+                // the next one came before the first event was read.
+                average.add_shown(&mut added);
                 if menu.is_none() && meter.is_none() && awg.is_none() {
                     // Numbers that change ten times a second cannot be
                     // read, and take time to draw: the mean of the
