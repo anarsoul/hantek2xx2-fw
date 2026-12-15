@@ -106,8 +106,10 @@ impl fmt::Display for Rate {
             1_000_000.. => (1_000_000, "kS/s"),
             _ => (1000, "S/s"),
         };
-        let whole = self.0 / unit;
-        let tenths = self.0 % unit * 10 / unit;
+        // To the nearest tenth: 500 MHz / 7 is 71.4 MS/s, twice that
+        // 142.9 MS/s.
+        let rounded = (self.0 * 10 + unit / 2) / unit;
+        let (whole, tenths) = (rounded / 10, rounded % 10);
         if tenths == 0 {
             write!(f, "{} {}", whole, name)
         } else {

@@ -55,6 +55,12 @@ device was off; the zero calibration with it, which measures the
 interleaved halves at 250 and 200 MS/s only, so 76.9 MS/s uses the
 correction of 200 MS/s.
 
+The limit of 142.9 MS/s (`RateLimit::Grade80`, `ACQ:SRAT:MAX`), for the
+-80 grade, was run on a 2C72, see "At 125 MS/s a half of the ADC leaves
+codes out" in `docs/quirks.md`, and was there again after the device
+was turned off and on. Not tried: the zero calibration with it, which
+uses the correction of 200 MS/s.
+
 The limit of the sample rate (`Max sample rate` in the settings list,
 `ACQ:SRAT:LIM`) was run with a PDM stream of 4 Mbit/s on CH1, see "At
 125 MS/s a half of the ADC leaves codes out" in `docs/quirks.md`. The

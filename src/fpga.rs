@@ -598,6 +598,9 @@ pub enum RateLimit {
     Off,
     /// 100 MS/s for each half, the -100: 200 MS/s with one channel.
     Grade100,
+    /// 71.4 MS/s for each half (500 MHz / 7), under the 80 MS/s of the
+    /// -80: 142.9 MS/s with one channel.
+    Grade80,
     /// 38.5 MS/s for each half (500 MHz / 13), under the 40 MS/s of the
     /// -40: 76.9 MS/s with one channel. 500 MHz divided by a whole
     /// number has no 40 MS/s.
@@ -607,8 +610,8 @@ pub enum RateLimit {
 impl RateLimit {
     /// In the order of the settings list, the fastest first. The index
     /// is what `storage` saves: 0 and 1 are what a flag of on and off
-    /// was before `Grade40` came.
-    pub const ALL: [Self; 3] = [Self::Off, Self::Grade100, Self::Grade40];
+    /// was before the grades came.
+    pub const ALL: [Self; 4] = [Self::Off, Self::Grade100, Self::Grade80, Self::Grade40];
 
     pub fn index(self) -> u8 {
         self as u8
@@ -624,6 +627,7 @@ impl RateLimit {
         match self {
             Self::Off => 1,
             Self::Grade100 => 5,
+            Self::Grade80 => 7,
             Self::Grade40 => 13,
         }
     }
@@ -643,6 +647,7 @@ impl RateLimit {
         match self {
             Self::Off => "250 MS/s (over spec)",
             Self::Grade100 => "200 MS/s",
+            Self::Grade80 => "142.9 MS/s",
             Self::Grade40 => "76.9 MS/s",
         }
     }
@@ -668,8 +673,9 @@ pub struct Settings {
     /// How fast each half of the ADC may be clocked. `Grade100`, the
     /// default, keeps it at 100 MS/s, not at 125 MS/s, which leaves codes
     /// out: the time bases below 500 ns/div have the clock of that one
-    /// then, 200 MS/s with one channel and 100 MS/s with two. `Grade40`
-    /// keeps it at 38.5 MS/s, from 2 us/div down.
+    /// then, 200 MS/s with one channel and 100 MS/s with two. `Grade80`
+    /// keeps it at 71.4 MS/s, below 2 us/div, and `Grade40` at 38.5 MS/s,
+    /// from 2 us/div down.
     pub rate_limit: RateLimit,
 }
 
