@@ -3,7 +3,7 @@
 //! One loop owns the LCD. The other tasks send it what happened and never
 //! draw themselves.
 
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -84,6 +84,8 @@ pub enum Event {
     /// `fpga::generator()` is another now: the screen of the generator
     /// was entered or left, or the generator was set.
     Generator,
+    /// `remote()` is another now.
+    Remote,
     /// The remote control asks for the picture on the screen. It is sent
     /// with `usb::reply`, and `SCREEN_SENT` tells when it is.
     Screen,
@@ -98,6 +100,42 @@ pub const BACKLIGHT_STEPS: u8 = 10;
 /// The set of measurements that is shown and the channel the keys act
 /// on, for `storage`.
 static MEASURE_SET: AtomicU8 = AtomicU8::new(0);
+
+/// The remote control has the screen stand still, so that captures
+/// can be read faster: see `set_remote`.
+static REMOTE: AtomicBool = AtomicBool::new(false);
+
+/// The traces are not drawn, and `fpga` reads every capture for the
+/// remote control in place of one every `SCREEN_PERIOD` for the screen.
+pub fn remote() -> bool {
+    REMOTE.load(Ordering::Relaxed)
+}
+
+/// Turns that on or off, with a message on the screen while it is on.
+/// Not saved. While it is on and a program has the port open, the key
+/// scan drops the keys, so that a finger does not end what a program
+/// reads; `SYST:KEY` goes on. It ends by itself when the port is
+/// closed, and with a key if no program has the port open: one that
+/// does not set DTR does not lock the keys.
+pub async fn set_remote(on: bool) {
+    REMOTE.store(on, Ordering::Relaxed);
+    EVENTS.send(Event::Remote).await;
+}
+
+/// Turns it off, from where there is no waiting: the key scan and the
+/// task of `usb`. The loop of `ui` takes the message away when it runs
+/// next, with this event or with the capture that comes.
+pub fn end_remote() {
+    if REMOTE.swap(false, Ordering::Relaxed) {
+        let _ = EVENTS.try_send(Event::Remote);
+    }
+}
+
+/// A set of measurements is on the screen, so `fpga` is to measure the
+/// edges of every capture too.
+pub fn measuring() -> bool {
+    MEASURE_SET.load(Ordering::Relaxed) != 0
+}
 static KEYS_CHANNEL: AtomicU8 = AtomicU8::new(0);
 /// The persistence that is set: which of `PERSISTENCE`.
 static PERSISTENCE_SET: AtomicU8 = AtomicU8::new(0);
@@ -769,33 +807,32 @@ const NOT_CALIBRATED: scope::Message = [
     "Short the inputs to ground first.",
 ];
 const BATTERY_EMPTY: scope::Message = ["The battery is empty.", "Connect the charger."];
+const REMOTE_CONTROL: scope::Message = ["Remote control is active.", "The keys are locked."];
 
 /// The sets of measurements the multi-function key goes through; none
 /// at first.
-pub const MEASURE_SETS: u8 = 4;
+pub const MEASURE_SETS: u8 = 6;
 /// The measurements follow the captures no faster than this.
 const MEASURE_PERIOD: Duration = Duration::from_millis(500);
 
-/// The two lines of measurements of a channel in a capture, by the set
-/// chosen. The frequency and the period are those of the channel the
-/// trigger is on, which is where `fpga` counts the edges.
-/// The levels and the period of the captures that came since the
-/// measurements were shown last, summed up for their means.
+/// The levels and what the edges tell of the captures that came since
+/// the measurements were shown last, summed up for their means.
 struct Average {
     /// The last of them. One taken with other settings begins anew:
     /// counts of another V/div do not add up.
     last: Option<fpga::Capture>,
     /// By channel: the sums of `Levels` and how many there were.
-    levels: [([i64; 3], i64); 2],
-    period: (u32, u32),
+    levels: [([i64; 4], i64); 2],
+    /// By channel: the sum of each of `Timing` and how many there were.
+    timing: [[(u64, u32); 4]; 2],
 }
 
 impl Average {
     fn new() -> Self {
         Self {
             last: None,
-            levels: [([0; 3], 0); 2],
-            period: (0, 0),
+            levels: [([0; 4], 0); 2],
+            timing: [[(0, 0); 4]; 2],
         }
     }
 
@@ -809,34 +846,56 @@ impl Average {
         self.last = Some(*capture);
         for (sums, levels) in self.levels.iter_mut().zip(capture.levels) {
             if let Some(l) = levels {
-                for (sum, level) in sums.0.iter_mut().zip([l.min, l.max, l.mean]) {
+                for (sum, level) in sums.0.iter_mut().zip([l.min, l.max, l.mean, l.rms]) {
                     *sum += i64::from(level);
                 }
                 sums.1 += 1;
             }
         }
-        if let Some(period) = capture.period {
-            self.period.0 += u32::from(period);
-            self.period.1 += 1;
+        for (sums, timing) in self.timing.iter_mut().zip(capture.timing) {
+            if let Some(t) = timing {
+                let values = [t.period, t.duty.map(u32::from), t.rise, t.fall];
+                for (sum, value) in sums.iter_mut().zip(values) {
+                    if let Some(value) = value {
+                        *sum = (sum.0 + u64::from(value), sum.1 + 1);
+                    }
+                }
+            }
         }
     }
 
     /// The last capture with the means in the place of its own levels
-    /// and period, and a new beginning. `None` if none came.
+    /// and timing, and a new beginning. `None` if none came.
     fn take(&mut self) -> Option<fpga::Capture> {
         let mut capture = self.last?;
         capture.levels = self.levels.map(|(sums, n)| {
             (n > 0).then(|| {
-                let [min, max, mean] = sums.map(|sum| (sum / n) as i32);
-                fpga::Levels { min, max, mean }
+                let [min, max, mean, rms] = sums.map(|sum| (sum / n) as i32);
+                fpga::Levels {
+                    min,
+                    max,
+                    mean,
+                    rms,
+                }
             })
         });
-        capture.period = (self.period.1 > 0).then(|| (self.period.0 / self.period.1) as u16);
+        capture.timing = self.timing.map(|sums| {
+            let [period, duty, rise, fall] =
+                sums.map(|(sum, n)| (n > 0).then(|| (sum / u64::from(n)) as u32));
+            Some(fpga::Timing {
+                period,
+                duty: duty.map(|d| d as u16),
+                rise,
+                fall,
+            })
+        });
         *self = Self::new();
         Some(capture)
     }
 }
 
+/// The two lines of measurements of a channel in a capture, by the set
+/// chosen.
 fn measure(
     set: u8,
     channel: usize,
@@ -862,15 +921,29 @@ fn measure(
         }
         None => Label::of(format_args!("{} --", name)),
     };
-    // In ps: tenths of a sample, and a sample in ps.
-    let period = capture
-        .filter(|c| c.settings.trigger_channel() == channel)
-        .and_then(|c| Some(u64::from(c.period?) * c.settings.sample_period() / 10))
-        .filter(|&ps| ps > 0);
+    let timing = capture.and_then(|c| c.timing[channel]);
+    // A time in ps: hundredths of a sample, and a sample in ps.
+    let ps = |samples: Option<u32>| {
+        let period = capture?.settings.sample_period();
+        Some(u64::from(samples?) * period / 100).filter(|&ps| ps > 0)
+    };
+    let time = |name: &str, samples: Option<u32>| match ps(samples) {
+        Some(ps) => Label::of(format_args!(
+            "{} {}",
+            name,
+            Si {
+                value: ps,
+                exponent: -12,
+                unit: "s"
+            }
+        )),
+        None => Label::of(format_args!("{} --", name)),
+    };
+    let period = timing.and_then(|t| t.period);
     let lines = match set {
         1 => [
             volts("Vpp", |l| l.max - l.min),
-            match period {
+            match ps(period) {
                 // In mHz.
                 Some(ps) => Label::of(format_args!(
                     "Freq {}",
@@ -884,19 +957,17 @@ fn measure(
             },
         ],
         2 => [volts("Max", |l| l.max), volts("Min", |l| l.min)],
-        _ => [
-            volts("Mean", |l| l.mean),
-            match period {
-                Some(ps) => Label::of(format_args!(
-                    "Period {}",
-                    Si {
-                        value: ps,
-                        exponent: -12,
-                        unit: "s"
-                    }
-                )),
-                None => Label::of(format_args!("Period --")),
+        3 => [volts("Mean", |l| l.mean), time("Period", period)],
+        4 => [
+            volts("RMS", |l| l.rms),
+            match timing.and_then(|t| t.duty) {
+                Some(duty) => Label::of(format_args!("Duty {}.{} %", duty / 10, duty % 10)),
+                None => Label::of(format_args!("Duty --")),
             },
+        ],
+        _ => [
+            time("Rise", timing.and_then(|t| t.rise)),
+            time("Fall", timing.and_then(|t| t.fall)),
         ],
     };
     Some((lines, channel))
@@ -1041,6 +1112,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 let measured = scope.measured();
                 redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
             }
+        }
+        // The remote mode may have ended without its event.
+        if !remote() && message.is_some_and(|(text, _)| text == REMOTE_CONTROL) {
+            message = None;
         }
         // The message, if it is another one now. Under the list it is
         // drawn when that is closed.
@@ -1192,8 +1267,17 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 message = (!ok).then(|| (NO_SIGNAL, Some(Instant::now() + MESSAGE_TIME)));
             }
             // Over the traces: the list is closed for it.
-            Event::BatteryEmpty => {
-                message = Some((BATTERY_EMPTY, None));
+            Event::BatteryEmpty | Event::Remote => {
+                if matches!(event, Event::BatteryEmpty) {
+                    message = Some((BATTERY_EMPTY, None));
+                } else if remote() {
+                    message = Some((REMOTE_CONTROL, None));
+                } else {
+                    if message.is_some_and(|(text, _)| text == REMOTE_CONTROL) {
+                        message = None;
+                    }
+                    continue;
+                }
                 if menu.take().is_some() {
                     view.focus = before;
                     draw_bars(&mut lcd, &mut bars, &view, &settings);

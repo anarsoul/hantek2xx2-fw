@@ -19,6 +19,7 @@
 use core::cell::{Cell, RefCell};
 use core::ops::Range;
 
+use embassy_futures::select::select;
 use embassy_stm32::Peri;
 use embassy_stm32::gpio::Output;
 use embassy_stm32::mode::Blocking;
@@ -35,6 +36,7 @@ use embassy_time::{Duration, Instant, Timer};
 
 use crate::awg::{self, Generator, Parameter, Wave};
 use crate::calibration::{Calibration, Serial};
+use crate::measure;
 use crate::storage::Interleave;
 use crate::timebase;
 use crate::ufm;
@@ -117,6 +119,10 @@ const START_HEARD: Duration = Duration::from_millis(20);
 
 /// Counts each way of the trigger level, as the stock firmware has it.
 const TRIGGER_HYSTERESIS: u8 = 10;
+/// The longest `Remote::Lease` keeps a capture: one that is not taken
+/// back, as when the host went away in the middle of a frame, ends by
+/// itself.
+const LEASE: Duration = Duration::from_millis(500);
 /// The trigger level is this far from the middle of the screen at most,
 /// in counts of the screen, 25 to a division: four divisions, as in the
 /// stock firmware.
@@ -616,7 +622,7 @@ impl Settings {
 
     /// How long a capture takes at the least: its samples at the sample
     /// rate.
-    fn capture_time(&self) -> Duration {
+    pub fn capture_time(&self) -> Duration {
         Duration::from_micros(DEPTH as u64 * self.sample_period() / 1_000_000)
     }
 
@@ -862,6 +868,10 @@ pub enum Remote {
     Waveform {
         channel: usize,
     },
+    /// Keeps the capture that is held, so that both its channels can be
+    /// taken with `Waveform`, one after the other: no other is read
+    /// until this is taken back, or for `LEASE` at the most.
+    Lease(bool),
     Generator(GeneratorSet),
 }
 
@@ -896,6 +906,12 @@ pub struct Status {
     /// What the zero calibration found of the interleaved sampling, see
     /// `Fpga::interleave_trim`.
     pub interleave: Interleave,
+    /// Counts the captures that were read: another number is another
+    /// capture. What there is of a slow acquisition or of the roll is
+    /// one each time it is read.
+    pub sequence: u32,
+    /// There is a capture to read with `Remote::Waveform`.
+    pub held: bool,
 }
 
 static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::new(Status {
@@ -904,6 +920,8 @@ static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::n
     state: State::Stopped,
     serial: None,
     interleave: [None; 2],
+    sequence: 0,
+    held: false,
 }));
 
 /// As of the last pass of the task, and of the last `ANSWER`.
@@ -985,6 +1003,20 @@ pub struct Levels {
     pub min: i32,
     pub max: i32,
     pub mean: i32,
+    /// The root of the mean of the squares of the samples from 0 V.
+    pub rms: i32,
+}
+
+/// What the edges of a channel through the middle of its signal tell,
+/// see `measure`: the period and the rise and fall times in hundredths
+/// of a sample, the duty cycle in tenths of a percent. `None` where the
+/// capture has too few edges.
+#[derive(Clone, Copy)]
+pub struct Timing {
+    pub period: Option<u32>,
+    pub duty: Option<u16>,
+    pub rise: Option<u32>,
+    pub fall: Option<u32>,
 }
 
 impl Levels {
@@ -1007,6 +1039,7 @@ pub struct Capture {
     /// Of each channel that was on.
     pub channels: [Option<Stats>; 2],
     pub levels: [Option<Levels>; 2],
+    pub timing: [Option<Timing>; 2],
     /// The first sample past the trigger level on an edge of the slope
     /// set, the nearest to where the trigger should be and within 16
     /// samples of it, counted from there. `None` if there is no such
@@ -2147,36 +2180,40 @@ impl Fpga {
 
         let mut channels = [None; 2];
         let mut levels = [None; 2];
+        let mut timing = [None; 2];
         for (ch, stats) in channels.iter_mut().enumerate() {
             let Some(layout) = settings.layout(ch) else {
                 continue;
             };
-            let mut min = u8::MAX;
-            let mut max = u8::MIN;
-            let mut sum = 0u32;
-            let of_channel = samples.iter().skip(layout.first).step_by(layout.step);
-            for &s in of_channel.skip(valid.start).take(valid.len()) {
-                min = min.min(s);
-                max = max.max(s);
-                sum += u32::from(s);
-            }
-            *stats = Some(Stats {
-                min,
-                max,
-                mean: (sum / valid.len() as u32) as u8,
-            });
             // What is added to every second sample with the interleaved
             // sampling is left out: a few counts on half of them.
             let correction = self.correction(&settings, ch);
-            let shown = |tenths: i32| {
-                let from_zero =
-                    (tenths + 10 * (correction.shift - correction.zero)) * correction.gain;
-                (from_zero + GAIN_ONE / 2) >> GAIN_BITS
-            };
+            let zero = correction.zero - correction.shift;
+            let at = |i: usize| samples[layout.first + i * layout.step];
+            let mut measured = measure::levels(&at, valid.clone(), zero);
+            // A second pass over the samples, which a capture that is
+            // only drawn can do without.
+            if crate::ui::measuring() {
+                measure::edges(&at, valid.clone(), &mut measured);
+            }
+            *stats = Some(Stats {
+                min: measured.min,
+                max: measured.max,
+                mean: (measured.mean / 10) as u8,
+            });
+            let scaled = |tenths: i32| (tenths * correction.gain + GAIN_ONE / 2) >> GAIN_BITS;
+            let shown = |tenths: i32| scaled(tenths - 10 * zero);
             levels[ch] = Some(Levels {
-                min: shown(10 * i32::from(min)),
-                max: shown(10 * i32::from(max)),
-                mean: shown((sum * 10 / valid.len() as u32) as i32),
+                min: shown(10 * i32::from(measured.min)),
+                max: shown(10 * i32::from(measured.max)),
+                mean: shown(measured.mean),
+                rms: scaled(measured.rms as i32),
+            });
+            timing[ch] = Some(Timing {
+                period: measured.period,
+                duty: measured.duty,
+                rise: measured.rise,
+                fall: measured.fall,
             });
         }
 
@@ -2268,6 +2305,7 @@ impl Fpga {
             halves,
             channels,
             levels,
+            timing,
         })
     }
 }
@@ -2707,6 +2745,9 @@ pub async fn task(pins: Pins) {
     let mut last: Option<Capture> = None;
     // The capture that `samples` holds, if it is a good one.
     let mut held: Option<Capture> = None;
+    let mut sequence = 0u32;
+    // Since when `Remote::Lease` keeps it.
+    let mut leased: Option<Instant> = None;
     // What the screen was told, and when.
     let mut state_sent = (State::Stopped, Instant::now());
     // When the last capture came, or a command.
@@ -2722,7 +2763,10 @@ pub async fn task(pins: Pins) {
         // 10 ms of work at 125 MS/s with both channels on, every tick
         // was late and the screen and the keys stood still (seen on a
         // device).
-        Timer::after(POLL).await;
+        //
+        // A command ends the wait: the remote control waits for the
+        // answer to each, and a frame takes four of them.
+        select(Timer::after(POLL), COMMANDS.ready_to_receive()).await;
 
         while let Ok(command) = COMMANDS.try_receive() {
             heard = Instant::now();
@@ -2949,6 +2993,10 @@ pub async fn task(pins: Pins) {
                         Remote::Waveform { channel } => {
                             fpga.waveform(&samples, held.as_ref(), channel)
                         }
+                        Remote::Lease(on) => {
+                            leased = on.then(Instant::now);
+                            Ok(())
+                        }
                         Remote::ZeroClear => {
                             fpga.zero_trim = [[[0; SCALES]; 2]; 2];
                             fpga.interleave_trim = [None; 2];
@@ -3044,6 +3092,8 @@ pub async fn task(pins: Pins) {
                             state,
                             serial,
                             interleave: fpga.interleave_trim,
+                            sequence,
+                            held: held.is_some(),
                         })
                     });
                     ANSWER.signal(result);
@@ -3320,31 +3370,48 @@ pub async fn task(pins: Pins) {
         }
 
         let slow = fpga.started.timebase >= timebase::SCAN_FROM;
+        // The traces are not drawn, see `ui::remote`: every capture is
+        // read as soon as it is complete, for `WAV:FRAM?`, and none
+        // goes to the screen.
+        let remote = crate::ui::remote();
         // A capture cannot be complete before its samples were taken.
         // Seen on a device: 25 ms after a start of a normal sweep at
         // 100 ms/div the status still said so, the capture of before was
         // read again, and the next start was heard.
-        let early = fpga.began.elapsed() < fpga.started.capture_time() * 9 / 10;
+        //
+        // Nor before a start that may not have been heard is written
+        // again: until then the status may be that of the capture
+        // before. Seen on a device: a single sweep at 200 us/div, where
+        // a capture takes 6 ms, started while the scope was stopped,
+        // gave the samples of the capture before with the new time
+        // base.
+        let early = fpga.unsure || fpga.began.elapsed() < fpga.started.capture_time() * 9 / 10;
         if running && fpga.unsure && fpga.began.elapsed() >= START_HEARD {
             fpga.start();
         }
-        if running && fpga.started.roll {
+        if leased.is_some_and(|since| since.elapsed() < LEASE) {
+            // What is held is being sent: a capture that is complete
+            // waits in the FPGA.
+        } else if running && fpga.started.roll {
             if shown.elapsed() >= SCAN_PERIOD {
                 shown = Instant::now();
                 status = fpga.status();
                 if let Some(capture) = fpga.rolling(&mut samples) {
                     held = Some(capture);
+                    sequence = sequence.wrapping_add(1);
                     last = Some(capture);
                     heard = Instant::now();
                     state = State::Roll;
-                    to_trace(
-                        &samples,
-                        &capture,
-                        [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
-                        fpga.settings.position,
-                        fpga.settings.xy,
-                    );
-                    let _ = EVENTS.try_send(Event::Capture(capture));
+                    if !remote {
+                        to_trace(
+                            &samples,
+                            &capture,
+                            [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
+                            fpga.settings.position,
+                            fpga.settings.xy,
+                        );
+                        let _ = EVENTS.try_send(Event::Capture(capture));
+                    }
                 }
             }
         } else if running {
@@ -3371,6 +3438,7 @@ pub async fn task(pins: Pins) {
                 fpga.start();
             } else if complete
                 && fpga.started.trigger.sweep != Sweep::Single
+                && !remote
                 && shown.elapsed() < SCREEN_PERIOD
             {
                 // Too soon for the screen: see `SCREEN_PERIOD`.
@@ -3388,6 +3456,7 @@ pub async fn task(pins: Pins) {
             } else if complete {
                 let capture = fpga.capture(&mut samples);
                 held = capture;
+                sequence = sequence.wrapping_add(u32::from(capture.is_some()));
                 // A single sweep ends with its capture, if that is good.
                 let done = capture.is_some_and(|c| c.settings.trigger.sweep == Sweep::Single);
                 if done {
@@ -3414,7 +3483,7 @@ pub async fn task(pins: Pins) {
                         Some(e) => edges = (edges.0.min(e), edges.1.max(e), edges.2),
                         None => edges.2 += 1,
                     }
-                    if done || shown.elapsed() >= SCREEN_PERIOD {
+                    if !remote && (done || shown.elapsed() >= SCREEN_PERIOD) {
                         shown = Instant::now();
                         to_trace(
                             &samples,
@@ -3439,6 +3508,7 @@ pub async fn task(pins: Pins) {
                     shown = Instant::now();
                     if let Some(capture) = fpga.partial(&mut samples) {
                         held = Some(capture);
+                        sequence = sequence.wrapping_add(1);
                         last = Some(capture);
                         heard = Instant::now();
                         state = if triggered {
@@ -3446,14 +3516,16 @@ pub async fn task(pins: Pins) {
                         } else {
                             State::Auto
                         };
-                        to_trace(
-                            &samples,
-                            &capture,
-                            [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
-                            fpga.settings.position,
-                            fpga.settings.xy,
-                        );
-                        let _ = EVENTS.try_send(Event::Capture(capture));
+                        if !remote {
+                            to_trace(
+                                &samples,
+                                &capture,
+                                [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
+                                fpga.settings.position,
+                                fpga.settings.xy,
+                            );
+                            let _ = EVENTS.try_send(Event::Capture(capture));
+                        }
                     }
                 }
                 if heard.elapsed() >= fpga.started.capture_time() + PATIENCE {
@@ -3468,6 +3540,8 @@ pub async fn task(pins: Pins) {
                 state,
                 serial,
                 interleave: fpga.interleave_trim,
+                sequence,
+                held: held.is_some(),
             })
         });
 

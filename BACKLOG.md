@@ -90,12 +90,24 @@ device was off, the row of the settings list changed with the keys,
 channel 2 as the channel the keys act on, and the slow time bases from
 100 ms/div on, where a trace is shown as it comes.
 
-The auto set (`Auto`, `AUT`) was run with one signal only, a PDM
-stream of 4 Mbit/s, 0 to 4.3 V, through a 10X probe on CH1. Not tried:
+The auto set (`Auto`, `AUT`) was run with a PDM stream of 4 Mbit/s, 0
+to 4.3 V, through a 10X probe on CH1, and with the test signal of 1 kHz
+on CH1, alone and with CH2 on and nothing there: from 5 V/div and
+1 us/div it set 500 mV/div, 500 us/div and the level half way up, and
+with both on CH1 was in the upper half and CH2 as it was. With coupling
+GND it changed nothing and gave `100`. Seen to do badly:
 
-- Slow signals, the test signal of 1 kHz and that of 1 Hz, which is
-  too slow: the time base is to stay. A small signal, AC coupling, a
-  signal on CH2 or on both channels.
+- The test signal of 1 Hz: it set 20 mV/div and 20 ms/div. Its
+  captures are 61 ms long, so it saw one level and its noise, and took
+  the noise for the signal. A signal that slow should be told as none,
+  or be looked for with slower captures.
+- The test signal of 100 kHz and of 1 MHz: `100`, no signal. It is in
+  step with the sample clock, and at the 50 kS/s of the search every
+  sample is at the same place of its period. Not so with a signal from
+  elsewhere.
+
+Not tried: a small signal, AC coupling with a signal that is found, a
+signal on CH2 or on both channels.
 
 The messages in a box over the traces. Seen on a device: `Searching
 for a signal...`, `No signal was found.` and that it is gone after
@@ -139,8 +151,6 @@ Time base and trigger:
   there.
 - Both channels in the scan and in the roll.
 - Time bases slower than 1 s/div.
-- The sample rates of 2 us/div, 10 us/div to 200 us/div and 2 ms/div to
-  50 ms/div: captures came, the rate was not measured.
 - How the two halves of the ADC differ on CH2 with the interleaved
   sampling, and its correction from the calibration and from the zero
   calibration (`CAL:ZERO:INT?`), which was run with CH1 alone.
@@ -176,7 +186,10 @@ The screen (`src/ui/`):
 
 - Right after `*RST` with a channel turned on, one capture was drawn
   with CH1 two divisions lower than it is and no CH2; the next ones
-  were right. Not looked into.
+  were right. Not seen again in 15 tries, of which the first four
+  frames were read with `WAV:FRAM?` each: CH1 was where it is in all.
+  The first frame may still be of CH1 alone, taken before the channel
+  was turned on, which is as it should be.
 
 - How it looks to the eye: whether anything flickers, whether the dots
   of the grid can be seen and the two channels told apart. Only the
@@ -184,40 +197,80 @@ The screen (`src/ui/`):
 - `DISP:DATA?` on a panel that is an ILI9341, and on a processor from
   ST.
 
-Remote control (`docs/scpi.md`); only `*RST`, `SING`, `*OPC?` and a
-capture of CH1 read with `tools/scpi.py --csv` were run on a device:
+Remote control (`docs/scpi.md`). What was run on a device is at the top
+of that file. Not tried:
 
-- A reply that comes whole, `WAV:DATA?` with its 3072 bytes most of
-  all, on the other kind of processor than the one it was seen on (a
-  clone with `usb_driver.rs`, or one from ST).
-- Every setting set and read back, and seen on the screen:
-  `tools/scpi.py` with each command of `docs/scpi.md`.
-- `Fpga::apply`, which writes only what differs: that the scope goes on
-  capturing after each kind of change, while running and after a change
-  made while stopped.
-- `WAV:PRE?` and `WAV:DATA?` in the scan, in the roll, with both
-  channels on and with the interleaved sampling.
-- `SYST:LOG ON`: console lines on the port, and off again.
+- A reply that comes whole, a frame with its 6144 bytes most of all,
+  on the other kind of processor than the one it was seen on (a clone
+  with `usb_driver.rs`, or one from ST).
+- That what was set is seen on the screen: the values were read back,
+  and the screen looked at for a few only.
 - A program that does not set DTR, and one that opens the port while
   another's reply waits.
-- That a program written for OpenOSC reads the preamble right: its form
-  is that of a Rigol DS1000Z, a guess.
+- That a program written for OpenOSC reads the preamble and a frame
+  right: the forms are from its documents, not from a run against it.
+- `CAL:ZERO` and `CAL:ZERO:CLE` in this run; they were run before.
+
+The measurements (`src/measure.rs`; the multi-function key,
+`WAV:MEAS?`, `MEAS:ITEM?`) were run with the test signal on CH1, 1 kHz
+to 1 MHz, duty cycles of 25 %, 50 % and 80 %, DC and AC coupling, with
+a position, with a part of the points, and with a signal that leaves
+the range; the five sets were seen on the screen. Not tried:
+
+- A signal that is not a square wave: the RMS and the rise time of a
+  sine wave are in the tests on the computer only.
+- A rise time that is not that of the samples: the edges of the test
+  signal are faster than a sample at most time bases. At 5 us/div and
+  faster it gave 280 ns to 350 ns, which nothing else confirmed.
+- A signal on CH2, and the measurements of both channels on the screen.
+- A probe other than 1X.
+
+Frames and the remote mode (`WAV:FRAM?`, `WAV:SEQ?`, `WAV:SNAP`,
+`SYST:REM`) were run with a script, see "Frames" in `docs/scpi.md` for
+the rates. Not tried:
+
+- The keys in the remote mode with a finger: that they do nothing while
+  a program has the port open, that the power key still turns the
+  device off, and that a key ends the mode when nobody has the port
+  open. `SYST:KEY` was seen to act, and the port being closed to end
+  the mode.
+- A key that changes a setting in the middle of a frame, which leaves
+  zeros for the second channel and `-230`.
+- A signal on CH2 in a frame; it had the noise of an open input.
+- Frames for hours: the number of the capture going round, the stack.
+  5.1 KB of the stack were never used after these runs, 5.5 KB at
+  start.
 
 ## Known and not done
 
-- The frequency and the period are measured of the channel the trigger
-  is on only, from the edges through the trigger level; there is no
-  RMS, rise time or duty cycle, and no command of the remote control
-  for any measurement.
+- The measurements take the least and the greatest sample for the
+  levels of the signal: there is no top and base of a histogram, so an
+  overshoot or a spike makes the rise time shorter and moves the middle
+  the edges are counted at. The RMS and the mean are of the whole
+  capture, not of whole periods. No frequency counter, no cursors.
+- `SING` and `*OPC?` at 100 ms/div with the test signal of 1 Hz did not
+  come back within 60 s, twice in some 250 runs; 4 s is usual. Not
+  caught: 240 runs after that, with the console on and without, all
+  ended. `*OPC?` has no way out but the port being opened anew.
+- What the session of the desktop program asked for and is not done
+  (`comments.md` and `responses.md` of 2026-12-14, not in the
+  repository): a counter of the settings changed with the keys, a line
+  that ends `*OPC?` and `*WAI`, the model in `*IDN?`, the reading of
+  the multimeter as the screen has it, `TFOR`, and the 20 MHz bandwidth
+  limit, which the hardware has and this firmware does not set.
 - The settings are saved by the power key and by an empty battery
   only: not when the supply goes away, and not by a hold of 3 s with a
   main executor that hangs.
 - The settings list has no row that puts the settings back to those of
   the start; `*RST` does it for those of the scope.
 
-- A start that is not heard below 1 ms/div, where a capture is shorter
-  than the 20 ms after which it is looked for: the capture of before is
-  read once more.
+- A start that is not heard, without other writes before it, below
+  1 ms/div, where a capture is shorter than the 20 ms after which it is
+  looked for: the capture of before would be read once more. Not seen.
+  After other writes the status is not believed until the start was
+  written again, since a single sweep started while stopped gave the
+  capture of before at 200 us/div; 72 such sweeps were right after
+  that.
 - A write of a register other than `06` and `08` that is not heard is
   not found out, see "A write may not be heard either" in
   `docs/quirks.md`.
@@ -233,61 +286,24 @@ capture of CH1 read with `tools/scpi.py --csv` were run on a device:
     (`src/link.ts`).
   - It takes the model from `SYST:CAP?` (`MODEL=`) and turns functions
     on by the version of OpenOSC.
-  - It sends what is not here: `*ESE` as a mark, `SYST:REM`,
-    `CHAN<n>:FCNT?`, `ACQ:STAT?`, `ACQ:SETT?`, the multimeter.
+  - It sends what is not here: `*ESE` as a mark, `CHAN<n>:FCNT?`,
+    `ACQ:STAT?`, `ACQ:SETT?`.
   - It reads `WAV:PRE?` as the ten fields this firmware sends, in the
     same order (`src/io/scope.ts`).
 
   The way meant: more commands here first, then a change of the panel
   (a fork or a pull request) that knows these IDs and this `*IDN?`. Not
   the IDs and the name of OpenOSC in this firmware.
-- Captures sent as fast as they are taken, for a program on the host
-  that shows them as `hanteker_gui` does. Read from the code, nothing
-  measured:
-  - What to reach: the patched stock firmware sends 26 to 36 captures
-    of 1200 bytes a second and 15 to 18 of 6000 bytes, in remote
-    control, and 12 to 14 of 1200 bytes with its screen on
-    (`firmware/README.md` in `hanteker`).
-  - The acquisition is not what limits it: a capture is started again
-    with register `17` alone, without the relay pulses, and a pass of
-    `fpga::task` is the 5 ms of `POLL`, the read and the time of the
-    samples. A guess of 40 to 60 captures a second at the fast time
-    bases, of which the screen takes ten.
-  - `WAV:PRE?` and `WAV:DATA?` are what limits it. Each goes through
-    `fpga::COMMANDS`, which the task looks at once in a pass, and
-    copies the 3072 samples anew; that is two round trips for a
-    channel. The two channels are copied from the capture that is held
-    when each is asked for, so with the scope running they are of two
-    captures, and the preamble may be of a third. Nothing tells the
-    host that a capture is a new one. The reply goes through the 256
-    bytes of `usb::REPLIES` in packets of 63 bytes, filled by `scpi` in
-    the main executor, which waits for the read of a capture and for
-    the screen. A guess of 10 to 20 captures a second of one channel,
-    half of that of two.
-
-  The way meant:
-  - One query for a frame, `WAV:FRAMe?` or the like, which OpenOSC does
-    not have: a block with a short binary header (the number of the
-    capture, the channels, the time base, V/div, the positions, where
-    the trigger is, the state) and the samples of every channel that is
-    on, of one capture.
-  - It is answered when a capture comes that was not sent yet, or after
-    a time given with it. No samples that are not asked for: a reply
-    stays the answer to a query.
-  - `fpga::task` copies the frame right after a good capture, if one is
-    waited for and the buffer is free; `fpga::WAVEFORM` grows to the
-    6144 bytes of two channels.
-  - The USB task takes the buffer whole and sends its packets one after
-    the other, from its own executor, so that the read of a capture and
-    the screen do not hold them up.
-  - `WAV:STAR` and `WAV:STOP` choose the part of the capture, as now.
-  - Perhaps the traces drawn less often while frames are asked for.
-  - On the host: `hanteker_lib` talks the vendor protocol of the stock
-    firmware, so it needs a second way to a device, a serial port and
-    SCPI, and another conversion of the samples, which come with the
-    correction and 25 counts to a division. Not the vendor protocol in
-    this firmware.
-
-  To measure first, on a device: how many captures a second
-  `fpga::task` takes, and how many bytes a second `usb_driver.rs` sends
-  on a clone, where it never sent more than one capture at a time.
+- More frames a second than `WAV:FRAM?` gives now, see "Frames" in
+  `docs/scpi.md`: 45 of one channel and 26 of both in the remote mode,
+  20 and 17 with the traces drawn. The patched stock firmware sends 26
+  to 36 captures of 1200 bytes a second and 15 to 18 of 6000 bytes.
+  What takes the time: a capture is read for the screen every 33 ms at
+  the most and a redraw is 14 ms, which the remote mode does away
+  with; then the read of a capture from the FPGA, 10 ms with both
+  channels by an earlier measurement, and the bytes on the USB port,
+  about 5 ms for 3072 (seen on a device), one after the other. A second buffer, so that the
+  next capture is read while the frame is sent, would take 3 KB of the
+  5 KB of RAM that are left. On the host, `hanteker_lib` talks the
+  vendor protocol of the stock firmware; the program that reads frames
+  is `hantek2xx2-gui`.

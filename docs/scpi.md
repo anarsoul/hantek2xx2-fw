@@ -11,12 +11,18 @@ Rigol DS1000Z, for the functions that this firmware has. `*IDN?` answers
 with this firmware's own name, so a program that checks for OpenOSC may
 not recognize the scope.
 
-Seen on a device: `*RST`, `SING`, `*OPC?` and a capture of CH1 read with
-`WAV:PRE?` and `WAV:DATA?`, 3072 points of the 1 kHz test signal with its
-levels, its period and the trigger at 0 s as they should be. `SYST:KEY`, with and
-without a time, and `DISP:DATA?` on a panel that is an ST7789V: two
-pictures of a stopped screen were the same, and every pixel had one of
-the colours the firmware draws. The rest was not run yet: see
+Seen on a device, a 2C72 with the test signal on CH1 and nothing on
+CH2: every command of "Common commands" but `CAL:ZERO` and
+`CAL:ZERO:CLE`, and every command of "Acquisition", "Channels", "Time
+base", "Trigger", "Waveform data" and "Test signal", each value set and read back,
+and the errors of the table below but `-101`, `-340` and `100`. A capture of the test signal was read
+at every time base from 5 ns/div to 50 ms/div: its period was within
+0.03 % of what was set, and the trigger at 0 s. `SYST:KEY`, with and
+without a time, and `DISP:DATA?` on a panel that is an ST7789V. "Frames", `SYST:REM` and
+"Measurements" were run with the test signal too: a frame has the bytes
+and the preambles that `WAV:DATA?` and `WAV:PRE?` give for the same
+capture, and the measurements are those of the test signal at 1 kHz to
+1 MHz and duty cycles of 25 %, 50 % and 80 %. For the rest see
 `BACKLOG.md`.
 
 > **The USB port is not isolated from the inputs.** The probe ground is
@@ -53,6 +59,7 @@ answers `NAN`. Read the queue with `SYST:ERR?` until it answers
 | `-223` | The line is too long. |
 | `-224` | The value is not one of those allowed. |
 | `-230` | There is no capture to read. |
+| `-241` | The model has no signal generator. |
 | `-340` | The zero calibration failed: an input was not at 0 V. |
 | `100` | `AUT` found no signal on a channel that is on. |
 | `-350` | The error queue was full; errors were lost. |
@@ -73,9 +80,10 @@ a key is what a query answers afterwards.
 | `*OPC?` | Wait for a single sweep to finish, then answer `1`. |
 | `*OPC`, `*WAI` | Wait for a single sweep to finish. `*OPC` then sets 1 in the event register. |
 | `SYST:LOG ON\|OFF` | Send the debug console output to the port too. It is off after power-on. Its lines are mixed with the replies. |
+| `SYST:REM ON\|OFF` | Turn the remote mode on or off. In the remote mode the scope does not draw the traces and shows `Remote control is active.`, so that a program can read captures faster with `WAV:FRAM?`: see "Frames". The keys of the front panel are locked while a program has the port open, except the power key; `SYST:KEY` works. The remote mode ends with `SYST:REM OFF`, with `*RST`, and when the program closes the port. If no program has the port open, any key ends it, and does nothing else. It is off after power-on. The query answers `1` or `0`. |
 | `SYST:KEY <key>[,<ms>]` | Press a key of the front panel and release it after the given time, 0 ms to 10000 ms; at once without a time. `SYST:KEY F1,1200` holds `F1` for 1.2 s. An unknown key gives `-224`. |
 | `DISP:DATA?` | The screen as a block: `#9`, the number of bytes as 9 digits, a BMP file, LF. |
-| `DISP:BRIG <percent>` | Backlight brightness, 10 to 100 in steps of 10. Another value is rounded to the nearest step. |
+| `DISP:BRIG <percent>` | Backlight brightness, 10 to 100 in steps of 10. Another value from 5 on is rounded to the nearest step; a value below 5 or above 100 gives `-222`. |
 | `DISP:PERS OFF\|1\|5\|INF` | Persistence: how long the earlier traces of the selected channel stay on the screen, in seconds, or `INF` to keep them until a setting changes. The query answers `OFF`, `1`, `5` or `INF`. Another time gives `-224`. |
 | `SYST:BEEP:STAT ON\|OFF` | Turn the key sound on or off. |
 | `CAL:ZERO` | Run the zero calibration of the channels that are on. Short their inputs to ground first. It takes about 20 s with both channels on and less with one; the next reply comes when it is finished. An input that is not at 0 V gives `-340`. It also measures the two halves of the ADC for the interleaved sampling of a channel that is on alone, see `CAL:ZERO:INT?`. |
@@ -116,9 +124,9 @@ the port and open it again, then send `STOP`.
 | Command | |
 | --- | --- |
 | `RUN`, `STOP` | Start or stop the acquisition, as the `Run/Stop` key does. |
-| `AUT` | Find V/div, the vertical position, the time base and the trigger for the signals at the inputs, and run (`AUToscale`, the `Auto` key). It takes up to 4 s, under 2 s with a signal of 1.5 MHz (seen on a device); the next reply comes when it is finished. A channel without a signal keeps its settings. If no channel that is on has a signal, nothing is changed and the error is `100`. |
+| `AUT` | Find V/div, the vertical position, the time base and the trigger for the signals at the inputs, and run (`AUToscale`, the `Auto` key). It takes up to 4 s, under 2 s with a signal of 1.5 MHz (seen on a device); the next reply comes when it is finished. A channel without a signal keeps its settings. If no channel that is on has a signal, nothing is changed and the error is `100`. See "What `AUT` sets" below. |
 | `SING` | Set the sweep to single and start. The scope stops after one triggered capture. |
-| `TRIG:STAT?` | `STOP`, `WAIT` (running, no capture for a while), `TD` (the last capture was triggered), `AUTO` (the last capture was taken without a trigger) or `RUN` (roll mode). |
+| `TRIG:STAT?` | `STOP`, `WAIT` (running, no capture for the time that one takes and 0.3 s more), `TD` (the last capture was triggered), `AUTO` (the last capture was taken without a trigger) or `RUN` (roll mode). |
 | `ACQ:SRAT?` | Sample rate of each channel in Sa/s. |
 | `ACQ:MDEP?` | Memory depth: 3072 points for each channel. |
 | `ACQ:ROLL ON\|OFF` | Roll mode. Available from 100 ms/div on; `-221` at a faster time base. A faster time base turns it off. |
@@ -127,23 +135,38 @@ the port and open it again, then send `STOP`.
 After `SING` the sweep stays single: `RUN` takes one more capture. Send
 `TRIG:SWE AUTO` or `TRIG:SWE NORM` to go back.
 
+With the auto sweep the scope captures without a trigger when none
+comes. How long it waits first is decided by the FPGA. Seen on a device
+at 1 ms/div: `TRIG:STAT?` answers `WAIT` 0.5 s after the trigger went
+away and `AUTO` from 1 s on.
+
+What `AUT` sets:
+
+- V/div of each channel with a signal, so that the signal takes six
+  divisions at the most, or three with both channels on. With both on,
+  CH1 is in the upper half of the screen and CH2 in the lower.
+- The fastest time base that shows three periods of the signal.
+- The trigger channel: the one it was on if that has a signal, otherwise
+  CH1, otherwise CH2. The level is half way up the signal. The sweep is
+  auto. The slope stays.
+
 ## Channels
 
 `<n>` is 1 or 2.
 
 | Command | |
 | --- | --- |
-| `CHAN<n>:DISP ON\|OFF` | Turn the channel on or off. One channel is always on: turning off the only one gives `-221`. |
+| `CHAN<n>:DISP ON\|OFF` | Turn the channel on or off. One channel is always on: turning off the only one gives `-221`. Turning off the trigger channel moves the trigger to the other channel. |
 | `CHAN<n>:COUP DC\|AC\|GND` | Coupling. |
 | `CHAN<n>:PROB <ratio>` | Probe attenuation: 1, 10, 100 or 1000. Another value gives `-224`. All voltages of the channel are multiplied by it: V/div, vertical position, trigger level, measurements and the waveform preamble. |
-| `CHAN<n>:SCAL <V/div>` | V/div at the probe tip: 10 mV to 10 V in steps of 1, 2, 5 with a 1X probe, 100 mV to 100 V with a 10X probe. Another value is rounded to the nearest step. |
+| `CHAN<n>:SCAL <V/div>` | V/div at the probe tip: 10 mV to 10 V in steps of 1, 2, 5 with a 1X probe, 100 mV to 100 V with a 10X probe. Another value is rounded to the nearest step. A value outside the range sets the smallest or the largest V/div, without an error. |
 | `CHAN<n>:OFFS <V>` | Vertical position: the voltage by which 0 V is above the middle of the screen. The range is 4 divisions each way, the step 1/25 of a division. The position is kept in divisions: a new V/div changes the value in V. |
 
 ## Time base
 
 | Command | |
 | --- | --- |
-| `TIM:SCAL <s/div>` | Time base, 5 ns to 500 s in steps of 1, 2, 5. Another value is rounded to the nearest step. |
+| `TIM:SCAL <s/div>` | Time base, 5 ns to 500 s in steps of 1, 2, 5. Another value is rounded to the nearest step. A value outside the range sets the fastest or the slowest time base, without an error. |
 | `TIM:OFFS <s>` | Time of the middle of the screen, counted from the trigger. A positive value moves the trigger to the left. The range is 9 divisions each way; the step is 1/25 of a division. |
 
 ## Trigger
@@ -164,9 +187,12 @@ changes, so its voltage changes: set V/div first, then the level.
 | --- | --- |
 | `WAV:SOUR CHAN1\|CHAN2` | Channel to read. |
 | `WAV:MODE RAW`, `WAV:FORM BYTE` | Accepted for compatibility. The data is always the whole capture, one byte for each point. `WAV:MODE NORM` and `MAX` are accepted and mean the same. |
-| `WAV:STAR <n>`, `WAV:STOP <n>` | First and last point to read, 1 to 3072. After power-on: all of them. |
+| `WAV:STAR <n>`, `WAV:STOP <n>` | First and last point to read, 1 to 3072; another number gives `-222`. After power-on: all of them. If the first point is after the last, `WAV:PRE?` and `WAV:DATA?` give `-230`. |
 | `WAV:PRE?` | Preamble: `<format>,<type>,<points>,<count>,<x increment>,<x origin>,<x reference>,<y increment>,<y origin>,<y reference>`. |
 | `WAV:DATA?` | The points as a block: `#9`, the number of bytes as 9 digits, the bytes, LF. |
+| `WAV:FRAM?` | All channels that are on, of one capture, as one block. See "Frames" below. |
+| `WAV:SEQ?` | The number of the capture that the scope holds. It counts up with every capture that is read. |
+| `WAV:SNAP` | Wait for a new capture while the scope runs. Send it before `WAV:PRE?`, `WAV:DATA?` or a measurement to read a capture that is newer than the command. |
 
 In the preamble, format is 0 (byte), type is 2 (raw), count is 1. For
 point `i`, counted from 0, and its byte `b`:
@@ -186,8 +212,131 @@ acquisition (100 ms/div and slower) still runs, and in roll mode, there
 are fewer points than 3072; the preamble tells how many. In roll mode the
 time of the newest point is one increment before 0.
 
+At 100 ms/div and slower the scope shows nothing new until the trigger
+came. Until then `WAV:PRE?` and `WAV:DATA?` give the capture of before,
+with its own preamble. Seen on a device at 200 ms/div with a signal of
+1 Hz: the capture of before for 2 s, then 1010, 1516, 2022 and 2528
+points, one second apart.
+
 `-230` means that there is no capture yet or that the channel was off
 when the capture was taken.
+
+### Frames
+
+`WAV:FRAM?` is the fast way to read captures while the scope runs: one
+query gives all channels of one capture, and every query gives a new
+capture. The command and the format are those of OpenOSC.
+
+The reply is a block: `#9`, the number of bytes as 9 digits, the bytes,
+LF. The bytes are:
+
+    <sequence>,<channels> LF
+    CHAN<n>,<preamble> LF          one line for each channel that is on
+    <points of the first channel><points of the second channel>
+
+`<sequence>` is the number of the capture, as `WAV:SEQ?` gives it.
+`<channels>` is 1 or 2. `<preamble>` has the ten fields of `WAV:PRE?`;
+its third field is the number of points of that channel. The points
+follow without a separator, in the order of the lines, one byte for each
+point. `WAV:STAR` and `WAV:STOP` choose the points, as for `WAV:DATA?`.
+
+    #9000006257
+    4711,2
+    CHAN1,0,2,3072,1,1.0e-05,-1.536e-02,0,2.0e-02,0,128
+    CHAN2,0,2,3072,1,1.0e-05,-1.536e-02,0,4.0e-02,-25,128
+    <3072 bytes of CH1><3072 bytes of CH2>
+
+While the scope runs, the query waits for a capture that it has not sent
+yet. It waits for the time that a capture takes and 1 s more; then the
+reply is `NAN` and the error is `-230`. Set the read timeout of the
+program accordingly. While the scope is stopped, and after a single
+sweep, the reply is the capture that the scope holds, every time.
+
+At 100 ms/div and slower, and in roll mode, the scope reads the part of
+the capture that exists four times a second. Each of these parts is a
+frame with its own number, and fewer points than 3072.
+
+The scope does not read a new capture while it sends a frame, so the
+screen is updated less often while a program reads frames.
+
+The scope reads a capture for its screen every 33 ms at the most, and
+drawing the traces takes time too, so a program gets about 20 frames a
+second of one channel and 17 of both. Send `SYST:REM ON` for more: the
+traces are not drawn then, and every capture is read as soon as it is
+complete. Seen on a device, 3072 points for each channel:
+
+| | Frames a second | With `SYST:REM ON` |
+| --- | --- | --- |
+| One channel, 100 us/div and faster | 20 | 45 |
+| One channel, 1 ms/div | 19 | 23 |
+| Both channels, 200 ns/div | 17 | 26 |
+| Both channels, 10 ms/div | 3 | 3 |
+
+At 1 ms/div a capture takes 31 ms and at 10 ms/div 307 ms, which is
+what limits the frames there. The settings, the status bar
+and `SYST:KEY` work as before, and the keys are locked. Send
+`SYST:REM OFF` when the program is done; closing the port ends the
+remote mode too.
+
+The scope knows that a program has the port open by the DTR line, which
+most programs and libraries set when they open the port. With a program
+that does not set it, the keys are not locked, and the first key ends
+the remote mode.
+
+## Measurements
+
+| Command | |
+| --- | --- |
+| `WAV:MEAS? [SCR\|REC]` | Measure the channel of `WAV:SOUR` in the capture that the scope holds. `SCR`, the default, measures the points from `WAV:STAR` to `WAV:STOP`; `REC` measures all points. |
+| `MEAS:ITEM? <item>[,CHAN<n>]` | One measurement of all points of a channel. Without a channel it is that of `WAV:SOUR`. |
+
+The reply to `WAV:MEAS?` has 17 fields, as in OpenOSC:
+
+    <frequency>,<peak-to-peak>,<RMS>,<period>,<mean>,<minimum>,<maximum>,<AC RMS>,<duty cycle>,
+    <rising edges>,NAN,NAN,NAN,NAN,NAN,<clipped>,<frequency source>
+
+    1.0e+03,2.08e+00,1.42496e+00,1.0e-03,9.776e-01,-6.0e-02,2.02e+00,1.03664e+00,5.0e+01,30,NAN,NAN,NAN,NAN,NAN,0,EDGE
+
+Voltages are in V, the frequency in Hz, the period in s and the duty
+cycle in percent. A value that cannot be measured is `NAN`: the
+frequency, the period and the duty cycle need two rising edges in the
+points. The fields that are always `NAN` are those of OpenOSC for a
+reserved value, the frequency counter, the amplitude, the top and the
+base, which this firmware does not measure. `<clipped>` is 1 if a point
+is at the end of the range, so that the signal may be larger than
+measured: choose a larger V/div. `<frequency source>` is `EDGE` if there
+is a frequency and `NONE` if not.
+
+The items of `MEAS:ITEM?` are those of the Rigol DS1000Z:
+
+| Item | |
+| --- | --- |
+| `VMAX`, `VMIN`, `VPP` | Maximum, minimum and peak-to-peak voltage. |
+| `VAVG`, `VRMS` | Mean and RMS voltage of all points. |
+| `FREQ`, `PER` | Frequency and period. |
+| `RTIM`, `FTIM` | Rise time and fall time, 10 % to 90 %. |
+| `PDUT` | Duty cycle in percent: the part of the period in which the signal is above its middle. |
+
+An item that cannot be measured answers `NAN`. An unknown item gives
+`-224`.
+
+How the values are measured:
+
+- The edges are counted where the signal crosses the middle between its
+  minimum and its maximum, with a hysteresis of 1/8 of the peak-to-peak
+  voltage. The trigger level does not matter. A signal of less than
+  8/25 of a division peak-to-peak has no edges.
+- The period is the mean distance of the rising edges. The time of an
+  edge is interpolated between two points.
+- The rise time is the time from 10 % to 90 % of the way from the
+  minimum to the maximum. An overshoot makes it shorter than it is. It
+  cannot be shorter than 0.8 of the time between two points:
+  choose a faster time base if the value is near that.
+- The RMS is that of all points measured, not of whole periods.
+
+Stop the scope or send `WAV:SNAP` first: while it runs, each query
+measures the capture of that moment. The multi-function key shows the
+same measurements on the screen, as the means of half a second.
 
 ## Test signal
 
@@ -198,7 +347,7 @@ frequency and its duty cycle can be set. The `AWG` key shows both, and
 
 | Command | |
 | --- | --- |
-| `SOUR:FREQ <Hz>` | Frequency of the test signal, 1 Hz to 10 MHz in steps of 1 Hz. It is 1 kHz after `*RST`. Above 1 MHz the signal gets smaller. |
+| `SOUR:FREQ <Hz>` | Frequency of the test signal, 1 Hz to 10 MHz in steps of 1 Hz. It is 1 kHz after `*RST`. Above 1 MHz the signal gets smaller. The output has steps of 0.058 Hz, so a low frequency is not exact: 1 Hz is 0.9895 Hz (seen on a device). The query answers the value that was set. |
 | `SOUR:PULS:DCYC <percent>` | Duty cycle of the test signal, 0 % to 100 %. It is 50 % after `*RST`. |
 
 The commands of the signal generator that set anything else give
@@ -303,7 +452,8 @@ mode and the function are saved with the settings.
 ## Not there yet
 
 `TFORce`, `TRIG:POS`,
-`SYST:REM`, measurements, `WAV:POIN`, `AUTO`, `RANGE` and the other
+`WAV:POIN`, `WAV:ENV?`, the frequency counter
+(`CHAN<n>:FCNT?`), `AUTO`, `RANGE` and the other
 commands of the multimeter, and the arbitrary waveforms of the
 generator (`SOUR:ARB:...`). They answer `-113`.
 
@@ -318,6 +468,13 @@ Queries read `fpga::status()`, which the task of the FPGA brings up to
 date in every pass. For `WAV:PRE?` and `WAV:DATA?` the task copies one
 channel of the capture it holds, with the correction, into
 `fpga::WAVEFORM`, from where it is sent while the scope goes on.
+
+`WAV:FRAM?` has no buffer of its own, for which the RAM has no room: it
+has the task keep the capture it holds (`fpga::Remote::Lease`), takes
+the channels one after the other through `fpga::WAVEFORM` and gives the
+capture back. `WAV:MEAS?` and `MEAS:ITEM?` run `measure::measure` over
+the points in `fpga::WAVEFORM`, which have the correction; the screen
+has the same function measure every capture as the FPGA gave it.
 
 `SYST:KEY` puts the key into the queue of the screen, `ui::EVENTS`, as
 the key scan does. For `DISP:DATA?` `scpi` sends the header of the file

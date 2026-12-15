@@ -22,7 +22,8 @@ use embassy_time::{Duration, Ticker, Timer};
 
 use crate::buzzer;
 use crate::println;
-use crate::ui::{EVENTS, Event};
+use crate::ui::{self, EVENTS, Event};
+use crate::usb;
 
 const ROWS: usize = 5;
 const COLUMNS: usize = 4;
@@ -120,6 +121,18 @@ pub async fn task(pins: Pins) {
                     COLUMN_PINS[n % COLUMNS],
                     now,
                 );
+                // Not while the remote control has the screen and a
+                // program has the port open: see `ui::set_remote`. With
+                // nobody at the port a key ends that, and does nothing
+                // else.
+                // A key that goes up is told always: one that was held
+                // when it began would go on repeating.
+                if ui::remote() && now & 1 << n != 0 {
+                    if !usb::open() {
+                        ui::end_remote();
+                    }
+                    continue;
+                }
                 if now & 1 << n != 0 {
                     buzzer::beep();
                 }

@@ -21,7 +21,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_executor::{InterruptExecutor, SendSpawner};
 use embassy_futures::join::{join, join5};
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either3, select3};
 use embassy_stm32::Peri;
 use embassy_stm32::gpio::{Input, Level, Output, Pull, Speed};
 use embassy_stm32::interrupt;
@@ -29,6 +29,7 @@ use embassy_stm32::interrupt::{InterruptExt, Priority};
 use embassy_stm32::peripherals::{PA11, PA12, PC0, PC1, PC2, PC15, USB};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::pipe::Pipe;
+use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Ticker, Timer, with_timeout};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_usb::{Builder, Config, Handler};
@@ -79,6 +80,12 @@ pub fn logging() -> bool {
     LOGGING.load(Ordering::Relaxed)
 }
 
+/// A program has the port open, as far as DTR tells: not every program
+/// sets it.
+pub fn open() -> bool {
+    OPEN.load(Ordering::Relaxed)
+}
+
 /// Another number every time a program opens the port: what is left of
 /// the line of the one before is not for it.
 pub fn session() -> u32 {
@@ -100,6 +107,27 @@ pub async fn reply(mut bytes: &[u8]) -> bool {
         }
     }
     true
+}
+
+/// A block that `reply_block` has the task send from where it is, and
+/// whether the host took it.
+struct Block(*const u8, usize);
+// Safety: `reply_block` keeps the bytes borrowed until `BLOCK_SENT`.
+unsafe impl Send for Block {}
+static BLOCK: Signal<CriticalSectionRawMutex, Block> = Signal::new();
+static BLOCK_SENT: Signal<CriticalSectionRawMutex, bool> = Signal::new();
+
+/// Sends many bytes after the replies that were written before, and
+/// waits until they are on their way. As `reply`, but the task of this
+/// module takes the packets from `bytes` itself, one after the other,
+/// and not through the pipe from an executor that has the screen and
+/// the scope to wait for. Seen on a device: 3072 bytes take about 5 ms.
+pub async fn reply_block(bytes: &[u8]) -> bool {
+    BLOCK_SENT.reset();
+    BLOCK.signal(Block(bytes.as_ptr(), bytes.len()));
+    // Not given up here: the task reads `bytes` until it says so, and
+    // it gives up by itself.
+    BLOCK_SENT.wait().await
 }
 
 /// Takes console output for the host. Does not wait: what the port has
@@ -265,6 +293,9 @@ async fn task(pins: Pins) {
                     LOG.clear();
                     REPLIES.clear();
                     SESSION.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    // The program that asked for it is gone.
+                    crate::ui::end_remote();
                 }
                 println!("usb: port open = {}", dtr);
             }
@@ -280,11 +311,41 @@ async fn task(pins: Pins) {
         loop {
             sender.wait_connection().await;
             loop {
-                let n = match select(REPLIES.read(&mut packet), LOG.read(&mut printed)).await {
-                    Either::First(n) => n,
-                    Either::Second(n) => {
+                let next = select3(
+                    REPLIES.read(&mut packet),
+                    LOG.read(&mut printed),
+                    BLOCK.wait(),
+                );
+                let n = match next.await {
+                    Either3::First(n) => n,
+                    Either3::Second(n) => {
                         packet[..n].copy_from_slice(&printed[..n]);
                         n
+                    }
+                    Either3::Third(Block(start, len)) => {
+                        // What was replied before it goes first.
+                        let mut ok = true;
+                        while ok && let Ok(n) = REPLIES.try_read(&mut packet) {
+                            ok = sender.write_packet(&packet[..n]).await.is_ok();
+                        }
+                        // Safety: `reply_block` has the bytes borrowed
+                        // and waits for `BLOCK_SENT`.
+                        let bytes = unsafe { core::slice::from_raw_parts(start, len) };
+                        let began = Instant::now();
+                        // Full packets: a reply always goes on after a
+                        // block, with the end of its line at least.
+                        for part in bytes.chunks(PACKET) {
+                            ok = ok
+                                && began.elapsed() < REPLY_PATIENCE
+                                && with_timeout(REPLY_PATIENCE, sender.write_packet(part))
+                                    .await
+                                    .is_ok_and(|sent| sent.is_ok());
+                        }
+                        BLOCK_SENT.signal(ok);
+                        if ok {
+                            continue;
+                        }
+                        break;
                     }
                 };
                 if sender.write_packet(&packet[..n]).await.is_err() {

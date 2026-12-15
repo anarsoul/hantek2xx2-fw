@@ -16,6 +16,7 @@ mod fpga;
 mod keys;
 mod lcd;
 mod mcu;
+mod measure;
 mod power;
 mod scpi;
 mod stack;
