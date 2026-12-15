@@ -268,6 +268,11 @@ const GAIN_ONE: i32 = 1 << GAIN_BITS;
 
 /// How often a read that was not answered is tried, in all.
 const ATTEMPTS: u32 = 3;
+/// How often samples are read until they are not all `0xff`. Seen on a
+/// device: with two, one capture of 4000 was all `0xff` with a signal
+/// that is nowhere near the top, a read that was not answered twice in
+/// a row. A trace that is off the top costs that many reads.
+const SAMPLE_ATTEMPTS: u32 = 4;
 
 /// Columns of the trace on the screen: 12 divisions of 25. How many
 /// samples there are to a column is by the time base.
@@ -1025,6 +1030,9 @@ pub struct Counters {
     /// Captures that were not read, since the screen had one too short a
     /// time before: see `SCREEN_PERIOD`.
     pub skipped: u32,
+    /// Starts written again, since the status still said complete after
+    /// them: see `Fpga::start`.
+    pub unheard: u32,
 }
 
 /// The samples of one channel in a capture, as the FPGA gave them,
@@ -1732,8 +1740,8 @@ impl Fpga {
     }
 
     /// Reads samples from a byte address of the ring. Samples that are
-    /// all `0xff` are read once more and then taken as they are: a trace
-    /// that is off the top reads so too.
+    /// all `0xff` are read again, `SAMPLE_ATTEMPTS` times in all, and
+    /// then taken as they are: a trace that is off the top reads so too.
     fn samples(&mut self, address: u16, samples: &mut [u8]) {
         let [low, high] = address.to_le_bytes();
         // The last four bytes are ignored by the FPGA.
@@ -1747,8 +1755,10 @@ impl Fpga {
             READ_SAMPLES[0],
             READ_SAMPLES[1],
         ];
-        if !self.receive(&head, samples) {
-            self.receive(&head, samples);
+        for _ in 0..SAMPLE_ATTEMPTS {
+            if self.receive(&head, samples) {
+                break;
+            }
         }
     }
 
@@ -2088,6 +2098,22 @@ impl Fpga {
         // `START_HEARD`.
         self.unsure = self.wrote;
         self.write(REG_START, &[u8::from(auto) | roll]);
+        // Seen on a device: one that has nothing written before it is
+        // not heard either, about once in two hundred, as a read is not
+        // answered. The capture of before then stays complete in the
+        // FPGA, and was read once more and taken for a new one: 16 of
+        // 4000 frames of `WAV:FRAM?` were the one before. A start that
+        // was heard takes the bit of the status away at once, so one
+        // after which it is still there is written again. At the
+        // fastest time bases that may be the new capture, complete
+        // already; then one more is started, and nothing is lost.
+        for _ in 1..ATTEMPTS {
+            if !self.status().is_some_and(|s| s & STATUS_COMPLETE != 0) {
+                break;
+            }
+            self.counters.unheard += 1;
+            self.write(REG_START, &[u8::from(auto) | roll]);
+        }
         self.wrote = false;
     }
 
@@ -3670,8 +3696,8 @@ pub async fn task(pins: Pins) {
                 match (status, last) {
                     (Some(s), Some(l)) => {
                         print!(
-                            "scope: status {:02x}, {} captures, {} dropped, {} skipped,",
-                            s, c.captures, c.dropped, c.skipped
+                            "scope: status {:02x}, {} captures, {} dropped, {} skipped, {} starts unheard,",
+                            s, c.captures, c.dropped, c.skipped, c.unheard
                         );
                         for (ch, stats) in l.channels.iter().enumerate() {
                             if let Some(stats) = stats {

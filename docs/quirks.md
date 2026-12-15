@@ -93,7 +93,20 @@ explained by it:
   register `0e` chooses. The stock firmware writes `0e` anew at every
   restart.
 
-That these come from writes that were not heard is a guess. A firmware of
+- **Seen with the open firmware, on a 2C72: a start that is not heard.**
+  Register `17` written right after a capture was read, with no other
+  write before it, left the status at "complete" and the memory as it
+  was, about once in two hundred starts at every time base that was
+  tried, 5 ns/div to 1 ms/div. The capture was then read once more and
+  taken for a new one: 16 of 4000 frames of `WAV:FRAM?` were, byte for
+  byte, the frame before. A start that was heard takes the "complete"
+  bit away before the status can be read, also at 5 ns/div, where a
+  capture takes 12 us. So the firmware reads the status after every
+  start and writes the start again if the bit is still there
+  (`Fpga::start`, counted as `starts unheard` on the console): 0 of 4000
+  frames were the one before with that.
+
+That the first two come from writes that were not heard is a guess. A firmware of
 one's own can test it: write register `0e` twice at each restart and see
 whether the every-second-byte captures go away.
 
@@ -284,7 +297,8 @@ key it is. See [keys.md](keys.md).
    plausible answer is, and asks again.
 2. The settings a capture was taken with are kept with the capture.
 3. Captures are checked before they are shown or sent: end address in
-   range, not all `0xff` unless read twice, not zero in every second byte.
+   range, not all `0xff` unless read four times (with two, one capture
+   of 4000 was all `0xff`), not zero in every second byte.
 4. The restart, with its relay pulses, is one function with its times as
    parameters, so that it can be tried.
 5. Counters for all of the above, readable from outside.

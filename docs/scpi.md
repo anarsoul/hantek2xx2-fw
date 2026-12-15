@@ -281,7 +281,7 @@ complete. Seen on a device, 3072 points for each channel:
 
 | | Frames a second | With `SYST:REM ON` |
 | --- | --- | --- |
-| One channel, 100 us/div and faster | 20 | 45 |
+| One channel, 100 us/div and faster | 20 | 45 to 62 |
 | One channel, 1 ms/div | 19 | 23 |
 | Both channels, 200 ns/div | 17 | 26 |
 | Both channels, 10 ms/div | 3 | 3 |
