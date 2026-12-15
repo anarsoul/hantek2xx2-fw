@@ -37,7 +37,7 @@ jobs:
           rustc --version
           cargo --version
 
-      # For tools/elf2bin.sh.
+      # For tools/elf2bin.sh and tools/size.sh.
       - name: Install objcopy
         run: |
           sudo apt-get update
@@ -45,7 +45,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # `cargo test` cannot build for the target: these two modules have
+      # `cargo test` cannot build for the target: these modules have
       # no dependencies and are tested as programs of the runner.
       - name: Test on the host
         run: |
@@ -59,6 +59,14 @@ jobs:
 
       - name: Build
         run: cargo build --release --locked
+
+      # Fails if too little of the RAM is left for the stack.
+      - name: Sizes
+        run: |
+          result=0
+          tools/size.sh > "$RUNNER_TEMP/sizes.md" || result=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/sizes.md"
+          exit "$result"
 
       # Checks that the image fits between the bootloader and the data
       # of the stock firmware, see memory.x.

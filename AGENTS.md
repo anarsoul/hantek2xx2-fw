@@ -14,9 +14,10 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 - `cargo clippy --release`: lint.
 - `cargo run --release`: build and write to the device with `tools/flash.sh` (dfu-util, `0483:df11`, to `0x08005000`, then leave DFU mode). The device has to be in DFU mode first: hold F1 while turning it on.
 - `tools/build-dfu.sh`: build and pack `target/hantek2xx2-fw.dfu` (ST's DfuSe format, for DfuSe Demo or `dfu-util -a 0 -D`).
+- `tools/size.sh`: print the sizes of the sections and what is left of the RAM for the stack; it fails if that is less than `least` in it, the deepest use seen on a device and 1 KB.
 - `tools/scpi.py`: send SCPI commands to a running device, save a capture as CSV and the screen as a PNG (needs pyserial). It is how a change is tried on a device without the keys: see [agents/scpi-testing.md](agents/scpi-testing.md).
 
-`.github/workflows/build.yml` runs the host tests of `src/awg.rs`, `src/cursors.rs` and `src/measure.rs`, clippy with warnings as errors, the build and `tools/build-dfu.sh` on every push to `main` and every pull request, and keeps the `.dfu` file, the plain image and the ELF as the artifact of the run. Keep it in step when a module gets host tests or a build step is added.
+`.github/workflows/build.yml` runs the host tests of `src/awg.rs`, `src/cursors.rs` and `src/measure.rs`, clippy with warnings as errors, the build, `tools/size.sh` and `tools/build-dfu.sh` on every push to `main` and every pull request, and keeps the `.dfu` file, the plain image and the ELF as the artifact of the run. Keep it in step when a module gets host tests or a build step is added.
 
 There are no tests: `cargo test` cannot build for this `no_std` target. The scripts need `dfu-util`, `python3`, and `arm-none-eabi-objcopy` or `rust-objcopy`.
 

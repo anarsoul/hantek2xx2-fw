@@ -225,6 +225,13 @@ The settings and the zero calibration in the flash (`src/storage.rs`):
   of another version.
 - The save by an empty battery.
 
+The margin of the stack in `tools/size.sh` is from a run through the
+settings list, both channels with cursors and persistence, the X-Y
+mode, the roll, the auto set, the multimeter, the generator with
+`SYST:AWG:FORC ON` and 523 frames of the remote mode: 6028 bytes of
+14764 were used at the most. The zero calibration was not run then,
+nor can the save at power off be seen with `SYST:STAC?`.
+
 The screen (`src/ui/`):
 
 - The measurements with both channels on, of CH2, at other time bases
