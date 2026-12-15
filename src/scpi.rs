@@ -19,6 +19,7 @@ use embassy_time::{Duration, Instant, Timer};
 use crate::awg::{Parameter, Wave};
 use crate::dmm::{self, Function};
 use crate::fpga::{self, Coupling, GeneratorSet, Refused, Remote, Slope, State, Sweep};
+use crate::reduce::{Mode, Reduction};
 use crate::ui;
 use crate::{buzzer, cursors, keys, lcd, measure, timebase, usb};
 
@@ -28,12 +29,20 @@ const LINE: usize = 128;
 const ERRORS: usize = 8;
 /// How often `*OPC?` and `*WAI` look whether the single sweep is over.
 const WAIT_PERIOD: Duration = Duration::from_millis(20);
-/// How long `WAV:FRAM?` and `WAV:SNAP` wait for another capture, besides
-/// the time one takes, and how often they look for it.
+/// How long `WAV:FRAM?`, `WAV:ENV?` and a query after `WAV:SNAP` wait for
+/// another capture, besides the time one takes, and how often they look
+/// for it.
 const FRESH_PATIENCE: Duration = Duration::from_secs(1);
 const FRESH_PERIOD: Duration = Duration::from_millis(2);
 /// The longest `SYST:KEY` holds a key, in ms.
 const KEY_HOLD_MS: i64 = 10_000;
+/// What OpenOSC takes for `WAV:POIN`, besides 0, and for `WAV:ENV?`, and
+/// what `WAV:ENV?` has without a number. More than a capture has is
+/// every point of it.
+const POINTS: core::ops::RangeInclusive<i64> = 100..=524_288;
+const ENVELOPE_POINTS: usize = 1500;
+/// Bytes of reduced points that are sent at a time.
+const CHUNK: usize = 256;
 
 const INVALID_CHARACTER: i16 = -101;
 const DATA_TYPE: i16 = -104;
@@ -116,6 +125,8 @@ enum Cmd {
     Probe,
     TimeScale,
     TimeOffset,
+    /// The same in percent of ten divisions.
+    TriggerPosition,
     SampleRate,
     Depth,
     Roll,
@@ -129,13 +140,19 @@ enum Cmd {
     WaveFormat,
     WaveStart,
     WaveStop,
+    /// How many points are sent, and what of those that are put into
+    /// one.
+    WavePoints,
+    WavePointsMode,
     Preamble,
     Data,
     RawData,
     /// All channels of one capture, and the number of the capture.
     Frame,
+    /// The least and the greatest samples of a whole capture.
+    Envelope,
     Sequence,
-    /// Waits for another capture.
+    /// Has the next query wait for another capture.
     Snap,
     /// The measurements of a channel, all of them or one.
     WaveMeasure,
@@ -191,7 +208,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 114] = [
+const COMMANDS: [(&str, Cmd); 118] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -222,6 +239,7 @@ const COMMANDS: [(&str, Cmd); 114] = [
     ("TIMebase:MAIN:SCALe", Cmd::TimeScale),
     ("TIMebase:OFFSet", Cmd::TimeOffset),
     ("TIMebase:MAIN:OFFSet", Cmd::TimeOffset),
+    ("TRIGger:POSition", Cmd::TriggerPosition),
     ("ACQuire:SRATe", Cmd::SampleRate),
     ("ACQuire:SRATe:LIMit", Cmd::RateLimit),
     ("ACQuire:MDEPth", Cmd::Depth),
@@ -236,10 +254,13 @@ const COMMANDS: [(&str, Cmd); 114] = [
     ("WAVeform:FORMat", Cmd::WaveFormat),
     ("WAVeform:STARt", Cmd::WaveStart),
     ("WAVeform:STOP", Cmd::WaveStop),
+    ("WAVeform:POINts", Cmd::WavePoints),
+    ("WAVeform:POINts:MODE", Cmd::WavePointsMode),
     ("WAVeform:PREamble", Cmd::Preamble),
     ("WAVeform:DATA", Cmd::Data),
     ("WAVeform:RAW", Cmd::RawData),
     ("WAVeform:FRAMe", Cmd::Frame),
+    ("WAVeform:ENVelope", Cmd::Envelope),
     ("WAVeform:SEQuence", Cmd::Sequence),
     ("WAVeform:SNAPshot", Cmd::Snap),
     ("WAVeform:MEASure", Cmd::WaveMeasure),
@@ -592,30 +613,32 @@ fn bmp_header() -> [u8; 66] {
     header
 }
 
-/// The preamble of the points `range` of a channel in a capture taken
-/// with `settings`, whose point `trigger` is the trigger. As a Rigol
-/// DS1000Z has it: format (0 is a byte a point), type (2 is raw),
-/// points, count, then the time between two points, the time of the
-/// first from the trigger and the reference of the time, then the volts
-/// of a count and the offset and the reference of the counts. The
-/// voltage of a byte is (byte - offset - reference) * volts of a count.
+/// The preamble of what `points` gives of a channel in a capture taken
+/// with `settings`, whose point `trigger` is the trigger. The fields are
+/// those of a Rigol DS1000Z: format (always 0), type, points, count,
+/// then the time between two points, the time of the first from the
+/// trigger and the reference of the time, then the volts of a count and
+/// the offset and the reference of the counts. The voltage of a byte is
+/// (byte - offset - reference) * volts of a count. The type is that of
+/// OpenOSC, `Mode::kind`, and not of Rigol, where 2 is what is 0 here.
 fn preamble(
     out: &mut impl Write,
     settings: &fpga::Settings,
     trigger: i32,
-    range: &core::ops::Range<usize>,
+    points: &Reduction,
     channel: usize,
 ) {
     let period = settings.sample_period() as i64;
-    let first = (range.start as i64 - i64::from(trigger)) * period;
+    let first = (points.range.start as i64 - i64::from(trigger)) * period;
     let input = settings.channels[channel];
     // 25 counts to a division: 40 uV for every mV/div.
     let count = i64::from(input.division_mv()) * 40;
     let _ = write!(
         out,
-        "0,2,{},1,{},{},0,{},{},{}",
-        range.len(),
-        Sci(period, -12),
+        "0,{},{},1,{},{},0,{},{},{}",
+        points.mode.kind(),
+        points.count(),
+        Sci(period * points.stride as i64, -12),
         Sci(first, -12),
         Sci(count, -6),
         input.position,
@@ -764,6 +787,29 @@ impl<const N: usize> Write for Out<N> {
     }
 }
 
+/// Sends what `points` gives of `samples`.
+async fn send(samples: &[u8], points: &Reduction) {
+    if points.is_none() {
+        usb::reply_block(&samples[points.range.clone()]).await;
+        return;
+    }
+    let mut chunk = [0; CHUNK];
+    let mut from = 0;
+    loop {
+        let n = points.fill(samples, from, &mut chunk);
+        if n == 0 || !usb::reply_block(&chunk[..n]).await {
+            return;
+        }
+        from += n / points.mode.bytes();
+    }
+}
+
+type WaveformGuard = embassy_sync::mutex::MutexGuard<
+    'static,
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    fpga::Waveform,
+>;
+
 struct Scpi {
     /// The oldest first.
     errors: [i16; ERRORS],
@@ -779,8 +825,15 @@ struct Scpi {
     wave_source: usize,
     wave_start: usize,
     wave_stop: usize,
+    /// How many points these are made into at the most, 0 for all of
+    /// them as they are, and how.
+    wave_points: usize,
+    wave_points_mode: Mode,
     /// The number of the capture `WAV:FRAM?` sent last.
     frame_sent: Option<u32>,
+    /// That of the capture there was at `WAV:SNAP`, until a query waited
+    /// for another.
+    snapped: Option<u32>,
 }
 
 impl Scpi {
@@ -796,7 +849,18 @@ impl Scpi {
             wave_source: 0,
             wave_start: 1,
             wave_stop: fpga::DEPTH,
+            wave_points: 0,
+            wave_points_mode: Mode::Stride,
+            snapped: None,
         }
+    }
+
+    /// Forgets what a program that opens the port may not know of: one
+    /// that does not know `WAV:POIN` wants every point.
+    fn begin_session(&mut self) {
+        self.wave_points = 0;
+        self.wave_points_mode = Mode::Stride;
+        self.snapped = None;
     }
 
     fn error(&mut self, code: i16) {
@@ -843,31 +907,43 @@ impl Scpi {
         }
     }
 
-    /// The points of the waveform that `WAV:STAR` and `WAV:STOP` choose,
-    /// of the capture that is held now: with the corrections, or `raw`,
-    /// as the FPGA gave them.
-    async fn waveform(
-        &self,
-        channel: usize,
-        raw: bool,
-    ) -> Result<
-        (
-            embassy_sync::mutex::MutexGuard<
-                'static,
-                embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
-                fpga::Waveform,
-            >,
-            core::ops::Range<usize>,
-        ),
-        i16,
-    > {
+    /// A channel of the capture that is held now, which has a point at
+    /// the least: with the corrections, or `raw`, as the FPGA gave it.
+    async fn waveform(&self, channel: usize, raw: bool) -> Result<WaveformGuard, i16> {
         remote(Remote::Waveform { channel, raw }).await?;
         let waveform = fpga::WAVEFORM.lock().await;
-        let range = self.wave_start - 1..self.wave_stop.min(waveform.points);
+        if waveform.points == 0 {
+            return Err(NO_DATA);
+        }
+        Ok(waveform)
+    }
+
+    /// Those of `points` points that `WAV:STAR` and `WAV:STOP` choose.
+    fn window(&self, points: usize) -> Result<core::ops::Range<usize>, i16> {
+        let range = self.wave_start - 1..self.wave_stop.min(points);
         if range.is_empty() {
             return Err(NO_DATA);
         }
-        Ok((waveform, range))
+        Ok(range)
+    }
+
+    /// What `WAV:DATA?` and `WAV:FRAM?` send of `points` points.
+    fn reduction(&self, points: usize) -> Result<Reduction, i16> {
+        let range = self.window(points)?;
+        Ok(Reduction::new(
+            range,
+            self.wave_points,
+            self.wave_points_mode,
+        ))
+    }
+
+    /// After a `WAV:SNAP`: waits for the capture that it wants.
+    async fn snapped(&mut self) -> Result<(), i16> {
+        if self.snapped.is_some() {
+            self.fresh(self.snapped).await?;
+            self.snapped = None;
+        }
+        Ok(())
     }
 
     /// Waits for a capture other than the one numbered `than`, as long
@@ -892,65 +968,87 @@ impl Scpi {
         }
     }
 
+    /// Waits for a capture that was not sent yet and sends it, see
+    /// `frame`.
+    async fn next_frame(&mut self, envelope: Option<usize>) -> Result<(), i16> {
+        self.fresh(self.snapped.or(self.frame_sent)).await?;
+        self.snapped = None;
+        remote(Remote::Lease(true)).await?;
+        let sent = self.frame(envelope).await;
+        let _ = remote(Remote::Lease(false)).await;
+        self.frame_sent = Some(sent?);
+        Ok(())
+    }
+
     /// Sends the capture that is held, which `Remote::Lease` keeps
     /// meanwhile, as OpenOSC does: a block with a line of the number of
     /// the capture and the number of channels, a line for each channel
-    /// with its name and its preamble, and then the points of each. Its
-    /// number, if it was sent.
-    async fn frame(&mut self) -> Result<u32, i16> {
+    /// with its name and its preamble, and then the points of each:
+    /// those of `WAV:DATA?`, or of the whole capture the least and the
+    /// greatest of `envelope` buckets at the most. Its number, if it was
+    /// sent.
+    async fn frame(&mut self, envelope: Option<usize>) -> Result<u32, i16> {
         let sequence = fpga::status().sequence;
         let mut head: Out<160> = Out::new();
-        let mut sent = 0;
-        let mut points = 0;
+        // What the first channel was sent with.
+        let mut sent: Option<Reduction> = None;
         let mut channels = [false; 2];
         for channel in 0..2 {
-            if sent > 0 && !channels[channel] {
+            if sent.is_some() && !channels[channel] {
                 continue;
             }
-            let waveform = match self.waveform(channel, false).await {
-                Ok((waveform, range)) => {
-                    if sent == 0 {
-                        // The length of the block is its first part,
-                        // so the lines of all channels come first.
-                        channels = waveform.settings.channels.map(|c| c.on);
-                        let count = channels.iter().filter(|&&on| on).count();
-                        let _ = writeln!(head, "{},{}", sequence, count);
-                        for other in (0..2).filter(|&ch| channels[ch]) {
-                            let _ = write!(head, "CHAN{},", other + 1);
-                            let (settings, trigger) = (&waveform.settings, waveform.trigger);
-                            preamble(&mut head, settings, trigger, &range, other);
-                            let _ = head.write_char('\n');
-                        }
-                        points = range.len();
-                        let _ = write!(self.answer(), "#9{:09}", head.len + count * points);
-                        self.out.flush().await;
-                        head.flush().await;
-                    }
-                    Some((waveform, range))
+            let found = match self.waveform(channel, false).await {
+                Ok(waveform) => match envelope {
+                    Some(buckets) => Ok(Reduction::new(0..waveform.points, buckets, Mode::Peak)),
+                    None => self.reduction(waveform.points),
                 }
-                // The first channel may be off. Nothing was sent yet
-                // if the other has no capture either.
-                Err(_) if sent == 0 && channel == 0 => continue,
-                Err(code) if sent == 0 => return Err(code),
-                // Gone since the first channel was sent: a key
-                // changed a setting. The block has its length.
-                Err(_) => None,
+                .map(|points| (waveform, points)),
+                Err(code) => Err(code),
             };
-            match waveform {
-                Some((waveform, range)) if range.len() == points => {
-                    usb::reply_block(&waveform.samples[range]).await;
+            let Some(first) = &sent else {
+                let (waveform, points) = match found {
+                    Ok(found) => found,
+                    // The first channel may be off. Nothing was sent yet
+                    // if the other has no capture either.
+                    Err(_) if channel == 0 => continue,
+                    Err(code) => return Err(code),
+                };
+                // The length of the block is its first part, so the
+                // lines of all channels come first.
+                channels = waveform.settings.channels.map(|c| c.on);
+                let count = channels.iter().filter(|&&on| on).count();
+                let _ = writeln!(head, "{},{}", sequence, count);
+                for other in (0..2).filter(|&ch| channels[ch]) {
+                    let _ = write!(head, "CHAN{},", other + 1);
+                    let (settings, trigger) = (&waveform.settings, waveform.trigger);
+                    preamble(&mut head, settings, trigger, &points, other);
+                    let _ = head.write_char('\n');
                 }
+                let length = head.len + count * points.bytes();
+                let _ = write!(self.answer(), "#9{:09}", length);
+                self.out.flush().await;
+                head.flush().await;
+                send(&waveform.samples, &points).await;
+                sent = Some(points);
+                continue;
+            };
+            match found {
+                Ok((waveform, points)) if points == *first => {
+                    send(&waveform.samples, &points).await;
+                }
+                // Gone since the first channel was sent: a key changed a
+                // setting. The block has its length.
                 _ => {
-                    for _ in 0..points.div_ceil(64) {
-                        usb::reply(&[0; 64][..points.min(64)]).await;
-                        points = points.saturating_sub(64);
+                    let mut left = first.bytes();
+                    while left > 0 {
+                        let n = left.min(64);
+                        usb::reply(&[0; 64][..n]).await;
+                        left -= n;
                     }
                     // Not a `NAN` after the block.
                     self.error(NO_DATA);
-                    return Ok(sequence);
                 }
             }
-            sent += 1;
         }
         Ok(sequence)
     }
@@ -958,8 +1056,12 @@ impl Scpi {
     /// Measures the points of a channel of the capture that is held:
     /// all of them, or those that `WAV:STAR` and `WAV:STOP` choose.
     async fn measure(&self, channel: usize, record: bool) -> Result<Measurement, i16> {
-        let (waveform, range) = self.waveform(channel, false).await?;
-        let range = if record { 0..waveform.points } else { range };
+        let waveform = self.waveform(channel, false).await?;
+        let range = if record {
+            0..waveform.points
+        } else {
+            self.window(waveform.points)?
+        };
         let input = waveform.settings.channels[channel];
         let zero = fpga::MIDDLE + i32::from(input.position);
         Ok(Measurement {
@@ -997,14 +1099,15 @@ impl Scpi {
             }
             // `PIN` is what zoyi_gui knows for a square wave of which only
             // the frequency and the duty cycle can be set; OpenOSC itself
-            // has `DAC` and `SERIAL`. `AWG` and `FRAM`, `WAV:FRAM?` without
-            // `WAV:POIN`, are this firmware's own: `WAVE` would promise
-            // both.
+            // has `DAC` and `SERIAL`. `AWG`, `FRAM` and what follows
+            // `DATA` are this firmware's own. `FRAM` is what programs
+            // know this firmware by that were made before `WAVE` was in
+            // the list.
             (Cmd::Capabilities, true) => {
                 let (letter, digit) = model(status.serial.as_ref().map_or("0", |s| s.as_str()));
                 let _ = write!(
                     self.answer(),
-                    "MODEL=2{}{}2,FW={},CHAN=2,GEN={},DATA=FRAM;MEAS",
+                    "MODEL=2{}{}2,FW={},CHAN=2,GEN={},DATA=WAVE;ENV;FRAM;MEAS",
                     letter,
                     digit,
                     crate::VERSION,
@@ -1014,11 +1117,22 @@ impl Scpi {
                         "PIN"
                     }
                 );
+                self.out.flush().await;
+                for more in [
+                    ",CODES=25,TIMEBASE=5e-9..500",
+                    ",VDIV=0.01;0.02;0.05;0.1;0.2;0.5;1;2;5;10,PROBE=1;10;100;1000",
+                    ",COUP=DC;AC;GND,BWL=20M,SLOPE=POS;NEG;RFAL",
+                    ",ROLL=MODE;0.1,REM=1,TRIGREC=FIXED",
+                ] {
+                    let _ = self.out.write_str(more);
+                    self.out.flush().await;
+                }
             }
             (Cmd::Rst, false) => {
                 self.wave_source = 0;
                 self.wave_start = 1;
                 self.wave_stop = fpga::DEPTH;
+                self.begin_session();
                 ui::set_remote(false).await;
                 meter(dmm::Command::On(false)).await;
                 meter(dmm::Command::Function(Function::DcV)).await;
@@ -1287,6 +1401,22 @@ impl Scpi {
                 let ps = -i64::from(settings.position) * column;
                 let _ = write!(self.answer(), "{}", Sci(ps, -12));
             }
+            // As OpenOSC has it, where the screen is ten divisions: 0 at
+            // the left of them, 50 in the middle. A column of the screen
+            // is 0.4 percent. The keys and `TIM:OFFS` go further, and
+            // the query tells so.
+            (Cmd::TriggerPosition, false) => {
+                let tenths = number(value()?, &PERCENT, -1)?;
+                if !(0..=1000).contains(&tenths) {
+                    return Err(OUT_OF_RANGE);
+                }
+                let position = div_round(tenths - 500, 4);
+                remote(Remote::Position(position as i16)).await?;
+            }
+            (Cmd::TriggerPosition, true) => {
+                let tenths = 500 + 4 * i64::from(settings.position);
+                let _ = write!(self.answer(), "{}", Sci(tenths, -1));
+            }
             (Cmd::SampleRate, true) => {
                 let period = settings.sample_period().max(1) as i64;
                 let rate = Sci(1_000_000_000_000_000_000 / period, -6);
@@ -1432,42 +1562,85 @@ impl Scpi {
                 let point = self.wave_stop;
                 let _ = write!(self.answer(), "{}", point);
             }
-            // As a Rigol DS1000Z has it: format (0 is a byte a point),
-            // type (2 is raw), points, count, then the time between two
-            // points, the time of the first from the trigger and the
-            // reference of the time, then the volts of a count and the
-            // offset and the reference of the counts. The voltage of a
-            // byte is (byte - offset - reference) * volts of a count.
+            (Cmd::WavePoints, false) => {
+                let points = number(value()?, &[], 0)?;
+                if points != 0 && !POINTS.contains(&points) {
+                    return Err(OUT_OF_RANGE);
+                }
+                self.wave_points = points as usize;
+            }
+            (Cmd::WavePoints, true) => {
+                let points = self.wave_points;
+                let _ = write!(self.answer(), "{}", points);
+            }
+            (Cmd::WavePointsMode, false) => {
+                let arg = value()?;
+                self.wave_points_mode = [
+                    ("STRide", Mode::Stride),
+                    ("PEAK", Mode::Peak),
+                    ("MEAN", Mode::Mean),
+                ]
+                .iter()
+                .find(|(name, _)| keyword(name, arg).is_some())
+                .ok_or(ILLEGAL_VALUE)?
+                .1;
+            }
+            (Cmd::WavePointsMode, true) => {
+                let mode = self.wave_points_mode.name();
+                let _ = self.answer().write_str(mode);
+            }
+            // As OpenOSC has it: that of the bytes of `WAV:DATA?` after a
+            // `WAV:POIN`, and that of the whole capture, whatever
+            // `WAV:STAR` and `WAV:STOP` are, without one.
             (Cmd::Preamble, true) => {
-                let (waveform, range) = self.waveform(self.wave_source, false).await?;
+                self.snapped().await?;
+                let channel = self.wave_source;
+                let waveform = self.waveform(channel, false).await?;
+                let points = if self.wave_points == 0 {
+                    Reduction::none(0..waveform.points)
+                } else {
+                    self.reduction(waveform.points)?
+                };
                 let (settings, trigger) = (waveform.settings, waveform.trigger);
                 drop(waveform);
-                let channel = self.wave_source;
-                preamble(self.answer(), &settings, trigger, &range, channel);
+                preamble(self.answer(), &settings, trigger, &points, channel);
             }
             // A block of IEEE 488.2: `#9`, the number of bytes in nine
             // digits, the bytes.
             // `WAV:RAW?` has the bytes of the FPGA, without the gain and
-            // without what is added to the interleaved samples: for
-            // finding out what the ADC does.
+            // without what is added to the interleaved samples, and
+            // every one of them: for finding out what the ADC does.
             (Cmd::Data | Cmd::RawData, true) => {
+                self.snapped().await?;
                 let raw = matches!(cmd, Cmd::RawData);
-                let (waveform, range) = self.waveform(self.wave_source, raw).await?;
-                let _ = write!(self.answer(), "#9{:09}", range.len());
+                let waveform = self.waveform(self.wave_source, raw).await?;
+                let points = if raw {
+                    Reduction::none(self.window(waveform.points)?)
+                } else {
+                    self.reduction(waveform.points)?
+                };
+                let _ = write!(self.answer(), "#9{:09}", points.bytes());
                 self.out.flush().await;
-                usb::reply_block(&waveform.samples[range]).await;
+                send(&waveform.samples, &points).await;
             }
-            (Cmd::Frame, true) => {
-                self.fresh(self.frame_sent).await?;
-                remote(Remote::Lease(true)).await?;
-                let sent = self.frame().await;
-                let _ = remote(Remote::Lease(false)).await;
-                self.frame_sent = Some(sent?);
+            (Cmd::Frame, true) => self.next_frame(None).await?,
+            (Cmd::Envelope, true) => {
+                let buckets = if arg.is_empty() {
+                    ENVELOPE_POINTS
+                } else {
+                    let buckets = number(arg, &[], 0)?;
+                    if !POINTS.contains(&buckets) {
+                        return Err(OUT_OF_RANGE);
+                    }
+                    buckets as usize
+                };
+                self.next_frame(Some(buckets)).await?;
             }
             (Cmd::Sequence, true) => {
-                let _ = write!(self.answer(), "{}", status.sequence);
+                self.snapped().await?;
+                let _ = write!(self.answer(), "{}", fpga::status().sequence);
             }
-            (Cmd::Snap, false) => self.fresh(Some(status.sequence)).await?,
+            (Cmd::Snap, false) => self.snapped = Some(status.sequence),
             // As OpenOSC has it: frequency, peak to peak, RMS, period,
             // mean, minimum, maximum, RMS without the mean, duty cycle,
             // rising edges, a field kept free, the counter, amplitude,
@@ -1482,6 +1655,7 @@ impl Scpi {
                 } else {
                     return Err(ILLEGAL_VALUE);
                 };
+                self.snapped().await?;
                 let m = self.measure(self.wave_source, record).await?;
                 let _ = write!(
                     self.answer(),
@@ -1521,6 +1695,7 @@ impl Scpi {
                     None => (value()?, self.wave_source),
                 };
                 let is = |name: &str| keyword(name, item).is_some();
+                self.snapped().await?;
                 let m = self.measure(source, true).await?;
                 let (min, max) = (i32::from(m.of.min) * 10, i32::from(m.of.max) * 10);
                 let out = self.answer();
@@ -1660,7 +1835,11 @@ impl Scpi {
                 ui::request_cursors(cursors).await;
             }
             (Cmd::CursorY(which), true) => {
-                let _ = write!(self.answer(), "{}", Sci(cursor_voltages(&settings)[which], -6));
+                let _ = write!(
+                    self.answer(),
+                    "{}",
+                    Sci(cursor_voltages(&settings)[which], -6)
+                );
             }
             (Cmd::CursorDeltaX, true) => {
                 let [a, b] = cursor_times(&settings);
@@ -1928,6 +2107,7 @@ pub async fn task() {
         // What another program left of a line is not for this one.
         if usb::session() != session {
             session = usb::session();
+            scpi.begin_session();
             len = 0;
             too_long = false;
         }

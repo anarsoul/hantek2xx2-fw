@@ -81,18 +81,20 @@ class Scope:
     def waveform(self, channel):
         """The times in s and the voltages in V of a channel's capture."""
         self.write("WAV:SOUR CHAN%d" % channel)
+        # Every point; another session has this setting anew anyway.
+        self.write("WAV:POIN 0")
+        # The preamble is that of the whole capture, the data begins at
+        # WAV:STAR.
+        start = int(self.query("WAV:STAR?")) - 1
         preamble = self.query("WAV:PRE?")
         if preamble == "NAN":
             return None
         fields = preamble.split(",")
-        points = int(fields[2])
         x_increment, x_origin, x_reference = (float(f) for f in fields[4:7])
         y_increment, y_origin, y_reference = (float(f) for f in fields[7:10])
         data = self.block("WAV:DATA?")
-        # A capture that came between the two has other points; rare.
-        points = min(points, len(data))
-        times = [x_origin + (i - x_reference) * x_increment for i in range(points)]
-        volts = [(b - y_origin - y_reference) * y_increment for b in data[:points]]
+        times = [x_origin + (start + i - x_reference) * x_increment for i in range(len(data))]
+        volts = [(b - y_origin - y_reference) * y_increment for b in data]
         return times, volts
 
 

@@ -25,22 +25,30 @@ Rigol DS1000Z, for the functions that this firmware has. `*IDN?` answers
 with this firmware's own name, so a program that checks for OpenOSC may
 not recognize the scope.
 
-Seen on a device, a 2C72 with the test signal on CH1 and nothing on
-CH2: every command of "Common commands" but `CAL:ZERO`,
-`CAL:ZERO:CLE`, and every command of "Acquisition", "Channels", "Time
-base", "Trigger", "Waveform data" and "Test signal", each value set and read back,
-and the errors of the table below but `-101`, `-340` and `100`. A capture of the test signal was read
-at every time base from 5 ns/div to 50 ms/div: its period was within
-0.03 % of what was set, and the trigger at 0 s. `SYST:KEY`, with and
-without a time, and `DISP:DATA?` on a panel that is an ST7789V. "Frames", `SYST:REM`,
-`TFOR`, `CHAN<n>:BWL`, `SYST:DMM:READ?`, `SYST:DMM:RES?`,
-`SYST:DMM:STAT?` and
-"Measurements" were run with the test signal too, and `ACQ:SRAT:LIM` and
-`WAV:RAW?` with a PDM stream of 4 Mbit/s: a frame has the bytes
-and the preambles that `WAV:DATA?` and `WAV:PRE?` give for the same
-capture, and the measurements are those of the test signal at 1 kHz to
-1 MHz and duty cycles of 25 %, 50 % and 80 %. For the rest see
-`BACKLOG.md`.
+Seen on a device, a 2C72 with the test signal on CH1 and nothing on CH2:
+
+- Every command of "Common commands" but `CAL:ZERO` and `CAL:ZERO:CLE`,
+  and every command of "Acquisition", "Channels", "Time base", "Trigger",
+  "Waveform data" and "Test signal" but those named below, each value set and read back; the
+  errors of the table below but `-101`, `-340` and `100`.
+- A capture of the test signal at every time base from 5 ns/div to
+  50 ms/div: its period was within 0.03 % of what was set, and the trigger
+  at 0 s.
+- `SYST:KEY`, with and without a time, and `DISP:DATA?` on a panel that is
+  an ST7789V.
+- "Frames", `SYST:REM`, `TFOR`, `CHAN<n>:BWL`, `SYST:DMM:READ?`,
+  `SYST:DMM:RES?`, `SYST:DMM:STAT?` and "Measurements": a frame has the
+  bytes and the preambles that `WAV:DATA?` and `WAV:PRE?` give for the same
+  capture, and the measurements are those of the test signal at 1 kHz to
+  1 MHz and duty cycles of 25 %, 50 % and 80 %.
+- `ACQ:SRAT:LIM` and `WAV:RAW?` with a PDM stream of 4 Mbit/s.
+- `TRIG:POS`, `WAV:POIN` with its three modes, `WAV:ENV?` and `WAV:SNAP`
+  with the test signal, with one channel on and with both: the points are
+  those that a computer makes of the whole capture by the rules below.
+  zoyi_gui, with its code for this firmware turned off, reads the scope as
+  one with OpenOSC; `BACKLOG.md` has what it still needs to know.
+
+For the rest see `BACKLOG.md`.
 
 > **The USB port is not isolated from the inputs.** The probe ground is
 > connected to the computer's ground through the cable. Do not measure a
@@ -56,9 +64,15 @@ capture, and the measurements are those of the test signal at 1 kHz to
   line, with `;` between them.
 - Add `?` for a query. Most settings can be queried: `TIM:SCAL?`.
 - Numbers may have an exponent or a unit: `1e-3`, `1 ms`, `500mV`. The
-  units are s, ms, us, ns, ps; V, mV, uV; Hz, kHz, MHz. Without a unit a
-  number is in s, V or Hz.
-- Replies give numbers in s, V and Hz: `1.0e-03`.
+  units are s, ms, us, ns, ps; V, mV, uV; Hz, kHz, MHz; %. Without a unit
+  a number is in s, V, Hz or percent.
+- Replies give numbers in s, V, Hz and percent: `1.0e-03`.
+- Some commands have a second name:
+  `SYST:ERR:NEXT?` and `SYST:ERR:ALL?` for `SYST:ERR?` (both answer one
+  error), `TIM:MAIN:SCAL` and `TIM:MAIN:OFFS` for `TIM:SCAL` and
+  `TIM:OFFS`, `SOUR1:FREQ` and `FREQ` for `SOUR:FREQ`, `OUTP:STAT` for
+  `OUTP`, and `SYST:GEN:PRES?` and `SYST:GEN:FORC` for `SYST:AWG:PRES?`
+  and `SYST:AWG:FORC`.
 - A line can have 128 characters.
 
 A command that fails puts an error into a queue of 8. A query that fails
@@ -75,7 +89,7 @@ answers `NAN`. Read the queue with `SYST:ERR?` until it answers
 | `-222` | The value is out of range. |
 | `-223` | The line is too long. |
 | `-224` | The value is not one of those allowed. |
-| `-230` | There is no capture to read. |
+| `-230` | There is no capture to read, no point of it between `WAV:STAR` and `WAV:STOP`, or no reading of the multimeter. |
 | `-241` | The model has no signal generator. |
 | `-340` | The zero calibration failed: an input was not at 0 V. |
 | `100` | `AUT` found no signal on a channel that is on. |
@@ -155,22 +169,37 @@ ending, as in `2Cx2`.
 ### Capabilities
 
 `SYST:CAP?` answers in every mode with fields `KEY=value`, separated by
-commas. A value that is a list has `;` between its items:
+commas, in one line, which is divided here. A value that is a list has `;`
+between its items:
 
-    MODEL=2C72,FW=v0.1.0-12-g4a513f1,CHAN=2,GEN=PIN,DATA=FRAM;MEAS
+    MODEL=2C72,FW=v0.1.0-12-g4a513f1,CHAN=2,GEN=PIN,DATA=WAVE;ENV;FRAM;MEAS,
+    CODES=25,TIMEBASE=5e-9..500,VDIV=0.01;0.02;0.05;0.1;0.2;0.5;1;2;5;10,
+    PROBE=1;10;100;1000,COUP=DC;AC;GND,BWL=20M,SLOPE=POS;NEG;RFAL,
+    ROLL=MODE;0.1,REM=1,TRIGREC=FIXED
 
 | Field | |
 | --- | --- |
 | `MODEL`, `FW` | The model and the version, as in `*IDN?`. |
 | `CHAN` | The number of oscilloscope channels. |
 | `GEN` | `AWG` if the scope has a signal generator, and after `SYST:AWG:FORC ON`. `PIN` if it has the test signal only: a square wave of which the frequency and the duty cycle can be set. |
-| `DATA` | What the scope sends: `FRAM` is `WAV:FRAM?`, `MEAS` is `WAV:MEAS?`. |
+| `DATA` | What the scope sends: `WAVE` is `WAV:FRAM?` with `WAV:POIN` and its three modes, `ENV` is `WAV:ENV?`, `MEAS` is `WAV:MEAS?`. `FRAM` is `WAV:FRAM?` of this firmware. |
+| `CODES` | ADC codes in a vertical division. |
+| `TIMEBASE` | The fastest and the slowest time base in s/div. The steps between them are 1, 2, 5. |
+| `VDIV` | The values of V/div with a 1X probe. |
+| `PROBE` | The values of `CHAN<n>:PROB`. |
+| `COUP` | The values of `CHAN<n>:COUP`. |
+| `BWL` | The bandwidth limit, the value of `CHAN<n>:BWL` besides `OFF`. |
+| `SLOPE` | The values of `TRIG:EDGE:SLOP`. |
+| `ROLL` | `MODE`: the roll mode is on only after `ACQ:ROLL ON`, and not by itself at a slow time base as in OpenOSC. The number is the fastest time base in s/div that has it. |
+| `REM` | `1`: `SYST:REM` is available and gives more frames a second. |
+| `TRIGREC` | `FIXED`: the trigger is not at `TRIG:POS` percent of the capture. See `TRIG:POS`. |
 
-The command is that of OpenOSC. Its values for `GEN` are `DAC` and
-`SERIAL`. `PIN` is the value that zoyi_gui, a program for OpenOSC, knows
-for such an output, and `AWG` and `FRAM` are this firmware's own. `WAVE` of OpenOSC is not in the list because it includes
-`WAV:POIN`, which this firmware does not have. Ignore the fields and the
-values that your program does not know: later versions may add some.
+The command, `MODEL`, `FW`, `CHAN`, `GEN` and `DATA` follow OpenOSC, and
+so do `WAVE`, `ENV` and `MEAS`. OpenOSC's values for `GEN` are `DAC` and
+`SERIAL`; `PIN` is the value that zoyi_gui, a program for OpenOSC, knows
+for such an output. `AWG`, `FRAM` and the fields after `DATA` are this
+firmware's own. Ignore the fields and the values that your program does
+not know: later versions may add some.
 
 ## Acquisition
 
@@ -224,6 +253,8 @@ What `AUT` sets:
 | `TIM:SCAL <s/div>` | Time base, 5 ns to 500 s in steps of 1, 2, 5. Another value is rounded to the nearest step. A value outside the range sets the fastest or the slowest time base, without an error. |
 | `TIM:OFFS <s>` | Time of the middle of the screen, counted from the trigger. A positive value moves the trigger to the left. The range is 9 divisions each way; the step is 1/25 of a division. |
 
+`TRIG:POS` sets the same thing in percent, see "Trigger".
+
 ## Trigger
 
 | Command | |
@@ -233,6 +264,21 @@ What `AUT` sets:
 | `TRIG:EDGE:SLOP POS\|NEG\|RFAL` | Rising edge, falling edge or both. |
 | `TFOR` | Take one capture without a trigger (`TFORce`; `TRIG:FORC` is the same). Use it with the normal or the single sweep when no trigger comes. While the scope is stopped it gives `-221`. |
 | `TRIG:EDGE:LEV <V>` | Trigger level. The range is 4 divisions each way from the middle of the screen, at the trigger channel's V/div and vertical position; the step 1/25 of a division. |
+| `TRIG:POS <percent>` | Position of the trigger on the screen, as in OpenOSC: 0 is five divisions left of the middle of the screen, 50 the middle and 100 five divisions right of it. Another value gives `-222`. The step is 0.4 %, 1/25 of a division. |
+
+`TRIG:POS` and `TIM:OFFS` are two names of one setting:
+
+    <TIM:OFFS> = (0.5 - <TRIG:POS> / 100) * 10 * <TIM:SCAL>
+
+`TIM:OFFS` and the keys move the trigger up to nine divisions from the
+middle. `TRIG:POS?` then answers a number below 0 or above 100, down to
+-40 and up to 140, which OpenOSC does not.
+
+In OpenOSC the trigger is also at `TRIG:POS` percent of the record. Here
+it is not: the trigger is in the middle of the capture at every position,
+and at 100 ms/div and slower the capture begins a little before the left
+edge of the screen. Take the time of the first point from the preamble,
+not from `TRIG:POS`. `TRIGREC=FIXED` in `SYST:CAP?` says so.
 
 The level is kept as a position on the screen. It stays there when V/div
 changes, so its voltage changes: set V/div first, then the level.
@@ -242,17 +288,29 @@ changes, so its voltage changes: set V/div first, then the level.
 | Command | |
 | --- | --- |
 | `WAV:SOUR CHAN1\|CHAN2` | Channel to read. |
-| `WAV:MODE RAW`, `WAV:FORM BYTE` | Accepted for compatibility. The data is always the whole capture, one byte for each point. `WAV:MODE NORM` and `MAX` are accepted and mean the same. |
-| `WAV:STAR <n>`, `WAV:STOP <n>` | First and last point to read, 1 to 3072; another number gives `-222`. After power-on: all of them. If the first point is after the last, `WAV:PRE?` and `WAV:DATA?` give `-230`. |
+| `WAV:MODE RAW`, `WAV:FORM BYTE` | Accepted for compatibility. How many points are sent is set with `WAV:STAR`, `WAV:STOP` and `WAV:POIN`. `WAV:MODE NORM` and `MAX` are accepted and mean the same. |
+| `WAV:STAR <n>`, `WAV:STOP <n>` | First and last point to read, 1 to 3072; another number gives `-222`. After power-on and `*RST`: all of them. If the capture has no point in this range, `WAV:DATA?`, `WAV:RAW?`, `WAV:FRAM?` and `WAV:MEAS?` give `-230`, and `WAV:PRE?` too while `WAV:POIN` is not 0. |
+| `WAV:POIN <n>` | Send at most this many points: 100 to 524288, or 0 for every point. Another number gives `-222`. See "Fewer points" below. |
+| `WAV:POIN:MODE STR\|PEAK\|MEAN` | What is sent if `WAV:POIN` is not 0. Another word gives `-224`. |
 | `WAV:PRE?` | Preamble: `<format>,<type>,<points>,<count>,<x increment>,<x origin>,<x reference>,<y increment>,<y origin>,<y reference>`. |
 | `WAV:DATA?` | The points as a block: `#9`, the number of bytes as 9 digits, the bytes, LF. |
-| `WAV:RAW?` | The points as `WAV:DATA?` gives them, but as the ADC gave them: without the gain correction and without the correction of the interleaved sampling. `WAV:PRE?` does not describe these bytes. For examining the ADC. |
+| `WAV:RAW?` | The points as `WAV:DATA?` gives them, but as the ADC gave them: without the gain correction and without the correction of the interleaved sampling. `WAV:PRE?` does not describe these bytes. `WAV:POIN` has no effect on it. For examining the ADC. |
 | `WAV:FRAM?` | All channels that are on, of one capture, as one block. See "Frames" below. |
+| `WAV:ENV? [<buckets>]` | The minimum and the maximum of every part of the whole capture, for an overview. See "Fewer points" below. |
 | `WAV:SEQ?` | The number of the capture that the scope holds. It counts up with every capture that is read. |
-| `WAV:SNAP` | Wait for a new capture while the scope runs. Send it before `WAV:PRE?`, `WAV:DATA?` or a measurement to read a capture that is newer than the command. |
+| `WAV:SNAP` | Have the next query use a capture that is newer than this command. `WAV:SNAP` itself does not wait. The next `WAV:PRE?`, `WAV:DATA?`, `WAV:RAW?`, `WAV:FRAM?`, `WAV:ENV?`, `WAV:SEQ?`, `WAV:MEAS?` or `MEAS:ITEM?` waits for that capture as `WAV:FRAM?` does, see "Frames". While the scope is stopped there is no wait. |
 
-In the preamble, format is 0 (byte), type is 2 (raw), count is 1. For
-point `i`, counted from 0, and its byte `b`:
+In the preamble, format is always 0, count is 1, and type is 0 if every
+point is one byte. The other types are in "Fewer points". These types are
+those of OpenOSC; the Rigol DS1000Z has 2 for what is 0 here.
+
+While `WAV:POIN` is 0, `WAV:PRE?` describes the whole capture, whatever
+`WAV:STAR` and `WAV:STOP` are: the first byte of `WAV:DATA?` is point
+`<WAV:STAR>` - 1 of it. While `WAV:POIN` is not 0, `WAV:PRE?` describes
+exactly the points of `WAV:DATA?`. OpenOSC does the same. The preambles in
+`WAV:FRAM?` and `WAV:ENV?` always describe the points that follow them.
+
+For point `i`, counted from 0, and its byte `b`:
 
     time    = <x origin> + i * <x increment>            (s, 0 at the trigger)
     voltage = (b - <y origin> - <y reference>) * <y increment>    (V)
@@ -275,8 +333,38 @@ with its own preamble. Seen on a device at 200 ms/div with a signal of
 1 Hz: the capture of before for 2 s, then 1010, 1516, 2022 and 2528
 points, one second apart.
 
-`-230` means that there is no capture yet or that the channel was off
-when the capture was taken.
+`-230` means that there is no capture yet, that the channel was off when
+the capture was taken, or that the capture has no point in the range of
+`WAV:STAR` and `WAV:STOP`.
+
+### Fewer points
+
+`WAV:POIN <n>` divides the points from `WAV:STAR` to `WAV:STOP` into
+buckets of equal size, the smallest size that gives at most `<n>` buckets.
+The last bucket may have fewer points. `WAV:DATA?` and `WAV:FRAM?` then
+send for every bucket:
+
+| Mode | Type | Bytes | |
+| --- | --- | --- | --- |
+| `STR` | 0 | 1 | The first point of the bucket. The default. |
+| `PEAK` | 1 | 2 | The minimum and the maximum of the bucket. A narrow pulse is not lost. |
+| `MEAN` | 2 | 4 | The minimum, the maximum and the mean. The mean is a signed 16-bit number, low byte first: 256 times the distance from 128, rounded toward zero. |
+
+In the preamble the number of points is the number of buckets and the
+x increment is the time from one bucket to the next. The x origin is the
+time of the first point of the first bucket. The modes `PEAK` and `MEAN`
+send pairs and means even if a bucket has one point only. With
+`WAV:POIN 0` every point is sent as one byte in every mode.
+
+For example, 1000 points with `WAV:POIN 300` are 250 buckets of 4.
+
+`WAV:ENV?` sends a block as `WAV:FRAM?` does, of type 1, for the whole
+capture. `WAV:STAR`, `WAV:STOP` and `WAV:POIN` have no effect on it and do
+not change. `<buckets>` is 100 to 524288, at most as many are sent, and
+1500 without a number: a capture of 3072 points is 1024 buckets of 3.
+
+`WAV:POIN` is 0 and the mode is `STR` after power-on, after `*RST` and
+whenever a program opens the port.
 
 ### Frames
 
@@ -294,20 +382,27 @@ LF. The bytes are:
 `<sequence>` is the number of the capture, as `WAV:SEQ?` gives it.
 `<channels>` is 1 or 2. `<preamble>` has the ten fields of `WAV:PRE?`;
 its third field is the number of points of that channel. The points
-follow without a separator, in the order of the lines, one byte for each
-point. `WAV:STAR` and `WAV:STOP` choose the points, as for `WAV:DATA?`.
+follow without a separator, in the order of the lines, as many bytes for
+each point as its type says. `WAV:STAR`, `WAV:STOP` and `WAV:POIN` choose
+the points, as for `WAV:DATA?`.
 
     #9000006257
     4711,2
-    CHAN1,0,2,3072,1,1.0e-05,-1.536e-02,0,2.0e-02,0,128
-    CHAN2,0,2,3072,1,1.0e-05,-1.536e-02,0,4.0e-02,-25,128
+    CHAN1,0,0,3072,1,1.0e-05,-1.536e-02,0,2.0e-02,0,128
+    CHAN2,0,0,3072,1,1.0e-05,-1.536e-02,0,4.0e-02,-25,128
     <3072 bytes of CH1><3072 bytes of CH2>
 
 While the scope runs, the query waits for a capture that it has not sent
-yet. It waits for the time that a capture takes and 1 s more; then the
-reply is `NAN` and the error is `-230`. Set the read timeout of the
-program accordingly. While the scope is stopped, and after a single
-sweep, the reply is the capture that the scope holds, every time.
+yet. `WAV:ENV?` waits in the same way, and each of the two waits for a
+capture that neither of them has sent. The wait ends 1 s after the time
+that a capture takes; then the reply is `NAN` and the error is `-230`. Set
+the read timeout of the program accordingly. OpenOSC waits longer, by a
+quarter of that time and at least 1 s. Other commands are not executed
+during the wait.
+
+While the scope is stopped, and after a single sweep, the reply is the
+capture that the scope holds, every time. If it holds none, the reply is
+`NAN` and the error `-230`.
 
 At 100 ms/div and slower, and in roll mode, the scope reads the part of
 the capture that exists four times a second. Each of these parts is a
@@ -391,8 +486,10 @@ How the values are measured:
   choose a faster time base if the value is near that.
 - The RMS is that of all points measured, not of whole periods.
 
-Stop the scope or send `WAV:SNAP` first: while it runs, each query
-measures the capture of that moment. The multi-function key shows the
+While the scope runs, each query measures the capture of that moment. Stop
+the scope first to have several queries measure the same capture. After
+`WAV:SNAP` the next query waits for a new capture; those that follow do
+not. The multi-function key shows the
 same measurements on the screen, as the means of half a second.
 
 ## Test signal
@@ -467,7 +564,7 @@ The names are those of OpenOSC. The `DMM` and `Scope` keys do what
 
 | Command | What it does |
 | --- | --- |
-| `SYST:MODE SCOPe\|DMM` | Selects the oscilloscope or the multimeter. The oscilloscope stops while the multimeter is selected. The USB connection stays open. `GENerator` selects the signal generator, see below. |
+| `SYST:MODE SCOPe\|DMM` | Selects the oscilloscope or the multimeter. The oscilloscope stops while the multimeter is selected. The USB connection stays open. `GENerator` selects the signal generator, see "Signal generator". |
 | `SYST:MODE?` | Answers `SCOP`, `DMM` or `GEN`. |
 | `CONF:VOLT:DC`, `CONF:VOLT:AC` | Selects DC or AC voltage. |
 | `CONF:MVOL:DC` | Selects DC voltage up to 400 mV. |
@@ -568,11 +665,38 @@ was counted, the count is 0 and the minimum, the maximum and the mean are
 
 ## Not there yet
 
-`TRIG:POS`,
-`WAV:POIN`, `WAV:ENV?`, the frequency counter
-(`CHAN<n>:FCNT?`), `AUTO`, `RANGE` and the other
-commands of the multimeter, and the arbitrary waveforms of the
+`WAV:VIEW?`, the frequency counter (`CHAN<n>:FCNT?`), `AUTO`, `RANGE` and
+the other commands of the multimeter, and the arbitrary waveforms of the
 generator (`SOUR:ARB:...`). They answer `-113`.
+
+## Differences from OpenOSC
+
+A program that is written for OpenOSC has to know these, besides the
+fields of `SYST:CAP?`:
+
+- The replies to the queries of one line come in one line, with `;`
+  between them. OpenOSC sends a line for each. With one query in a line
+  there is no difference.
+- Every command is written in full after a `;`. OpenOSC takes a header
+  after a `;` as relative to the one before.
+- `WAV:STOP` is 3072 and not the length of the record if it was not set,
+  and a capture that has fewer points ends it earlier. OpenOSC gives
+  `-222` for a range that is not in the record. At 100 ms/div and slower
+  the parts of a capture begin with few points: a program that sets
+  `WAV:STAR` for a whole capture gets `NAN` and `-230` until there are
+  enough. Set `WAV:STAR 1` there.
+- The scope does not keep a capture for a program between two queries: a
+  `WAV:DATA?` after a `WAV:PRE?` may be of the next capture. Use
+  `WAV:FRAM?`.
+- The captures are not aligned: the trigger may be a few points earlier or
+  later from one capture to the next, and the x origin changes with it.
+  This is not a change of the time base. Draw every capture by its own x
+  origin. The firmware does not align them, because every capture would
+  lose points at its ends: with both channels on it fills the memory.
+- `WAV:SEQ?` does not wait for a capture, except after `WAV:SNAP`.
+- `WAV:SOUR`, `WAV:STAR`, `WAV:STOP` and `*ESE` keep their values when a
+  program opens the port. OpenOSC sets them anew. Set them at the start, or
+  send `WAV:STAR 1` and `WAV:STOP 3072`.
 
 ## How it is made
 
@@ -589,7 +713,9 @@ channel of the capture it holds, with the correction, into
 `WAV:FRAM?` has no buffer of its own, for which the RAM has no room: it
 has the task keep the capture it holds (`fpga::Remote::Lease`), takes
 the channels one after the other through `fpga::WAVEFORM` and gives the
-capture back. `WAV:MEAS?` and `MEAS:ITEM?` run `measure::measure` over
+capture back. `src/reduce.rs` makes the buckets of `WAV:POIN` and
+`WAV:ENV?` while they are sent, 256 bytes at a time, so these take no RAM
+for the points either. `WAV:MEAS?` and `MEAS:ITEM?` run `measure::measure` over
 the points in `fpga::WAVEFORM`, which have the correction; the screen
 has the same function measure every capture as the FPGA gave it.
 
@@ -598,7 +724,7 @@ the key scan does. For `DISP:DATA?` `scpi` sends the header of the file
 and `ui`, which alone has the LCD, reads the memory of the panel row by
 row (`Lcd::read_row`) and sends the rows.
 
-The form of the preamble and of the block is that of the Rigol DS1000Z,
-which OpenOSC names as its model. OpenOSC's documents do not spell it
-out for `WAV:PRE?`, so that a program written for OpenOSC reads it right
-is a guess.
+The fields of the preamble and the form of the block are those of the
+Rigol DS1000Z, which OpenOSC names as its model. The types, the buckets
+and what each command answers were read from OpenOSC's source and its
+`docs/SCPI_DESKTOP.md`, as of 2026-12-15.

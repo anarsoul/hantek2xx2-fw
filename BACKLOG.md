@@ -335,6 +335,31 @@ the rates. Not tried:
 
 ## Known and not done
 
+- Not to be done, since it costs too much for what it gives (decided on
+  2026-12-15): captures that are aligned, with the trigger at the same
+  point of every one, as a program for OpenOSC may expect. Here the
+  trigger is at the same point within a few samples, and the x origin of
+  the preamble tells where. With both channels on a capture fills the
+  memory of the FPGA, so there are no spare samples to shift it by: every
+  capture would lose points at its ends, for all programs, and
+  hantek2xx2-gui takes one of less than 3072 points for one that is not
+  complete. A program can do it for nothing with the x origin; zoyi_gui,
+  which clears its persistence when the x origin changes, has to. The
+  place between two samples where the signal crossed the level
+  (`WAV:TOFF?` was the idea) is not told for the same reason: a program
+  finds it in the samples, as zoyi_gui does.
+- A capture that is read while the scope runs and is not good
+  (`dropped`) leaves none to read. A `STOP` right after it has
+  `WAV:FRAM?` answer `NAN` until the next run.
+- What zoyi_gui still needs to know of this firmware, seen with its code
+  for it turned off (2026-12-15, on a 2C72 and with hantek2xx2_sim):
+  it connects, and draws both channels, the overview and a stopped
+  capture as it should. With the trigger away from the middle a part of
+  the screen is empty, since it looks for the trigger at `TRIG:POS`
+  percent of the capture (`TRIGREC=FIXED` tells otherwise). At 100 ms/div
+  the parts of a capture are drawn from where the whole one would begin,
+  and `WAV:STAR` is beyond the first of them. After `TIM:SCAL` and `SING`
+  in one go it kept the old time base on the screen.
 - The measurements take the least and the greatest sample for the
   levels of the signal: there is no top and base of a histogram, so an
   overshoot or a spike makes the rise time shorter and moves the middle

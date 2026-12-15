@@ -49,7 +49,7 @@ jobs:
       # no dependencies and are tested as programs of the runner.
       - name: Test on the host
         run: |
-          for module in awg cursors measure record; do
+          for module in awg cursors measure record reduce; do
             rustc --edition 2024 --test "src/$module.rs" -o "$RUNNER_TEMP/$module"
             "$RUNNER_TEMP/$module"
           done

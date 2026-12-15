@@ -20,6 +20,7 @@ mod mcu;
 mod measure;
 mod power;
 mod record;
+mod reduce;
 mod scpi;
 mod stack;
 mod storage;
