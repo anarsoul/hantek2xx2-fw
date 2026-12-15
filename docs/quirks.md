@@ -219,12 +219,23 @@ So from 200 ns/div down, where each half of the AD9288 is clocked at
 and a level next to one of them reads two or three codes off now and
 then: a flat part of a signal that is there has spikes of that size,
 on the samples of one half. Not the screen (the same with `SYST:REM
-ON`) and not the bandwidth limit. **[G]** The ADC beyond its rate, or
-the FPGA latching its outputs too late; the stock firmware uses the
-same rates, so it has them too. Not seen at 100 MS/s for each half.
+ON`) and not the bandwidth limit. The stock firmware uses the same
+rates, so it has them too. Not seen at 100 MS/s for each half.
 
-The open firmware can keep each half at 100 MS/s (`Max sample rate` in
-the settings list, `ACQ:SRAT:LIM`): the time bases below 500 ns/div get
+125 MS/s is beyond what any AD9288 is made for. Read from the data
+sheet of Analog Devices (Rev. C, page 3): the maximum conversion rate
+of a half is 100 MS/s for the AD9288BST-100, 80 MS/s for the -80 and
+40 MS/s for the -40, and no missing codes are guaranteed for all three.
+The encode pulse has to be 4.3 ns high and 4.3 ns low at the least for
+the -100, 5.0 ns for the -80 and 8.0 ns for the -40; a half of a period
+at 125 MS/s is 4 ns. So 200 MS/s with one channel is within the rating
+of a -100 only. Which one a 2C72 has was not read from the part. **[G]**
+That the rate is the cause: the FPGA latching the outputs too late,
+which come up to 6 ns after the clock by the same table, is not ruled
+out.
+
+The open firmware keeps each half at 100 MS/s unless told otherwise
+(`Max sample rate` in the settings list, `ACQ:SRAT:LIM`): the time bases below 500 ns/div get
 the clock divider and the mode register of 500 ns/div, and the screen
 is made of the samples by their period of 5 ns. Seen on the same device
 at 200 ns/div with it: no code is rare, a level reads its code and the

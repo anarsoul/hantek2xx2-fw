@@ -877,13 +877,15 @@ fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; m
         "{}",
         PERSISTENCE[usize::from(persistence()) % PERSISTENCE.len()].0
     ));
-    // With one channel; half of it for each of two.
+    // With one channel; half of it for each of two. 250 MS/s is more
+    // than any grade of the AD9288 is made for, see "At 125 MS/s a half
+    // of the ADC leaves codes out" in `docs/quirks.md`.
     values[menu::RATE_LIMIT] = Label::of(format_args!(
         "{}",
         if settings.rate_limit {
             "200 MS/s"
         } else {
-            "250 MS/s"
+            "250 MS/s (over spec)"
         }
     ));
     values[menu::ZERO] = Label::of(format_args!(

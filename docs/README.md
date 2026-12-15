@@ -112,7 +112,7 @@ and [uart-2c72.md](uart-2c72.md) tells what was done at each point of it.
 | --- | --- | --- |
 | STM32F103VET6, or a copy | 512 KB flash, 64 KB RAM, 100 pins | |
 | Lattice MachXO2-1200U | Acquisition, trigger, sample memory, offset DACs, generator | SPI1, two chip selects |
-| AD9288-40 | Two 8-bit ADCs | Through the FPGA only |
+| AD9288 | Two 8-bit ADCs. Made for 40, 80 or 100 MS/s each, by the suffix. An AD9288-40 was noted here first, most likely from a 2C42; the one of a 2C72 was not read yet | Through the FPGA only |
 | 3PD5651E | DAC of the generator, D models | Through the FPGA only |
 | CS7721 | Multimeter | Two shift registers out, USART2 in |
 | ST7789V, 240 by 320 | LCD | FSMC, 16 bits |

@@ -613,7 +613,7 @@ pub struct Settings {
 impl Settings {
     /// The settings at start: channel 1 alone, DC, 500 mV/div, 1 ms/div,
     /// the test signal at 1 kHz, and the trigger on its rising edge half
-    /// way up, at 1 V, auto sweep.
+    /// way up, at 1 V, auto sweep, and the limit of the sample rate on.
     pub const START: Self = Self {
         channels: [
             Input {
@@ -644,7 +644,7 @@ impl Settings {
             force: false,
         },
         position: 0,
-        rate_limit: false,
+        rate_limit: true,
     };
 
     /// The channel mode of the calibration: 0 with one channel on, 1 with

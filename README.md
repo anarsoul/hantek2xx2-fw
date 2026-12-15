@@ -17,8 +17,11 @@ Oscilloscope:
 
 - Two channels, 10 mV/div to 10 V/div, DC, AC or GND coupling, a 20 MHz
   bandwidth limit, and probe attenuation of 1X, 10X, 100X or 1000X.
-- Time bases from 5 ns/div to 500 s/div, up to 250 MS/s with one channel
-  and 125 MS/s with two. The scope scans from 100 ms/div on, and has a
+- Time bases from 5 ns/div to 500 s/div, up to 200 MS/s with one channel
+  and 100 MS/s with two. `Max sample rate` in the settings list allows
+  250 MS/s and 125 MS/s, as the stock firmware uses. That is above the
+  rated speed of the ADC, and flat parts of a signal can show spikes of
+  2 or 3 counts. The scope scans from 100 ms/div on, and has a
   roll mode and an X-Y mode.
 - Edge trigger on either channel, rising or falling, with auto, normal
   and single sweep. `F4` forces a capture.
