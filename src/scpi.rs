@@ -930,7 +930,7 @@ impl Scpi {
                     letter,
                     digit,
                     serial,
-                    env!("CARGO_PKG_VERSION")
+                    crate::VERSION
                 );
             }
             (Cmd::Rst, false) => {

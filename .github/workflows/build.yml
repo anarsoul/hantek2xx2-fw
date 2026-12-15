@@ -23,7 +23,11 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
+      # All of the history and the tags: the version of the firmware is
+      # what `git describe` says, see build.rs.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       # The toolchain and the target are those of rust-toolchain.toml.
       - name: Install the Rust toolchain
@@ -65,8 +69,9 @@ jobs:
         id: files
         run: |
           name=hantek2xx2-fw
-          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')
-          tag="$version-$(git rev-parse --short HEAD)"
+          # As build.rs makes the version, without the mark of changed
+          # files.
+          tag=$(git describe --tags --always --abbrev=7)
           mkdir out
           cp "target/$name.dfu" "out/$name-$tag.dfu"
           cp "target/thumbv7m-none-eabi/release/$name.bin" "out/$name-$tag.bin"

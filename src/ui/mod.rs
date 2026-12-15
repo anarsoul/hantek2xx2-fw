@@ -713,7 +713,7 @@ fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; m
             (_, None) => "Short inputs, Enter",
         }
     ));
-    values[menu::FIRMWARE] = Label::of(format_args!("{}", env!("CARGO_PKG_VERSION")));
+    values[menu::FIRMWARE] = Label::of(format_args!("{}", crate::VERSION));
     values[menu::PROCESSOR] = Label::of(format_args!(
         "{}",
         match info.mcu.kind {
@@ -1048,7 +1048,7 @@ impl Redraws {
 pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     println!(
         "hantek2xx2-fw {}, MCU: {:?}, j_id {}",
-        env!("CARGO_PKG_VERSION"),
+        crate::VERSION,
         mcu.kind,
         mcu.j_id
     );

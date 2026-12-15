@@ -73,7 +73,7 @@ a key is what a query answers afterwards.
 
 | Command | |
 | --- | --- |
-| `*IDN?` | `hantek2xx2-fw,<model>,<serial number>,<version>`, for example `hantek2xx2-fw,2C72,CN22040082065948-70,0.1.0`. The serial number is `0` if the scope has none. See "The model" below. |
+| `*IDN?` | `hantek2xx2-fw,<model>,<serial number>,<version>`, for example `hantek2xx2-fw,2C72,CN22040082065948-70,v0.1.0-12-g4a513f1`. The version is what `git describe` said at the build: the last tag, the number of commits since it and the commit, or the commit alone while there is no tag, with a `+` at the end if the files were not as committed. The serial number is `0` if the scope has none. See "The model" below. |
 | `*RST` | Restore the settings of power-on, those of the signal generator too, select the oscilloscope and run. |
 | `*CLS` | Clear the error queue and the event register. |
 | `SYST:ERR?` | Read and remove the oldest error: `-222,"Data out of range"`. |

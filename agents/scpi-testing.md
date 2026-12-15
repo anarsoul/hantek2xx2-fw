@@ -29,10 +29,11 @@ Ask the user for these; none can be done from the computer.
     tools/scpi.py '*IDN?'           # hantek2xx2-fw,2C72,<serial>,<version>
 
 `tools/scpi.py` finds the port by the USB IDs; give `-p /dev/ttyACM1` if
-there are more. It needs pyserial. The version in `*IDN?` is that of
-`Cargo.toml`, which does not change with every build: to know that the
-new build runs, look at the console output after flashing or try the
-command that the change added.
+there are more. It needs pyserial. The version in `*IDN?` is what
+`git describe` said at the build, with a `+` at the end if files were
+changed since the commit: it tells the commit, not one build of changed
+files from the next. To know that the new build runs, look at the
+console output after flashing or try the command that the change added.
 
 ## The tool
 

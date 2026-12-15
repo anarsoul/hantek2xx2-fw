@@ -36,6 +36,9 @@ use embassy_stm32::rcc::{
 };
 use embassy_stm32::time::Hertz;
 
+/// The version of the firmware, from `git describe`: see `build.rs`.
+pub const VERSION: &str = env!("FW_VERSION");
+
 /// The clocks of the stock firmware, see "The clock" in `docs/README.md`:
 /// an 8 MHz crystal, PLL times 9, SYSCLK, HCLK and PCLK2 72 MHz, PCLK1
 /// 36 MHz, the ADC 9 MHz.
@@ -88,7 +91,7 @@ async fn main(spawner: Spawner) {
 
     console::init(p.USART1, p.PA9);
     println!();
-    println!("hantek2xx2-fw {}", env!("CARGO_PKG_VERSION"));
+    println!("hantek2xx2-fw {}", VERSION);
 
     let mcu = mcu::detect();
     println!("j_id = {}: {:?}", mcu.j_id, mcu.kind);
