@@ -6,6 +6,21 @@ seen on a device, and write what was seen where it belongs in `docs/`.
 
 ## Not tried on a device
 
+The cursors (`src/cursors.rs`, `Overlay` in `src/ui/scope.rs`; the
+multi-function key, `CURS:...`) were run on a 2C72 with `SYST:KEY` and
+pictures of the screen: with the test signal of 1 kHz and cursors on
+two rising edges and on the top and the base, the box says 1.000 ms,
+1.000 kHz and 2.00 V, as the measurements do. Seen too: every key of
+the focus, a step of a pixel, a held arrow up to the edge, A and B
+together keeping their distance at the edge, `Enter`, the values after
+another time base, probe and position, no cursors in the X-Y mode and
+those of the voltage alone in the roll, the range errors of `CURS:...`.
+A redraw of all strips takes 15.4 ms with all four cursors and 14.1 ms
+without. `SYST:STAC?` said 3848 after these runs; what it said before
+the cursors is not known. They were there again after the device was
+off and on. A held arrow moves 84 pixels in 3 s where 114 were meant,
+the redraws between the steps taking their time.
+
 The strings of the USB device descriptor (`usb::identify`): not tried
 are a host with Windows or macOS, a scope without a serial number, a D
 model, and an FPGA that does not answer, where USB is to come up after
@@ -278,7 +293,7 @@ the rates. Not tried:
   levels of the signal: there is no top and base of a histogram, so an
   overshoot or a spike makes the rise time shorter and moves the middle
   the edges are counted at. The RMS and the mean are of the whole
-  capture, not of whole periods. No frequency counter, no cursors.
+  capture, not of whole periods. No frequency counter.
 - `SING` and `*OPC?` at 100 ms/div with the test signal of 1 Hz did not
   come back within 60 s, twice in some 250 runs; 4 s is usual. Not
   caught: 240 runs after that, with the console on and without, all

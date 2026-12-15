@@ -30,6 +30,9 @@ pub const CHANNEL_COLOURS: [Rgb565; 2] = [rgb(0xff, 0xff, 0x00), rgb(0x40, 0x90,
 pub const PERSISTENCE_COLOURS: [Rgb565; 2] = [rgb(0x70, 0x70, 0x00), rgb(0x1c, 0x40, 0x70)];
 /// The marks of the trigger.
 pub const TRIGGER: Rgb565 = rgb(0xef, 0x9f, 0x27);
+/// The cursors: the ones the arrow keys move, and the others.
+pub const CURSOR: Rgb565 = rgb(0xff, 0xff, 0xff);
+pub const CURSOR_DIM: Rgb565 = rgb(0x8c, 0x8c, 0x8c);
 /// The dots of the divisions.
 pub const GRID_DOTS: Rgb565 = rgb(0x3a, 0x3a, 0x3a);
 /// The frame and the two lines through the middle.

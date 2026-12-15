@@ -6,10 +6,11 @@ use embassy_time::{Duration, Instant};
 use embedded_graphics::pixelcolor::Rgb565;
 
 use super::strip::{self, Strip};
-use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, draw_strokes};
+use super::text::{CHAR_HEIGHT, CHAR_WIDTH, LABEL, Label, draw_strokes};
 use super::theme::{
-    AREA_HEIGHT, AREA_TOP, BACKGROUND, BAR, CHANNEL_COLOURS, DIVISION, DOTS, GRID_DOTS, GRID_LEFT,
-    GRID_LINES, GRID_WIDTH, PERSISTENCE_COLOURS, TEXT, TEXT_DIM, TRIGGER, ZERO_Y,
+    AREA_HEIGHT, AREA_TOP, BACKGROUND, BAR, CHANNEL_COLOURS, CURSOR, CURSOR_DIM, DIVISION, DOTS,
+    GRID_DOTS, GRID_LEFT, GRID_LINES, GRID_WIDTH, PERSISTENCE_COLOURS, TEXT, TEXT_DIM, TRIGGER,
+    ZERO_Y,
 };
 use crate::fpga;
 use crate::lcd::Lcd;
@@ -215,18 +216,228 @@ const MEASURE_TOP: i32 = AREA_BOTTOM - 4 - MEASURE_HEIGHT;
 
 pub type Measurements = Option<([Label; MEASURE_LINES], usize)>;
 
-fn measurements(strip: &mut Strip, (lines, channel): &([Label; MEASURE_LINES], usize)) {
+/// The outline of a box, on its outermost pixels.
+fn frame(strip: &mut Strip, (left, width, top, height): (i32, i32, i32, i32), colour: Rgb565) {
+    for x in left..left + width {
+        if x == left || x == left + width - 1 {
+            strip.line(x, top, top + height, colour);
+        } else {
+            strip.pixel(x, top, colour);
+            strip.pixel(x, top + height - 1, colour);
+        }
+    }
+}
+
+/// With an outline while the arrow keys act on the cursors and the
+/// function keys on the measurements.
+fn measurements(
+    strip: &mut Strip,
+    (lines, channel): &([Label; MEASURE_LINES], usize),
+    outlined: bool,
+) {
     if !strip.has(MEASURE_LEFT, MEASURE_LEFT + MEASURE_WIDTH) {
         return;
     }
     for x in MEASURE_LEFT..MEASURE_LEFT + MEASURE_WIDTH {
         strip.line(x, MEASURE_TOP, MEASURE_TOP + MEASURE_HEIGHT, BAR);
     }
+    if outlined {
+        let place = (MEASURE_LEFT, MEASURE_WIDTH, MEASURE_TOP, MEASURE_HEIGHT);
+        frame(strip, place, TEXT_DIM);
+    }
     for (n, line) in lines.iter().enumerate() {
         let place = (MEASURE_LEFT + 2, MEASURE_TOP + 1 + n as i32 * CHAR_HEIGHT);
         let line = line.as_str();
         let line = line.get(..MEASURE_CHARS).unwrap_or(line);
         text(strip, place, line, CHANNEL_COLOURS[*channel]);
+    }
+}
+
+/// What is between the cursors: up to three lines in a box at the top
+/// right of the grid, in the colour of the channel the voltages are of.
+pub const CURSOR_LINES: usize = 3;
+const CURSOR_CHARS: usize = 14;
+const CURSOR_WIDTH: i32 = CURSOR_CHARS as i32 * CHAR_WIDTH + 4;
+const CURSOR_LEFT: i32 = GRID_RIGHT - 4 - CURSOR_WIDTH;
+/// Under the mark of the trigger.
+const CURSOR_TOP: i32 = AREA_TOP + 8;
+/// In a line of that box this is drawn as the Greek capital delta,
+/// which the font has not.
+pub const DELTA: char = '\x7f';
+/// The dashes of cursor A and of cursor B: how many pixels are drawn,
+/// and of how many.
+const DASHES: [(i32, i32); 2] = [(6, 8), (2, 4)];
+/// The box of the letter of a cursor: a character and a column before
+/// it.
+const LETTER_WIDTH: i32 = CHAR_WIDTH + 1;
+
+/// The cursors and what else the multi-function key brought: see
+/// `crate::cursors`, where the places are counted as they are here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Overlay {
+    /// The cursors of the time, A and B, in columns right of the middle
+    /// of the grid, if they are on.
+    pub x: Option<[i16; 2]>,
+    /// The cursors of the voltage, in counts above the middle.
+    pub y: Option<[i16; 2]>,
+    /// Whether the arrow keys move A and B: those are brighter.
+    pub moved: [bool; 2],
+    /// The lines of the box; those that are empty are left out.
+    pub lines: [Label; CURSOR_LINES],
+    /// The channel the voltages are of.
+    pub channel: usize,
+    /// The keys act on the cursors and the measurements: their boxes
+    /// have an outline.
+    pub outlined: bool,
+}
+
+/// The column of the screen of a cursor of the time.
+fn cursor_x(x: i16) -> i32 {
+    GRID_LEFT + GRID_WIDTH / 2 + i32::from(x)
+}
+
+/// The row of the screen of a cursor of the voltage.
+fn cursor_y(y: i16) -> i32 {
+    (ZERO_Y - i32::from(y)).clamp(AREA_TOP, AREA_BOTTOM - 1)
+}
+
+/// The letter of a cursor at `x`, `y`, the top left, in a box of its
+/// own so that it is read over a trace.
+fn letter(strip: &mut Strip, (x, y): (i32, i32), n: usize, colour: Rgb565) {
+    if !strip.has(x - 1, x + CHAR_WIDTH) {
+        return;
+    }
+    for column in x - 1..x + CHAR_WIDTH {
+        strip.line(column, y, y + CHAR_HEIGHT, BAR);
+    }
+    text(strip, (x, y), ["A", "B"][n], colour);
+}
+
+/// The Greek capital delta in the place of a character at `x`, `y`: as
+/// high as the capitals of the font.
+fn delta(strip: &mut Strip, (x, y): (i32, i32), colour: Rgb565) {
+    const ROWS: [u8; 7] = [
+        0b00100, 0b00100, 0b01010, 0b01010, 0b10001, 0b10001, 0b11111,
+    ];
+    for (row, bits) in ROWS.iter().enumerate() {
+        for column in 0..5 {
+            if bits & (0b10000 >> column) != 0 {
+                strip.pixel(x + column, y + DELTA_TOP + row as i32, colour);
+            }
+        }
+    }
+}
+
+/// The row of a character where its capitals begin.
+const DELTA_TOP: i32 = 3;
+
+impl Overlay {
+    pub const NONE: Self = Self {
+        x: None,
+        y: None,
+        moved: [false; 2],
+        lines: [Label::new(); CURSOR_LINES],
+        channel: 0,
+        outlined: false,
+    };
+
+    /// The cursors as dashed lines over the grid, each with its letter:
+    /// those of the voltage above their left end, those of the time
+    /// right of their top, or left of it at the right edge. The ones the
+    /// keys move are drawn last.
+    fn draw(&self, strip: &mut Strip) {
+        // B is over A only if it alone is moved.
+        let order = if self.moved == [false, true] {
+            [0, 1]
+        } else {
+            [1, 0]
+        };
+        for n in order {
+            let colour = if self.moved[n] { CURSOR } else { CURSOR_DIM };
+            let (on, period) = DASHES[n];
+            if let Some(y) = self.y {
+                let row = cursor_y(y[n]);
+                for x in strip.columns() {
+                    let column = x - GRID_LEFT;
+                    if (0..GRID_WIDTH).contains(&column) && column % period < on {
+                        strip.pixel(x, row, colour);
+                    }
+                }
+                let top = if row - CHAR_HEIGHT >= AREA_TOP {
+                    row - CHAR_HEIGHT
+                } else {
+                    row + 1
+                };
+                letter(strip, (GRID_LEFT + 3, top), n, colour);
+            }
+            if let Some(x) = self.x {
+                let at = cursor_x(x[n]);
+                for top in (AREA_TOP..AREA_BOTTOM).step_by(period as usize) {
+                    strip.line(at, top, (top + on).min(AREA_BOTTOM), colour);
+                }
+                let left = if at + 1 + LETTER_WIDTH < GRID_RIGHT {
+                    at + 2
+                } else {
+                    at - LETTER_WIDTH
+                };
+                letter(strip, (left, CURSOR_TOP), n, colour);
+            }
+        }
+    }
+
+    /// Whether a cursor of the time, with its letter, is in the columns
+    /// from `left` on, `width` of them.
+    fn has_x(&self, left: i32, width: i32) -> bool {
+        self.x.iter().flatten().any(|&x| {
+            let at = cursor_x(x);
+            left <= at + LETTER_WIDTH + 1 && left + width > at - LETTER_WIDTH - 1
+        })
+    }
+
+    /// The left, the width, the top and the height of the box; `None`
+    /// if there is nothing to tell.
+    fn place(&self) -> Option<(i32, i32, i32, i32)> {
+        let lines = self.lines.iter().filter(|line| line.len() > 0).count() as i32;
+        (lines > 0).then_some((
+            CURSOR_LEFT,
+            CURSOR_WIDTH,
+            CURSOR_TOP,
+            lines * CHAR_HEIGHT + 2,
+        ))
+    }
+
+    /// The box with what is between the cursors.
+    fn readout(&self, strip: &mut Strip) {
+        let Some(place) = self.place() else {
+            return;
+        };
+        let (left, width, top, height) = place;
+        if !strip.has(left, left + width) {
+            return;
+        }
+        for x in left..left + width {
+            strip.line(x, top, top + height, BAR);
+        }
+        if self.outlined {
+            frame(strip, place, TEXT_DIM);
+        }
+        let lines = self.lines.iter().filter(|line| line.len() > 0);
+        for (n, line) in lines.enumerate() {
+            let (x, y) = (left + 2, top + 1 + n as i32 * CHAR_HEIGHT);
+            // The line without the deltas, and then those.
+            let mut plain = [b' '; LABEL];
+            let line = line.as_str().as_bytes();
+            let line = &line[..line.len().min(CURSOR_CHARS)];
+            for (to, &from) in plain.iter_mut().zip(line) {
+                *to = if from == DELTA as u8 { b' ' } else { from };
+            }
+            let colour = CHANNEL_COLOURS[self.channel.min(1)];
+            let plain = core::str::from_utf8(&plain[..line.len()]).unwrap_or("");
+            text(strip, (x, y), plain, colour);
+            for (at, _) in line.iter().enumerate().filter(|&(_, &b)| b == DELTA as u8) {
+                delta(strip, (x + at as i32 * CHAR_WIDTH, y), colour);
+            }
+        }
     }
 }
 
@@ -389,6 +600,9 @@ pub struct Scope {
     /// The message to show, and the one that is on the screen.
     message: Option<Message>,
     message_shown: Option<Message>,
+    /// The cursors to show, and those that are on the screen.
+    overlay: Overlay,
+    overlay_shown: Overlay,
     afterglow: Afterglow,
 }
 
@@ -406,6 +620,8 @@ impl Scope {
             },
             message: None,
             message_shown: None,
+            overlay: Overlay::NONE,
+            overlay_shown: Overlay::NONE,
             afterglow: Afterglow::new(),
         }
     }
@@ -435,6 +651,16 @@ impl Scope {
     /// The message that the next `draw` shows over the traces, or none.
     pub fn set_message(&mut self, message: Option<Message>) {
         self.message = message;
+    }
+
+    /// The cursors that the next `draw` shows.
+    pub fn set_overlay(&mut self, overlay: Overlay) {
+        self.overlay = overlay;
+    }
+
+    /// The cursors that were set.
+    pub fn overlay(&self) -> Overlay {
+        self.overlay
     }
 
     /// Has the next `draw` draw every strip: something else was drawn
@@ -487,7 +713,20 @@ impl Scope {
         };
         let emptied = self.afterglow.begin(settings, glowing);
         let glow = self.afterglow.on(settings);
-        let all = self.marks != Some(marks) || figure_changed || emptied;
+        // A cursor of the voltage is in every strip, and so are all of
+        // them when another setting has them be drawn or not; one of
+        // the time is in the strip of its line and its letter, and the
+        // box in its own.
+        let (overlay, was) = (self.overlay, self.overlay_shown);
+        self.overlay_shown = overlay;
+        let across = overlay.y != was.y
+            || overlay.outlined != was.outlined
+            || overlay.x.is_some() != was.x.is_some()
+            || (overlay.moved != was.moved && overlay.y.is_some());
+        let x_changed = overlay.x != was.x || overlay.moved != was.moved;
+        let readout_changed = overlay.lines != was.lines || overlay.channel != was.channel;
+        let readouts = [was.place(), overlay.place()].map(|p| p.filter(|_| readout_changed));
+        let all = self.marks != Some(marks) || figure_changed || emptied || across;
         self.marks = Some(marks);
         let mut redraw = Redraw {
             strips: 0,
@@ -505,7 +744,19 @@ impl Scope {
                 .iter()
                 .flatten()
                 .any(|&(left, width, ..)| x < left + width && x + strip::WIDTH > left);
-            if (same || settings.xy) && !all && !of_box && !of_message {
+            let of_cursor = x_changed
+                && (was.has_x(x, strip::WIDTH) || overlay.has_x(x, strip::WIDTH));
+            let of_readout = readouts
+                .iter()
+                .flatten()
+                .any(|&(left, width, ..)| x < left + width && x + strip::WIDTH > left);
+            if (same || settings.xy)
+                && !all
+                && !of_box
+                && !of_message
+                && !of_cursor
+                && !of_readout
+            {
                 continue;
             }
             let start = Instant::now();
@@ -540,9 +791,11 @@ impl Scope {
                 }
             }
             marks.draw(strip);
+            overlay.draw(strip);
             if let Some(measured) = &self.measured {
-                measurements(strip, measured);
+                measurements(strip, measured, overlay.outlined);
             }
+            overlay.readout(strip);
             if let Some(message) = &self.message {
                 message_box(strip, message);
             }

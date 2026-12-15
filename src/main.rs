@@ -11,6 +11,7 @@ mod battery;
 mod buzzer;
 mod calibration;
 mod console;
+mod cursors;
 mod dmm;
 mod fpga;
 mod keys;

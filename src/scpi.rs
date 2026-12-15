@@ -20,7 +20,7 @@ use crate::awg::{Parameter, Wave};
 use crate::dmm::{self, Function};
 use crate::fpga::{self, Coupling, GeneratorSet, Refused, Remote, Slope, State, Sweep};
 use crate::ui;
-use crate::{buzzer, keys, lcd, measure, timebase, usb};
+use crate::{buzzer, cursors, keys, lcd, measure, timebase, usb};
 
 /// Bytes of a line. A longer one is not executed.
 const LINE: usize = 128;
@@ -151,6 +151,16 @@ enum Cmd {
     Storage,
     Stack,
     Persistence,
+    /// Which cursors are on.
+    CursorMode,
+    /// The time of cursor A, 0, or B, 1, after the trigger.
+    CursorX(usize),
+    /// Its voltage, of the channel the keys act on.
+    CursorY(usize),
+    /// From A to B.
+    CursorDeltaX,
+    CursorDeltaY,
+    CursorSource,
     /// The scope or the multimeter.
     Mode,
     /// A function of the multimeter.
@@ -178,7 +188,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 103] = [
+const COMMANDS: [(&str, Cmd); 111] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -237,6 +247,14 @@ const COMMANDS: [(&str, Cmd); 103] = [
     ("DISPlay:DATA", Cmd::Screen),
     ("DISPlay:BRIGhtness", Cmd::Brightness),
     ("DISPlay:PERSistence", Cmd::Persistence),
+    ("CURSor:MODE", Cmd::CursorMode),
+    ("CURSor:XA", Cmd::CursorX(0)),
+    ("CURSor:XB", Cmd::CursorX(1)),
+    ("CURSor:YA", Cmd::CursorY(0)),
+    ("CURSor:YB", Cmd::CursorY(1)),
+    ("CURSor:XDELta", Cmd::CursorDeltaX),
+    ("CURSor:YDELta", Cmd::CursorDeltaY),
+    ("CURSor:SOURce", Cmd::CursorSource),
     ("SYSTem:REMote", Cmd::RemoteMode),
     ("SYSTem:BEEPer:STATe", Cmd::Beeper),
     ("SYSTem:BEEPer", Cmd::Beeper),
@@ -367,6 +385,23 @@ fn div_round(a: i64, b: i64) -> i64 {
     } else {
         -((-a + b / 2) / b)
     }
+}
+
+/// The time of the cursors A and B after the trigger, in ps.
+fn cursor_times(settings: &fpga::Settings) -> [i64; 2] {
+    let division = timebase::per_division(settings.timebase);
+    ui::cursors()
+        .x
+        .map(|x| cursors::time_ps(x, settings.position, division))
+}
+
+/// The voltage of the cursors A and B in uV, of the channel the keys
+/// act on.
+fn cursor_voltages(settings: &fpga::Settings) -> [i64; 2] {
+    let input = &settings.channels[ui::keys_channel()];
+    ui::cursors()
+        .y
+        .map(|y| cursors::voltage_uv(y, input.position, input.division_mv()))
 }
 
 /// A decimal number, with an exponent or one of `units` or neither, as a
@@ -932,6 +967,7 @@ impl Scpi {
                 remote(Remote::Generator(GeneratorSet::Mode(false))).await?;
                 remote(Remote::Generator(GeneratorSet::Reset)).await?;
                 remote(Remote::Reset).await?;
+                ui::request_cursors(cursors::Cursors::START).await;
             }
             (Cmd::Cls, false) => {
                 self.count = 0;
@@ -1485,6 +1521,55 @@ impl Scpi {
                     Some(None) => write!(self.answer(), "INF"),
                     Some(Some(time)) => write!(self.answer(), "{}", time.as_secs()),
                 };
+            }
+            (Cmd::CursorMode, false) => {
+                let arg = value()?;
+                let mode = ["OFF", "TIME", "VOLTage", "BOTH"]
+                    .iter()
+                    .position(|name| keyword(name, arg).is_some())
+                    .ok_or(ILLEGAL_VALUE)?;
+                let mut cursors = ui::cursors();
+                cursors.mode = cursors::Mode::ALL[mode];
+                ui::request_cursors(cursors).await;
+            }
+            (Cmd::CursorMode, true) => {
+                let name = ["OFF", "TIME", "VOLT", "BOTH"][usize::from(ui::cursors().mode.index())];
+                let _ = write!(self.answer(), "{}", name);
+            }
+            // A cursor is on a column of the screen: the nearest one.
+            (Cmd::CursorX(which), false) => {
+                let ps = number(value()?, &TIME, -12)?;
+                let division = timebase::per_division(settings.timebase);
+                let mut cursors = ui::cursors();
+                cursors.x[which] =
+                    cursors::time_x(ps, settings.position, division).ok_or(OUT_OF_RANGE)?;
+                ui::request_cursors(cursors).await;
+            }
+            (Cmd::CursorX(which), true) => {
+                let [a, b] = cursor_times(&settings);
+                let _ = write!(self.answer(), "{}", Sci([a, b][which], -12));
+            }
+            (Cmd::CursorY(which), false) => {
+                let uv = number(value()?, &VOLTS, -6)?;
+                let input = &settings.channels[ui::keys_channel()];
+                let mut cursors = ui::cursors();
+                cursors.y[which] = cursors::voltage_y(uv, input.position, input.division_mv())
+                    .ok_or(OUT_OF_RANGE)?;
+                ui::request_cursors(cursors).await;
+            }
+            (Cmd::CursorY(which), true) => {
+                let _ = write!(self.answer(), "{}", Sci(cursor_voltages(&settings)[which], -6));
+            }
+            (Cmd::CursorDeltaX, true) => {
+                let [a, b] = cursor_times(&settings);
+                let _ = write!(self.answer(), "{}", Sci(b - a, -12));
+            }
+            (Cmd::CursorDeltaY, true) => {
+                let [a, b] = cursor_voltages(&settings);
+                let _ = write!(self.answer(), "{}", Sci(b - a, -6));
+            }
+            (Cmd::CursorSource, true) => {
+                let _ = write!(self.answer(), "CHAN{}", ui::keys_channel() + 1);
             }
             (Cmd::Storage, true) => crate::storage::describe(&mut self.answer()),
             (Cmd::Stack, true) => {

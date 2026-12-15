@@ -143,6 +143,20 @@ impl fmt::Display for Si {
     }
 }
 
+/// A time in ps that may be before the trigger: "-1.250 ms".
+pub struct Time(pub i64);
+
+impl fmt::Display for Time {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let time = Si {
+            value: self.0.unsigned_abs(),
+            exponent: -12,
+            unit: "s",
+        };
+        write!(f, "{}{}", if self.0 < 0 { "-" } else { "" }, time)
+    }
+}
+
 /// A voltage in mV, shown as "-240 mV", "1.00 V", "12.5 V", "400 V" or
 /// "12.5 kV": eight characters at the most.
 pub struct Volts(pub i32);

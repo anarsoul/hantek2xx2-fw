@@ -65,12 +65,12 @@ The stock firmware uses paged F-key tables (`docs/menus.md`, "1/5" to
 | `Channel` | Focus on the channel. Pressed again while focused: CH1 ↔ CH2. |
 | `Time` | Focus on the time base. |
 | `Trig` | Focus on the trigger. |
-| Arrows | They move what the focus is about the way they point, and the other pair changes its scale, as in the stock firmware. Channel: Left / Right is V/div (Right the coarser), Up / Down the offset. Time base: Up / Down is time/div (Up the slower), Left / Right the trigger position. Trigger: Up / Down is the level. |
+| multi-function | Focus on the cursors and the measurements. Pressed again while focused: the next set of measurements. |
+| Arrows | They move what the focus is about the way they point, and the other pair changes its scale, as in the stock firmware. Channel: Left / Right is V/div (Right the coarser), Up / Down the offset. Time base: Up / Down is time/div (Up the slower), Left / Right the trigger position. Trigger: Up / Down is the level. Cursors: Left / Right move the time cursors, Up / Down the voltage cursors. |
 | Held arrow | Repeat with a growing step, as the stock firmware does. |
-| `Enter` | Reset what the arrows move: offset to 0, trigger position to the centre, trigger level to half way up the signal. |
-| `F1`–`F4` | Options of the focus (channel: coupling, probe, BW limit, invert; time: mode Y-T/Roll/X-Y, depth; trigger: slope, mode, force). A cell cycles its option on each press. "More…" in `F4` pages when there are more than four. |
+| `Enter` | Reset what the arrows move: offset to 0, trigger position to the centre, trigger level to half way up the signal, the cursors to two divisions either side of the middle. |
+| `F1`–`F4` | Options of the focus (channel: coupling, probe, BW limit, invert; time: mode Y-T/Roll/X-Y, depth; trigger: slope, mode, force; cursors: which are on, which one moves, the channel, the set of measurements). A cell cycles its option on each press. "More…" in `F4` pages when there are more than four. |
 | `Menu` | One flat list of settings, Up/Down to move, `Enter` to change, `Menu` to leave. |
-| multi-function | Cycle the set of measurements shown. |
 | `Run/Stop`, `Auto` | As labelled. |
 | `Scope` / `DMM` / `AWG` | Switch mode. |
 
@@ -84,6 +84,45 @@ Rules:
 - The settings list holds what is changed rarely: sound, backlight and
   its timeout, auto power-off, measurement selection, language (if
   ever), system info. Not V/div, time/div or trigger: those have keys.
+
+## Cursors
+
+The multi-function key is a fourth focus, for the cursors and the
+measurements, since no key is free and the arrows are taken in the
+other three.
+
+- `F1` `Cursors`: Off, Time, Voltage, Both. There is no choice of what
+  the arrows move between time and voltage: Left / Right move the
+  vertical lines and Up / Down the horizontal ones.
+- `F2` `Move A`, `Move B`, `Move A+B`: which of the two the arrows
+  move; with `A+B` both, as far apart as they are. The value of the
+  label is where that cursor is (A for `A+B`): its time after the
+  trigger or its voltage, with both kinds on the one the last arrow
+  moved.
+- `F3` `Source`: the channel the voltages and the measurements are of.
+  It is the channel the keys act on, the one the `Channel` key chooses.
+- `F4` `Measure`: the set of measurements, as the multi-function key
+  pressed again.
+- A step is a pixel, 1/25 of a division, and five pixels once the
+  arrow was held for 2 s.
+- The lines are dashed, A with long dashes and B with short ones, white
+  for those the arrows move and grey for the others, each with its
+  letter: at the top of a time cursor, at the left end of a voltage
+  cursor.
+- What is between them is in a box at the top right of the grid, in
+  the colour of the source: ΔT and 1/ΔT, ΔV, from A to B.
+- The box and the box of the measurements have an outline while the
+  focus is here.
+- A cursor is kept as a place on the screen, in pixels, as the level
+  of the trigger is. It stays where it is when the time base, V/div or
+  a position changes, and reads another value then.
+- Not in the X-Y mode. In the roll only the voltage cursors: there is
+  no trigger to count a time from.
+- Saved with the settings: which are on and where they are.
+
+Put off: cursors that follow the trace, where a time cursor also tells
+the voltage of the trace at its place. With more than one sample to a
+column that is a least and a greatest one.
 
 ## Rendering
 
@@ -187,7 +226,14 @@ status bar, when it was asked for.
 Every step: try it on the device, say in the commit what was seen on
 the device and what was not, as the rest of the repository does.
 
+12. Done: the cursors, a fourth focus on the
+    multi-function key.
+
 ## Decided
+
+- `Enter` puts the cursors back, as it puts back what the arrows move
+  in the other focuses; which of A and B the arrows move is on `F2`
+  alone.
 
 - The arrows keep the roles of the stock firmware (the table above),
   not "Left / Right the main value" as this file had it: they were seen

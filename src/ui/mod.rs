@@ -3,9 +3,11 @@
 //! One loop owns the LCD. The other tasks send it what happened and never
 //! draw themselves.
 
+use core::cell::Cell as StdCell;
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use embassy_futures::select::{Either, select};
+use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
@@ -25,11 +27,12 @@ use generator::Grouped;
 use menu::Menu;
 use meter::Meter;
 use scope::Scope;
-use text::{Label, PerDivision, Si, Volts};
+use text::{Label, PerDivision, Si, Time, Volts};
 use theme::{CHANNEL_COLOURS, ERROR, GOOD, TEXT, TEXT_DIM, TRIGGER};
 
 use crate::buzzer;
 use crate::calibration::Serial;
+use crate::cursors::{self, Cursors};
 use crate::dmm::{self, Function};
 use crate::fpga::{self, Command, GeneratorSet, TriggerChange};
 use crate::keys;
@@ -86,6 +89,8 @@ pub enum Event {
     Generator,
     /// `remote()` is another now.
     Remote,
+    /// The remote control set the cursors: `cursors()` has them.
+    Cursors,
     /// The remote control asks for the picture on the screen. It is sent
     /// with `usb::reply`, and `SCREEN_SENT` tells when it is.
     Screen,
@@ -164,6 +169,28 @@ pub async fn request_persistence(mode: u8) {
     EVENTS.send(Event::Persistence).await;
 }
 
+/// The cursors as they are set, for the remote control and `storage`.
+static CURSORS: Mutex<CriticalSectionRawMutex, StdCell<Cursors>> =
+    Mutex::new(StdCell::new(Cursors::START));
+
+/// The cursors as they are set.
+pub fn cursors() -> Cursors {
+    CURSORS.lock(|c| c.get())
+}
+
+/// Sets the cursors for the remote control. `cursors` tells them at
+/// once; the screen has them once the loop got the event.
+pub async fn request_cursors(cursors: Cursors) {
+    CURSORS.lock(|c| c.set(cursors));
+    EVENTS.send(Event::Cursors).await;
+}
+
+/// The channel the keys act on, which the voltages of the cursors and
+/// the measurements are of.
+pub fn keys_channel() -> usize {
+    usize::from(KEYS_CHANNEL.load(Ordering::Relaxed)).min(1)
+}
+
 /// The backlight in percent.
 pub fn backlight() -> u8 {
     BACKLIGHT.load(Ordering::Relaxed) * 10
@@ -212,12 +239,14 @@ fn battery_level(mv: u32, shown: Option<u8>) -> u8 {
 }
 
 /// What the arrow keys and the function keys act on. The `Channel`,
-/// `Time` and `Trig` keys choose it.
+/// `Time` and `Trig` keys and the multi-function key choose it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Focus {
     Channel(usize),
     Time,
     Trigger,
+    /// The cursors and the measurements.
+    Measure,
     /// The settings list is open.
     Menu,
     /// The multimeter is on the screen.
@@ -468,7 +497,9 @@ fn function_keys(
                 )),
             ]
         }
-        Focus::Menu | Focus::Meter | Focus::Awg => [None, None, None, None],
+        // `measure_keys` has the labels of the cursors and the
+        // measurements, whose keys send nothing to the scope.
+        Focus::Menu | Focus::Meter | Focus::Awg | Focus::Measure => [None, None, None, None],
         Focus::Trigger => {
             let trigger = &settings.trigger;
             let source = settings.trigger_channel();
@@ -503,6 +534,151 @@ fn function_keys(
     }
 }
 
+/// The sets of measurements as the label of `F4` names them.
+const MEASURE_NAMES: [&str; MEASURE_SETS as usize] = [
+    "Off",
+    "Vpp, Freq",
+    "Max, Min",
+    "Mean, Period",
+    "RMS, Duty",
+    "Rise, Fall",
+];
+
+/// Which of the cursors there are with these settings: those of the
+/// time and those of the voltage. The X-Y mode has no time and its
+/// voltages are along both ways, and the roll has no trigger to count
+/// a time from.
+fn cursors_shown(cursors: &Cursors, settings: &fpga::Settings) -> (bool, bool) {
+    (
+        cursors.mode.time() && !settings.roll && !settings.xy,
+        cursors.mode.voltage() && !settings.xy,
+    )
+}
+
+/// The time of the cursors A and B after the trigger, in ps.
+fn cursor_times(cursors: &Cursors, settings: &fpga::Settings) -> [i64; 2] {
+    let division = timebase::per_division(settings.timebase);
+    cursors
+        .x
+        .map(|x| cursors::time_ps(x, settings.position, division))
+}
+
+/// The voltage of the cursors A and B at the tip of the probe of a
+/// channel, in mV.
+fn cursor_voltages(cursors: &Cursors, input: &fpga::Input) -> [i32; 2] {
+    cursors
+        .y
+        .map(|y| (cursors::voltage_uv(y, input.position, input.division_mv()) / 1000) as i32)
+}
+
+/// The labels of `F1` to `F4` while the keys act on the cursors and the
+/// measurements: which cursors there are, which of them the arrow keys
+/// move and where that one is, the channel, and the set of
+/// measurements.
+fn measure_keys(view: &View, settings: &fpga::Settings) -> [Option<Cell>; 4] {
+    let cell = |name, value: Label, colour| {
+        Some(Cell {
+            name,
+            value,
+            colour,
+        })
+    };
+    let cursors = &view.cursors;
+    let (time, voltage) = cursors_shown(cursors, settings);
+    let n = cursors.moved.first();
+    // With both, the place along the way the last arrow moved it.
+    let place = if voltage && (view.vertical || !time) {
+        let input = &settings.channels[view.channel];
+        Label::of(format_args!(
+            "{}",
+            Volts(cursor_voltages(cursors, input)[n])
+        ))
+    } else if time {
+        Label::of(format_args!("{}", Time(cursor_times(cursors, settings)[n])))
+    } else {
+        Label::of(format_args!("--"))
+    };
+    let plain = |text: &str| Label::of(format_args!("{}", text));
+    [
+        cell("Cursors", plain(cursors.mode.name()), TEXT),
+        (cursors.mode != cursors::Mode::Off)
+            .then(|| cell(cursors.moved.name(), place, TEXT))
+            .flatten(),
+        cell(
+            "Source",
+            plain(["CH1", "CH2"][view.channel]),
+            CHANNEL_COLOURS[view.channel],
+        ),
+        cell(
+            "Measure",
+            plain(MEASURE_NAMES[usize::from(view.measure_set) % MEASURE_NAMES.len()]),
+            TEXT,
+        ),
+    ]
+}
+
+/// The cursors as `scope` draws them, with what is between them: the
+/// time from A to B and the frequency of that as a period, and the
+/// voltage from A to B.
+fn overlay(view: &View, settings: &fpga::Settings) -> scope::Overlay {
+    let cursors = &view.cursors;
+    let (time, voltage) = cursors_shown(cursors, settings);
+    let mut lines = [Label::new(); scope::CURSOR_LINES];
+    if time {
+        let [a, b] = cursor_times(cursors, settings);
+        lines[0] = Label::of(format_args!("{}T {}", scope::DELTA, Time(b - a)));
+        lines[1] = match cursors::frequency_mhz(b - a) {
+            Some(value) => Label::of(format_args!(
+                "1/{}T {}",
+                scope::DELTA,
+                Si {
+                    value,
+                    exponent: -3,
+                    unit: "Hz"
+                }
+            )),
+            None => Label::of(format_args!("1/{}T --", scope::DELTA)),
+        };
+    }
+    if voltage {
+        let [a, b] = cursor_voltages(cursors, &settings.channels[view.channel]);
+        lines[2] = Label::of(format_args!("{}V {}", scope::DELTA, Volts(b - a)));
+    }
+    scope::Overlay {
+        x: time.then_some(cursors.x),
+        y: voltage.then_some(cursors.y),
+        moved: cursors.moved.each(),
+        lines,
+        channel: view.channel,
+        outlined: view.focus == Focus::Measure,
+    }
+}
+
+/// A cursor is moved by this many pixels by a key that was held for
+/// `REPEAT_FASTER_AFTER`, and by one before.
+const CURSOR_FAST: i16 = 5;
+
+/// An arrow key or `Enter` while the keys act on the cursors: an arrow
+/// moves the cursors that lie across its way, and `Enter` puts all of
+/// them back, two divisions either side of the middle.
+fn cursor_key(name: &str, view: &mut View, settings: &fpga::Settings, fast: bool) {
+    let (time, voltage) = cursors_shown(&view.cursors, settings);
+    let by = if fast { CURSOR_FAST } else { 1 };
+    let (vertical, by) = match name {
+        "Enter" if time || voltage => {
+            view.cursors.reset();
+            return;
+        }
+        "Up" if voltage => (true, by),
+        "Down" if voltage => (true, -by),
+        "Right" if time => (false, by),
+        "Left" if time => (false, -by),
+        _ => return,
+    };
+    view.vertical = vertical;
+    view.cursors.step(vertical, by);
+}
+
 /// What the bars show, besides the settings.
 struct View {
     state: fpga::State,
@@ -521,6 +697,14 @@ struct View {
     generator: bool,
     /// The frequency of what the output has, in Hz.
     frequency: u32,
+    cursors: Cursors,
+    /// The last arrow moved the cursors of the voltage, not those of
+    /// the time.
+    vertical: bool,
+    /// The set of measurements that is shown, and the channel the keys
+    /// act on: what the loop has of them.
+    measure_set: u8,
+    channel: usize,
 }
 
 impl View {
@@ -652,6 +836,12 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
     bars.field(lcd, bars::TRIGGER, trigger);
     draw_battery(lcd, bars, view);
 
+    if view.focus == Focus::Measure {
+        for (n, cell) in measure_keys(view, settings).into_iter().enumerate() {
+            bars.cell(lcd, n, cell);
+        }
+        return;
+    }
     let keys = function_keys(view.focus, settings);
     for (n, key) in keys.into_iter().enumerate() {
         bars.cell(lcd, n, key.map(|(cell, _)| cell));
@@ -1059,14 +1249,20 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         awg: None,
         generator: false,
         frequency: fpga::generator().settings.frequency,
+        cursors: saved.map_or(Cursors::START, |s| s.cursors),
+        vertical: false,
+        measure_set: saved.map_or(0, |s| s.measure),
+        channel,
     };
+    CURSORS.lock(|c| c.set(view.cursors));
     let mut bars = Bars::new(&mut lcd);
     draw_bars(&mut lcd, &mut bars, &view, &settings);
-    let mut measure_set = saved.map_or(0, |s| s.measure);
+    let mut measure_set = view.measure_set;
     MEASURE_SET.store(measure_set, Ordering::Relaxed);
     PERSISTENCE_SET.store(saved.map_or(0, |s| s.persistence), Ordering::Relaxed);
     let mut scope = Scope::new();
     scope.set_persistence(persistence());
+    scope.set_overlay(overlay(&view, &settings));
     let mut redraws = Redraws::new();
     redraws.add(
         scope
@@ -1111,6 +1307,16 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         // another: the next redraw has it.
         if scope.persistence() != persistence() {
             scope.set_persistence(persistence());
+            if menu.is_none() && meter.is_none() && awg.is_none() {
+                let measured = scope.measured();
+                redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
+            }
+        }
+        // The cursors, if a key, a setting or the remote control made
+        // them others.
+        let cursors_now = overlay(&view, &settings);
+        if scope.overlay() != cursors_now {
+            scope.set_overlay(cursors_now);
             if menu.is_none() && meter.is_none() && awg.is_none() {
                 let measured = scope.measured();
                 redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
@@ -1171,7 +1377,13 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             }
             // The held key again, and sooner the longer it is held.
             if let Some(held) = &mut held {
-                if let Some(command) = act(keys::name(held.key), &view, &mut menu, &mut lcd) {
+                let name = keys::name(held.key);
+                if view.focus == Focus::Measure {
+                    let fast = held.since.elapsed() >= REPEAT_FASTER_AFTER;
+                    cursor_key(name, &mut view, &settings, fast);
+                    CURSORS.lock(|c| c.set(view.cursors));
+                    draw_bars(&mut lcd, &mut bars, &view, &settings);
+                } else if let Some(command) = act(name, &view, &mut menu, &mut lcd) {
                     // Lost if four are waiting already.
                     let _ = fpga::COMMANDS.try_send(command);
                 }
@@ -1261,6 +1473,11 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             }
             // Set at the top of the loop.
             Event::Persistence => {}
+            // Drawn at the top of the loop.
+            Event::Cursors => {
+                view.cursors = cursors();
+                draw_bars(&mut lcd, &mut bars, &view, &settings);
+            }
             Event::Calibrated(ok) => {
                 info.zero = Some(ok);
                 let text = if ok { CALIBRATED } else { NOT_CALIBRATED };
@@ -1461,20 +1678,28 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         continue;
                     }
                 }
+                // What the keys acted on when this one went down.
+                let was = view.focus;
                 let focus = match (name, view.focus) {
                     // Of the scope, which is not on the screen.
-                    ("Channel" | "Time" | "Trig", focus) if meter.is_some() || awg.is_some() => {
+                    ("Channel" | "Time" | "Trig" | "Multi", focus)
+                        if meter.is_some() || awg.is_some() =>
+                    {
                         focus
                     }
                     // `Channel` again is the other channel.
                     ("Channel", Focus::Channel(_)) => {
                         channel = 1 - channel;
                         KEYS_CHANNEL.store(channel as u8, Ordering::Relaxed);
+                        view.channel = channel;
                         Focus::Channel(channel)
                     }
                     ("Channel", _) => Focus::Channel(channel),
                     ("Time", _) => Focus::Time,
                     ("Trig", _) => Focus::Trigger,
+                    // The multi-function key again is the next set of
+                    // measurements, further down.
+                    ("Multi", _) => Focus::Measure,
                     // `Menu` again closes the list.
                     ("Menu", Focus::Menu) => before,
                     ("Menu", focus) => {
@@ -1502,6 +1727,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                             }
                         }
                         if meter.is_none() && awg.is_none() {
+                            // With the outline of the boxes, or
+                            // without it.
+                            scope.set_overlay(overlay(&view, &settings));
                             redraws.add(
                                 scope
                                     .draw(
@@ -1524,14 +1752,49 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     "Run/Stop" => Some(Command::RunStop),
                     // The traces are not shown with the list open.
                     "Auto" if menu.is_none() => Some(Command::AutoSet),
-                    "Multi" => {
+                    // The next set of measurements, as `F4` says.
+                    "Multi" | "F4" if was == Focus::Measure => {
                         measure_set = (measure_set + 1) % MEASURE_SETS;
                         MEASURE_SET.store(measure_set, Ordering::Relaxed);
-                        if menu.is_none() && meter.is_none() && awg.is_none() {
-                            let measured =
-                                measure(measure_set, channel, measured_of.as_ref(), &settings);
-                            redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
+                        view.measure_set = measure_set;
+                        let measured =
+                            measure(measure_set, channel, measured_of.as_ref(), &settings);
+                        redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
+                        None
+                    }
+                    "Multi" => None,
+                    "F1" if was == Focus::Measure => {
+                        view.cursors.mode = view.cursors.mode.next();
+                        None
+                    }
+                    "F2" if was == Focus::Measure => {
+                        if view.cursors.mode != cursors::Mode::Off {
+                            view.cursors.moved = view.cursors.moved.next();
                         }
+                        None
+                    }
+                    // The other channel, as `Channel` chooses it: it is
+                    // drawn over the first, and measured.
+                    "F3" if was == Focus::Measure => {
+                        channel = 1 - channel;
+                        KEYS_CHANNEL.store(channel as u8, Ordering::Relaxed);
+                        view.channel = channel;
+                        scope.set_overlay(overlay(&view, &settings));
+                        let measured =
+                            measure(measure_set, channel, measured_of.as_ref(), &settings);
+                        redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
+                        None
+                    }
+                    "Up" | "Down" | "Left" | "Right" | "Enter" if was == Focus::Measure => {
+                        if name != "Enter" {
+                            let now = Instant::now();
+                            held = Some(Held {
+                                key,
+                                since: now,
+                                again: now + REPEAT_AFTER,
+                            });
+                        }
+                        cursor_key(name, &mut view, &settings, false);
                         None
                     }
                     "F1" | "F2" | "F3" | "F4" => {
@@ -1556,6 +1819,12 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 if let Some(command) = command {
                     // Lost if four are waiting already.
                     let _ = fpga::COMMANDS.try_send(command);
+                }
+                // The labels of the cursors, and what the remote
+                // control is told of them.
+                if view.focus == Focus::Measure {
+                    CURSORS.lock(|c| c.set(view.cursors));
+                    draw_bars(&mut lcd, &mut bars, &view, &settings);
                 }
             }
         }

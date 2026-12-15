@@ -18,6 +18,7 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
 use crate::awg::{Generator, Wave};
+use crate::cursors::{self, Cursors};
 use crate::fpga::{self, Coupling, Input, Settings, Slope, Sweep, Trigger};
 use crate::println;
 use crate::timebase;
@@ -354,16 +355,19 @@ pub struct Saved {
     /// What the generator is set to, or the test signal of a model
     /// without one.
     pub generator: Generator,
+    /// Which cursors are on and where they are; not which of them the
+    /// keys move.
+    pub cursors: Cursors,
 }
 
 /// The version of the record of the settings: another one when what
 /// `Saved::bytes` writes changes. A record of another version is not
 /// read, and the settings are those of the start.
-const SETTINGS_VERSION: u8 = 7;
+const SETTINGS_VERSION: u8 = 8;
 const SETTINGS_BYTES: usize = 2 * INPUT_BYTES + SCOPE_BYTES + GENERATOR_BYTES;
 const INPUT_BYTES: usize = 6;
 /// The bytes after those of the inputs, to those of the generator.
-const SCOPE_BYTES: usize = 16;
+const SCOPE_BYTES: usize = 23;
 const GENERATOR_BYTES: usize = 16;
 
 impl Saved {
@@ -385,6 +389,7 @@ impl Saved {
             ]);
         }
         let position = s.position.to_le_bytes();
+        let cursor_x = self.cursors.x.map(i16::to_le_bytes);
         let generator = &self.generator;
         let frequency = generator.frequency.to_le_bytes();
         let amplitude = generator.amplitude.to_le_bytes();
@@ -433,6 +438,13 @@ impl Saved {
             u8::from(self.meter),
             self.function,
             u8::from(s.rate_limit),
+            self.cursors.mode.index(),
+            cursor_x[0][0],
+            cursor_x[0][1],
+            cursor_x[1][0],
+            cursor_x[1][1],
+            self.cursors.y[0] as i8 as u8,
+            self.cursors.y[1] as i8 as u8,
         ]);
         bytes
     }
@@ -479,6 +491,13 @@ impl Saved {
             meter,
             function,
             rate_limit,
+            cursor_mode,
+            xa_low,
+            xa_high,
+            xb_low,
+            xb_high,
+            ya,
+            yb,
         ] = bytes[2 * INPUT_BYTES..2 * INPUT_BYTES + SCOPE_BYTES]
         else {
             return None;
@@ -515,6 +534,13 @@ impl Saved {
             trapezoid: [rise, high, fall],
         };
         generator.valid().then_some(())?;
+        let cursors = Cursors {
+            mode: *cursors::Mode::ALL.get(usize::from(cursor_mode))?,
+            moved: Cursors::START.moved,
+            x: [[xa_low, xa_high], [xb_low, xb_high]].map(i16::from_le_bytes),
+            y: [ya, yb].map(|y| i16::from(y as i8)),
+        };
+        cursors.valid().then_some(())?;
         let level = level as i8;
         let position = i16::from_le_bytes([position_low, position_high]);
         let (roll, xy) = match roll {
@@ -568,6 +594,7 @@ impl Saved {
             function,
             awg: flag(awg)?,
             generator,
+            cursors,
         })
     }
 }
@@ -694,6 +721,7 @@ pub fn save_settings() {
     let saved = Saved {
         awg: generator.on && !meter.on,
         generator: generator.settings,
+        cursors: ui::cursors(),
         meter: meter.on,
         function: meter.function.index(),
         settings: fpga::status().settings,

@@ -26,6 +26,8 @@ Oscilloscope:
   trigger level for the signals at the inputs.
 - Measurements: Vpp, maximum, minimum, mean, RMS, frequency, period, duty
   cycle, rise time and fall time (10 % to 90 %).
+- Cursors: two for the time and two for the voltage, with the time, the
+  frequency and the voltage between them.
 - Persistence of 1 s, 5 s or infinite.
 - Zero calibration, started from the settings list. The factory
   calibration is read and never written.
@@ -41,7 +43,7 @@ screen sets the signal generator.
 The firmware saves the settings when you turn the scope off with the
 power key. It turns the scope off when the battery is below 3.1 V.
 
-It has no FFT, no cursors and no arbitrary waveforms, and it does not
+It has no FFT and no arbitrary waveforms, and it does not
 talk to the programs made for the stock firmware.
 
 ## Screenshots
