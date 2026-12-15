@@ -5,6 +5,17 @@ The scope accepts SCPI commands on its USB serial port (CDC ACM,
 as `/dev/ttyACM0` on Linux and as a COM port on Windows. The baud rate
 does not matter.
 
+The USB device descriptor has the model as the product string,
+`Hantek 2C72`, and the serial number of the scope as the serial number
+string, both as in `*IDN?`, so a program can tell one scope from another
+without opening the port. A scope without a serial number has no serial
+number string. `SYST:AWG:FORC` does not change the model. The port
+appears about 2 s after the scope is turned on, when the scope has read
+both (seen on a device: the host sees the device 0.9 s after the
+firmware starts, which is 1 s after the power key, and has the port
+0.1 s later). If the FPGA does not answer, the port appears after 5 s
+more, as `Hantek 2Cx2` without a serial number.
+
 The command names and the reply formats follow
 [OpenOSC](https://github.com/bve/OpenOSC/wiki/SCPI-Reference), and so the
 Rigol DS1000Z, for the functions that this firmware has. `*IDN?` answers

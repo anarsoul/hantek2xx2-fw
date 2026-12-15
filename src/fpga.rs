@@ -2708,6 +2708,20 @@ fn to_trace(
     });
 }
 
+/// The letter and the digit of the model, `C` and `7` of `2C72`: D with
+/// a generator, which the FPGA tells, and 4 or 7 for 40 MHz or 70 MHz,
+/// which only the end of the serial number tells, `-40` or `-70`; `x`
+/// if there is none.
+pub fn model(generator: bool, serial: &str) -> (char, char) {
+    let letter = if generator { 'D' } else { 'C' };
+    let digit = match serial.rsplit_once('-') {
+        Some((_, "40")) => '4',
+        Some((_, "70")) => '7',
+        _ => 'x',
+    };
+    (letter, digit)
+}
+
 /// Sets the scope up and runs it: reads every capture, sends some to the
 /// screen, starts the next. `Run/Stop` stops and starts it.
 #[embassy_executor::task]
@@ -2740,7 +2754,6 @@ pub async fn task(pins: Pins) {
     // First, as in the stock firmware.
     let serial = match fpga.read_calibration(&mut config).await {
         Ok(calibration) => {
-            calibration.print();
             let factors = calibration.current_factors();
             println!(
                 "dmm: factors of the current ranges {}/1024, {}/1024, {}/1024",
@@ -2783,6 +2796,14 @@ pub async fn task(pins: Pins) {
             "none, the output has the test signal"
         }
     );
+
+    // USB waits for this, see `usb::identify`.
+    crate::usb::identify(serial, fpga.has_generator);
+    // After it: the 5 KB take the console 0.4 s, which USB would wait
+    // for too (seen on a device).
+    if let Some(calibration) = &fpga.calibration {
+        calibration.print();
+    }
 
     if !fpga.present() {
         fpga.generator.limit();

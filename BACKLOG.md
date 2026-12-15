@@ -6,6 +6,11 @@ seen on a device, and write what was seen where it belongs in `docs/`.
 
 ## Not tried on a device
 
+The strings of the USB device descriptor (`usb::identify`): not tried
+are a host with Windows or macOS, a scope without a serial number, a D
+model, and an FPGA that does not answer, where USB is to come up after
+5 s without the serial number.
+
 The limit of the sample rate (`Max sample rate` in the settings list,
 `ACQ:SRAT:LIM`) was run with a PDM stream of 4 Mbit/s on CH1, see "At
 125 MS/s a half of the ADC leaves codes out" in `docs/quirks.md`. The

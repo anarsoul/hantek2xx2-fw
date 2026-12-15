@@ -909,21 +909,10 @@ impl Scpi {
             (Cmd::Idn, true) => {
                 let serial = status.serial;
                 let serial = serial.as_ref().map_or("0", |s| s.as_str());
-                // The model: D with a generator, which the FPGA tells,
-                // and 4 or 7 for 40 MHz or 70 MHz, which only the end
-                // of the serial number tells, `-40` or `-70`; `x` if
-                // there is none.
+                // Not D for a generator that `SYST:AWG:FORC` made up.
                 let generator = fpga::generator();
-                let letter = if generator.present && !generator.forced {
-                    'D'
-                } else {
-                    'C'
-                };
-                let digit = match serial.rsplit_once('-') {
-                    Some((_, "40")) => '4',
-                    Some((_, "70")) => '7',
-                    _ => 'x',
-                };
+                let (letter, digit) =
+                    fpga::model(generator.present && !generator.forced, serial);
                 let _ = write!(
                     self.answer(),
                     "hantek2xx2-fw,2{}{}2,{},{}",

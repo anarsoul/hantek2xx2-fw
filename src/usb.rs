@@ -10,13 +10,15 @@
 //! The pins, as the stock firmware drives them:
 //!
 //! - PC1, input: high with external power, which is the cable.
-//! - PC15: the pull-up of D+. Off for 200 ms at start and on from then
-//!   on, cable or not; the stock firmware has it follow PC1.
+//! - PC15: the pull-up of D+. Off at start, for 200 ms at the least and
+//!   until `fpga::task` told what the device is (`identify`), and on
+//!   from then on, cable or not; the stock firmware has it follow PC1.
 //! - PC0: low from the moment a host gave the device an address until the
 //!   cable is pulled, high otherwise. A guess of the docs that it chooses
 //!   the charge current.
 //! - PC2: low.
 
+use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_executor::{InterruptExecutor, SendSpawner};
@@ -34,6 +36,7 @@ use embassy_time::{Duration, Instant, Ticker, Timer, with_timeout};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_usb::{Builder, Config, Handler};
 
+use crate::calibration::Serial;
 use crate::println;
 use crate::usb_driver::{self, Driver};
 
@@ -48,6 +51,11 @@ const PACKET: usize = 64;
 /// How long the pull-up of D+ is off at start, for the host to see the
 /// device gone after the bootloader or a reset. The stock time.
 const DETACH: Duration = Duration::from_millis(200);
+/// How long the device stays off the bus for `identify`, which comes
+/// 0.7 s after the start (seen on a device). Far longer than that: it is
+/// for an FPGA that hangs, and USB is to work then too, without the
+/// serial number.
+const IDENTITY_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often the cable is looked at.
 const CABLE_PERIOD: Duration = Duration::from_millis(50);
 
@@ -196,6 +204,46 @@ unsafe fn UART4() {
     unsafe { EXECUTOR.on_interrupt() }
 }
 
+/// What the strings of the device descriptor are made of.
+struct Identity {
+    serial: Option<Serial>,
+    generator: bool,
+}
+
+static IDENTITY: Signal<CriticalSectionRawMutex, Identity> = Signal::new();
+
+/// Tells the serial number and whether there is a generator, for the
+/// strings of the device descriptor, by which a host tells one device
+/// from another without opening the port. The device is not on the bus
+/// before this, or `IDENTITY_TIMEOUT`; later it changes nothing.
+pub fn identify(serial: Option<Serial>, generator: bool) {
+    IDENTITY.signal(Identity { serial, generator });
+}
+
+/// A product string: `Hantek 2C72`.
+struct Product {
+    text: [u8; 16],
+    len: usize,
+}
+
+impl Product {
+    fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.text[..self.len]).unwrap_or("Hantek 2xx2")
+    }
+}
+
+impl core::fmt::Write for Product {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let end = self.len + s.len();
+        self.text
+            .get_mut(self.len..end)
+            .ok_or(core::fmt::Error)?
+            .copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
 /// Starts USB, and gives the spawner of its executor: the key scan runs
 /// there too, since a redraw or a read of a capture in the main executor
 /// made a scan take so long that a short press was not seen (seen on a
@@ -214,9 +262,44 @@ async fn task(pins: Pins) {
     let mut charge = Output::new(pins.charge, Level::High, Speed::Low);
     let _charge_low = Output::new(pins.charge_low, Level::Low, Speed::Low);
 
+    // For the battery task, which must not take a device without a
+    // battery for one with an empty battery.
+    EXTERNAL.store(external.is_high(), Ordering::Relaxed);
+
+    // Off the bus, the pull-up of D+ off, until it is known what the
+    // strings are to say: a host reads them once, when the device
+    // appears.
+    let (_, identity) = join(
+        Timer::after(DETACH),
+        with_timeout(IDENTITY_TIMEOUT, IDENTITY.wait()),
+    )
+    .await;
+    let identity = identity.unwrap_or_else(|_| {
+        println!("usb: not told what the device is, no serial number");
+        Identity {
+            serial: None,
+            generator: false,
+        }
+    });
+    let serial = identity.serial.as_ref().map(|s| s.as_str());
+    let (letter, digit) = crate::fpga::model(identity.generator, serial.unwrap_or(""));
+    let mut product = Product {
+        text: [0; 16],
+        len: 0,
+    };
+    let _ = write!(product, "Hantek 2{}{}2", letter, digit);
+
     let mut config = Config::new(VENDOR_ID, PRODUCT_ID);
     config.manufacturer = Some("hantek2xx2-fw");
-    config.product = Some("Hantek 2xx2 oscilloscope");
+    config.product = Some(product.as_str());
+    // None for a device without one, not a string that two devices
+    // would share.
+    config.serial_number = serial.filter(|s| !s.is_empty());
+    println!(
+        "usb: {}, serial number {}",
+        product.as_str(),
+        config.serial_number.unwrap_or("none")
+    );
     // What a host gives without asking: the battery charges from it.
     config.max_power = 500;
 
@@ -243,15 +326,10 @@ async fn task(pins: Pins) {
     let class = CdcAcmClass::new(&mut builder, &mut state, PACKET as u16);
     let (mut sender, mut receiver, control_changed) = class.split_with_control();
 
-    // For the battery task, which must not take a device without a
-    // battery for one with an empty battery.
-    EXTERNAL.store(external.is_high(), Ordering::Relaxed);
-
     // The pull-up is on before the USB peripheral is let out of its
     // reset, which `build` does, and stays on. A precaution: without it
     // a host pulls both lines low, which is a bus reset for as long as
     // it lasts. Whether that would do harm was not tried.
-    Timer::after(DETACH).await;
     pull_up.set_high();
     let mut device = builder.build();
 
