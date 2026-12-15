@@ -136,6 +136,11 @@ take the image out of the file first:
 Do not unplug the device before dfu-util reports "File downloaded
 successfully".
 
+## Contributing
+
+Reports and changes are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md)
+for what a report needs and what to check before you send a change.
+
 ## License
 
 The firmware is under GPL-3.0-or-later, see [LICENSE](LICENSE). The
