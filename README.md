@@ -4,8 +4,56 @@ An open firmware, in Rust on [embassy](https://embassy.dev), for the Hantek
 2C42, 2C72, 2D42 and 2D72 handheld scopes. It replaces Hantek's application
 and keeps Hantek's DFU bootloader, so the stock firmware can be put back.
 
-It is a skeleton so far: it does not work as a scope yet. [docs/](docs/README.md)
-describes the hardware and the stock firmware.
+It works as an oscilloscope and as a multimeter, and it can be controlled
+from a computer over USB. It was run on a 2C72 only: no 2C42 and no D model
+was at hand, so the signal generator of the D models is written and not
+tested. [BACKLOG.md](BACKLOG.md) lists what was not tried on a device and
+what is not done. [docs/](docs/README.md) describes the hardware and the
+stock firmware.
+
+## Features
+
+Oscilloscope:
+
+- Two channels, 10 mV/div to 10 V/div, DC, AC or GND coupling, a 20 MHz
+  bandwidth limit, and probe attenuation of 1X, 10X, 100X or 1000X.
+- Time bases from 5 ns/div to 500 s/div, up to 250 MS/s with one channel
+  and 125 MS/s with two. The scope scans from 100 ms/div on, and has a
+  roll mode and an X-Y mode.
+- Edge trigger on either channel, rising or falling, with auto, normal
+  and single sweep. `F4` forces a capture.
+- `Auto` finds V/div, the vertical position, the time base and the
+  trigger level for the signals at the inputs.
+- Measurements: Vpp, maximum, minimum, mean, RMS, frequency, period, duty
+  cycle, rise time and fall time (10 % to 90 %).
+- Persistence of 1 s, 5 s or infinite.
+- Zero calibration, started from the settings list. The factory
+  calibration is read and never written.
+
+Multimeter: DC and AC voltage, DC and AC current, resistance, continuity,
+the diode test and capacitance, with hold, the relative mode, and the
+minimum and maximum.
+
+Test signal: a square wave from 0 V to 2 V at the generator's socket, with
+a frequency and a duty cycle that you can set. On a 2D42 or 2D72 the same
+screen sets the signal generator.
+
+The firmware saves the settings when you turn the scope off with the
+power key. It turns the scope off when the battery is below 3.1 V.
+
+It has no FFT, no cursors and no arbitrary waveforms, and it does not
+talk to the programs made for the stock firmware.
+
+## Screenshots
+
+Taken on a 2C72 with `tools/scpi.py --screen`.
+
+| | |
+|---|---|
+| ![The oscilloscope](screenshots/scope.png) | ![The settings list](screenshots/settings.png) |
+| The oscilloscope: a PDM signal on CH1 with a 10X probe, persistence of 1 s, Vpp and frequency | The settings list (`Menu`) |
+| ![The multimeter](screenshots/multimeter.png) | ![The generator screen](screenshots/generator.png) |
+| The multimeter (`DMM`): DC voltage | The generator screen (`AWG`) on a model without a generator: the test signal |
 
 ## Building
 
@@ -46,17 +94,24 @@ Then write the firmware; the device leaves DFU mode and starts it:
 
 The scope accepts SCPI commands on its USB serial port. See
 [docs/scpi.md](docs/scpi.md) for the commands. `tools/scpi.py` (needs
-pyserial) sends them from the command line and saves a capture as CSV:
+pyserial) sends them from the command line, saves a capture as CSV and
+saves the screen as a PNG file:
 
     tools/scpi.py '*IDN?'
     tools/scpi.py SING '*OPC?' --csv capture.csv
+    tools/scpi.py --screen screen.png
+
+The USB port is not isolated from the inputs: the probe ground is
+connected to the computer's ground through the cable.
 
 ## Going back to the stock firmware
 
 The bootloader checks F1 before it looks at the application, so DFU mode
-works whatever this firmware does. This firmware writes only
-`0x08005000..0x0804b000`; the settings saved by the stock application and
-the calibration are outside of that and stay as they were.
+works whatever this firmware does. This firmware takes
+`0x08005000..0x0804b000`, and saves its own settings and its zero
+calibration in `0x0805e000..0x08060000`, which the stock firmware leaves
+blank. The settings saved by the stock application and the calibration
+are outside of both and stay as they were.
 
 In DFU mode, from the backup made above:
 
