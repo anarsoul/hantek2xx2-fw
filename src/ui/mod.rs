@@ -399,7 +399,6 @@ fn test_signal(hz: u32) -> Label {
 fn function_keys(
     focus: Focus,
     settings: &fpga::Settings,
-    generator: Option<u32>,
 ) -> [Option<(Cell, Option<Command>)>; 4] {
     let cell = |name, value: &str, colour, command| {
         let value = Label::of(format_args!("{}", value));
@@ -457,18 +456,7 @@ fn function_keys(
                     TEXT,
                     Some(Command::Mode),
                 ),
-                // With a generator the output has what that is set to.
-                match generator {
-                    None => cell("Test signal", "AWG", TEXT_DIM, None),
-                    Some(hz) => Some((
-                        Cell {
-                            name: "Test signal",
-                            value: test_signal(hz),
-                            colour: TEXT,
-                        },
-                        Some(Command::TestSignal),
-                    )),
-                },
+                None,
                 None,
                 Some((
                     Cell {
@@ -664,7 +652,7 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
     bars.field(lcd, bars::TRIGGER, trigger);
     draw_battery(lcd, bars, view);
 
-    let keys = function_keys(view.focus, settings, view.test_signal());
+    let keys = function_keys(view.focus, settings);
     for (n, key) in keys.into_iter().enumerate() {
         bars.cell(lcd, n, key.map(|(cell, _)| cell));
     }
@@ -1548,7 +1536,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     }
                     "F1" | "F2" | "F3" | "F4" => {
                         let n = usize::from(name.as_bytes()[1] - b'1');
-                        function_keys(view.focus, &settings, view.test_signal())
+                        function_keys(view.focus, &settings)
                             .into_iter()
                             .nth(n)
                             .flatten()
