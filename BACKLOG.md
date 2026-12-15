@@ -89,6 +89,8 @@ stack were never used. Not tried: that it is there again after the
 device was off, the row of the settings list changed with the keys,
 channel 2 as the channel the keys act on, and the slow time bases from
 100 ms/div on, where a trace is shown as it comes.
+Seen on a device with CH1 on alone: the earlier traces are there with
+the keys on CH1 and with the keys on CH2, which is off.
 
 The auto set (`Auto`, `AUT`) was run with a PDM stream of 4 Mbit/s, 0
 to 4.3 V, through a 10X probe on CH1, and with the test signal of 1 kHz

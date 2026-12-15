@@ -478,7 +478,14 @@ impl Scope {
                 }
                 changed
             });
-        let emptied = self.afterglow.begin(settings, front);
+        // The persistence is of the channel the keys act on, and of the
+        // other one while that is off: there is nothing else to keep.
+        let glowing = if settings.channels[front].on {
+            front
+        } else {
+            1 - front
+        };
+        let emptied = self.afterglow.begin(settings, glowing);
         let glow = self.afterglow.on(settings);
         let all = self.marks != Some(marks) || figure_changed || emptied;
         self.marks = Some(marks);
@@ -519,12 +526,12 @@ impl Scope {
                         // that is drawn again after a setting changed
                         // was taken before it.
                         if !same {
-                            self.afterglow.add(column, new[marks.front][column]);
+                            self.afterglow.add(column, new[glowing][column]);
                         }
                         strip.dots(
                             GRID_LEFT + column as i32,
                             &self.afterglow.rows[column],
-                            PERSISTENCE_COLOURS[marks.front],
+                            PERSISTENCE_COLOURS[glowing],
                         );
                     }
                 }
