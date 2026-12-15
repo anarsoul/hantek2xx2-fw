@@ -132,7 +132,7 @@ fn grid(strip: &mut Strip) {
 /// A trace in the columns of the strip. A column is the line from its
 /// least sample to its greatest, and `fpga` makes them so that the lines
 /// of two columns meet.
-fn trace(strip: &mut Strip, columns: &[(u8, u8); fpga::COLUMNS], colour: Rgb565) {
+fn trace(strip: &mut Strip, columns: &[(u8, u8)], colour: Rgb565) {
     for x in strip.columns() {
         let Some(&(min, max)) = usize::try_from(x - GRID_LEFT)
             .ok()
@@ -161,9 +161,8 @@ fn figure_x(sample: i32) -> i32 {
 /// The figure of the X-Y mode in the columns of the strip: the lines
 /// between the points, each column of a line from where the line comes
 /// into it to where it leaves it, so that they meet.
-fn figure(strip: &mut Strip, xy: &fpga::Xy, colour: Rgb565) {
+fn figure(strip: &mut Strip, points: &[(u8, u8)], colour: Rgb565) {
     let place = |&(x, y): &(u8, u8)| (figure_x(i32::from(x)), sample_y(i32::from(y)));
-    let points = &xy.points[..xy.len.min(fpga::XY_POINTS)];
     if let [point] = points {
         let (x, y) = place(point);
         strip.pixel(x, y, colour);
@@ -591,12 +590,11 @@ pub struct Scope {
     strips: [Strip; 2],
     /// The one to compose next.
     next: usize,
-    /// What is on the screen.
-    shown: fpga::Trace,
+    /// What is on the screen: the traces, or the figure of the X-Y
+    /// mode.
+    shown: fpga::Picture,
     marks: Option<Marks>,
     measured: Measurements,
-    /// The figure of the X-Y mode that is on the screen.
-    xy: fpga::Xy,
     /// The message to show, and the one that is on the screen.
     message: Option<Message>,
     message_shown: Option<Message>,
@@ -611,13 +609,9 @@ impl Scope {
         Self {
             strips: [Strip::new(), Strip::new()],
             next: 0,
-            shown: [[fpga::NO_COLUMN; fpga::COLUMNS]; 2],
+            shown: fpga::Picture::new(),
             marks: None,
             measured: None,
-            xy: fpga::Xy {
-                points: [(0, 0); fpga::XY_POINTS],
-                len: 0,
-            },
             message: None,
             message_shown: None,
             overlay: Overlay::NONE,
@@ -669,7 +663,7 @@ impl Scope {
         self.marks = None;
     }
 
-    /// Draws `fpga::TRACE` and the marks for `settings`. Only the strips
+    /// Draws `fpga::picture()` and the marks for `settings`. Only the strips
     /// in which something differs from what is on the screen are drawn.
     /// The other tasks of the executor run after every strip: a whole
     /// redraw takes longer than the scope and the remote control can
@@ -692,18 +686,24 @@ impl Scope {
         });
         self.message_shown = self.message;
         // A copy: the trace may be another one after a strip.
-        let new = fpga::TRACE.lock(|t| *t.borrow());
+        let mut new = fpga::picture();
+        // Traces where a figure is to be drawn, or the other way round,
+        // after the mode was changed and before a capture came: nothing
+        // of it can be drawn.
+        if new.is_figure() != settings.xy {
+            new.clear(settings.xy);
+        }
         let marks = Marks::of(settings, front);
-        // The figure is in any strip: all of them if it is another.
-        let figure_changed = settings.xy
-            && fpga::XY.lock(|xy| {
-                let xy = xy.borrow();
-                let changed = *xy != self.xy;
-                if changed {
-                    self.xy = *xy;
-                }
-                changed
-            });
+        // The figure is in any strip: all of them if it is another, and
+        // so if the traces come after a figure.
+        let figure_changed = new.is_figure() != self.shown.is_figure()
+            || (settings.xy && new != self.shown);
+        if settings.xy {
+            self.shown = new;
+        } else if self.shown.is_figure() {
+            // All strips are drawn then, and have its columns anew.
+            self.shown.clear(false);
+        }
         // The persistence is of the channel the keys act on, and of the
         // other one while that is off: there is nothing else to keep.
         let glowing = if settings.channels[front].on {
@@ -737,7 +737,8 @@ impl Scope {
             // The columns of the traces that are in this strip.
             let column = |x: i32| (x - GRID_LEFT).clamp(0, GRID_WIDTH) as usize;
             let columns = column(x)..column(x + strip::WIDTH);
-            let same = (0..2).all(|ch| new[ch][columns.clone()] == self.shown[ch][columns.clone()]);
+            let same = (0..2)
+                .all(|ch| new.trace(ch)[columns.clone()] == self.shown.trace(ch)[columns.clone()]);
             let of_box =
                 box_changed && x < MEASURE_LEFT + MEASURE_WIDTH && x + strip::WIDTH > MEASURE_LEFT;
             let of_message = boxes
@@ -760,8 +761,11 @@ impl Scope {
                 continue;
             }
             let start = Instant::now();
-            for ch in 0..2 {
-                self.shown[ch][columns.clone()].copy_from_slice(&new[ch][columns.clone()]);
+            if !settings.xy {
+                for ch in 0..2 {
+                    self.shown.trace_mut(ch)[columns.clone()]
+                        .copy_from_slice(&new.trace(ch)[columns.clone()]);
+                }
             }
             // Not the one that was sent last: the DMA may still be at it.
             let strip = &mut self.strips[self.next];
@@ -769,7 +773,7 @@ impl Scope {
             strip.start(x, BACKGROUND);
             grid(strip);
             if settings.xy {
-                figure(strip, &self.xy, CHANNEL_COLOURS[marks.front]);
+                figure(strip, new.figure(), CHANNEL_COLOURS[marks.front]);
             } else {
                 if glow {
                     for column in columns.clone() {
@@ -777,7 +781,7 @@ impl Scope {
                         // that is drawn again after a setting changed
                         // was taken before it.
                         if !same {
-                            self.afterglow.add(column, new[glowing][column]);
+                            self.afterglow.add(column, new.trace(glowing)[column]);
                         }
                         strip.dots(
                             GRID_LEFT + column as i32,
@@ -787,7 +791,7 @@ impl Scope {
                     }
                 }
                 for ch in [1 - marks.front, marks.front] {
-                    trace(strip, &new[ch], CHANNEL_COLOURS[ch]);
+                    trace(strip, new.trace(ch), CHANNEL_COLOURS[ch]);
                 }
             }
             marks.draw(strip);

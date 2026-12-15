@@ -292,32 +292,77 @@ const POSITION_STEP: i16 = 25;
 /// greatest.
 pub const NO_COLUMN: (u8, u8) = (255, 0);
 
-/// The least and the greatest sample of every column, for each channel.
-pub type Trace = [[(u8, u8); COLUMNS]; 2];
+/// The points of the X-Y mode at the most: as many as both traces have
+/// columns, since they are kept in the same memory.
+pub const XY_POINTS: usize = 2 * COLUMNS;
 
-/// The last capture sent to the screen, around the trigger. `NO_COLUMN`
-/// all over for a channel that was off.
-pub static TRACE: Mutex<CriticalSectionRawMutex, RefCell<Trace>> =
-    Mutex::new(RefCell::new([[NO_COLUMN; COLUMNS]; 2]));
-
-/// The points of the X-Y mode at the most.
-pub const XY_POINTS: usize = 600;
-
-/// The samples of the two channels that are on the screen in time, one
-/// after the other: channel 1, which goes along x, and channel 2, as
-/// they are shown. The lines between them are the figure.
+/// What the traces are drawn of: the least and the greatest sample of
+/// every column, for channel 1 and then for channel 2, or in the X-Y
+/// mode the figure. One memory for both, of which the RAM has little:
+/// the screen has either the one or the other.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Xy {
-    pub points: [(u8, u8); XY_POINTS],
-    pub len: usize,
+pub struct Picture {
+    points: [(u8, u8); XY_POINTS],
+    /// Whether `points` are the columns of the traces, and not a
+    /// figure. All of a new one is zero, so that it is made where it
+    /// is kept and not on the stack first.
+    traces: bool,
+    /// Of a figure, how many of `points` it has.
+    len: u16,
 }
 
-/// Those of the last capture sent to the screen. None unless the X-Y
-/// mode is on.
-pub static XY: Mutex<CriticalSectionRawMutex, RefCell<Xy>> = Mutex::new(RefCell::new(Xy {
-    points: [(0, 0); XY_POINTS],
-    len: 0,
-}));
+impl Picture {
+    /// A figure without points.
+    pub const fn new() -> Self {
+        Self {
+            points: [(0, 0); XY_POINTS],
+            traces: false,
+            len: 0,
+        }
+    }
+
+    /// Takes away what is in it: a figure without points for the X-Y
+    /// mode, traces without columns otherwise.
+    pub fn clear(&mut self, xy: bool) {
+        self.traces = !xy;
+        self.len = 0;
+        if !xy {
+            self.points.fill(NO_COLUMN);
+        }
+    }
+
+    /// Whether it is the figure of the X-Y mode, and not the traces.
+    pub fn is_figure(&self) -> bool {
+        !self.traces
+    }
+
+    /// The columns of a channel: `NO_COLUMN` all over if it was off.
+    /// Not to be asked of a figure.
+    pub fn trace(&self, ch: usize) -> &[(u8, u8)] {
+        &self.points[ch * COLUMNS..][..COLUMNS]
+    }
+
+    pub fn trace_mut(&mut self, ch: usize) -> &mut [(u8, u8)] {
+        &mut self.points[ch * COLUMNS..][..COLUMNS]
+    }
+
+    /// The samples of the two channels that are on the screen in time,
+    /// one after the other: channel 1, which goes along x, and channel
+    /// 2, as they are shown. The lines between them are the figure.
+    /// None of traces.
+    pub fn figure(&self) -> &[(u8, u8)] {
+        &self.points[..usize::from(self.len).min(XY_POINTS)]
+    }
+}
+
+/// What `to_trace` made of the last capture sent to the screen.
+static PICTURE: Mutex<CriticalSectionRawMutex, RefCell<Picture>> =
+    Mutex::new(RefCell::new(Picture::new()));
+
+/// The last capture sent to the screen, as it is to be drawn.
+pub fn picture() -> Picture {
+    PICTURE.lock(|p| *p.borrow())
+}
 
 /// The wait between two looks at the FPGA, in which the other tasks of
 /// the main executor run.
@@ -2643,38 +2688,42 @@ fn to_trace(
             COLUMNS as i32 / 2 + position,
         )
     };
-    XY.lock(|points| {
-        let mut points = points.borrow_mut();
-        points.len = 0;
-        let (Some(x), Some(y), true) = (settings.layout(0), settings.layout(1), xy) else {
-            return;
-        };
-        // The samples of the columns of the screen, of those there are.
-        let at = |column: i32| ((trigger - 1) * unit + (column - middle) * step).div_euclid(unit);
-        let first = at(0).max(i32::from(capture.valid.0)).max(0);
-        let end = (at(COLUMNS as i32) + 1)
-            .min(i32::from(capture.valid.1))
-            .min(DEPTH as i32);
-        if first >= end {
+    PICTURE.lock(|picture| {
+        let picture = &mut *picture.borrow_mut();
+        if xy {
+            picture.traces = false;
+            picture.len = 0;
+            let (Some(x), Some(y)) = (settings.layout(0), settings.layout(1)) else {
+                return;
+            };
+            // The samples of the columns of the screen, of those there are.
+            let at =
+                |column: i32| ((trigger - 1) * unit + (column - middle) * step).div_euclid(unit);
+            let first = at(0).max(i32::from(capture.valid.0)).max(0);
+            let end = (at(COLUMNS as i32) + 1)
+                .min(i32::from(capture.valid.1))
+                .min(DEPTH as i32);
+            if first >= end {
+                return;
+            }
+            let every = ((end - first) as usize).div_ceil(XY_POINTS);
+            for (n, i) in (first as usize..end as usize).step_by(every).enumerate() {
+                picture.points[n] = (
+                    corrected(raw(samples, x, corrections[0], i), corrections[0]),
+                    corrected(raw(samples, y, corrections[1], i), corrections[1]),
+                );
+                picture.len = n as u16 + 1;
+            }
             return;
         }
-        let every = ((end - first) as usize).div_ceil(XY_POINTS);
-        for (n, i) in (first as usize..end as usize).step_by(every).enumerate() {
-            points.points[n] = (
-                corrected(raw(samples, x, corrections[0], i), corrections[0]),
-                corrected(raw(samples, y, corrections[1], i), corrections[1]),
-            );
-            points.len = n + 1;
-        }
-    });
-    TRACE.lock(|trace| {
-        let mut trace = trace.borrow_mut();
-        for (ch, columns) in trace.iter_mut().enumerate() {
+        picture.traces = true;
+        picture.len = 0;
+        for (ch, correction) in corrections.into_iter().enumerate() {
+            let columns = picture.trace_mut(ch);
             let Some(layout) = settings.layout(ch) else {
-                *columns = [NO_COLUMN; COLUMNS];
+                columns.fill(NO_COLUMN);
                 continue;
             };
-            let correction = corrections[ch];
             // Within the capture by `POSITION_LIMIT`; kept there anyway.
             let sample = |i: i32| {
                 let i = i.clamp(0, DEPTH as i32 - 1) as usize;
