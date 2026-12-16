@@ -15,7 +15,8 @@ pages of 121 written) and of this firmware back over it (118 of 118),
 tried:
 
 - A second write of the same firmware, which is to write nothing.
-- `restore`; `leave` by itself and its refusal with no firmware.
+- `restore`, with and without `--calibration` (the box in the window);
+  `leave` by itself and its refusal with no firmware.
 - Windows with WinUSB put on by Zadig, and macOS; the builds of
   Windows and macOS in CI, and `Hantek Flasher.app`.
 - The window on Windows with Direct3D 12, and the software adapter.
@@ -440,13 +441,6 @@ Read from the code, none of it seen on a device. In the order to be done.
 Read from the code at `c3266a2`, none of it seen on a device. What the
 first review had already found is left out. In the order to be done.
 
-- `restore` writes the copy of the calibration at `0x0806f000` when the
-  backup's differs from the device's (`flasher/dfu/src/lib.rs`), with a
-  warning only, and the test `restore_pages` wants it so: against "leave
-  alone in any case" in `AGENTS.md`. The backup of another scope puts
-  that scope's copy there, which the stock firmware reads when the UFM
-  has none (`docs/calibration.md`). To do: never write that page in
-  `restore`, and say so in the warning; the test with it.
 - The window of the flasher writes to the device that is chosen when
   the write is confirmed, not to the one it was asked for: when the
   chosen device goes away, `receive` (`flasher/gui/src/app.rs`) chooses

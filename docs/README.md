@@ -144,7 +144,9 @@ PB4 for the FPGA.
 Pages are 2 KB. An open firmware that takes more room than the stock one
 has up to `0x0804b000` before it meets anything, and can go further if
 going back to the stock firmware with its saved data is not wanted. The
-page at `0x0806f000` is the one to leave alone in any case.
+page at `0x0806f000` is the one to leave alone unless explicitly asked:
+it is of the device, and the flasher's `restore` writes it only with
+`--calibration`.
 
 ### RAM
 

@@ -212,12 +212,15 @@ pub struct Written {
     pub written: usize,
     /// The pages that already held what was to be written.
     pub unchanged: usize,
+    /// The pages that differ from what was to be written, left as they
+    /// are in the device.
+    pub kept: usize,
 }
 
 impl Written {
     /// What was done, for the user.
     pub fn summary(&self) -> String {
-        match (self.written, self.unchanged) {
+        let text = match (self.written, self.unchanged) {
             (0, unchanged) => format!(
                 "Nothing was written: {} already held it.",
                 match unchanged {
@@ -231,6 +234,11 @@ impl Written {
                 pages(written),
                 count(unchanged, "page", "pages")
             ),
+        };
+        match self.kept {
+            0 => text,
+            1 => format!("{text} 1 page was left as it is in the device."),
+            n => format!("{text} {n} pages were left as they are in the device."),
         }
     }
 }
@@ -252,6 +260,7 @@ impl std::ops::AddAssign for Written {
     fn add_assign(&mut self, other: Written) {
         self.written += other.written;
         self.unchanged += other.unchanged;
+        self.kept += other.kept;
     }
 }
 
@@ -290,6 +299,7 @@ fn update(
     let done = Written {
         written: changed.len(),
         unchanged: pages - changed.len(),
+        kept: 0,
     };
     if changed.is_empty() {
         report(Event::Step(format!(
@@ -384,10 +394,13 @@ pub fn write_image(
 
 /// Writes a backup of the whole flash back, from `0x08005000` to the
 /// end: the bootloader is left as it is. Only the pages that differ are
-/// written.
+/// written. The stock copy of the calibration at `0x0806f000` is of the
+/// device, and a backup of another scope has another: it is written only
+/// when `calibration` is true.
 pub fn restore(
     flash: &mut dyn Flash,
     backup: &[u8],
+    calibration: bool,
     report: &mut dyn FnMut(Event),
 ) -> Result<Written, Error> {
     let layout = flash.layout().clone();
@@ -415,15 +428,32 @@ pub fn restore(
              It is not written: only {APP_START:#010x} onward is."
         )));
     }
+    let mut expected = backup.to_vec();
+    let mut kept = 0;
     let copy = (CALIBRATION_COPY - layout.start) as usize
         ..(CALIBRATION_COPY - layout.start + PAGE) as usize;
-    if now[copy.clone()] != backup[copy.clone()] && !blank(&now[copy]) {
-        report(Event::Warning(format!(
-            "The copy of the calibration at {CALIBRATION_COPY:#010x} in the backup is not the \
-             one in the device. Is the backup of another scope? The one in the backup is written."
-        )));
+    if now[copy.clone()] != backup[copy.clone()] {
+        if calibration {
+            if !blank(&now[copy.clone()]) {
+                report(Event::Warning(format!(
+                    "The copy of the calibration at {CALIBRATION_COPY:#010x} in the backup is \
+                     not the one in the device. Is the backup of another scope? \
+                     The one in the backup is written."
+                )));
+            }
+        } else {
+            report(Event::Warning(format!(
+                "The copy of the calibration at {CALIBRATION_COPY:#010x} in the backup is not \
+                 the one in the device. It is not written: the page stays as it is in the device."
+            )));
+            expected[copy.clone()].copy_from_slice(&now[copy]);
+            kept = 1;
+        }
     }
-    update(flash, APP_START, &now[boot..], &backup[boot..], report)
+    let mut done = update(flash, APP_START, &now[boot..], &expected[boot..], report)?;
+    done.unchanged -= kept;
+    done.kept = kept;
+    Ok(done)
 }
 
 /// Leaves DFU mode if there is a firmware the bootloader starts, as it
@@ -579,7 +609,14 @@ mod tests {
 
     #[test]
     fn summaries() {
-        let text = |written, unchanged| Written { written, unchanged }.summary();
+        let text = |written, unchanged| {
+            Written {
+                written,
+                unchanged,
+                kept: 0,
+            }
+            .summary()
+        };
         assert_eq!(
             text(1, 117),
             "1 page was written and checked; 117 pages already held it."
@@ -605,7 +642,8 @@ mod tests {
             first,
             Written {
                 written: 3,
-                unchanged: 0
+                unchanged: 0,
+                kept: 0
             }
         );
         model.erased.clear();
@@ -615,7 +653,8 @@ mod tests {
             again,
             Written {
                 written: 0,
-                unchanged: 3
+                unchanged: 3,
+                kept: 0
             }
         );
         assert!(model.erased.is_empty());
@@ -630,7 +669,8 @@ mod tests {
             done,
             Written {
                 written: 1,
-                unchanged: 2
+                unchanged: 2,
+                kept: 0
             }
         );
         assert_eq!(model.erased, vec![APP_START + PAGE]);
@@ -651,7 +691,8 @@ mod tests {
             done,
             Written {
                 written: 2,
-                unchanged: 0
+                unchanged: 0,
+                kept: 0
             }
         );
         assert_eq!(model.erased, vec![APP_START + PAGE]);
@@ -678,46 +719,72 @@ mod tests {
         let mut model = Model::new();
         let saved = model.memory.clone();
         let mut backup_copy = saved.clone();
-        // Another firmware, a blank page and a changed byte in the data of
-        // the stock firmware; and another bootloader in the backup.
+        // Another firmware, a blank page and a changed byte in the copy
+        // of the calibration; and another bootloader in the backup.
         backup_copy[0x5000..0x5000 + 4096].copy_from_slice(&firmware(4096));
         backup_copy[0x6000 + 2048..0x6000 + 4096].fill(0xff);
         backup_copy[0x6f000 + 9] ^= 0x40;
         backup_copy[0x100] ^= 1;
         let mut events = Vec::new();
-        let done = restore(&mut model, &backup_copy, &mut |e| events.push(e)).unwrap();
+        let done = restore(&mut model, &backup_copy, false, &mut |e| events.push(e)).unwrap();
         assert_eq!(
             done,
             Written {
-                written: 4,
-                unchanged: 242
+                written: 3,
+                unchanged: 242,
+                kept: 1
             }
         );
-        assert_eq!(
-            model.erased,
-            vec![APP_START, APP_START + PAGE, 0x0800_6800, 0x0806_f000]
-        );
+        assert_eq!(model.erased, vec![APP_START, APP_START + PAGE, 0x0800_6800]);
         assert_eq!(
             model.memory[..0x5000],
             saved[..0x5000],
             "the bootloader is never written"
         );
-        assert_eq!(model.memory[0x5000..], backup_copy[0x5000..]);
-        let warned = |word: &str| {
+        assert_eq!(
+            model.memory[0x6f000..0x6f800],
+            saved[0x6f000..0x6f800],
+            "the calibration is not written unless asked for"
+        );
+        assert_eq!(model.memory[0x5000..0x6f000], backup_copy[0x5000..0x6f000]);
+        assert_eq!(model.memory[0x6f800..], backup_copy[0x6f800..]);
+        let warned = |events: &[Event], word: &str| {
             events
                 .iter()
                 .any(|e| matches!(e, Event::Warning(t) if t.contains(word)))
         };
-        assert!(warned("bootloader"));
-        assert!(warned("calibration"));
+        assert!(warned(&events, "bootloader"));
+        assert!(warned(&events, "It is not written"));
+        assert_eq!(
+            done.summary(),
+            "3 pages were written and checked; 242 pages already held it. \
+             1 page was left as it is in the device."
+        );
+
+        // With the calibration: only its page.
+        model.erased.clear();
+        events.clear();
+        let done = restore(&mut model, &backup_copy, true, &mut |e| events.push(e)).unwrap();
+        assert_eq!(
+            done,
+            Written {
+                written: 1,
+                unchanged: 245,
+                kept: 0
+            }
+        );
+        assert_eq!(model.erased, vec![CALIBRATION_COPY]);
+        assert_eq!(model.memory[0x5000..], backup_copy[0x5000..]);
+        assert!(warned(&events, "another scope"));
 
         // Again, nothing to do.
         model.erased.clear();
         assert_eq!(
-            restore(&mut model, &backup_copy, &mut |_| {}).unwrap(),
+            restore(&mut model, &backup_copy, false, &mut |_| {}).unwrap(),
             Written {
                 written: 0,
-                unchanged: 246
+                unchanged: 246,
+                kept: 0
             }
         );
         assert!(model.erased.is_empty());
@@ -727,7 +794,7 @@ mod tests {
     fn restore_wrong_size() {
         let mut model = Model::new();
         assert!(matches!(
-            restore(&mut model, &[0; 1024], &mut |_| {}),
+            restore(&mut model, &[0; 1024], true, &mut |_| {}),
             Err(Error::File(_))
         ));
     }

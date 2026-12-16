@@ -21,14 +21,17 @@ enum Message {
 enum Work {
     Backup(PathBuf),
     Flash(dfu::Image),
-    Restore(Vec<u8>),
+    /// The backup, and whether to write its copy of the calibration.
+    Restore(Vec<u8>, bool),
     Start,
 }
 
 /// What waits for the user to say yes.
 enum Asking {
     Flash(PathBuf, dfu::Image),
-    Restore(PathBuf, Vec<u8>),
+    /// The file, its bytes, and whether to write its copy of the
+    /// calibration: no unless the user ticks it.
+    Restore(PathBuf, Vec<u8>, bool),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -184,7 +187,7 @@ impl App {
             return;
         };
         match std::fs::read(&path) {
-            Ok(bytes) => self.asking = Some(Asking::Restore(path, bytes)),
+            Ok(bytes) => self.asking = Some(Asking::Restore(path, bytes, false)),
             Err(e) => self.note(Kind::Error, format!("{}: {e}", name(&path))),
         }
     }
@@ -261,8 +264,10 @@ impl App {
     }
 
     fn confirm(&mut self, ctx: &egui::Context) {
-        let Some(asking) = &self.asking else { return };
-        let (title, text, button) = match asking {
+        let Some(asking) = &mut self.asking else {
+            return;
+        };
+        let (title, text, button, calibration) = match asking {
             Asking::Flash(path, image) => (
                 format!("Write {}?", name(path)),
                 format!(
@@ -271,16 +276,20 @@ impl App {
                     dfu::APP_START
                 ),
                 "Write",
+                None,
             ),
-            Asking::Restore(path, _) => (
+            Asking::Restore(path, _, calibration) => (
                 format!("Restore {}?", name(path)),
                 format!(
                     "Everything from {:#010x} to the end of the flash becomes what the backup holds: \
                      the firmware, its settings and those of the stock firmware. \
-                     The bootloader is not written.",
-                    dfu::APP_START
+                     The bootloader is not written. The copy of the calibration at {:#010x} \
+                     is not written either, unless you tick the box below.",
+                    dfu::APP_START,
+                    dfu::CALIBRATION_COPY
                 ),
                 "Restore",
+                Some(calibration),
             ),
         };
         let mut answer = None;
@@ -289,6 +298,14 @@ impl App {
             ui.heading(title);
             ui.add_space(6.0);
             ui.label(text);
+            if let Some(calibration) = calibration {
+                ui.add_space(6.0);
+                ui.checkbox(calibration, "Also write the copy of the calibration")
+                    .on_hover_text(
+                        "Only for a backup of this same scope. The copy in a backup of \
+                         another scope does not fit this one.",
+                    );
+            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if ui.button(button).clicked() {
@@ -303,7 +320,9 @@ impl App {
             Some(true) => {
                 let work = match self.asking.take() {
                     Some(Asking::Flash(_, image)) => Work::Flash(image),
-                    Some(Asking::Restore(_, bytes)) => Work::Restore(bytes),
+                    Some(Asking::Restore(_, bytes, calibration)) => {
+                        Work::Restore(bytes, calibration)
+                    }
                     None => return,
                 };
                 self.spawn(ctx, work);
@@ -451,8 +470,8 @@ fn run(
                 Ok(vec![done.summary(), took])
             }
         }
-        Work::Restore(bytes) => {
-            let done = dfu::restore(&mut flash, &bytes, report).map_err(failed)?;
+        Work::Restore(bytes, calibration) => {
+            let done = dfu::restore(&mut flash, &bytes, calibration, report).map_err(failed)?;
             let text = format!("The backup was restored. {}", done.summary());
             let took = took();
             if start_after {

@@ -19,15 +19,19 @@ Commands:
                           a device
   backup FILE             read the whole flash twice into FILE
   flash FILE [--no-leave] write a firmware (.dfu or .bin) and start it
-  restore FILE [--no-leave]
-                          write a backup back, all but the bootloader,
-                          and start the firmware in it
+  restore FILE [--calibration] [--no-leave]
+                          write a backup back, all but the bootloader
+                          and the copy of the calibration, and start
+                          the firmware in it
   leave                   start the firmware without writing anything
 
 Options:
   --device BUS:ADDRESS    the device to use, as `list` shows it, when
                           more than one is in DFU mode
   --no-leave              stay in DFU mode after writing
+  --calibration           with `restore`, write the backup's copy of the
+                          calibration at 0x0806f000 too. Only for a
+                          backup of this same scope
   --version               print the version
   --help                  print this help";
 
@@ -44,17 +48,20 @@ struct Arguments {
     command: Command,
     device: Option<String>,
     leave: bool,
+    calibration: bool,
 }
 
 fn parse() -> Result<Option<Arguments>, String> {
     let mut device = None;
     let mut leave = true;
+    let mut calibration = false;
     let mut words = Vec::new();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--device" => device = Some(arguments.next().ok_or("--device needs BUS:ADDRESS")?),
             "--no-leave" => leave = false,
+            "--calibration" => calibration = true,
             "--help" | "-h" => {
                 println!("{USAGE}");
                 return Ok(None);
@@ -85,10 +92,14 @@ fn parse() -> Result<Option<Arguments>, String> {
     if !leave && !matches!(command, Command::Flash(_) | Command::Restore(_)) {
         return Err("--no-leave goes with `flash` and `restore`".into());
     }
+    if calibration && !matches!(command, Command::Restore(_)) {
+        return Err("--calibration goes with `restore`".into());
+    }
     Ok(Some(Arguments {
         command,
         device,
         leave,
+        calibration,
     }))
 }
 
@@ -265,8 +276,10 @@ fn run(arguments: Arguments) -> Result<(), String> {
         Command::Restore(path) => {
             let data = read_file(&path)?;
             let mut flash = open(device)?;
-            let done =
-                dfu::restore(&mut flash, &data, &mut |e| reporter.event(e)).map_err(failed)?;
+            let done = dfu::restore(&mut flash, &data, arguments.calibration, &mut |e| {
+                reporter.event(e)
+            })
+            .map_err(failed)?;
             reporter.end_line();
             eprintln!("The backup was restored. {}", done.summary());
             reporter.times();

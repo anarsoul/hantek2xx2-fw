@@ -29,7 +29,7 @@ CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as 
   - `0x08005000..0x0804b000`: this firmware.
   - `0x0804b000..0x0805e000`: data saved by the stock application; left alone so that going back to the stock firmware works.
   - `0x0805e000..0x08060000`: four pages where this firmware saves its settings and its zero calibration (`src/storage.rs`), in an area the stock firmware leaves blank. They are the only flash the firmware writes. The bootloader is in the same flash without write protection: `storage::address` is the one place an address for a write is made, from a page number, and it panics on any outside the four pages. Keep it so, and give no function there an address to write to.
-  - `0x0806f000..0x0806f800`: stock copy of a part of the calibration; leave alone in any case.
+  - `0x0806f000..0x0806f800`: stock copy of a part of the calibration; leave alone unless explicitly asked: the flasher's `restore` writes it only with `--calibration` or the box ticked in the window.
 - **PE1 keeps the supply of the board on.** A firmware that hangs with PE1 high cannot be turned off by the power key and drains the battery. Hence the panic handler and `HardFault` in `src/power.rs` print through `console::Emergency` and call `power::off()` (standby mode). Keep every failure path ending there.
 
 ## Rules the code relies on

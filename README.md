@@ -154,7 +154,11 @@ mode. In the window, the buttons `Back up the flash`, `Write firmware`,
 `Restore a backup` and `Start the firmware` do the same.
 
 The bootloader is never written: not by `flash`, and not by `restore`
-either, which writes a backup back from `0x08005000` to the end.
+either, which writes a backup back from `0x08005000` to the end. The
+stock copy of the calibration at `0x0806f000` belongs to the scope it
+was read from, so `restore` keeps the one in the device unless it is
+given `--calibration` (in the window, tick the box in the question
+before the restore). Use it only with a backup of the same scope.
 
 ### With dfu-util
 
