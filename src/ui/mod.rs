@@ -125,7 +125,7 @@ pub fn remote() -> bool {
 /// Not saved. While it is on and a program has the port open, the key
 /// scan drops the keys, so that a finger does not end what a program
 /// reads; `SYST:KEY` goes on. It ends by itself when the port is
-/// closed, and with a key if no program has the port open: one that
+/// closed or the cable taken out, and with a key if no program has the port open: one that
 /// does not set DTR does not lock the keys.
 pub async fn set_remote(on: bool) {
     REMOTE.store(on, Ordering::Relaxed);

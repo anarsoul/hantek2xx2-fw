@@ -402,6 +402,15 @@ pub fn start(pins: Pins) -> SendSpawner {
     spawner
 }
 
+/// The program that had the port open is gone: DTR went low (also on a
+/// bus reset, which clears it in the class), or the cable was taken
+/// out. Ends the remote mode, which the program asked for. From the
+/// task of USB only: the cable and the DTR line are watched there.
+fn closed() {
+    OPEN.store(false, Ordering::Relaxed);
+    crate::ui::end_remote();
+}
+
 #[embassy_executor::task]
 async fn task(pins: Pins) {
     let mut pull_up = Output::new(pins.pull_up, Level::Low, Speed::Low);
@@ -501,6 +510,13 @@ async fn task(pins: Pins) {
             }
             if !on {
                 HOST.store(false, Ordering::Relaxed);
+                // DTR does not go low with the cable out, and no bus
+                // reset comes until it is put back: without this the
+                // keys would stay locked in the remote mode.
+                if OPEN.load(Ordering::Relaxed) {
+                    closed();
+                    println!("usb: port open = false, the cable is out");
+                }
             }
             charge.set_level((!HOST.load(Ordering::Relaxed)).into());
             ticker.next().await;
@@ -523,8 +539,7 @@ async fn task(pins: Pins) {
                     SESSION.fetch_add(1, Ordering::Relaxed);
                     OPENED.signal(());
                 } else {
-                    // The program that asked for it is gone.
-                    crate::ui::end_remote();
+                    closed();
                 }
                 println!("usb: port open = {}", dtr);
             }

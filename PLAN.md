@@ -448,14 +448,6 @@ first review had already found is left out. In the order to be done.
   screen keeps the capture of before, `WAV:...` has none, and a single
   sweep (`SING`, `TFOR`) starts again and does not end. To do: drop it
   only if one half is all 0 and the other is not.
-- Taking the cable out leaves the keys locked in the remote mode. Only
-  DTR sets `usb::OPEN`, and with the cable out it does not go low: the
-  cable task clears `HOST` only. With `SYST:REM ON` the keys stay
-  ignored (`keys.rs`) until the device is turned off, or the cable is
-  put back and a program opens and closes the port; a program that
-  opens it then gets no new session either, since `OPEN` was already
-  true. To do: when the external power goes away (and on a bus reset),
-  do what DTR going low does: `OPEN` false and `ui::end_remote()`.
 - `restore` writes the copy of the calibration at `0x0806f000` when the
   backup's differs from the device's (`flasher/dfu/src/lib.rs`), with a
   warning only, and the test `restore_pages` wants it so: against "leave
