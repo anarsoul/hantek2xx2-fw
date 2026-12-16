@@ -252,8 +252,13 @@ settings list, both channels with cursors and persistence, the X-Y
 mode, the roll, the auto set, the multimeter, the generator with
 `SYST:AWG:FORC ON` and 523 frames of the remote mode: 6028 bytes of
 14764 were used at the most. The zero calibration, run by itself, used
-6204, which is what the margin is made of. The save at power off
-cannot be seen with `SYST:STAC?`.
+6204. With the interrupts on while `to_trace` runs (2026-12-15, on a
+2C72, b66b855) the zero calibration still took 6204, and the run
+through the screens after it 6500 of 13868, which is what the margin is
+made of now; which step went deeper was not told apart then.
+`tools/stack.py` does the run and prints the use after every step: run
+it after power-on. The save at power off cannot be seen with
+`SYST:STAC?`.
 
 The screen (`src/ui/`):
 

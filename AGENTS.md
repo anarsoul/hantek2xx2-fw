@@ -14,6 +14,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 - `cargo run --release`: build and flash with `tools/flash.sh` (dfu-util, `0483:df11`, to `0x08005000`). The device has to be in DFU mode first: hold F1 while turning it on. Ask the user; never flash without them knowing.
 - `tools/build-dfu.sh`: pack `target/hantek2xx2-fw.dfu` (DfuSe format).
 - `tools/size.sh`: section sizes and the RAM left for the stack; fails below `least` in it.
+- `tools/stack.py`: goes through the screens of a running device and prints the stack used after each step, for `least` in `tools/size.sh`; turn the device on anew first.
 - `tools/scpi.py`: SCPI commands to a running device, a capture as CSV, the screen as PNG (needs pyserial). How to try a change on a device without the keys: [agents/scpi-testing.md](agents/scpi-testing.md).
 - Host tests (`cargo test` cannot build for this `no_std` target): `rustc --edition 2024 --test src/<m>.rs -o /tmp/<m> && /tmp/<m>` for `awg`, `cursors`, `measure`, `record`, `reduce`.
 

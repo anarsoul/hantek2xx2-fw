@@ -14,8 +14,9 @@ flash=286720
 # The deepest use of the stack that was seen on a device and 1 KB more.
 # The use is what is printed here as left for the stack, less what
 # `SYST:STAC?` answers after every screen was opened and after the
-# zero calibration, which takes the most: 6204 bytes.
-least=7228
+# zero calibration (tools/stack.py): 6500 bytes, on 2026-12-15, with
+# the interrupts on while `to_trace` runs.
+least=7524
 
 arm-none-eabi-size -A "$elf" | awk -v ram=$ram -v flash=$flash -v least=$least '
     $1 ~ /^\.(vector_table|text|rodata|data|bss|uninit)$/ { size[$1] = $2 }
