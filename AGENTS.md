@@ -77,7 +77,7 @@ To try the firmware on a device from the command line, without anyone at the key
 - Statements in the docs come from disassembly and emulation, and are untested on hardware unless the text says "seen on a device". Tables mark C (read from the code) and G (guessed). Keep that distinction when adding to them, and say in commit messages whether something was run on a device.
 - The docs were written inside another repository (`hanteker`, a sibling checkout at `../hanteker`). Links to `../README.md`, `FIRMWARE.md`, `firmware/`, `flash.py`, `dfu.py` and `hanteker_lib/` point there, not here.
 - Source comments refer to the docs by file and section name; keep those references in step when either side moves.
-- `BACKLOG.md` lists what is in the code and was not run on a device, and what was put off. Add to it when something is committed untried, and take an entry out when it was seen.
+- `PLAN.md` lists what is in the code and was not run on a device, and what was put off. Add to it when something is committed untried, and take an entry out when it was seen.
 
 ## Writing user-facing text
 

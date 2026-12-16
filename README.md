@@ -7,7 +7,7 @@ and keeps Hantek's DFU bootloader, so the stock firmware can be put back.
 It works as an oscilloscope and as a multimeter, and it can be controlled
 from a computer over USB. It was run on a 2C72 only: no 2C42 and no D model
 was at hand, so the signal generator of the D models is written and not
-tested. [BACKLOG.md](BACKLOG.md) lists what was not tried on a device and
+tested. [PLAN.md](PLAN.md) lists what was not tried on a device and
 what is not done. [docs/](docs/README.md) describes the hardware and the
 stock firmware.
 

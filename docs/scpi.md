@@ -46,9 +46,9 @@ Seen on a device, a 2C72 with the test signal on CH1 and nothing on CH2:
   with the test signal, with one channel on and with both: the points are
   those that a computer makes of the whole capture by the rules below.
   zoyi_gui, with its code for this firmware turned off, reads the scope as
-  one with OpenOSC; `BACKLOG.md` has what it still needs to know.
+  one with OpenOSC; `PLAN.md` has what it still needs to know.
 
-For the rest see `BACKLOG.md`.
+For the rest see `PLAN.md`.
 
 > **The USB port is not isolated from the inputs.** The probe ground is
 > connected to the computer's ground through the cable. Do not measure a

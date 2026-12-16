@@ -16,7 +16,7 @@ Ask the user for these; none can be done from the computer.
   off (battery below 3.1 V, a panic, a hard fault).
 - **The signal.** Ask what is connected to CH1 and CH2 (the test
   signal, something else, nothing) before reading anything into a
-  capture. The backlog says CH2 had nothing connected in the runs so
+  capture. `PLAN.md` says CH2 had nothing connected in the runs so
   far.
 - **How it looks to the eye.** `--screen` gives what is in the memory
   of the panel, not its brightness, its flicker or how fast it is
@@ -165,7 +165,7 @@ user for a log if it is needed.
 
 - Say in the commit message what was run on the device and what was
   only built.
-- Take out of `BACKLOG.md` what was seen to work, and write what was
+- Take out of `PLAN.md` what was seen to work, and write what was
   seen where it belongs in `docs/`, marked "seen on a device".
 - A new setting gets a command in `src/scpi.rs` and a line in
   `docs/scpi.md`, so that the next change to it can be tried this way.
