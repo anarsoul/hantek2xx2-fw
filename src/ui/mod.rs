@@ -945,7 +945,24 @@ fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
         ("Right", menu::BACKLIGHT) => set_backlight(lcd, steps + 1),
         ("Enter", menu::BACKLIGHT) => set_backlight(lcd, steps % BACKLIGHT_STEPS + 1),
         ("Left" | "Right" | "Enter", menu::SOUND) => buzzer::set_sound(!buzzer::sound()),
-        ("Left" | "Right" | "Enter", menu::TEST_SIGNAL) => return Some(Command::TestSignal),
+        ("Left", menu::TEST_SIGNAL) => {
+            return Some(Command::TestSignal {
+                higher: false,
+                round: false,
+            });
+        }
+        ("Right", menu::TEST_SIGNAL) => {
+            return Some(Command::TestSignal {
+                higher: true,
+                round: false,
+            });
+        }
+        ("Enter", menu::TEST_SIGNAL) => {
+            return Some(Command::TestSignal {
+                higher: true,
+                round: true,
+            });
+        }
         ("Left", menu::PERSISTENCE) => {
             PERSISTENCE_SET.store(persistence().saturating_sub(1), Ordering::Relaxed)
         }
@@ -959,19 +976,19 @@ fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
         ),
         ("Left", menu::RATE_LIMIT) => {
             return Some(Command::RateLimit {
-                slower: false,
+                slower: true,
                 round: false,
             });
         }
         ("Right", menu::RATE_LIMIT) => {
             return Some(Command::RateLimit {
-                slower: true,
+                slower: false,
                 round: false,
             });
         }
         ("Enter", menu::RATE_LIMIT) => {
             return Some(Command::RateLimit {
-                slower: true,
+                slower: false,
                 round: true,
             });
         }

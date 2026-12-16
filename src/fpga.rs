@@ -871,9 +871,9 @@ pub enum Command {
     /// The bandwidth limit on or off.
     Limit { channel: usize },
     /// The next limit of the sample rate, `Settings::rate_limit`, in the
-    /// order of `RateLimit::ALL`: the slower one, the faster one, or the
-    /// slower one and round again after the last (`Enter`). The row of
-    /// the settings list.
+    /// order of `RateLimit::ALL`: the slower one (`Left`) or the faster
+    /// one (`Right`), and with `round` round again after the last
+    /// (`Enter`, the faster one). The row of the settings list.
     RateLimit { slower: bool, round: bool },
     /// A channel a step up or down on the screen.
     Vertical { channel: usize, up: bool },
@@ -883,9 +883,11 @@ pub enum Command {
     Enable { channel: usize },
     /// The next time base: the slower or the faster.
     Timebase { slower: bool },
-    /// The next of `TEST_FREQUENCIES` for the test signal, round again
-    /// after the last. Nothing on a model with a generator.
-    TestSignal,
+    /// The next of `TEST_FREQUENCIES` for the test signal, the higher
+    /// (`Right`) or the lower (`Left`), and with `round` round again
+    /// after the last (`Enter`, the higher). Nothing on a model with a
+    /// generator.
+    TestSignal { higher: bool, round: bool },
     /// The next mode: Y-T, the roll where there is one, X-Y and round
     /// again.
     Mode,
@@ -3053,7 +3055,7 @@ pub async fn task(pins: Pins) {
                         | Command::Hold(_)
                         | Command::Remote(_)
                         | Command::Reset
-                        | Command::TestSignal
+                        | Command::TestSignal { .. }
                         | Command::Generator(_)
                 )
             {
@@ -3463,6 +3465,7 @@ pub async fn task(pins: Pins) {
                     let next = match (slower, round) {
                         (true, true) if now == last => 0,
                         (true, _) => (now + 1).min(last),
+                        (false, true) if now == 0 => last,
                         (false, _) => now.saturating_sub(1),
                     };
                     fpga.settings.rate_limit =
@@ -3583,15 +3586,22 @@ pub async fn task(pins: Pins) {
                     EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
                 // The output has the generator's signal, if there is one.
-                Command::TestSignal if fpga.present() => {}
+                Command::TestSignal { .. } if fpga.present() => {}
                 // The generator is not part of an acquisition: it is set
                 // while stopped too, and nothing is started anew.
-                Command::TestSignal => {
+                Command::TestSignal { higher, round } => {
                     let now = fpga.generator.frequency;
-                    let next = TEST_FREQUENCIES
-                        .into_iter()
-                        .find(|&hz| hz > now)
-                        .unwrap_or(TEST_FREQUENCIES[0]);
+                    let found = if higher {
+                        TEST_FREQUENCIES.into_iter().find(|&hz| hz > now)
+                    } else {
+                        TEST_FREQUENCIES.into_iter().rev().find(|&hz| hz < now)
+                    };
+                    let next = match (found, round, higher) {
+                        (Some(hz), _, _) => hz,
+                        (None, true, true) => TEST_FREQUENCIES[0],
+                        (None, true, false) => TEST_FREQUENCIES[TEST_FREQUENCIES.len() - 1],
+                        (None, false, _) => continue,
+                    };
                     let set = GeneratorSet::Value(Parameter::Frequency, next as i32);
                     let _ = ask_generator(
                         &mut fpga,
