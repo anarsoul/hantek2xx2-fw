@@ -414,8 +414,8 @@ From the review of 2026-12-15, built and not run:
   digits after the seventh. Whether the reply is to be a plain decimal
   (`71428571.43`) instead is not decided.
 - Worth doing, not needed: the auto power off and the backlight timer
-  of the stock firmware; an empty battery seen once, since 3.1 V is a
-  guess (`docs/power.md`).
+  of the stock firmware; an empty battery seen once: 3.1 V is the
+  threshold of the stock firmware (`docs/power.md`), not seen to work.
 
 ## Found in the review of 2026-12-15
 

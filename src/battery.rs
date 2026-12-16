@@ -33,11 +33,12 @@ const ON_BATTERY_DROP_MV: u32 = 103;
 /// printed again.
 const PRINT_STEP_MV: u32 = 20;
 
-/// The lowest of the steps the stock firmware compares the voltage with.
-/// That this is where it turns off was not read from its code.
+/// Where the stock firmware turns off: below 3.1 V after the drop above
+/// is taken off (`0x080153fa`, "Battery" in `docs/power.md`).
 const EMPTY_MV: u32 = 3100;
-/// Readings below `EMPTY_MV` in a row before the device turns off; the
-/// stock firmware counts 5 as well.
+/// Readings below `EMPTY_MV` in a row before the device turns off. The
+/// stock firmware counts 5 as well, but passes of its main loop, and
+/// not in a row: its count is cleared only by external power.
 const EMPTY_READINGS: u32 = 5;
 /// How long the screen says that the battery is empty before the
 /// device is turned off. Waited for also when the screen had no room

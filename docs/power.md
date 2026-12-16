@@ -101,11 +101,20 @@ used. No watchdog: IWDG and WWDG are never touched.
 - `V = adc15 * 12 / 10 / adc17 * 3 / 2` (`0x08014ba4`), i.e. Vrefint taken as
   1.2 V and (G) a divider of 2:3. With MCU kind 3 the 12 is 8. Without
   external power 0.103 V is taken off. Kept in `0x2000cc54` (float).
+- All of this on battery power only: with `0x2000cd05` set (external
+  power) the function (`0x08014b34`) takes the branch of the charging
+  icon at `0x0801549c` and compares nothing.
 - Level steps compared against: 4.1, 4.0, 3.85, 3.75, 3.6, 3.5, 3.4, 3.3,
-  3.25, 3.2, 3.1 V (`0x08014c32`..`0x08015400`), with hysteresis on the last
-  value (`0x2000ca90`). Which step draws which icon was not read.
-- Empty: `Power Off After 5s` (`0x08006358`), a counter `0x2000cd16` goes up
-  once a pass, at 5 power off (`0x080369a0`).
+  3.25, 3.2, 3.15, 3.1 V (`0x08014c32`..`0x08015400`), with hysteresis on
+  the last value (`0x2000ca90`). Which step draws which icon was not read.
+- Empty: below 3.1 V, after the 0.103 V is taken off, `0x080153fa` sets
+  `0x2000cd08` to 1, and to 0 otherwise. The main loop calls the check at
+  `0x0803698a`; then, with `0x2000cd08` set and `0x2000cd05` clear, it
+  shows `Power Off After 5s` (`0x08006358`) and counts `0x2000cd16` up, and
+  at 5 turns the power off (`0x0801f6b6`). The counter is cleared only
+  while `0x2000cd05` is set, not when the voltage comes back over 3.1 V:
+  the 5 need not be in a row. It counts passes of the main loop, not
+  seconds; how often a pass comes was not read.
 - Charging: see below.
 
 ## Charging
