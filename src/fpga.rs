@@ -2537,21 +2537,31 @@ impl Fpga {
             let Some(layout) = settings.layout(ch) else {
                 continue;
             };
-            // What is added to every second sample with the interleaved
-            // sampling is left out: a few counts on half of them.
+            // Measured as the trace and `WAV:DATA?` have the samples:
+            // with what is added to the even and to the odd ones with
+            // the interleaved sampling, then the shift and the gain.
             let correction = self.correction(&settings, ch);
             let zero = correction.zero - correction.shift;
-            let at = |i: usize| samples[layout.first + i * layout.step];
+            let at = |i: usize| raw(samples, layout, correction, i).clamp(0, 255) as u8;
             let mut measured = measure::levels(&at, valid.clone(), zero);
             // A second pass over the samples, which a capture that is
             // only drawn can do without.
             if crate::ui::measuring() {
                 measure::edges(&at, valid.clone(), &mut measured);
             }
+            // The bytes as read, for what compares them with the ADC's
+            // range, the trigger level or the other half: the same
+            // without the interleaved sampling.
+            let read = if correction.interleave.is_some() {
+                let as_read = |i: usize| samples[layout.first + i * layout.step];
+                measure::levels(&as_read, valid.clone(), zero)
+            } else {
+                measured
+            };
             *stats = Some(Stats {
-                min: measured.min,
-                max: measured.max,
-                mean: (measured.mean / 10) as u8,
+                min: read.min,
+                max: read.max,
+                mean: (read.mean / 10) as u8,
             });
             let scaled = |tenths: i32| (tenths * correction.gain + GAIN_ONE / 2) >> GAIN_BITS;
             let shown = |tenths: i32| scaled(tenths - 10 * zero);
@@ -2686,7 +2696,7 @@ fn corrected(sample: i32, correction: Correction) -> u8 {
 /// to the even and to the odd ones with the interleaved sampling. The
 /// capture begins at an even address, so `i` is odd where the address
 /// is.
-fn raw(samples: &[u8; MEMORY], layout: Layout, correction: Correction, i: usize) -> i32 {
+fn raw(samples: &[u8], layout: Layout, correction: Correction, i: usize) -> i32 {
     let s = i32::from(samples[layout.first + i * layout.step]);
     correction.interleave.map_or(s, |add| s + add[i % 2])
 }

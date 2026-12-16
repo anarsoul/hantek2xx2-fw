@@ -367,14 +367,6 @@ had none repeated and no error. Not tried:
 
 Read from the code, none of it seen on a device. In the order to be done.
 
-- The measurements on the screen leave out the correction of the
-  interleaved samples (`Fpga::capture_to`: "What is added to every
-  second sample ... is left out"), which the trace and `WAV:DATA?` have.
-  Below 1 us/div with one channel the difference of the halves, a few
-  counts, adds to Vpp and moves the minimum, the maximum and the mean.
-  To do: add `Correction::interleave` in the closure `at` there; the
-  zero calibration reads the samples by itself and is not changed by
-  it.
 - `to_trace` does all its work within `SCREEN.lock`, a critical section
   with every interrupt off: the power key, USB and the key scan wait for
   it. Not measured; the loops over 3072 samples of each channel make it
