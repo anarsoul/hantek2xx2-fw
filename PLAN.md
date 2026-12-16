@@ -354,6 +354,78 @@ the rates. Not tried:
   of the stock firmware; an empty battery seen once, since 3.1 V is a
   guess (`docs/power.md`).
 
+## Found in the review of 2026-12-15
+
+Read from the code, none of it seen on a device. In the order to be done.
+
+- A remote command can be lost and `scpi` wait for its answer for
+  good. `auto_set` and `zero` in `fpga.rs` empty `fpga::COMMANDS` when
+  they end, to drop the keys pressed meanwhile; a `Command::Remote`
+  that came in then is dropped too, and `scpi::remote` waits for
+  `fpga::ANSWER` without a time limit, which opening the port anew does
+  not end. Likewise a `Suspend` of `dmm::task`: the multimeter is on
+  the screen and the scope runs. It takes the keys (`Auto`, or `Zero
+  calibration` in the settings list) while a program sends commands.
+  To do: drop only the keys of the scope, and answer every
+  `Command::Remote` (with `Refused::Conflict` if nothing else).
+- A host that stops taking the replies stops `scpi`, and what was left
+  goes to the next program. In the `send` part of `usb::task` the
+  write of a packet of `REPLIES` or `LOG`, and of the replies before a
+  block, has no time limit, only the packets of the block do. When a
+  program closes the port in the middle of a reply (on Linux the IN
+  endpoint is then not read), the task waits there; `reply_block`
+  waits for `BLOCK_SENT`, which does not come, until a program opens the
+  port, and then the old packet and the old block go to it, and `scpi`
+  sends the rest of the old reply after them. To do: a time limit on
+  every write of a packet, the block given up (`BLOCK_SENT` false) when
+  the session changes or the task leaves for `wait_connection`, and
+  `Block` not sent to another session. Mind the pointer in `Block`:
+  `reply_block` is not to return, by a timeout of its own or by being
+  dropped, while the task can still read the bytes.
+- The two channels of one `WAV:FRAM?` can be of two captures.
+  `Remote::Lease` ends by itself after `LEASE`, 500 ms; if the first
+  channel takes longer to send (a slow host: each packet may take up to
+  2 s), `fpga::task` reads the next capture into the same memory, and
+  the second channel is of it. `frame` compares only the `Reduction` of
+  the two, which is the same while nothing was set. To do: the number of
+  the capture with the `Waveform`, compared for each channel, and the
+  zeros and the error of the other case of `frame` when it differs.
+- `dmm::ANSWER` is one for every command, of the keys as of `scpi`: a
+  function set with the keys, which takes a second, wakes `scpi::meter`
+  before its own command was done, and a query right after it reads
+  the old state. To do: answer only the commands of `scpi`, as
+  `fpga::Command::Remote` is.
+- `*OPC?` is ended by a line only if that line was not read yet:
+  `scpi::task` reads up to 64 bytes and executes the lines one after the
+  other, and `Scpi::wait` looks only at `usb::RECEIVED`. A `STOP` that
+  came in the same packet as `SING` and `*OPC?` is already out of the
+  pipe and does not end the wait. To do: tell `wait` about the bytes that
+  were read and not executed yet.
+- The measurements on the screen leave out the correction of the
+  interleaved samples (`Fpga::capture_to`: "What is added to every
+  second sample ... is left out"), which the trace and `WAV:DATA?` have.
+  Below 1 us/div with one channel the difference of the halves, a few
+  counts, adds to Vpp and moves the minimum, the maximum and the mean.
+  To do: add `Correction::interleave` in the closure `at` there; the
+  zero calibration reads the samples by itself and is not changed by
+  it.
+- `to_trace` does all its work within `SCREEN.lock`, a critical section
+  with every interrupt off: the power key, USB and the key scan wait for
+  it. Not measured; the loops over 3072 samples of each channel make it
+  likely about 1 ms. Every user of `SCREEN` (`fpga::task`, `ui`) is in
+  the main executor, so a `ThreadModeRawMutex` would do, and leave the
+  interrupts on.
+- The power off for an empty battery is in `battery::task`, in the
+  main executor: with that one hung, the battery is drained, and
+  `EVENTS.send(Event::BatteryEmpty)` waits for room without a limit.
+  To do: `try_send` or a time limit there, so that the notice on the
+  screen is not needed for the power off; whether the check belongs to
+  the executor of the power key is to be weighed against its ADC.
+- `Lcd::blit` and `usb::reply_block` are safe functions whose bytes are
+  read after they return (DMA) or through a raw pointer: right with the
+  callers there are, not made so by their types. Worth doing together
+  with the time limit of `reply_block` above.
+
 ## Known and not done
 
 - Not to be done, since it costs too much for what it gives (decided on
