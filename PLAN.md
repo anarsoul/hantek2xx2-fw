@@ -598,3 +598,15 @@ first review had already found is left out. In the order to be done.
   5 KB of RAM that are left. On the host, `hanteker_lib` talks the
   vendor protocol of the stock firmware; the program that reads frames
   is `hantek2xx2-gui`.
+- Linux says "not running at top speed; connect to a high speed hub"
+  when the scope is plugged in (seen on a device). The kernel asks for
+  the device qualifier of a full-speed device whose `bcdUSB` is 2.0 or
+  more, and takes an answer as a sign that it can do high speed.
+  embassy-usb 0.6 sends `bcdUSB` 2.1 by default (`UsbVersion::TwoOne`)
+  and answers `GET_DESCRIPTOR(DEVICE_QUALIFIER)` whatever the speed
+  (`lib.rs`), where a full-speed-only device must stall it (USB 2.0,
+  9.6.2). Nothing else is wrong: the port works. The fix meant:
+  `config.bcd_usb = UsbVersion::OneOne` in `src/usb.rs`, since there is
+  no BOS descriptor to need 2.1; check that Windows still takes the
+  CDC ACM port. Better also, a change of embassy-usb that stalls the
+  request when the driver cannot do high speed.
