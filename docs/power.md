@@ -136,9 +136,19 @@ the input falls to `adc = 3590`: 4.07 V by the formula, 3.97 V after the
 external power, and PB7 follows it as a charging output would. Seen
 later on the same device, on USB with the battery at 4.15 V: PB7 high and
 steady over ten seconds, as at the end of a charge; that the charge had
-ended was not checked otherwise. The
-voltage was not compared with a voltmeter, so whether taking 0.103 V off
-makes it more or less right is not known.
+ended was not checked otherwise.
+
+Seen on a device of kind 3 with this firmware, two 18650 cells in
+parallel, on battery for three hours with the backlight at its brightest:
+at `adc = 3156, ref = 1110` the formula of kind 3 gives 3.41 V, 3.31 V
+after the 0.103 V is taken off, while a multimeter on the cells read
+3.56 V. So the formula reads about 0.15 V (4 %) low there, and taking
+0.103 V off makes it worse, not better. One point only: whether the error
+is an offset or a scale (the 800 of kind 3, or a divider not quite 2:3)
+is not known. In the same run, from about 3.55 V by the formula (3.45 V
+shown) down, `adc` stayed at 3156..3158 while `ref` rose from 1058 to
+1110: the 3.3 V supply falls with the battery there (G: its regulator out
+of regulation), and the reading falls only by `ref`.
 
 What the firmware does with the four pins (set up at `0x0801f8a8`):
 

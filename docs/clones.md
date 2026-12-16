@@ -101,7 +101,8 @@ external power is there.
 With a battery in, the same unit printed `BAT_Voltage = 4.044192,
 ADC_ConvertedValue[0] = 3569, ADC_ConvertedValue[1] = 1059`, once a
 second: 3569 / 1059 * 0.8 * 1.5. So the formula for kind 3 gives a
-voltage a lithium cell has. It was not compared with a voltmeter.
+voltage a lithium cell has. On a unit of kind 3 compared with a multimeter
+on battery at 3.56 V, it read about 4 % low: "Charging" in `power.md`.
 
 ### All kinds: the Sys Info screen
 
