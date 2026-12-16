@@ -125,9 +125,9 @@ a key is what a query answers afterwards.
 | `CURS:YDEL?` | The voltage from cursor A to cursor B in volts. |
 | `CURS:SOUR?` | The channel that the voltage cursors measure: `CHAN1` or `CHAN2`. It is the selected channel, which the `Channel` key and `F3` after the multi-function key change. |
 | `SYST:BEEP:STAT ON\|OFF` | Turn the key sound on or off. |
-| `CAL:ZERO` | Run the zero calibration of the channels that are on. Short their inputs to ground first. It takes about 20 s with both channels on and less with one; the next reply comes when it is finished. An input that is not at 0 V gives `-340`. It also measures the two halves of the ADC for the interleaved sampling of a channel that is on alone, see `CAL:ZERO:INT?`. |
+| `CAL:ZERO` | Run the zero calibration of the channels that are on. Short their inputs to ground first. It takes about 26 s with one channel on and longer with both; the next reply comes when it is finished. An input that is not at 0 V gives `-340`. It also measures the two halves of the ADC for the interleaved sampling of a channel that is on alone, see `CAL:ZERO:INT?`. |
 | `CAL:ZERO:CLE` | Discard the corrections of the zero calibration, those of the interleaved sampling included. |
-| `CAL:ZERO:INT?` | The corrections that the zero calibration measured for the interleaved sampling (below 1 us/div with one channel on), in ADC counts: what is added to the even and to the odd samples of CH1 at 250 MS/s, of CH1 at 200 MS/s, of CH2 at 250 MS/s and of CH2 at 200 MS/s, as `-2.4,4.3,-3.6,4.6,NAN,NAN,NAN,NAN`. `NAN` is a channel that was not measured: the factory value is used for it. |
+| `CAL:ZERO:INT?` | The corrections that the zero calibration measured for the interleaved sampling (below 1 us/div with one channel on), in ADC counts, at the present V/div of each channel: 16 numbers, what is added to the even and to the odd samples of CH1 at 250 MS/s, 200 MS/s, 142.9 MS/s and 76.9 MS/s, then the same of CH2. `NAN` is a channel that was not measured: the factory value is used for it. |
 | `SYST:STOR?` | The four flash pages that hold the settings (the first two) and the zero calibration: `blank`, `foreign` (not written by this firmware and left alone), or the page's sequence number and the bytes used, as `3:412`. |
 | `SYST:STAC?` | The bytes of the stack that were never used since power-on: what is left of the RAM. |
 

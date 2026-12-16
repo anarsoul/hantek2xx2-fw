@@ -19,6 +19,7 @@ use embassy_time::{Duration, Instant, Timer};
 use crate::awg::{Parameter, Wave};
 use crate::dmm::{self, Function};
 use crate::fpga::{self, Coupling, GeneratorSet, RateLimit, Refused, Remote, Slope, State, Sweep};
+use crate::record::RATES;
 use crate::reduce::{Mode, Reduction};
 use crate::ui;
 use crate::{buzzer, cursors, keys, lcd, measure, timebase, usb};
@@ -1884,28 +1885,27 @@ impl Scpi {
             (Cmd::Zero, false) => remote(Remote::ZeroCalibration).await?,
             (Cmd::ZeroClear, false) => remote(Remote::ZeroClear).await?,
             (Cmd::ZeroInterleave, true) => {
-                let found = fpga::status().interleave;
+                let status = fpga::status();
                 let answer = self.answer();
-                for (i, tenths) in found
-                    .iter()
-                    .flat_map(|ch| {
-                        ch.map_or([None; 4], |f| {
-                            [f[0][0], f[0][1], f[1][0], f[1][1]].map(Some)
-                        })
-                    })
-                    .enumerate()
-                {
-                    let _ = answer.write_str(if i == 0 { "" } else { "," });
-                    let _ = match tenths {
-                        Some(t) => write!(
-                            answer,
-                            "{}{}.{}",
-                            if t < 0 { "-" } else { "" },
-                            t.unsigned_abs() / 10,
-                            t.unsigned_abs() % 10
-                        ),
-                        None => answer.write_str("NAN"),
-                    };
+                let mut separator = "";
+                for (found, input) in status.interleave.iter().zip(&status.settings.channels) {
+                    for rate in 0..RATES {
+                        let pair = found.map(|f| f[rate].pair(usize::from(input.scale)));
+                        for half in 0..2 {
+                            let _ = answer.write_str(separator);
+                            separator = ",";
+                            let _ = match pair.map(|pair| pair[half]) {
+                                Some(t) => write!(
+                                    answer,
+                                    "{}{}.{}",
+                                    if t < 0 { "-" } else { "" },
+                                    t.unsigned_abs() / 10,
+                                    t.unsigned_abs() % 10
+                                ),
+                                None => answer.write_str("NAN"),
+                            };
+                        }
+                    }
                 }
             }
             (Cmd::AutoScale, false) => remote(Remote::AutoSet).await?,

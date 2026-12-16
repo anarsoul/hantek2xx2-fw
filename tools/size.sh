@@ -13,8 +13,9 @@ ram=65536
 flash=286720
 # The deepest use of the stack that was seen on a device and 1 KB more.
 # The use is what is printed here as left for the stack, less what
-# `SYST:STAC?` answers after every screen was opened.
-least=7168
+# `SYST:STAC?` answers after every screen was opened and after the
+# zero calibration, which takes the most: 6204 bytes.
+least=7228
 
 arm-none-eabi-size -A "$elf" | awk -v ram=$ram -v flash=$flash -v least=$least '
     $1 ~ /^\.(vector_table|text|rodata|data|bss|uninit)$/ { size[$1] = $2 }

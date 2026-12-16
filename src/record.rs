@@ -187,6 +187,13 @@ macro_rules! layout {
         }
 
         impl $name {
+            #[allow(dead_code)]
+            pub fn bytes(&self) -> [u8; Self::LEN] {
+                let mut bytes = [0; Self::LEN];
+                self.put(&mut bytes);
+                bytes
+            }
+
             /// The fields that are in `from` whole, and those of
             /// `others` for the rest. What `from` has after the last
             /// field is ignored.
@@ -285,13 +292,84 @@ layout! {
 /// it never gets shorter.
 const _: () = assert!(Settings::LEN >= 51 && Settings::LEN <= LONGEST);
 
-impl Settings {
-    pub fn bytes(&self) -> [u8; Self::LEN] {
-        let mut bytes = [0; Self::LEN];
-        self.put(&mut bytes);
-        bytes
+/// The V/div there are, and the sample rates with the interleaved
+/// sampling: 250, 200, 142.9 and 76.9 MS/s, as `fpga::RateLimit` counts
+/// them.
+pub const SCALES: usize = 10;
+pub const RATES: usize = 4;
+
+/// In place of a value of the interleaved sampling that was not
+/// measured.
+pub const NOT_MEASURED: i16 = i16::MIN;
+
+layout! {
+    /// What the zero calibration found of the two halves of the ADC, of
+    /// a channel at one sample rate, in tenths of a count: what brings
+    /// their samples to the middle.
+    Halves {
+        /// What is added to the samples at the odd addresses less what
+        /// is added to the ones at the even addresses. It is nearly the
+        /// same at every V/div.
+        difference: i16,
+        /// The mean of the two, by V/div.
+        mean: [i8; SCALES],
     }
 }
+
+impl Halves {
+    /// Those of the two values of one V/div, the only ones a build
+    /// before this struct saved, taken for all of them. `None` if they
+    /// were not measured.
+    pub fn of_pair([even, odd]: [i16; 2]) -> Option<Self> {
+        if even == NOT_MEASURED || odd == NOT_MEASURED {
+            return None;
+        }
+        let (even, odd) = (i32::from(even), i32::from(odd));
+        Some(Self {
+            difference: i16::try_from(odd - even).ok()?,
+            mean: [i8::try_from((even + odd) / 2).ok()?; SCALES],
+        })
+    }
+
+    /// What is added to the even and to the odd samples at a V/div, in
+    /// tenths of a count.
+    pub fn pair(&self, scale: usize) -> [i16; 2] {
+        let even = i16::from(self.mean[scale]) - self.difference / 2;
+        [even, even + self.difference]
+    }
+
+    /// The same in whole counts: the difference of the two first, which
+    /// is the teeth on the trace, then the pair with it whose mean is the
+    /// nearest, which is where 0 V is.
+    pub fn counts(&self, scale: usize) -> [i32; 2] {
+        let nearest = |tenths: i32, unit: i32| (tenths + unit / 2).div_euclid(unit);
+        let difference = nearest(i32::from(self.difference), 10);
+        let even = nearest(2 * i32::from(self.mean[scale]) - 10 * difference, 20);
+        [even, even + difference]
+    }
+}
+
+layout! {
+    /// The record of the zero calibration. The rules are those of
+    /// `Settings`.
+    Zero {
+        /// What is added to the offset DAC values, by channel mode,
+        /// channel and V/div.
+        trim: [[[i16; SCALES]; 2]; 2],
+        /// By channel, 250 and 200 MS/s, and half: what is added at
+        /// 500 mV/div, for the builds that do not know `halves`.
+        /// `NOT_MEASURED` if it was not measured.
+        pairs: [[[i16; 2]; 2]; 2],
+        /// By channel and sample rate. The difference is `NOT_MEASURED`
+        /// if it was not measured.
+        halves: [[Halves; RATES]; 2],
+    }
+}
+
+/// The bytes of `trim`, which is all there was in version 1.
+pub const ZERO_LEAST: usize = 2 * 2 * 2 * SCALES;
+/// How long it was before `halves`: it never gets shorter.
+const _: () = assert!(Zero::LEN >= 96 && Zero::LEN <= LONGEST);
 
 #[cfg(test)]
 mod tests {
@@ -446,6 +524,58 @@ mod tests {
         assert_eq!(version, 8);
         assert_eq!(Settings::read(&bytes, &OTHERS), SOME);
         assert_eq!(flash.free(), flash.at);
+    }
+
+    const HALVES: Halves = Halves {
+        difference: 82,
+        mean: [-3, -10, -18, -20, -22, 3, -10, -16, -20, -22],
+    };
+
+    /// The two values of a V/div, and what is added in whole counts.
+    #[test]
+    fn halves() {
+        assert_eq!(HALVES.pair(5), [-38, 44]);
+        assert_eq!(HALVES.counts(5), [-4, 4]);
+        assert_eq!(HALVES.counts(9), [-6, 2]);
+        let found = Halves::of_pair([-24, 43]).unwrap();
+        assert_eq!(found.difference, 67);
+        assert_eq!(found.mean, [9; SCALES]);
+        for scale in 0..SCALES {
+            let [even, odd] = HALVES.counts(scale);
+            assert!((10 * (odd - even) - 82).abs() <= 5);
+            assert!((5 * (odd + even) - i32::from(HALVES.mean[scale])).abs() <= 5);
+        }
+        assert_eq!(Halves::of_pair([NOT_MEASURED, 43]), None);
+        assert_eq!(Halves::of_pair([300, 300]), None);
+    }
+
+    /// The record of 96 bytes of the builds before `halves`, and that
+    /// those find their values in the one of now.
+    #[test]
+    fn zero_calibration() {
+        let zero = Zero {
+            trim: [[[-17; SCALES], [300; SCALES]], [[5; SCALES], [-6; SCALES]]],
+            pairs: [[[-40, 42], [-38, 44]], [[NOT_MEASURED; 2]; 2]],
+            halves: [[HALVES; RATES]; 2],
+        };
+        let others = Zero {
+            trim: [[[0; SCALES]; 2]; 2],
+            pairs: [[[NOT_MEASURED; 2]; 2]; 2],
+            halves: [[Halves {
+                difference: NOT_MEASURED,
+                mean: [0; SCALES],
+            }; RATES]; 2],
+        };
+        let bytes = zero.bytes();
+        assert_eq!(bytes.len(), 192);
+        assert_eq!(bytes[80..88], [0xd8, 0xff, 42, 0, 0xda, 0xff, 44, 0]);
+        assert_eq!(Zero::read(&bytes, &others), zero);
+        let old = Zero::read(&bytes[..96], &others);
+        assert_eq!((old.trim, old.pairs), (zero.trim, zero.pairs));
+        assert_eq!(old.halves, others.halves);
+        // Version 1.
+        let first = Zero::read(&bytes[..80], &others);
+        assert_eq!((first.trim, first.pairs), (zero.trim, others.pairs));
     }
 
     /// Whatever the length, a field is either the one that was saved or

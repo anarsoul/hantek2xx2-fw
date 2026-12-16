@@ -152,7 +152,8 @@ for the settings with both, and nothing is found for it. Seen on a
 device with channel 2 on alone: 11 s, channel 2 within 0.1 counts
 afterwards and channel 1 as it was, within 0.5.
 
-Seen on that device, with the same on the inputs: it takes 18 s, adds
+Seen on that device, with the same on the inputs (both times are of
+before the waits and the sample rates below): it takes 18 s, adds
 between -155 and +40 to the offset DAC values, and leaves half a count
 at the most in its own last capture. Measured again afterwards as for
 the table above, the mean is within 0.2 counts of 128 on channel 1 at
@@ -190,25 +191,48 @@ difference was not measured.
 
 The open firmware measures the two halves itself in its zero
 calibration (`Fpga::measure_interleave`), with the input at 0 V and the
-trace at the middle, at 200 ns/div and at 500 ns/div: what brings the
-samples at the even addresses to the middle, and what the ones at the
-odd addresses. It adds both, in place of the value of the record, as
-whole counts whose difference is the nearest to the one measured
-(`Fpga::interleave`); `CAL:ZERO:INT?` tells what was measured. Neither
-half is where the channel is without the interleaved sampling: with one
-value added to one half, as the stock firmware does it, the trace is 3
-to 5 counts below 0 V.
+trace at the middle, at every V/div with the channel alone and at each
+of the four sample rates that the limits give, 250, 200, 142.9 and
+76.9 MS/s: what brings the samples at the even addresses to the middle,
+and what the ones at the odd addresses. It keeps the difference of the
+two by sample rate, the mean over the V/div, and the mean of the two by
+sample rate and V/div. It adds both, in place of the value of the
+record, as whole counts whose difference is the nearest to the one
+measured (`Halves::counts` in `src/record.rs`); `CAL:ZERO:INT?` tells
+what was measured. Neither half is where the channel is without the
+interleaved sampling: with one value added to one half, as the stock
+firmware does it, the trace is 3 to 5 counts below 0 V.
 
-Seen on the same device, channel 1, 500 mV/div: -2.4 for the even and
-4.3 for the odd samples at 250 MS/s, -3.6 and 4.6 at 200 MS/s, so -3
-and 4, and -3 and 5 are added. With the input at 0 V, of 3072 samples:
-the mean is within 1.4 counts of 0 V from 5 ns/div to 500 ns/div and
-with the trace two divisions up or down, as it is without the
-interleaved sampling (0.5 counts at 1 ms/div, 1.9 at 1 us/div); the
-even samples less the odd ones are within 0.1 counts at 250 MS/s and
-0.8 at 200 MS/s, 0.7 at the most with the trace moved, against 2.6 at
-200 MS/s with the -6. The difference by level is not corrected. The
-values were the same after the device was off and on.
+Seen on the same device, channel 1, the input at 0 V, why it is by V/div
+and by sample rate (`WAV:RAW?`, counts from the middle; the zero
+calibrated at 1 ms/div):
+
+| | 250 MS/s | 200 MS/s | 142.9 MS/s | 76.9 MS/s |
+| --- | --- | --- | --- | --- |
+| Even less odd, all V/div | 6.3 to 6.8 | 8.2 to 8.6 | 7.3 to 7.6 | 7.6 to 7.9 |
+| Mean of the two, 500 mV/div | -1.5 | -0.3 | 0.6 | 1.5 |
+| Mean of the two, 10 V/div | 2.0 | 2.2 | 2.2 | 2.6 |
+
+The mean stays so for 7 s after the V/div was changed, so it is not the
+input that settles. It is the lowest at 10 and 500 mV/div and the
+highest at 200 mV/div and 10 V/div. The builds before this measured at
+500 mV/div alone, and at 200 MS/s both times once the limit of the
+sample rate was on by default: the trace was up to 2.8 counts off 0 V,
+and at 250 MS/s the halves 1.2 to 1.7 counts apart.
+
+Measured again with the correction by V/div and by sample rate, channel
+1 at 200 and at 500 ns/div, every V/div and every limit of the sample
+rate: the mean is within 0.8 counts of 0 V, and the halves are within
+0.7 counts of each other, about what whole counts allow. The zero
+calibration takes 26 s with one channel on.
+
+The same without the interleaved sampling is not corrected: at 1 us/div,
+100 MS/s, the trace is 0.2 to 1.8 counts below 0 V, the most at 10 and
+500 mV/div, and 0.9 at the most at 71.4 and 38.5 MS/s. Nor is the
+difference by level.
+
+After another V/div the zero calibration waits 0.4 s (`SCALE_SETTLE`):
+at 10 and 500 mV/div the input was seen to take 0.35 s to settle.
 
 The trigger level is not corrected: register 03 gets the level as it is.
 

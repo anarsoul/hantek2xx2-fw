@@ -37,6 +37,7 @@ use embassy_time::{Duration, Instant, Timer};
 use crate::awg::{self, Generator, Parameter, Wave};
 use crate::calibration::{Calibration, Serial};
 use crate::measure;
+use crate::record::{Halves, RATES};
 use crate::storage::Interleave;
 use crate::timebase;
 use crate::ufm;
@@ -217,16 +218,21 @@ const OFFSET_SPAN: [u16; SCALES] = [512, 1024, 2560, 5184, 10368, 512, 1024, 256
 /// capture that tells what it did, as the stock firmware waits in its
 /// self-calibration.
 const OFFSET_SETTLE: Duration = Duration::from_millis(50);
+/// And after another V/div. Seen on a device: at 10 mV/div and at
+/// 500 mV/div the input takes 0.35 s to within 0.2 counts of where it
+/// stays, and is a count off after 0.1 s; at the others 0.1 s is enough.
+const SCALE_SETTLE: Duration = Duration::from_millis(400);
 /// Captures of each setting: the last one only tells what is left.
 const ZERO_PASSES: usize = 3;
 /// A mean this far from the middle, in tenths of a count, is not that
 /// of a grounded input: nothing is corrected by it.
 const ZERO_FAR: i32 = 150;
-/// The time bases at which the zero calibration measures how the two
-/// halves of the ADC differ: one of 250 MS/s and the one of 200 MS/s.
-const INTERLEAVE_TIMEBASES: [u8; 2] = [timebase::FAST_BELOW - 1, timebase::FAST_BELOW];
-/// The captures of each that the difference is the mean of.
-const INTERLEAVE_CAPTURES: i32 = 4;
+/// The time base at which the zero calibration measures the two halves
+/// of the ADC, 200 ns/div: with each limit of the sample rate it has the
+/// rate of that limit.
+const INTERLEAVE_TIMEBASE: u8 = timebase::FAST_BELOW - 1;
+/// The captures at each rate and V/div that are measured.
+const INTERLEAVE_CAPTURES: i32 = 2;
 /// A capture whose samples are further apart than this, in counts, is
 /// not of an input at 0 V: the halves and the noise are within it.
 const INTERLEAVE_FLAT: u8 = 40;
@@ -842,6 +848,18 @@ impl Settings {
         self.clock().0 < timebase::clock(timebase::FAST_BELOW)
     }
 
+    /// Which of the sample rates of `RateLimit::ALL` the interleaved
+    /// sampling has, by the clock and not by the limit: without one it is
+    /// 200 MS/s at 500 ns/div.
+    pub fn interleaved_rate(&self) -> usize {
+        let (clock, divider) = self.clock();
+        let division = (u32::from(clock) + 1) * (divider + 1);
+        RateLimit::ALL
+            .iter()
+            .rposition(|limit| limit.least_division() <= division)
+            .unwrap_or(0)
+    }
+
     /// Time from one sample of a channel to the next in ps.
     pub fn sample_period(&self) -> u64 {
         let (clock, divider) = self.clock();
@@ -1328,10 +1346,10 @@ struct Fpga {
     /// turned off.
     zero_trim: [[[i16; SCALES]; 2]; 2],
     /// What the zero calibration found of the interleaved sampling, by
-    /// channel: what is added to the samples at the even addresses and
-    /// to the ones at the odd addresses, in tenths of a count, at
-    /// 250 MS/s and at 200 MS/s. `None` if it was not measured: the one
-    /// value of the UFM is used then.
+    /// channel and sample rate (`Settings::interleaved_rate`): what is
+    /// added to the samples at the even addresses and to the ones at the
+    /// odd addresses. `None` if it was not measured: the one value of the
+    /// UFM is used then.
     interleave_trim: Interleave,
     /// What the generator is set to, on a model that has one.
     generator: Generator,
@@ -1640,6 +1658,15 @@ impl Fpga {
             if on != [true, true] && on != chosen && chosen != [true, true] {
                 continue;
             }
+            // The channel that is on alone, and what is found of the two
+            // halves of the ADC with it.
+            let alone = (0..2).find(|&ch| on[ch] && !on[1 - ch]);
+            let mut halves = Some(
+                [Halves {
+                    difference: 0,
+                    mean: [0; SCALES],
+                }; RATES],
+            );
             for scale in 0..SCALES as u8 {
                 let mut settings = Settings::START;
                 // No trigger comes from a flat line.
@@ -1654,7 +1681,12 @@ impl Fpga {
                 // What is left of each channel, in tenths of a count.
                 let mut left = [None; 2];
                 for pass in 0..ZERO_PASSES {
-                    Timer::after(OFFSET_SETTLE).await;
+                    Timer::after(if pass == 0 {
+                        SCALE_SETTLE
+                    } else {
+                        OFFSET_SETTLE
+                    })
+                    .await;
                     let Some(capture) = self.single(samples).await else {
                         all = false;
                         break;
@@ -1687,11 +1719,25 @@ impl Fpga {
                     self.zero_trim[mode][0][usize::from(scale)],
                     self.zero_trim[mode][1][usize::from(scale)]
                 );
+                if let (Some(ch), Some(found)) = (alone, &mut halves)
+                    && !self.measure_interleave(samples, ch, found).await
+                {
+                    halves = None;
+                }
             }
-            // The two halves of the ADC, of a channel that is on alone.
-            if let Some(ch) = (0..2).find(|&ch| on[ch] && !on[1 - ch]) {
-                match self.measure_interleave(samples, ch).await {
-                    Some(found) => self.interleave_trim[ch] = Some(found),
+            if let Some(ch) = alone {
+                match halves {
+                    Some(mut found) => {
+                        for of_rate in &mut found {
+                            of_rate.difference /= SCALES as i16;
+                        }
+                        println!(
+                            "scope: interleave of CH{}: odd less even {:?} tenths of a count",
+                            ch + 1,
+                            found.map(|of_rate| of_rate.difference)
+                        );
+                        self.interleave_trim[ch] = Some(found);
+                    }
                     None => all = false,
                 }
             }
@@ -1701,36 +1747,37 @@ impl Fpga {
     }
 
     /// Where the two halves of the ADC are with the interleaved
-    /// sampling of channel `ch`, whose input is at 0 V and whose zero
-    /// was calibrated, so that it is at the middle without the
-    /// interleaved sampling: what brings the mean of the samples at the
-    /// even addresses to the middle, and that of the ones at the odd
-    /// addresses, in tenths of a count, of `INTERLEAVE_CAPTURES` captures
-    /// at each of the two sample rates. Neither half is at the middle,
-    /// and they are not the same at both rates, see "How it is applied"
-    /// in `docs/calibration.md`. `None` if a capture did not come, is
-    /// not flat, or a half is further from the middle than
-    /// `INTERLEAVE_FAR`.
+    /// sampling of channel `ch`, at the V/div that is set, whose zero was
+    /// calibrated just before, so that the channel is at the middle
+    /// without the interleaved sampling: what brings the mean of the
+    /// samples at the even addresses to the middle, and that of the ones
+    /// at the odd addresses, in tenths of a count, of
+    /// `INTERLEAVE_CAPTURES` captures at each sample rate. Neither half
+    /// is at the middle, they are not the same at every rate, and the
+    /// mean of the two is another at every V/div, see "How it is applied"
+    /// in `docs/calibration.md`. The mean goes into `found`, and the
+    /// difference, which is nearly the same at every V/div, is added to
+    /// the sum of them there. False if a capture did not come, is not
+    /// flat, or a half is further from the middle than `INTERLEAVE_FAR`.
     async fn measure_interleave(
         &mut self,
         samples: &mut [u8; MEMORY],
         ch: usize,
-    ) -> Option<[[i16; 2]; 2]> {
-        let mut found = [[0; 2]; 2];
-        for (found, timebase) in found.iter_mut().zip(INTERLEAVE_TIMEBASES) {
-            let mut settings = Settings::START;
-            // No trigger comes from a flat line.
-            settings.trigger.force = true;
-            settings.timebase = timebase;
-            for (i, input) in settings.channels.iter_mut().enumerate() {
-                input.on = i == ch;
-            }
-            self.settings = settings;
-            self.set_up().await;
+        found: &mut [Halves; RATES],
+    ) -> bool {
+        let scale = usize::from(self.settings.channels[ch].scale);
+        let mut adds = [[0; 2]; RATES];
+        for (rate, limit) in RateLimit::ALL.into_iter().enumerate() {
+            // The input stays as it is: only the clock is another.
+            self.settings.timebase = INTERLEAVE_TIMEBASE;
+            self.settings.rate_limit = limit;
+            self.set_timebase().await;
             Timer::after(OFFSET_SETTLE).await;
             let mut sum = [0; 2];
             for _ in 0..INTERLEAVE_CAPTURES {
-                self.single(samples).await?;
+                if self.single(samples).await.is_none() {
+                    return false;
+                }
                 // Alone, every byte is a sample of the channel, and the
                 // capture begins at an even address.
                 let of_channel = &samples[..DEPTH];
@@ -1746,7 +1793,7 @@ impl Fpga {
                         min,
                         max
                     );
-                    return None;
+                    return false;
                 }
                 let mut sums = [0i32; 2];
                 for (i, &s) in of_channel.iter().enumerate() {
@@ -1758,19 +1805,23 @@ impl Fpga {
                 }
             }
             let add = sum.map(|sum| sum / INTERLEAVE_CAPTURES);
-            println!(
-                "scope: interleave of CH{} at {}/div: {}/10 to the even samples, {}/10 to the odd",
-                ch + 1,
-                timebase::name(timebase),
-                add[0],
-                add[1]
-            );
-            if add.iter().any(|add| add.abs() > INTERLEAVE_FAR) {
-                return None;
-            }
-            *found = add.map(|add| add as i16);
+            adds[rate] = add;
+            let [even, odd] = add;
+            let mean = i8::try_from((even + odd) / 2).ok();
+            let (Some(mean), true) = (mean, add.iter().all(|a| a.abs() <= INTERLEAVE_FAR)) else {
+                println!("scope: interleave of CH{}: {:?}, too far", ch + 1, add);
+                return false;
+            };
+            found[rate].mean[scale] = mean;
+            found[rate].difference += (odd - even) as i16;
         }
-        Some(found)
+        println!(
+            "scope: interleave of CH{}, {}/div: to the even and the odd samples {:?} tenths of a count",
+            ch + 1,
+            self.settings.channels[ch].scale_name(),
+            adds
+        );
+        true
     }
 
     /// The gain correction of a channel for a capture taken with
@@ -1819,9 +1870,9 @@ impl Fpga {
     }
 
     /// The correction of the interleaved samples of a channel at the
-    /// sample rate of `settings`: what is added to the samples at the
-    /// even addresses and to the ones at the odd addresses. What the
-    /// zero calibration found if it measured the channel. If not, what
+    /// sample rate and V/div of `settings`: what is added to the samples
+    /// at the even addresses and to the ones at the odd addresses. What
+    /// the zero calibration found if it measured the channel. If not, what
     /// the UFM has, which is for one half only, the other one than its
     /// flag says (seen on a device: with 1 there and -6 the even samples
     /// are 6 above the odd ones); the trace is a few counts off 0 V
@@ -1831,14 +1882,8 @@ impl Fpga {
             let (half, add) = self.calibration.as_ref()?.interleave(ch)?;
             return Some(if half == 1 { [add, 0] } else { [0, add] });
         };
-        let [even, odd] = found[usize::from(!settings.fast())].map(i32::from);
-        // Whole counts: the difference of the two first, which is the
-        // teeth on the trace, then the pair with it whose mean is the
-        // nearest, which is where 0 V is.
-        let nearest = |tenths: i32, unit: i32| (tenths + unit / 2).div_euclid(unit);
-        let difference = nearest(odd - even, 10);
-        let even = nearest(even + odd - 10 * difference, 20);
-        Some([even, even + difference])
+        let scale = usize::from(settings.channels[ch].scale);
+        Some(found[settings.interleaved_rate()].counts(scale))
     }
 
     /// What the zero calibration found, as it is saved.

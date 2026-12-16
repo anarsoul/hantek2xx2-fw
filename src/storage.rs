@@ -24,7 +24,7 @@ use crate::awg::{Generator, Wave};
 use crate::cursors::{self, Cursors};
 use crate::fpga::{self, Coupling, Input, RateLimit, Settings, Slope, Sweep, Trigger};
 use crate::println;
-use crate::record::{self, HEADER, LONGEST, PAGE, Page, SIGNATURE};
+use crate::record::{self, HEADER, Halves, LONGEST, NOT_MEASURED, PAGE, Page, RATES, SIGNATURE};
 use crate::timebase;
 use crate::{buzzer, dmm, ui};
 
@@ -505,11 +505,11 @@ impl Saved {
 /// `fpga::Fpga` has it.
 pub type ZeroTrim = [[[i16; fpga::SCALES]; 2]; 2];
 /// What the zero calibration found of the interleaved sampling, by
-/// channel, as `fpga::Fpga` has it: `None` if it was not measured.
-pub type Interleave = [Option<[[i16; 2]; 2]>; 2];
+/// channel and sample rate, as `fpga::Fpga` has it: `None` if it was not
+/// measured.
+pub type Interleave = [Option<[Halves; RATES]>; 2];
 /// What is saved of the zero calibration, in a record of its own, which a
-/// change of the settings does not touch. The rules for it are those of
-/// `record::Settings`: something new goes after what is there.
+/// change of the settings does not touch: `record::Zero`.
 #[derive(Clone, Copy)]
 pub struct Zero {
     pub trim: ZeroTrim,
@@ -518,12 +518,58 @@ pub struct Zero {
 const ZERO_VERSION: u8 = 2;
 /// Version 1 was the trim alone; a record of it is still read.
 const TRIM_VERSION: u8 = 1;
-const TRIM_BYTES: usize = 2 * 2 * 2 * fpga::SCALES;
-const ZERO_BYTES: usize = TRIM_BYTES + 2 * 2 * 2 * 2;
-/// In place of a value of the interleaved sampling that was not
-/// measured.
-const NOT_MEASURED: i16 = i16::MIN;
-const _: () = assert!(ZERO_BYTES <= LONGEST);
+const _: () = assert!(fpga::SCALES == record::SCALES && RateLimit::ALL.len() == RATES);
+
+impl Zero {
+    const HALVES_NOT_MEASURED: [Halves; RATES] = [Halves {
+        difference: NOT_MEASURED,
+        mean: [0; record::SCALES],
+    }; RATES];
+    /// What is not in a record.
+    const NOTHING: record::Zero = record::Zero {
+        trim: [[[0; record::SCALES]; 2]; 2],
+        pairs: [[[NOT_MEASURED; 2]; 2]; 2],
+        halves: [Self::HALVES_NOT_MEASURED; 2],
+    };
+
+    fn record(&self) -> record::Zero {
+        let scale = usize::from(Settings::START.channels[0].scale);
+        record::Zero {
+            trim: self.trim,
+            pairs: self.interleave.map(|channel| {
+                channel.map_or([[NOT_MEASURED; 2]; 2], |found| {
+                    [found[0].pair(scale), found[1].pair(scale)]
+                })
+            }),
+            halves: self
+                .interleave
+                .map(|channel| channel.unwrap_or(Self::HALVES_NOT_MEASURED)),
+        }
+    }
+
+    /// Of a record of an older build, which has two sample rates at one
+    /// V/div, the first value is for 250 MS/s and the second for all
+    /// others, as that build used them.
+    fn of(bytes: &[u8]) -> Self {
+        let r = record::Zero::read(bytes, &Self::NOTHING);
+        let mut interleave: Interleave = [None; 2];
+        for (ch, found) in interleave.iter_mut().enumerate() {
+            let halves = r.halves[ch];
+            *found = if halves.iter().all(|h| h.difference != NOT_MEASURED) {
+                Some(halves)
+            } else {
+                let [first, other] = r.pairs[ch].map(Halves::of_pair);
+                first
+                    .zip(other)
+                    .map(|(first, other)| [first, other, other, other])
+            };
+        }
+        Self {
+            trim: r.trim,
+            interleave,
+        }
+    }
+}
 
 /// What `init` found, for the tasks that start after it.
 type Found = (Option<Saved>, Option<Zero>);
@@ -560,26 +606,9 @@ pub fn init() {
     let zero = newest(ZERO)
         .filter(|record| {
             matches!(record.found.version, TRIM_VERSION | ZERO_VERSION)
-                && record.found.len >= TRIM_BYTES
+                && record.found.len >= record::ZERO_LEAST
         })
-        .map(|record| {
-            let mut values = record
-                .copy(&mut bytes)
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&pair| i16::from_le_bytes(pair));
-            let mut trim: ZeroTrim = [[[0; fpga::SCALES]; 2]; 2];
-            for value in trim.iter_mut().flatten().flatten() {
-                *value = values.next().unwrap_or(0);
-            }
-            let mut interleave: Interleave = [None; 2];
-            for channel in interleave.iter_mut() {
-                let found = [(); 2].map(|_| [(); 2].map(|_| values.next().unwrap_or(NOT_MEASURED)));
-                *channel = (!found.as_flattened().contains(&NOT_MEASURED)).then_some(found);
-            }
-            Zero { trim, interleave }
-        });
+        .map(|record| Zero::of(record.copy(&mut bytes)));
     println!(
         "storage: settings {}, zero calibration {}",
         if saved.is_some() {
@@ -642,17 +671,10 @@ pub fn save_settings() {
 
 /// Saves what the zero calibration found.
 pub fn save_zero(zero: &Zero) {
-    let mut bytes = [0; ZERO_BYTES];
-    let trim = zero.trim.iter().flatten().flatten().copied();
-    let interleave = zero
-        .interleave
-        .iter()
-        .flat_map(|channel| channel.unwrap_or([[NOT_MEASURED; 2]; 2]))
-        .flatten();
-    for (value, pair) in trim.chain(interleave).zip(bytes.chunks_mut(2)) {
-        pair.copy_from_slice(&value.to_le_bytes());
-    }
-    report("zero calibration", save(ZERO, ZERO_VERSION, &bytes));
+    report(
+        "zero calibration",
+        save(ZERO, ZERO_VERSION, &zero.record().bytes()),
+    );
 }
 
 fn report(what: &str, result: Result<bool, Error>) {

@@ -51,15 +51,12 @@ The limit of 76.9 MS/s (`RateLimit::Grade40`, the third value of `Max
 sample rate`, `ACQ:SRAT:MAX`), for the -40 grade of the AD9288, was run
 on a 2D42, see "At 125 MS/s a half of the ADC leaves codes out" in
 `docs/quirks.md`. Not tried: the setting being there again after the
-device was off; the zero calibration with it, which measures the
-interleaved halves at 250 and 200 MS/s only, so 76.9 MS/s uses the
-correction of 200 MS/s.
+device was off.
 
 The limit of 142.9 MS/s (`RateLimit::Grade80`, `ACQ:SRAT:MAX`), for the
 -80 grade, was run on a 2C72, see "At 125 MS/s a half of the ADC leaves
 codes out" in `docs/quirks.md`, and was there again after the device
-was turned off and on. Not tried: the zero calibration with it, which
-uses the correction of 200 MS/s.
+was turned off and on.
 
 The limit of the sample rate (`Max sample rate` in the settings list,
 `ACQ:SRAT:LIM`) was run with a PDM stream of 4 Mbit/s on CH1, see "At
@@ -242,10 +239,9 @@ The zero calibration (`Zero calibration` in the settings list,
 
 The settings and the zero calibration in the flash (`src/storage.rs`):
 
-- The change to the second page of a pair for the zero calibration,
-  after 23 of them, and the way back to the first page of a pair, which
-  is the first time a page is erased. The change to the second page was
-  seen for the settings.
+- The way back to the first page of a pair, which is the first time a
+  page is erased. The change to the second page was seen for both pairs.
+- That a build from before reads the zero calibration of 192 bytes.
 - A page with something else in it, a record cut short, and a record
   that is shorter or longer than that of the build: on the computer
   only, with the tests of `src/record.rs`.
@@ -255,8 +251,9 @@ The margin of the stack in `tools/size.sh` is from a run through the
 settings list, both channels with cursors and persistence, the X-Y
 mode, the roll, the auto set, the multimeter, the generator with
 `SYST:AWG:FORC ON` and 523 frames of the remote mode: 6028 bytes of
-14764 were used at the most. The zero calibration was not run then,
-nor can the save at power off be seen with `SYST:STAC?`.
+14764 were used at the most. The zero calibration, run by itself, used
+6204, which is what the margin is made of. The save at power off
+cannot be seen with `SYST:STAC?`.
 
 The screen (`src/ui/`):
 

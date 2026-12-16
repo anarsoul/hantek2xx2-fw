@@ -70,6 +70,9 @@ counts off after `CAL:ZERO:CLE`. The change of the settings to the
 second page was seen too: with 2020 bytes of the first page used, the
 next record of 58 bytes went to the second one, which was blank
 (`SYST:STOR?`: `0:2020,1:62`), and was the one read at the next start.
+So was that of the zero calibration: with 1962 bytes of the first page
+used, a record of 198 bytes went to the second one (`0:1962,1:202`),
+and was the one read at the next start.
 The erase of a page that is full was not seen.
 
 The open firmware writes none of the above. It keeps its own in four
@@ -129,10 +132,17 @@ each) and the counts of voltage cursors A and B above it (one byte
 each), and is 51 bytes long with those of the generator after them. The
 order of all of them is that of `record::Settings`.
 
-The zero calibration, version 2, 96 bytes: 40 values of 16 bits, by
-channel mode (alone, both), channel and V/div, and eight more for the
-interleaved sampling, by channel, sample rate (250 MS/s, 200 MS/s) and
-half: what is added to the samples at the even addresses and to the
-ones at the odd addresses, in tenths of a count, `0x8000` if not
-measured. Version 1 was the 40 values alone; a record of it is still
-read.
+The zero calibration, version 2, 192 bytes (`Zero` in `src/record.rs`,
+with the same rules as the settings): 40 values of 16 bits, by channel
+mode (alone, both), channel and V/div; eight for the interleaved
+sampling, by channel, sample rate (250 MS/s, 200 MS/s) and half: what is
+added to the samples at the even addresses and to the ones at the odd
+addresses at 500 mV/div, in tenths of a count, `0x8000` if not measured;
+and, by channel and sample rate (250, 200, 142.9 and 76.9 MS/s), 12
+bytes: what is added to the odd samples less what is added to the even
+ones, 16 bits, `0x8000` if not measured, and the mean of the two for
+each V/div, a signed byte each, in tenths of a count. The record of the
+builds before has only the first 96 bytes: the value of 250 MS/s is used
+for that rate and the one of 200 MS/s for the others, at every V/div.
+The eight values are still written for those builds. Version 1 was the
+40 values alone; a record of it is still read.
