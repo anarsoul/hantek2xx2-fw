@@ -2128,14 +2128,17 @@ pub async fn task() {
     let mut session = usb::session();
     let mut bytes = [0u8; 64];
     loop {
-        let n = usb::RECEIVED.read(&mut bytes).await;
+        let (n, now) = usb::receive(&mut bytes).await;
         // What another program left of a line is not for this one.
-        if usb::session() != session {
-            session = usb::session();
+        if now != session {
+            session = now;
             scpi.begin_session();
             len = 0;
             too_long = false;
         }
+        // Replies to these bytes go to the program that sent them, or
+        // nowhere.
+        usb::begin_reply(session);
         for &b in &bytes[..n] {
             if b != b'\n' {
                 if len < LINE {

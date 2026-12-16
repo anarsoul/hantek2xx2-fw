@@ -358,20 +358,6 @@ the rates. Not tried:
 
 Read from the code, none of it seen on a device. In the order to be done.
 
-- A host that stops taking the replies stops `scpi`, and what was left
-  goes to the next program. In the `send` part of `usb::task` the
-  write of a packet of `REPLIES` or `LOG`, and of the replies before a
-  block, has no time limit, only the packets of the block do. When a
-  program closes the port in the middle of a reply (on Linux the IN
-  endpoint is then not read), the task waits there; `reply_block`
-  waits for `BLOCK_SENT`, which does not come, until a program opens the
-  port, and then the old packet and the old block go to it, and `scpi`
-  sends the rest of the old reply after them. To do: a time limit on
-  every write of a packet, the block given up (`BLOCK_SENT` false) when
-  the session changes or the task leaves for `wait_connection`, and
-  `Block` not sent to another session. Mind the pointer in `Block`:
-  `reply_block` is not to return, by a timeout of its own or by being
-  dropped, while the task can still read the bytes.
 - The two channels of one `WAV:FRAM?` can be of two captures.
   `Remote::Lease` ends by itself after `LEASE`, 500 ms; if the first
   channel takes longer to send (a slow host: each packet may take up to
@@ -411,10 +397,9 @@ Read from the code, none of it seen on a device. In the order to be done.
   To do: `try_send` or a time limit there, so that the notice on the
   screen is not needed for the power off; whether the check belongs to
   the executor of the power key is to be weighed against its ADC.
-- `Lcd::blit` and `usb::reply_block` are safe functions whose bytes are
-  read after they return (DMA) or through a raw pointer: right with the
-  callers there are, not made so by their types. Worth doing together
-  with the time limit of `reply_block` above.
+- `Lcd::blit` is a safe function whose bytes the DMA reads after it
+  returns: right with the callers there are, not made so by its type.
+  (`usb::reply_block` waits for the task when it is dropped, `Taken`.)
 
 ## Known and not done
 

@@ -19,11 +19,15 @@
 //! - PC2: low.
 
 use core::fmt::Write as _;
+use core::future::{Future, poll_fn};
+use core::pin::pin;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::task::Poll;
 
 use embassy_executor::{InterruptExecutor, SendSpawner};
 use embassy_futures::join::{join, join5};
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::poll_once;
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_stm32::Peri;
 use embassy_stm32::gpio::{Input, Level, Output, Pull, Speed};
 use embassy_stm32::interrupt;
@@ -32,8 +36,8 @@ use embassy_stm32::peripherals::{PA11, PA12, PC0, PC1, PC2, PC15, USB};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::pipe::Pipe;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Instant, Ticker, Timer, with_timeout};
-use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
+use embassy_time::{Duration, Instant, Ticker, Timer, with_deadline, with_timeout};
+use embassy_usb::class::cdc_acm::{CdcAcmClass, Sender, State};
 use embassy_usb::{Builder, Config, Handler};
 
 use crate::calibration::Serial;
@@ -61,7 +65,8 @@ const CABLE_PERIOD: Duration = Duration::from_millis(50);
 
 /// Console output on its way to the host. What does not fit is lost.
 static LOG: Pipe<CriticalSectionRawMutex, 1024> = Pipe::new();
-/// What the host sent, for `scpi`. The host waits while it is full.
+/// What the host sent, for `scpi`, which reads it with `receive`. The
+/// host waits while it is full.
 pub static RECEIVED: Pipe<CriticalSectionRawMutex, 128> = Pipe::new();
 /// Replies of `scpi` on their way to the host.
 static REPLIES: Pipe<CriticalSectionRawMutex, 256> = Pipe::new();
@@ -71,6 +76,12 @@ const REPLY_PATIENCE: Duration = Duration::from_secs(2);
 static OPEN: AtomicBool = AtomicBool::new(false);
 /// How often the port was opened.
 static SESSION: AtomicU32 = AtomicU32::new(0);
+/// The session of the line `scpi` answers now (`begin_reply`): its
+/// replies are dropped once another program opened the port.
+static REPLY_SESSION: AtomicU32 = AtomicU32::new(0);
+/// The port was opened: the packet the task is writing is not for the
+/// program that has it now.
+static OPENED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// Console output goes to the host too.
 static LOGGING: AtomicBool = AtomicBool::new(false);
 /// External power is there.
@@ -100,14 +111,75 @@ pub fn session() -> u32 {
     SESSION.load(Ordering::Relaxed)
 }
 
+/// Reads what the host sent, and gives the session it came in: what
+/// came before a program opened the port is not for it. The bytes are
+/// taken and the session read with interrupts off, so that the port
+/// cannot be opened in between.
+pub async fn receive(bytes: &mut [u8]) -> (usize, u32) {
+    let mut read = pin!(RECEIVED.read(bytes));
+    poll_fn(|cx| {
+        cortex_m::interrupt::free(|_| {
+            read.as_mut()
+                .poll(cx)
+                .map(|n| (n, SESSION.load(Ordering::Relaxed)))
+        })
+    })
+    .await
+}
+
+/// Puts what the host sent in `session` into `RECEIVED`, unless another
+/// program opened the port first: false then, and nothing of it is put.
+/// That clears the pipe, which wakes this. Runs in the task, as the
+/// opening does, so nothing comes between the comparison and the write.
+async fn pass_on(mut bytes: &[u8], session: u32) -> bool {
+    while !bytes.is_empty() {
+        let mut write = pin!(RECEIVED.write(bytes));
+        let written = poll_fn(|cx| {
+            if SESSION.load(Ordering::Relaxed) != session {
+                Poll::Ready(None)
+            } else {
+                write.as_mut().poll(cx).map(Some)
+            }
+        });
+        match written.await {
+            Some(n) => bytes = &bytes[n..],
+            None => return false,
+        }
+    }
+    true
+}
+
+/// Tells that the replies from now on answer what came in `session`.
+/// Once another program opened the port they are not sent: what is left
+/// of a reply is not for that one.
+pub fn begin_reply(session: u32) {
+    REPLY_SESSION.store(session, Ordering::Relaxed);
+}
+
 /// Sends a reply to the host, and waits until all of it is on its way.
 /// False if the host did not take it in time; what was left of it, and
-/// of the replies before it, is dropped then. Not by DTR: not every
-/// program sets it.
+/// of the replies before it, is dropped then. False too, and nothing
+/// sent, once another program opened the port than the one the reply is
+/// for (`begin_reply`). Not by DTR: not every program sets it.
 pub async fn reply(mut bytes: &[u8]) -> bool {
+    let session = REPLY_SESSION.load(Ordering::Relaxed);
     while !bytes.is_empty() {
-        match with_timeout(REPLY_PATIENCE, REPLIES.write(bytes)).await {
-            Ok(n) => bytes = &bytes[n..],
+        let mut write = pin!(REPLIES.write(bytes));
+        // The session is compared and the bytes put into the pipe with
+        // interrupts off: the task, which clears the pipe when the port
+        // is opened, is not to come in between. Its clear wakes this.
+        let written = poll_fn(|cx| {
+            cortex_m::interrupt::free(|_| {
+                if SESSION.load(Ordering::Relaxed) != session {
+                    Poll::Ready(None)
+                } else {
+                    write.as_mut().poll(cx).map(Some)
+                }
+            })
+        });
+        match with_timeout(REPLY_PATIENCE, written).await {
+            Ok(Some(n)) => bytes = &bytes[n..],
+            Ok(None) => return false,
             Err(_) => {
                 REPLIES.clear();
                 return false;
@@ -117,25 +189,65 @@ pub async fn reply(mut bytes: &[u8]) -> bool {
     true
 }
 
-/// A block that `reply_block` has the task send from where it is, and
-/// whether the host took it.
-struct Block(*const u8, usize);
-// Safety: `reply_block` keeps the bytes borrowed until `BLOCK_SENT`.
+/// A block that `reply_block` has the task send from where it is, the
+/// session it is for, and whether the host took it.
+struct Block {
+    start: *const u8,
+    len: usize,
+    session: u32,
+}
+// Safety: `reply_block` keeps the bytes borrowed until the task is done
+// with them: until `BLOCK_SENT`, or, dropped before, until `SENDING` is
+// false.
 unsafe impl Send for Block {}
 static BLOCK: Signal<CriticalSectionRawMutex, Block> = Signal::new();
 static BLOCK_SENT: Signal<CriticalSectionRawMutex, bool> = Signal::new();
+/// The task took a block and may read its bytes.
+static SENDING: AtomicBool = AtomicBool::new(false);
 
 /// Sends many bytes after the replies that were written before, and
 /// waits until they are on their way. As `reply`, but the task of this
 /// module takes the packets from `bytes` itself, one after the other,
 /// and not through the pipe from an executor that has the screen and
 /// the scope to wait for. Seen on a device: 3072 bytes take about 5 ms.
+/// The task gives up after `REPLY_PATIENCE` from when it took the block,
+/// at once while no host is there, and when another program opens the
+/// port, so this ends within about twice that. Only from the main
+/// executor: see `Taken`.
 pub async fn reply_block(bytes: &[u8]) -> bool {
+    let session = REPLY_SESSION.load(Ordering::Relaxed);
+    if SESSION.load(Ordering::Relaxed) != session {
+        return false;
+    }
     BLOCK_SENT.reset();
-    BLOCK.signal(Block(bytes.as_ptr(), bytes.len()));
-    // Not given up here: the task reads `bytes` until it says so, and
-    // it gives up by itself.
-    BLOCK_SENT.wait().await
+    BLOCK.signal(Block {
+        start: bytes.as_ptr(),
+        len: bytes.len(),
+        session,
+    });
+    let taken = Taken;
+    let sent = BLOCK_SENT.wait().await;
+    core::mem::forget(taken);
+    sent
+}
+
+/// Keeps the bytes of a block from going while the task can read them,
+/// if `reply_block` is dropped before the task said it is done: a block
+/// it did not take yet is taken back, and one it sends is waited for,
+/// which ends within `REPLY_PATIENCE`. The task runs above the main
+/// executor and goes on meanwhile; from its own executor this would
+/// never end. No caller drops `reply_block` so far.
+struct Taken;
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        // The task takes the block and sets `SENDING` in one go, which
+        // this cannot come in between.
+        BLOCK.reset();
+        while SENDING.load(Ordering::Acquire) {
+            core::hint::spin_loop();
+        }
+    }
 }
 
 /// Takes console output for the host. Does not wait: what the port has
@@ -241,6 +353,41 @@ impl core::fmt::Write for Product {
             .copy_from_slice(s.as_bytes());
         self.len = end;
         Ok(())
+    }
+}
+
+/// What became of a packet `put` was to write.
+#[derive(PartialEq)]
+enum Put {
+    Sent,
+    /// Not written: the host did not take the one before in time, or
+    /// another program opened the port.
+    Dropped,
+    /// The host is gone (the endpoint is disabled).
+    Gone,
+}
+
+/// Writes a packet that is for the program of `session`, if the host
+/// takes the one before by `deadline` and that program still has the
+/// port. Waiting for the endpoint to take a packet changes nothing in it,
+/// so a write that is given up leaves nothing half done.
+async fn put<'d>(
+    sender: &mut Sender<'d, Driver<'d>>,
+    bytes: &[u8],
+    session: u32,
+    deadline: Instant,
+) -> Put {
+    // First, so that a packet is not written in the poll that tells that
+    // the port was opened.
+    let opened = async {
+        while SESSION.load(Ordering::Relaxed) == session {
+            OPENED.wait().await;
+        }
+    };
+    match select(opened, with_deadline(deadline, sender.write_packet(bytes))).await {
+        Either::Second(Ok(Ok(()))) => Put::Sent,
+        Either::Second(Ok(Err(_))) => Put::Gone,
+        Either::First(()) | Either::Second(Err(_)) => Put::Dropped,
     }
 }
 
@@ -367,10 +514,14 @@ async fn task(pins: Pins) {
             let dtr = control_changed.dtr();
             if dtr != OPEN.swap(dtr, Ordering::Relaxed) {
                 if dtr {
-                    // Nothing old to a new reader.
+                    // Nothing old to a new reader: not what is in the
+                    // pipes, nor what `send` writes, nor what `scpi`
+                    // still has to answer (`reply`, `reply_block`).
                     LOG.clear();
                     REPLIES.clear();
+                    RECEIVED.clear();
                     SESSION.fetch_add(1, Ordering::Relaxed);
+                    OPENED.signal(());
                 } else {
                     // The program that asked for it is gone.
                     crate::ui::end_remote();
@@ -380,14 +531,20 @@ async fn task(pins: Pins) {
         }
     };
 
-    // Replies and console output to the host, replies first.
+    // Replies and console output to the host, replies first. Every
+    // packet is given up if the host does not take it within
+    // `REPLY_PATIENCE`, or once another program opened the port.
     let send = async {
         // One byte less than a packet: a transfer that ends with a full
         // packet is not over for the host until an empty one follows.
         let mut packet = [0; PACKET - 1];
         let mut printed = [0; PACKET - 1];
         loop {
-            sender.wait_connection().await;
+            // A block that comes meanwhile is not sent: `reply_block`
+            // is not to wait for a host that may never come.
+            while let Either::Second(_) = select(sender.wait_connection(), BLOCK.wait()).await {
+                BLOCK_SENT.signal(false);
+            }
             loop {
                 let next = select3(
                     REPLIES.read(&mut packet),
@@ -400,33 +557,46 @@ async fn task(pins: Pins) {
                         packet[..n].copy_from_slice(&printed[..n]);
                         n
                     }
-                    Either3::Third(Block(start, len)) => {
+                    Either3::Third(block) => {
+                        // In the poll that took the block: see `Taken`.
+                        SENDING.store(true, Ordering::Release);
+                        let deadline = Instant::now() + REPLY_PATIENCE;
+                        let mut put_ = if block.session == SESSION.load(Ordering::Relaxed) {
+                            Put::Sent
+                        } else {
+                            Put::Dropped
+                        };
                         // What was replied before it goes first.
-                        let mut ok = true;
-                        while ok && let Ok(n) = REPLIES.try_read(&mut packet) {
-                            ok = sender.write_packet(&packet[..n]).await.is_ok();
+                        while put_ == Put::Sent
+                            && let Ok(n) = REPLIES.try_read(&mut packet)
+                        {
+                            put_ = put(&mut sender, &packet[..n], block.session, deadline).await;
                         }
                         // Safety: `reply_block` has the bytes borrowed
-                        // and waits for `BLOCK_SENT`.
-                        let bytes = unsafe { core::slice::from_raw_parts(start, len) };
-                        let began = Instant::now();
+                        // until `BLOCK_SENT`, or `SENDING` is false.
+                        let bytes = unsafe { core::slice::from_raw_parts(block.start, block.len) };
                         // Full packets: a reply always goes on after a
                         // block, with the end of its line at least.
                         for part in bytes.chunks(PACKET) {
-                            ok = ok
-                                && began.elapsed() < REPLY_PATIENCE
-                                && with_timeout(REPLY_PATIENCE, sender.write_packet(part))
-                                    .await
-                                    .is_ok_and(|sent| sent.is_ok());
+                            if put_ != Put::Sent {
+                                break;
+                            }
+                            put_ = put(&mut sender, part, block.session, deadline).await;
                         }
-                        BLOCK_SENT.signal(ok);
-                        if ok {
-                            continue;
+                        BLOCK_SENT.signal(put_ == Put::Sent);
+                        SENDING.store(false, Ordering::Release);
+                        if put_ == Put::Gone {
+                            break;
                         }
-                        break;
+                        continue;
                     }
                 };
-                if sender.write_packet(&packet[..n]).await.is_err() {
+                // Read after the bytes, in the same poll: the port can
+                // have been opened only before they were, which emptied
+                // the pipes.
+                let session = SESSION.load(Ordering::Relaxed);
+                let deadline = Instant::now() + REPLY_PATIENCE;
+                if put(&mut sender, &packet[..n], session, deadline).await == Put::Gone {
                     break;
                 }
             }
@@ -439,7 +609,14 @@ async fn task(pins: Pins) {
         loop {
             receiver.wait_connection().await;
             while let Ok(n) = receiver.read_packet(&mut packet).await {
-                RECEIVED.write_all(&packet[..n]).await;
+                let session = SESSION.load(Ordering::Relaxed);
+                if !pass_on(&packet[..n], session).await {
+                    // The endpoint may hold the packet after this one,
+                    // which came before the port was opened too: the
+                    // host sends nothing new while the endpoint is full.
+                    // Taken if it is there, not waited for.
+                    let _ = poll_once(receiver.read_packet(&mut packet));
+                }
             }
         }
     };
