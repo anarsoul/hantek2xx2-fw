@@ -324,7 +324,13 @@ than m and n, and one that is held with something at the inputs.
 
 Frames and the remote mode (`WAV:FRAM?`, `WAV:SEQ?`, `WAV:SNAP`,
 `SYST:REM`) were run with a script, see "Frames" in `docs/scpi.md` for
-the rates. Not tried:
+the rates. A host that stops reading for 0.8 s in the middle of the
+first channel was tried on a 2C72, both channels at 100 us/div in the
+remote mode, by leaving about 3.5 KB of replies to `*IDN?` unread before
+`WAV:FRAM?`: in 12 frames out of 12 the second channel came as zeros
+with `-230`, and the block could be parsed. A stall before the frame
+gave a whole frame of a newer capture, and 200 frames before and after
+had none repeated and no error. Not tried:
 
 - The keys in the remote mode with a finger: that they do nothing while
   a program has the port open, that the power key still turns the
@@ -333,6 +339,9 @@ the rates. Not tried:
   the mode.
 - A key that changes a setting in the middle of a frame, which leaves
   zeros for the second channel and `-230`.
+- A read of the roll or of a slow acquisition that is dropped
+  (`capture_to` gives `None`) leaves no capture held, since `samples`
+  were written over; before, the one of before stayed held over them.
 - A signal on CH2 in a frame; it had the noise of an open input.
 - Frames for hours: the number of the capture going round, the stack.
   5.1 KB of the stack were never used after these runs, 5.5 KB at
@@ -358,14 +367,6 @@ the rates. Not tried:
 
 Read from the code, none of it seen on a device. In the order to be done.
 
-- The two channels of one `WAV:FRAM?` can be of two captures.
-  `Remote::Lease` ends by itself after `LEASE`, 500 ms; if the first
-  channel takes longer to send (a slow host: each packet may take up to
-  2 s), `fpga::task` reads the next capture into the same memory, and
-  the second channel is of it. `frame` compares only the `Reduction` of
-  the two, which is the same while nothing was set. To do: the number of
-  the capture with the `Waveform`, compared for each channel, and the
-  zeros and the error of the other case of `frame` when it differs.
 - `dmm::ANSWER` is one for every command, of the keys as of `scpi`: a
   function set with the keys, which takes a second, wakes `scpi::meter`
   before its own command was done, and a query right after it reads

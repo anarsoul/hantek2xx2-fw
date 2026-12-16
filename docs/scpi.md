@@ -413,7 +413,11 @@ the capture that exists four times a second. Each of these parts is a
 frame with its own number, and fewer points than 3072.
 
 The scope does not read a new capture while it sends a frame, so the
-screen is updated less often while a program reads frames.
+screen is updated less often while a program reads frames. It waits
+500 ms at the most. If the program takes longer to read the first
+channel and the scope has read a new capture meanwhile, or if a key
+changed a setting, the block keeps its length: the points of the second
+channel are zero bytes, and the error is `-230`. Discard such a frame.
 
 The scope reads a capture for its screen every 33 ms at the most, and
 drawing the traces takes time too, so a program gets about 20 frames a
@@ -717,7 +721,8 @@ channel of the capture it holds, with the correction, into
 `WAV:FRAM?` has no buffer of its own, for which the RAM has no room: it
 has the task keep the capture it holds (`fpga::Remote::Lease`), takes
 the channels one after the other through `fpga::WAVEFORM` and gives the
-capture back. `src/reduce.rs` makes the buckets of `WAV:POIN` and
+capture back. The lease ends by itself after 500 ms; the second channel
+is sent only if its `Waveform::sequence` is that of the first. `src/reduce.rs` makes the buckets of `WAV:POIN` and
 `WAV:ENV?` while they are sent, 256 bytes at a time, so these take no RAM
 for the points either. `WAV:MEAS?` and `MEAS:ITEM?` run `measure::measure` over
 the points in `fpga::WAVEFORM`, which have the correction; the screen

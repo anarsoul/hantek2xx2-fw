@@ -991,10 +991,9 @@ impl Scpi {
     /// greatest of `envelope` buckets at the most. Its number, if it was
     /// sent.
     async fn frame(&mut self, envelope: Option<usize>) -> Result<u32, i16> {
-        let sequence = fpga::status().sequence;
         let mut head: Out<160> = Out::new();
-        // What the first channel was sent with.
-        let mut sent: Option<Reduction> = None;
+        // What the first channel was sent with, and of which capture.
+        let mut sent: Option<(Reduction, u32)> = None;
         let mut channels = [false; 2];
         for channel in 0..2 {
             if sent.is_some() && !channels[channel] {
@@ -1020,7 +1019,7 @@ impl Scpi {
                 // lines of all channels come first.
                 channels = waveform.settings.channels.map(|c| c.on);
                 let count = channels.iter().filter(|&&on| on).count();
-                let _ = writeln!(head, "{},{}", sequence, count);
+                let _ = writeln!(head, "{},{}", waveform.sequence, count);
                 for other in (0..2).filter(|&ch| channels[ch]) {
                     let _ = write!(head, "CHAN{},", other + 1);
                     let (settings, trigger) = (&waveform.settings, waveform.trigger);
@@ -1032,17 +1031,19 @@ impl Scpi {
                 self.out.flush().await;
                 head.flush().await;
                 send(&waveform.samples, &points).await;
-                sent = Some(points);
+                sent = Some((points, waveform.sequence));
                 continue;
             };
             match found {
-                Ok((waveform, points)) if points == *first => {
+                Ok((waveform, points)) if points == first.0 && waveform.sequence == first.1 => {
                     send(&waveform.samples, &points).await;
                 }
                 // Gone since the first channel was sent: a key changed a
-                // setting. The block has its length.
+                // setting, or the host took so long that `fpga::LEASE`
+                // ended and another capture was read. The block has its
+                // length.
                 _ => {
-                    let mut left = first.bytes();
+                    let mut left = first.0.bytes();
                     while left > 0 {
                         let n = left.min(64);
                         usb::reply(&[0; 64][..n]).await;
@@ -1053,7 +1054,7 @@ impl Scpi {
                 }
             }
         }
-        Ok(sequence)
+        sent.map(|(_, sequence)| sequence).ok_or(NO_DATA)
     }
 
     /// Measures the points of a channel of the capture that is held:

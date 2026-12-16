@@ -122,7 +122,10 @@ const START_HEARD: Duration = Duration::from_millis(20);
 const TRIGGER_HYSTERESIS: u8 = 10;
 /// The longest `Remote::Lease` keeps a capture: one that is not taken
 /// back, as when the host went away in the middle of a frame, ends by
-/// itself.
+/// itself. A frame takes a few milliseconds; one sent to a host so slow
+/// that a new capture was read meanwhile is not mixed of two: the
+/// `Waveform` of each channel has the number of its capture, which
+/// `scpi` compares.
 const LEASE: Duration = Duration::from_millis(500);
 /// The trigger level is this far from the middle of the screen at most,
 /// in counts of the screen, 25 to a division: four divisions, as in the
@@ -1206,6 +1209,8 @@ pub struct Waveform {
     pub points: usize,
     /// What the capture was taken with.
     pub settings: Settings,
+    /// The number of the capture, as `Status::sequence` counts them.
+    pub sequence: u32,
     /// Which of the samples the trigger is, were the first one 0. Past
     /// the last one in the roll, which has no trigger; negative if the
     /// samples before the trigger are not there.
@@ -1217,6 +1222,7 @@ pub static WAVEFORM: AsyncMutex<CriticalSectionRawMutex, Waveform> = AsyncMutex:
     samples: [0; DEPTH],
     points: 0,
     settings: Settings::START,
+    sequence: 0,
     trigger: 0,
 });
 
@@ -2313,12 +2319,14 @@ impl Fpga {
     }
 
     /// Copies the samples of a channel of `capture`, which `samples`
-    /// holds, into `WAVEFORM`: as the screen has them, or, if `as_read`,
-    /// the bytes of the FPGA without any correction.
+    /// holds and which is numbered `sequence`, into `WAVEFORM`: as the
+    /// screen has them, or, if `as_read`, the bytes of the FPGA without
+    /// any correction.
     fn waveform(
         &self,
         samples: &[u8; MEMORY],
         capture: Option<&Capture>,
+        sequence: u32,
         channel: usize,
         as_read: bool,
     ) -> Result<(), Refused> {
@@ -2339,6 +2347,7 @@ impl Fpga {
         }
         waveform.points = points;
         waveform.settings = *settings;
+        waveform.sequence = sequence;
         waveform.trigger = if settings.roll {
             points as i32
         } else {
@@ -2410,14 +2419,15 @@ impl Fpga {
     /// What there is so far of a capture that was triggered and is not
     /// complete, of a slow time base: the scan of the stock firmware.
     /// `None` if the FPGA does not say where it is, or there is too
-    /// little after the trigger yet.
+    /// little after the trigger yet: `samples` are as they were then.
+    /// `Some(None)` if what was read into `samples` is not a capture.
     ///
     /// Seen on a device: the write address begins at 0 with every start
     /// and counts pairs of bytes, the address of the trigger is the write
     /// address at the trigger, and the capture is complete `bak` samples
     /// after it. So the capture begins `pre` samples before the trigger
     /// and what is written of it is known.
-    fn partial(&mut self, samples: &mut [u8; MEMORY]) -> Option<Capture> {
+    fn partial(&mut self, samples: &mut [u8; MEMORY]) -> Option<Option<Capture>> {
         let pairs = MEMORY / 2;
         let valid = |address: u16| Some(usize::from(address)).filter(|&a| a <= pairs);
         let trigger = self.register16(REG_TRIGGER_ADDRESS).and_then(valid)?;
@@ -2432,7 +2442,7 @@ impl Fpga {
         if available < pre + EDGE_WINDOW {
             return None;
         }
-        self.capture_to(samples, end as u16, 0..available)
+        Some(self.capture_to(samples, end as u16, 0..available))
     }
 
     /// How many samples after the trigger the capture that is complete
@@ -2461,14 +2471,15 @@ impl Fpga {
     /// The newest samples of the roll mode, in which the FPGA writes
     /// into its ring without a trigger and without an end: the capture
     /// that would end where the FPGA writes now. `None` if the FPGA does
-    /// not say where that is, or there is next to nothing yet.
+    /// not say where that is, or there is next to nothing yet; `None`
+    /// and `Some(None)` as with `partial`.
     ///
     /// Seen on a device: the write address begins at 0 with the start,
     /// goes up with the sample rate and round the ring, and the bytes
     /// before it are the samples just taken. How many there are since
     /// the start is counted here, from one call to the next, which have
     /// to be closer than the ring is long: 3 s at the fastest roll.
-    fn rolling(&mut self, samples: &mut [u8; MEMORY]) -> Option<Capture> {
+    fn rolling(&mut self, samples: &mut [u8; MEMORY]) -> Option<Option<Capture>> {
         let pairs = MEMORY / 2;
         let written = self
             .register16(REG_END)
@@ -2481,7 +2492,7 @@ impl Fpga {
         if self.rolled < EDGE_WINDOW {
             return None;
         }
-        self.capture_to(samples, written as u16, DEPTH - self.rolled..DEPTH)
+        Some(self.capture_to(samples, written as u16, DEPTH - self.rolled..DEPTH))
     }
 
     /// Reads the capture that ends at `end`, in pairs of bytes, and looks
@@ -3416,7 +3427,7 @@ pub async fn task(pins: Pins) {
                             Ok(())
                         }
                         Remote::Waveform { channel, raw } => {
-                            fpga.waveform(&samples, held.as_ref(), channel, raw)
+                            fpga.waveform(&samples, held.as_ref(), sequence, channel, raw)
                         }
                         Remote::Lease(on) => {
                             leased = on.then(Instant::now);
@@ -3875,8 +3886,12 @@ pub async fn task(pins: Pins) {
             if shown.elapsed() >= SCAN_PERIOD {
                 shown = Instant::now();
                 status = fpga.status();
-                if let Some(capture) = fpga.rolling(&mut samples) {
-                    held = Some(capture);
+                let read = fpga.rolling(&mut samples);
+                if let Some(read) = read {
+                    // `samples` are not those of the capture held before.
+                    held = read;
+                }
+                if let Some(capture) = read.flatten() {
                     sequence = sequence.wrapping_add(1);
                     last = Some(capture);
                     heard = Instant::now();
@@ -3993,8 +4008,12 @@ pub async fn task(pins: Pins) {
                 let state_now = status.map_or(0, |s| s >> 2 & 7);
                 if slow && state_now >= STATE_TRIGGERED && shown.elapsed() >= SCAN_PERIOD {
                     shown = Instant::now();
-                    if let Some(capture) = fpga.partial(&mut samples) {
-                        held = Some(capture);
+                    let read = fpga.partial(&mut samples);
+                    if let Some(read) = read {
+                        // As in the roll above.
+                        held = read;
+                    }
+                    if let Some(capture) = read.flatten() {
                         sequence = sequence.wrapping_add(1);
                         last = Some(capture);
                         heard = Instant::now();
