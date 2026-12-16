@@ -11,6 +11,17 @@ tested. [PLAN.md](PLAN.md) lists what was not tried on a device and
 what is not done. [docs/](docs/README.md) describes the hardware and the
 stock firmware.
 
+## Disclaimer
+
+Use this firmware at your own risk. It is not made or supported by
+Hantek, and it was written from reverse engineering, not from Hantek's
+documents. Flashing it, or a fault in it, can damage the scope, make it
+unusable, erase its calibration or void its warranty. You are
+responsible for any damage to the scope or to anything connected to it.
+The author accepts no responsibility for any damage or loss. The
+firmware is provided without any warranty, as the
+[license](LICENSE) says.
+
 ## Features
 
 Oscilloscope:
