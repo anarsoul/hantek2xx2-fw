@@ -358,16 +358,6 @@ the rates. Not tried:
 
 Read from the code, none of it seen on a device. In the order to be done.
 
-- A remote command can be lost and `scpi` wait for its answer for
-  good. `auto_set` and `zero` in `fpga.rs` empty `fpga::COMMANDS` when
-  they end, to drop the keys pressed meanwhile; a `Command::Remote`
-  that came in then is dropped too, and `scpi::remote` waits for
-  `fpga::ANSWER` without a time limit, which opening the port anew does
-  not end. Likewise a `Suspend` of `dmm::task`: the multimeter is on
-  the screen and the scope runs. It takes the keys (`Auto`, or `Zero
-  calibration` in the settings list) while a program sends commands.
-  To do: drop only the keys of the scope, and answer every
-  `Command::Remote` (with `Refused::Conflict` if nothing else).
 - A host that stops taking the replies stops `scpi`, and what was left
   goes to the next program. In the `send` part of `usb::task` the
   write of a packet of `REPLIES` or `LOG`, and of the replies before a

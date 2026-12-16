@@ -974,6 +974,20 @@ pub enum Command {
     Generator(GeneratorSet),
 }
 
+impl Command {
+    /// Whether it is a key of the scope, which is dropped when it was
+    /// pressed while the zero calibration or the auto set ran. The rest
+    /// is done as ever: the remote control waits for the answer, the
+    /// multimeter for the scope to stand still, and the screen of the
+    /// generator follows what the task tells.
+    fn scope_key(&self) -> bool {
+        !matches!(
+            self,
+            Command::Remote(_) | Command::Suspend(_) | Command::Hold(_) | Command::Generator(_)
+        )
+    }
+}
+
 /// What is asked of the generator, by the keys and by the remote
 /// control.
 #[derive(Clone, Copy)]
@@ -2814,7 +2828,8 @@ async fn ask_generator(
 }
 
 /// Does the zero calibration and goes on as before: tells the screen
-/// that it runs and how it went, and drops the keys pressed meanwhile.
+/// that it runs and how it went. The keys pressed meanwhile are dropped
+/// by the caller, see `Command::scope_key`.
 async fn zero(fpga: &mut Fpga, samples: &mut [u8; MEMORY], running: bool) -> bool {
     EVENTS.send(Event::State(State::Calibrating)).await;
     let ok = fpga.calibrate_zero(samples).await;
@@ -2828,14 +2843,14 @@ async fn zero(fpga: &mut Fpga, samples: &mut [u8; MEMORY], running: bool) -> boo
         fpga.set_up().await;
         fpga.start();
     }
-    while COMMANDS.try_receive().is_ok() {}
     EVENTS.send(Event::Calibrated(ok)).await;
     ok
 }
 
 /// Does the auto set and runs, or goes on as before if it found no
-/// signal: tells the screen that it searches and what is set after it,
-/// and drops the keys pressed meanwhile.
+/// signal: tells the screen that it searches and what is set after it.
+/// The keys pressed meanwhile are dropped by the caller, see
+/// `Command::scope_key`.
 async fn auto_set(
     fpga: &mut Fpga,
     samples: &mut [u8; MEMORY],
@@ -2849,7 +2864,6 @@ async fn auto_set(
         *running = true;
     }
     run(fpga, led_run, led_stop, *running).await;
-    while COMMANDS.try_receive().is_ok() {}
     EVENTS.send(Event::Settings(fpga.settings)).await;
     EVENTS.send(Event::AutoSet(ok)).await;
     ok
@@ -3107,6 +3121,10 @@ pub async fn task(pins: Pins) {
     let mut force_once = false;
     // Since when `Remote::Lease` keeps it.
     let mut leased: Option<Instant> = None;
+    // How many of the commands that wait in `COMMANDS` came while the
+    // zero calibration or the auto set ran: of these the keys of the
+    // scope are dropped.
+    let mut stale = 0usize;
     // What the screen was told, and when.
     let mut state_sent = (State::Stopped, Instant::now());
     // When the last capture came, or a command.
@@ -3129,6 +3147,12 @@ pub async fn task(pins: Pins) {
 
         while let Ok(command) = COMMANDS.try_receive() {
             heard = Instant::now();
+            if stale > 0 {
+                stale -= 1;
+                if command.scope_key() {
+                    continue;
+                }
+            }
             // The keys of the scope are not for the multimeter nor for
             // the generator. The test signal is in the settings list,
             // which they have too.
@@ -3211,6 +3235,7 @@ pub async fn task(pins: Pins) {
                 }
                 Command::ZeroCalibration => {
                     zero(&mut fpga, &mut samples, running).await;
+                    stale = COMMANDS.len();
                     held = None;
                     heard = Instant::now();
                     state_sent.0 = State::Calibrating;
@@ -3224,6 +3249,7 @@ pub async fn task(pins: Pins) {
                         &mut running,
                     )
                     .await;
+                    stale = COMMANDS.len();
                     state = if running {
                         State::Waiting
                     } else {
@@ -3407,6 +3433,7 @@ pub async fn task(pins: Pins) {
                         }
                         Remote::ZeroCalibration => {
                             let ok = zero(&mut fpga, &mut samples, running).await;
+                            stale = COMMANDS.len();
                             held = None;
                             heard = Instant::now();
                             state_sent.0 = State::Calibrating;
@@ -3421,6 +3448,7 @@ pub async fn task(pins: Pins) {
                                 &mut running,
                             )
                             .await;
+                            stale = COMMANDS.len();
                             state = if running {
                                 State::Waiting
                             } else {
