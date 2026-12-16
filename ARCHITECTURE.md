@@ -12,11 +12,11 @@ How the code is put together, module by module. The rules that keep a device fro
 
 ## Console, power and battery
 
-- `src/console.rs`: `print!`/`println!` on USART1 (PA9, 115200), where the stock firmware and the bootloader print too. What is printed goes into a buffer of 2 KB that the interrupt of USART1 sends; interrupts are masked only for the copy, since USB cannot wait for a line. A full buffer makes the caller wait, so nothing is lost. `flush()` sends the rest with interrupts off; `power::off` and the fault handlers call it. A serial adapter on PA9 is the main debugging tool, and what is printed before a program opens the USB port is seen only there.
+- `src/console.rs`: `print!`/`println!` on USART1 (PA9, 115200), where the stock firmware and the bootloader print too. What is printed goes into a buffer of 2 KB that the interrupt of USART1 sends; interrupts are masked only for the copy, since USB cannot wait for a line. A full buffer makes the caller wait, so nothing is lost. `flush()` sends the rest with interrupts off, and gives up after about 250 ms, so that a USART that does not get ready cannot keep the device on; `power::off` and the fault handlers call it. A serial adapter on PA9 is the main debugging tool, and what is printed before a program opens the USB port is seen only there.
 
 - `src/power.rs`: the power key, `off()` and the reason of the last reset, printed at start. A press turns the device off once the key is let go; a hold of 3 s does it at once, from an executor that runs in the interrupt of the unused USART3 and so goes on when the main one hangs. Standby needs `DBG_STANDBY` clear, which embassy sets unless `enable_debug_during_sleep` is false, and no interrupt left pending.
 
-- `src/battery.rs`: the battery voltage once a second, ADC1 channel 15 against the internal reference, printed on the console when it changes, with its own few lines of ADC driver (see `docs/clones.md` for why); turns the device off below 3.1 V on battery power, 3 s after it had the screen say so. The threshold is a guess, see `docs/power.md`.
+- `src/battery.rs`: the battery voltage once a second, ADC1 channel 15 against the internal reference, printed on the console when it changes, with its own few lines of ADC driver (see `docs/clones.md` for why); turns the device off below 3.1 V on battery power, 3 s after it asked the screen to say so; a screen that has no room for the notice does not hold the power off up. The threshold is a guess, see `docs/power.md`.
 
 ## USB and the remote control
 

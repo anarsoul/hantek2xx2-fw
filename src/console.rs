@@ -26,6 +26,11 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 const BUFFER: usize = 2048;
 /// The longest piece printed at once; what is beyond is cut off.
 const PIECE: usize = 256;
+/// Turns of the loops in `flush` before it gives up: about 250 ms at
+/// least, a turn being a microsecond and more, where a full buffer takes
+/// 180 ms. A USART that never gets ready, which was not seen, would hold
+/// up the power off with it.
+const FLUSH_TURNS: u32 = 250_000;
 
 struct Ring {
     bytes: [u8; BUFFER],
@@ -103,14 +108,21 @@ fn send_one() {
 /// Sends what is in the buffer and waits until it is out: for before
 /// the device turns off, and for the fault handlers, whose own message
 /// is to come after what was printed before. Works with interrupts off.
+/// Gives up after `FLUSH_TURNS`, with what is left not sent.
 pub fn flush() {
     if !READY.load(Ordering::Relaxed) {
         return;
     }
-    while RING.lock(|ring| ring.try_borrow().is_ok_and(|r| r.len != 0)) {
+    let mut left = FLUSH_TURNS;
+    while left != 0 && RING.lock(|ring| ring.try_borrow().is_ok_and(|r| r.len != 0)) {
         send_one();
+        cortex_m::asm::delay(72);
+        left -= 1;
     }
-    while !pac::USART1.sr().read().tc() {}
+    while left != 0 && !pac::USART1.sr().read().tc() {
+        cortex_m::asm::delay(72);
+        left -= 1;
+    }
 }
 
 #[interrupt]

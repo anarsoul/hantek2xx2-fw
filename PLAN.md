@@ -368,11 +368,10 @@ had none repeated and no error. Not tried:
 Read from the code, none of it seen on a device. In the order to be done.
 
 - The power off for an empty battery is in `battery::task`, in the
-  main executor: with that one hung, the battery is drained, and
-  `EVENTS.send(Event::BatteryEmpty)` waits for room without a limit.
-  To do: `try_send` or a time limit there, so that the notice on the
-  screen is not needed for the power off; whether the check belongs to
-  the executor of the power key is to be weighed against its ADC.
+  main executor: with that one hung, the battery is drained. It no
+  longer waits for the screen to take the notice, and `console::flush`
+  gives up after about 250 ms. Whether the check belongs to the
+  executor of the power key is to be weighed against its ADC.
 - `Lcd::blit` is a safe function whose bytes the DMA reads after it
   returns: right with the callers there are, not made so by its type.
   (`usb::reply_block` waits for the task when it is dropped, `Taken`.)
