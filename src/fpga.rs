@@ -2898,7 +2898,9 @@ fn to_trace(
     };
     SCREEN.lock(|screen| {
         let screen = &mut *screen.borrow_mut();
-        let number = screen.capture.map_or(0, |(number, _)| number.wrapping_add(1));
+        let number = screen
+            .capture
+            .map_or(0, |(number, _)| number.wrapping_add(1));
         screen.capture = Some((number, *capture));
         let picture = &mut screen.picture;
         if xy {

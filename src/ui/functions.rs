@@ -115,7 +115,15 @@ impl Chooser {
             fill(lcd, area, BACKGROUND);
             let text = |lcd: &mut Lcd, (x, y), text: &str| {
                 let label = Label::of(format_args!("{}", text));
-                draw_label(lcd, (x, y), label.len(), &label, false, TEXT_DIM, BACKGROUND);
+                draw_label(
+                    lcd,
+                    (x, y),
+                    label.len(),
+                    &label,
+                    false,
+                    TEXT_DIM,
+                    BACKGROUND,
+                );
             };
             text(lcd, (LEFT, TITLE_TOP), "Choose a function");
             for (name, top) in INPUTS {

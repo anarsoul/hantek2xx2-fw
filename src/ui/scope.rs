@@ -565,7 +565,12 @@ impl Afterglow {
         let Some(rows) = self.rows.get_mut(column) else {
             return;
         };
-        for (n, byte) in rows.iter_mut().enumerate().take(bottom / 8 + 1).skip(top / 8) {
+        for (n, byte) in rows
+            .iter_mut()
+            .enumerate()
+            .take(bottom / 8 + 1)
+            .skip(top / 8)
+        {
             // The bits of this byte from `top` to `bottom`.
             let from = top.saturating_sub(n * 8).min(7);
             let to = (bottom - n * 8).min(7);
@@ -703,8 +708,8 @@ impl Scope {
         let marks = Marks::of(settings, front);
         // The figure is in any strip: all of them if it is another, and
         // so if the traces come after a figure.
-        let figure_changed = new.is_figure() != self.shown.is_figure()
-            || (settings.xy && new != self.shown);
+        let figure_changed =
+            new.is_figure() != self.shown.is_figure() || (settings.xy && new != self.shown);
         if settings.xy {
             self.shown = new;
         } else if self.shown.is_figure() {
@@ -752,18 +757,13 @@ impl Scope {
                 .iter()
                 .flatten()
                 .any(|&(left, width, ..)| x < left + width && x + strip::WIDTH > left);
-            let of_cursor = x_changed
-                && (was.has_x(x, strip::WIDTH) || overlay.has_x(x, strip::WIDTH));
+            let of_cursor =
+                x_changed && (was.has_x(x, strip::WIDTH) || overlay.has_x(x, strip::WIDTH));
             let of_readout = readouts
                 .iter()
                 .flatten()
                 .any(|&(left, width, ..)| x < left + width && x + strip::WIDTH > left);
-            if (same || settings.xy)
-                && !all
-                && !of_box
-                && !of_message
-                && !of_cursor
-                && !of_readout
+            if (same || settings.xy) && !all && !of_box && !of_message && !of_cursor && !of_readout
             {
                 continue;
             }

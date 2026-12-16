@@ -421,10 +421,7 @@ fn test_signal(hz: u32) -> Label {
 /// The function keys `F1` to `F4`: the label of each and what a press
 /// does, by what the keys act on. A label without a command only shows
 /// a value. None with the settings list open.
-fn function_keys(
-    focus: Focus,
-    settings: &fpga::Settings,
-) -> [Option<(Cell, Option<Command>)>; 4] {
+fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Option<Command>)>; 4] {
     let cell = |name, value: &str, colour, command| {
         let value = Label::of(format_args!("{}", value));
         Some((
