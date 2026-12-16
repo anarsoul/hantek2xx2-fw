@@ -367,12 +367,6 @@ had none repeated and no error. Not tried:
 
 Read from the code, none of it seen on a device. In the order to be done.
 
-- `*OPC?` is ended by a line only if that line was not read yet:
-  `scpi::task` reads up to 64 bytes and executes the lines one after the
-  other, and `Scpi::wait` looks only at `usb::RECEIVED`. A `STOP` that
-  came in the same packet as `SING` and `*OPC?` is already out of the
-  pipe and does not end the wait. To do: tell `wait` about the bytes that
-  were read and not executed yet.
 - The measurements on the screen leave out the correction of the
   interleaved samples (`Fpga::capture_to`: "What is added to every
   second sample ... is left out"), which the trace and `WAV:DATA?` have.

@@ -827,6 +827,9 @@ struct Scpi {
     ese: u8,
     /// A reply was written for the line that is executed.
     replied: bool,
+    /// The host sent more after the line that is executed, read from
+    /// `usb::RECEIVED` with it and not executed yet.
+    unread: bool,
     out: Out,
     /// What `WAV:PRE?` and `WAV:DATA?` give: the channel, and the first
     /// and the last point, counted from 1.
@@ -852,6 +855,7 @@ impl Scpi {
             esr: 0,
             ese: 0,
             replied: false,
+            unread: false,
             out: Out::new(),
             frame_sent: None,
             wave_source: 0,
@@ -899,7 +903,10 @@ impl Scpi {
     /// the host opened the port anew, or, with `heard`, sent something
     /// meanwhile, a `STOP` for one: the way out if no trigger comes.
     /// That is for `*OPC?`, whose reply the host waits for; what
-    /// follows `*OPC` and `*WAI` is what they are to hold back.
+    /// follows `*OPC` and `*WAI` is what they are to hold back. What was
+    /// sent counts whether it is still in `usb::RECEIVED` or was read
+    /// with the line of `*OPC?` (`unread`): which of the two depends
+    /// only on how the bytes came in packets.
     async fn wait(&self, heard: bool) -> bool {
         let session = usb::session();
         loop {
@@ -908,7 +915,8 @@ impl Scpi {
             if !(status.running && single) {
                 return true;
             }
-            if usb::session() != session || heard && !usb::RECEIVED.is_empty() {
+            let sent = self.unread || !usb::RECEIVED.is_empty();
+            if usb::session() != session || heard && sent {
                 return false;
             }
             Timer::after(WAIT_PERIOD).await;
@@ -2145,7 +2153,7 @@ pub async fn task() {
         // Replies to these bytes go to the program that sent them, or
         // nowhere.
         usb::begin_reply(session);
-        for &b in &bytes[..n] {
+        for (i, &b) in bytes[..n].iter().enumerate() {
             if b != b'\n' {
                 if len < LINE {
                     line[len] = b;
@@ -2155,6 +2163,7 @@ pub async fn task() {
                 }
                 continue;
             }
+            scpi.unread = i + 1 < n;
             if too_long {
                 scpi.error(TOO_MUCH_DATA);
             } else {
