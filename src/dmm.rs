@@ -535,8 +535,18 @@ pub enum Command {
     ResetStatistics,
 }
 
-pub static COMMANDS: Channel<CriticalSectionRawMutex, Command, 2> = Channel::new();
-/// Set when a command is done. One asks at a time.
+/// A command and who sent it.
+pub struct Request {
+    pub command: Command,
+    /// Sent by `scpi`, which waits for `ANSWER`. The keys do not wait:
+    /// were their commands answered too, one of them that was done
+    /// while `scpi` waited would end the wait before its own command.
+    pub remote: bool,
+}
+
+pub static COMMANDS: Channel<CriticalSectionRawMutex, Request, 2> = Channel::new();
+/// Set when a command of `scpi` is done, and not for those of the keys.
+/// One asks at a time.
 pub static ANSWER: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 /// What the multimeter is set to and what it shows, for the remote
@@ -878,6 +888,14 @@ impl Dmm {
         self.set_function().await;
     }
 
+    /// Does a request, and answers it if `scpi` waits for it.
+    async fn request(&mut self, request: Request) {
+        self.command(request.command).await;
+        if request.remote {
+            ANSWER.signal(());
+        }
+    }
+
     async fn command(&mut self, command: Command) {
         match command {
             Command::On(true) if !self.on => {
@@ -1050,16 +1068,12 @@ pub async fn task(pins: Pins) {
     }
     loop {
         if !dmm.on {
-            let command = COMMANDS.receive().await;
-            dmm.command(command).await;
-            ANSWER.signal(());
+            let request = COMMANDS.receive().await;
+            dmm.request(request).await;
             continue;
         }
         match select(COMMANDS.receive(), with_timeout(SILENCE, FRAMES.wait())).await {
-            Either::First(command) => {
-                dmm.command(command).await;
-                ANSWER.signal(());
-            }
+            Either::First(request) => dmm.request(request).await,
             Either::Second(Ok(frame)) => dmm.frame(frame),
             Either::Second(Err(_)) => dmm.silent().await,
         }

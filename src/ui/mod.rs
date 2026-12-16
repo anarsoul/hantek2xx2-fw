@@ -1675,7 +1675,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         meter_view.chosen = None;
                         draw_bars(&mut lcd, &mut bars, &view, &settings);
                     }
-                    let _ = dmm::COMMANDS.try_send(dmm::Command::On(name == "DMM"));
+                    let _ = dmm::COMMANDS.try_send(dmm::Request {
+                        command: dmm::Command::On(name == "DMM"),
+                        remote: false,
+                    });
                     if name != "DMM" {
                         let mode = GeneratorSet::Mode(name == "AWG");
                         let _ = fpga::COMMANDS.try_send(Command::Generator(mode));
@@ -1775,7 +1778,11 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     // Lost if two are waiting already: a function takes
                     // a second to be set.
                     if let Some(command) = command {
-                        let _ = dmm::COMMANDS.try_send(command);
+                        let request = dmm::Request {
+                            command,
+                            remote: false,
+                        };
+                        let _ = dmm::COMMANDS.try_send(request);
                     }
                     if name != "Menu" {
                         continue;

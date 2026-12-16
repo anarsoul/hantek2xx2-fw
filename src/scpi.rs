@@ -751,10 +751,15 @@ async fn remote(remote: Remote) -> Result<(), i16> {
 }
 
 /// Has `dmm::task` do something, and waits for it: a function takes up
-/// to 2 s to be set.
+/// to 2 s to be set. A command of the keys before it is done first and
+/// does not end the wait.
 async fn meter(command: dmm::Command) {
     dmm::ANSWER.reset();
-    dmm::COMMANDS.send(command).await;
+    let request = dmm::Request {
+        command,
+        remote: true,
+    };
+    dmm::COMMANDS.send(request).await;
     dmm::ANSWER.wait().await;
 }
 

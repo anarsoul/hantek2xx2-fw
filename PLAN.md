@@ -367,11 +367,6 @@ had none repeated and no error. Not tried:
 
 Read from the code, none of it seen on a device. In the order to be done.
 
-- `dmm::ANSWER` is one for every command, of the keys as of `scpi`: a
-  function set with the keys, which takes a second, wakes `scpi::meter`
-  before its own command was done, and a query right after it reads
-  the old state. To do: answer only the commands of `scpi`, as
-  `fpga::Command::Remote` is.
 - `*OPC?` is ended by a line only if that line was not read yet:
   `scpi::task` reads up to 64 bytes and executes the lines one after the
   other, and `Scpi::wait` looks only at `usb::RECEIVED`. A `STOP` that
