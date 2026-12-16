@@ -368,7 +368,81 @@ From the review of 2026-12-15, built and not run:
 - A flasher of our own for Linux, Windows and macOS, in place of
   dfu-util and of DfuSe Demo: a command line and a window (egui) on
   nusb, which writes the `.dfu` file to `0483:df11` and checks the
-  addresses as `tools/mkdfu.py` does.
+  addresses as `tools/mkdfu.py` does. How it is to be made:
+  - Where: a Cargo workspace of its own in `flasher/`, the firmware
+    staying one package at the top. `flasher/.cargo/config.toml` sets
+    `build.target = "host-tuple"`, as the one at the top would build
+    for `thumbv7m`, and `+crt-static` for MSVC, as rusty6022 does;
+    `flasher/rust-toolchain.toml` is stable without `thumbv7m`. Three
+    crates: `flasher/dfu`, the library (DfuSe on nusb, the `.dfu`
+    file, what may be written where), tested with `cargo test`;
+    `flasher/cli`, the program `hantek-flash`; `flasher/gui`, the
+    window `hantek-flash-gui` on eframe and wgpu.
+  - The device: `0483:df11`, interface 0, alternate setting 0. The
+    layout of the flash is read from the name of that setting
+    (`@Internal Flash  /0x08000000/06*002Ka,250*002Kg`), not taken as
+    a constant, since a clone may have another size; the transfer
+    size from the DFU functional descriptor (1024). DNLOAD, UPLOAD,
+    GETSTATUS, CLRSTATUS, ABORT; the commands of DfuSe `0x21` (set
+    the address) and `0x41` (erase a page); leaving DFU mode by the
+    address `0x08005000` and a DNLOAD of length 0. See "The
+    bootloader as a USB device" in `docs/bootloader.md`.
+  - What may be written, checked in one place of the library: no
+    write and no erase below `0x08005000`, the bootloader, in any
+    mode.
+  - Writing a firmware, from a `.dfu` or a plain `.bin` file: every
+    element within `0x08005000..0x0804b000` and starting on a page;
+    the CRC of the suffix right; one target, for alternate setting 0;
+    vendor `0483`, product `df11` or `0000`, which Hantek's own files
+    have, so that the stock firmware is written too. The pages are
+    read back and compared after the write; then the device leaves
+    DFU mode, unless `--no-leave` is given.
+  - A backup: the whole flash, `0x08000000` and the size of the
+    layout (512 KB), read twice, and the file, a plain `.bin`, written
+    only if both reads are the same.
+  - A restore: a file of exactly the size of the flash. Written from
+    `0x08005000` to the end, never the bootloader; a bootloader in the
+    file that is not the one in the device is told as a warning, not
+    written. The device is read first, and only the pages that differ
+    are erased and written (a page of only `0xff` is only erased),
+    then compared. So the data of the stock firmware
+    (`0x0804b000..`) and the copy of the calibration at `0x0806f000`
+    come back too, which is the way back to the stock firmware.
+  - The command line: `hantek-flash list`, `backup FILE`, `restore
+    FILE`, `flash FILE.dfu|FILE.bin [--no-leave]`, `leave`, with the
+    progress. More than one device in DFU mode is refused unless one
+    is chosen with `--device bus:address`.
+  - Leaving DFU mode without writing (`hantek-flash leave`, "Start the
+    firmware" in the window): the first word at `0x08005000` is read
+    and checked as the bootloader does (step 6 of "What it does at
+    power-on" in `docs/bootloader.md`); with no firmware there the
+    device is left in DFU mode and the user told so.
+  - The window: set up as in rusty6022: `windows_subsystem =
+    "windows"`, on Windows the adapter taken by rank (Direct3D 12,
+    then OpenGL, then Vulkan, `windows_adapter` of
+    `rusty6022_gui/src/main.rs`), a software adapter when wgpu fails.
+    The device looked for once a second ("Hold F1 while turning the
+    device on" or what was found); four buttons, with rfd's dialogs,
+    "Back up the flash", "Restore a backup", "Write firmware", and
+    "Start the firmware", which leaves DFU mode without writing; a
+    question before anything is written; a progress bar and a log.
+    The work in a thread of its own, the progress through a channel.
+  - Drivers: nusb on Windows needs WinUSB, and the bootloader has no
+    Microsoft OS descriptors: WinUSB is put on `0483:df11` once with
+    Zadig, in place of STTub30 where DfuSe Demo installed that. A
+    udev rule for Linux, `flasher/60-hantek2xx2-dfu.rules`. Nothing
+    on macOS.
+  - In the same commit: a job in `.github/workflows/build.yml` (fmt,
+    clippy with warnings as errors, `cargo test`, builds for Linux,
+    Windows and macOS, their artifacts); "Flashing" in README.md with
+    the flasher first (a backup, then the firmware), dfu-util as the
+    other way, Zadig and the udev rule; `flasher/` in ARCHITECTURE.md;
+    its commands in AGENTS.md; this entry moved to "Not tried on a
+    device".
+  - Tests: the `.dfu` file (CRC, the limits, a stock file with product
+    0) and which pages a restore writes. `tools/flash.sh`, which
+    `cargo run` uses, stays on dfu-util until the flasher was run on a
+    device.
 - Worth doing, not needed: the auto power off and the backlight timer
   of the stock firmware; an empty battery seen once, since 3.1 V is a
   guess (`docs/power.md`).
