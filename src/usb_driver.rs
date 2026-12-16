@@ -30,6 +30,7 @@
 //!   interrupt.
 //! - The peripheral is never suspended: the stock handler (`0x0803e4d8`)
 //!   knows the transfer and the reset interrupt and nothing else.
+//! - An endpoint other than 0 has one direction, see `available`.
 //!
 //! Control, bulk and interrupt endpoints only; nothing isochronous.
 
@@ -387,8 +388,15 @@ impl<'d> Driver<'d> {
         addr
     }
 
+    /// Whether endpoint `index` can take `dir`. Only endpoint 0 has both
+    /// directions in its register; every other endpoint has one, so
+    /// that what the driver writes for one direction never meets a
+    /// packet of the other. Seen on a device of kind 3 with bulk IN and
+    /// OUT in one register: after the host wrote while the device
+    /// answered, every IN transaction failed (`-71` on Linux) with the
+    /// register showing a packet waiting, until the cable was pulled.
     fn available(&self, index: usize, ep_type: EndpointType, dir: Direction) -> bool {
-        if index == 0 && ep_type != EndpointType::Control {
+        if (index == 0) != (ep_type == EndpointType::Control) {
             return false;
         }
         let Some(ep) = self.alloc.get(index) else {
@@ -398,7 +406,8 @@ impl<'d> Driver<'d> {
             Direction::Out => ep.used_out,
             Direction::In => ep.used_in,
         };
-        !(ep.used_out || ep.used_in) || (ep.ep_type == ep_type && !used_dir)
+        let free = !(ep.used_out || ep.used_in);
+        free || (index == 0 && !used_dir)
     }
 
     fn alloc_endpoint<D: Dir>(

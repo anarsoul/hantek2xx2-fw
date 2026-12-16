@@ -175,6 +175,23 @@ Kind 3, with this firmware:
   - embassy's driver reads a SETUP packet again and again, without
     waiting, when its length is not 8; seen as a hang of everything
     below the task of USB. Not a matter of the chip.
+  - With the bulk IN and OUT endpoints of the serial port in one
+    endpoint register (endpoint 2 both ways), the IN direction stopped
+    for good after the host wrote 420 bytes while the device answered:
+    every IN transaction from then on ended with a transaction error
+    (`-71` in usbmon on an xHCI host, 752 in a row), while `EP2R` read
+    `2032`, a packet of 47 bytes VALID towards the host, and its
+    buffer descriptor was right. Only a bus reset (the cable pulled
+    out and in) ended it. Seen three times out of three within two
+    minutes of a test that does this. With IN on endpoint 3 and OUT on
+    endpoint 2 the same test ran 15 minutes, 200 sessions, with no
+    error. Whether the chip or the driver's writes to the shared
+    register are to blame was not found; the driver gives every
+    endpoint but 0 one direction since. The stock firmware never had
+    both in one register: its configuration descriptor (C, at
+    `0x0803fb52` in the 2C72 dump) has bulk IN on `0x81` and bulk OUT
+    on `0x02`. ST's virtual COM port example keeps them apart too.
+    Neither ST nor Hangshun was found to say anything of it.
 - The stock firmware never suspends the USB peripheral: its interrupt
   handler (`0x0803e4d8`) knows `CTR` and `RESET` only, and clears `RESET`
   by writing `0000fbff` to `ISTR`.

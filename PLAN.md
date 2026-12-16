@@ -370,15 +370,13 @@ then read captures while the block went out. Not tried:
 - Whether a key ever came between the reads of the two channels of a
   frame in the runs above, so that the next capture was read
   (`FRAME_TRIES`): nothing tells it from the host.
-- The SCPI task hangs, seen twice on a 2C72, and once with debug output:
-  after the stall above (70 `*IDN?` left unread before `WAV:FRAM?`)
-  had run for a while, mostly right after other sessions with
-  `SYST:REM ON`, the task stopped in the middle of the `*IDN?` lines,
-  after a frame was sent whole and its lease released. A new session
-  gets no reply either; the USB task still sees the port opened and
-  closed, the screen and the keys work. Pulling the cable out and in
-  ends it. Not looked into yet; whether the firmware before the frames
-  were read into RAM has it too is not known.
+- A packet that the host never takes: `put` in `src/usb.rs` gives up
+  the write after `REPLY_PATIENCE`, but the packet that was put into the
+  endpoint before stays VALID, and every packet after it waits for it.
+  Seen when IN stopped for good (the hang of the SCPI task, see
+  "Seen on a device" in `docs/clones.md`, since fixed). Putting the
+  endpoint to NAK when a packet is given up would let the next ones
+  through; not done, nothing makes it happen now.
 - A read of the roll or of a slow acquisition that is dropped
   (`capture_to` gives `None`) leaves no capture held, since `samples`
   were written over; before, the one of before stayed held over them.
