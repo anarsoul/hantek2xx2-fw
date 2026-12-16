@@ -11,7 +11,7 @@ An open firmware, in Rust on embassy, for the Hantek 2C42, 2C72, 2D42 and 2D72 h
 The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo commands cross-compile.
 
 - `cargo build --release`, `cargo clippy --release`.
-- `cargo run --release`: build and flash with `tools/flash.sh` (dfu-util, `0483:df11`, to `0x08005000`). The device has to be in DFU mode first: hold F1 while turning it on. Ask the user; never flash without them knowing.
+- `cargo run --release`: build and flash with `tools/flash.sh` (the flasher of `flasher/`, `hantek-flash flash`, `0483:df11`, to `0x08005000`; `HANTEK_FLASH` names a built one). The device has to be in DFU mode first: hold F1 while turning it on. Ask the user; never flash without them knowing.
 - `tools/build-dfu.sh`: pack `target/hantek2xx2-fw.dfu` (DfuSe format).
 - `tools/size.sh`: section sizes and the RAM left for the stack; fails below `least` in it.
 - `tools/stack.py`: goes through the screens of a running device and prints the stack used after each step, for `least` in `tools/size.sh`; turn the device on anew first.

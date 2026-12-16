@@ -7,24 +7,20 @@ seen on a device, and write what was seen where it belongs in `docs/`.
 ## Not tried on a device
 
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`) was
-run on Linux with a 2C72 (2026-12-15): `list`; `backup`, the same file
-as dfu-util's upload of the whole flash; `flash` of this firmware's
-`.dfu` over a build before it, which read 118 pages, wrote 1, checked
-it and asked for the start without an error, 1.4 s in all. On the
-computer only: the tests (the `.dfu` file, the limits, a model of the
-flash), `hantek-flash check` with Hantek's `HantekHTX2021090901.dfu`,
-the window opened. Not tried:
+run on Linux with a 2C72 (2026-12-15), the command line and the window:
+`list`; `backup`, the same file as dfu-util's upload of the whole flash;
+`flash` of Hantek's `HantekHTX2021090901.dfu` over this firmware (118
+pages of 121 written) and of this firmware back over it (118 of 118),
+50 s each, written and checked; both started after the write. Not
+tried:
 
-- A write of many pages, and how long it takes: the blocks of a page
-  after its erase without a set address were seen for one page only.
 - A second write of the same firmware, which is to write nothing.
-- `restore`; `leave` by itself and its refusal with no firmware; the
-  window with a device.
+- `restore`; `leave` by itself and its refusal with no firmware.
 - Windows with WinUSB put on by Zadig, and macOS; the builds of
-  Windows and macOS in CI.
+  Windows and macOS in CI, and `Hantek Flasher.app`.
 - The window on Windows with Direct3D 12, and the software adapter.
-- `tools/flash.sh`, which `cargo run` uses, is on dfu-util still: to be
-  moved to `hantek-flash flash`.
+- `tools/flash.sh` with the flasher, `cargo run --release`: run with
+  `check` in place of `flash` only.
 
 The commands for zoyi_gui (`*ESE`, `SYST:CAP?`, `SYST:DMM:RES?`,
 `SYST:DMM:STAT?`) were run on a 2C72 with nothing at the inputs of the

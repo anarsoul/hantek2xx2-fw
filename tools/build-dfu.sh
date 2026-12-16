@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds the firmware and packs it into a .dfu file for Hantek's
-# bootloader: for ST's DfuSe Demo, or
+# bootloader: for the flasher of flasher/, ST's DfuSe Demo, or
 #
+#     hantek-flash flash target/hantek2xx2-fw.dfu
 #     dfu-util -a 0 -D target/hantek2xx2-fw.dfu
 #
 # The device has to be in DFU mode: hold F1 while turning it on.

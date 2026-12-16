@@ -2,6 +2,7 @@
 target = "thumbv7m-none-eabi"
 
 [target.thumbv7m-none-eabi]
-# `cargo run --release` writes the image through Hantek's bootloader:
+# `cargo run --release` writes the image through Hantek's bootloader with
+# the flasher of flasher/:
 # hold F1 while turning the device on to enter DFU mode.
 runner = "tools/flash.sh"

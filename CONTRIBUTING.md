@@ -61,8 +61,9 @@ power pin. In short:
 ## Working on it
 
 `rust-toolchain.toml` names the toolchain and the target, and rustup
-installs them on the first build. Flashing needs `dfu-util`; the scripts
-need `python3` and `arm-none-eabi-objcopy` or `rust-objcopy`.
+installs them on the first build. Flashing builds the flasher of
+`flasher/` on the first run; the scripts need `python3` and
+`arm-none-eabi-objcopy` or `rust-objcopy`.
 
     cargo run --release
 

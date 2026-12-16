@@ -135,12 +135,20 @@ jobs:
           - name: x86_64-linux
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+          # A runner of ARM64, of the same Ubuntu: nothing cross-compiled.
+          - name: aarch64-linux
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
           - name: x86_64-windows
             os: windows-latest
             target: x86_64-pc-windows-msvc
           - name: aarch64-macos
             os: macos-latest
             target: aarch64-apple-darwin
+          # Cross-compiled on the ARM runner.
+          - name: x86_64-macos
+            os: macos-latest
+            target: x86_64-apple-darwin
     defaults:
       run:
         shell: bash
@@ -164,21 +172,37 @@ jobs:
       - name: Build
         run: cargo build --release --locked --workspace --target ${{ matrix.target }}
 
-      # A tarball keeps the executable bit, which an artifact does not.
+      # Linux: a tarball, which keeps the executable bit an artifact does
+      # not, with the udev rule. Windows: the two .exe as they are, nothing
+      # to install. macOS: the window as an application, "Hantek
+      # Flasher.app" (a bare program opened from Finder opens in
+      # Terminal), signed ad hoc as a whole, as Apple silicon refuses a
+      # bundle whose seal does not match; with hantek-flash beside it, in
+      # a zip, which keeps both.
       - name: Collect the files
         id: files
         run: |
           tag=$(git describe --tags --always --abbrev=7)
+          name="hantek-flash-$tag-${{ matrix.name }}"
           release="target/${{ matrix.target }}/release"
           mkdir out
           if [ "$RUNNER_OS" = Windows ]; then
             cp "$release/hantek-flash.exe" "$release/hantek-flash-gui.exe" out/
+          elif [ "$RUNNER_OS" = macOS ]; then
+            app="bundle/$name/Hantek Flasher.app"
+            mkdir -p "$app/Contents/MacOS"
+            cp "$release/hantek-flash-gui" "$app/Contents/MacOS/"
+            version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+            sed "s/VERSION/$version/" gui/macos/Info.plist > "$app/Contents/Info.plist"
+            plutil -lint "$app/Contents/Info.plist"
+            codesign --force --sign - "$app"
+            codesign --verify --strict --verbose=2 "$app"
+            cp "$release/hantek-flash" "bundle/$name/"
+            (cd bundle && ditto -c -k --keepParent "$name" "../out/$name.zip")
           else
-            tar czf "out/hantek-flash-$tag-${{ matrix.name }}.tar.gz" \
-              -C "$release" hantek-flash hantek-flash-gui
-          fi
-          if [ "$RUNNER_OS" = Linux ]; then
-            cp 60-hantek2xx2-dfu.rules out/
+            mkdir "$name"
+            cp "$release/hantek-flash" "$release/hantek-flash-gui" 60-hantek2xx2-dfu.rules "$name/"
+            tar czf "out/$name.tar.gz" "$name"
           fi
           ls -l out
           echo "tag=$tag" >> "$GITHUB_OUTPUT"

@@ -89,8 +89,18 @@ It then shows up on USB as `0483:df11`, and the screen stays dark.
 
 `flasher/` has a flasher of this project for Linux, Windows and macOS:
 `hantek-flash` on the command line and `hantek-flash-gui` in a window.
-GitHub Actions builds both for each system (the `hantek-flash-*`
-artifacts of a run), or build them yourself:
+GitHub Actions builds both for each system: open a run under "Actions"
+and download the `hantek-flash-*` artifact of your system. Nothing has
+to be installed:
+
+- Linux (x86_64, aarch64): a `.tar.gz` with both programs and the udev
+  rule.
+- Windows (x86_64): `hantek-flash.exe` and `hantek-flash-gui.exe`.
+- macOS (Apple silicon, Intel): a `.zip` with `Hantek Flasher.app`, the
+  window, and `hantek-flash`. The application is not signed by a
+  developer: open it the first time with right click, `Open`.
+
+Or build them yourself:
 
     cd flasher
     cargo build --release
@@ -116,9 +126,14 @@ flasher reads it twice and saves it only if both reads are the same:
 
 Then write the firmware. The flasher writes the pages that do not hold
 it already, reads them back, and the device leaves DFU mode and starts it
-(`--no-leave` to stay in DFU mode):
+(`--no-leave` to stay in DFU mode). A write of the whole firmware takes
+about 50 s:
 
     hantek-flash flash hantek2xx2-fw.dfu
+
+From the source, `cargo run --release` builds the firmware and writes
+it the same way (`tools/flash.sh`): it builds the flasher from
+`flasher/` on the first run, or takes the one that `HANTEK_FLASH` names.
 
 It takes the `.dfu` file or the plain `.bin` image, and refuses one that
 reaches outside `0x08005000..0x0804b000`. `hantek-flash check FILE` says
@@ -132,8 +147,9 @@ either, which writes a backup back from `0x08005000` to the end.
 
 ### With dfu-util
 
-Needs `dfu-util` and `arm-none-eabi-objcopy` (or `rust-objcopy` from
-cargo-binutils).
+Needs `dfu-util`, and `arm-none-eabi-objcopy` (or `rust-objcopy` from
+cargo-binutils) for the plain image. dfu-util checks no address: what it
+is told to write, it writes, the bootloader too.
 
 Before the first write, read the whole flash into a file and keep it. Read
 it twice and compare, the bootloader has no checksum of its own:
@@ -144,10 +160,12 @@ it twice and compare, the bootloader has no checksum of its own:
 
 Then write the firmware; the device leaves DFU mode and starts it:
 
-    cargo run --release
+    cargo build --release
+    tools/elf2bin.sh target/thumbv7m-none-eabi/release/hantek2xx2-fw fw.bin
+    dfu-util -d 0483:df11 -a 0 -s 0x08005000:leave -D fw.bin
 
-`tools/build-dfu.sh` makes `target/hantek2xx2-fw.dfu` instead (needs
-`python3`), for the flasher, for ST's DfuSe Demo on Windows or for
+`tools/build-dfu.sh` makes `target/hantek2xx2-fw.dfu` (needs `python3`),
+for the flasher, for ST's DfuSe Demo on Windows or for
 `dfu-util -a 0 -D target/hantek2xx2-fw.dfu`.
 
 ## Remote control

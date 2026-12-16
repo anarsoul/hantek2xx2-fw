@@ -1,1 +1,3 @@
 /target
+# Backups of a device made here: its serial number and calibration.
+/*.bin
