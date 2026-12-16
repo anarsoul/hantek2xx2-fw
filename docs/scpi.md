@@ -432,12 +432,15 @@ At 100 ms/div and slower, and in roll mode, the scope reads the part of
 the capture that exists four times a second. Each of these parts is a
 frame with its own number, and fewer points than 3072.
 
-The scope does not read a new capture while it sends a frame, so the
-screen is updated less often while a program reads frames. It waits
-500 ms at the most. If the program takes longer to read the first
-channel and the scope has read a new capture meanwhile, or if a key
-changed a setting, the block keeps its length: the points of the second
-channel are zero bytes, and the error is `-230`. Discard such a frame.
+All channels of a frame are of one capture. The scope reads them all
+into its memory before it sends the block. It does not read a new
+capture while it sends a frame, so the screen is updated less often
+while a program reads frames; it waits 500 ms at the most. If a key
+changes a setting while the channels are read, the scope does not send
+that capture and waits for the next one, as above. It tries three
+captures at the most. If none of them could be read whole, the reply is
+`NAN` and the error `-230`. A block that was sent always has the points
+of all its channels.
 
 The scope reads a capture for its screen every 33 ms at the most, and
 drawing the traces takes time too, so a program gets about 20 frames a

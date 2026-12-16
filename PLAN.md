@@ -351,15 +351,34 @@ remote mode, by leaving about 3.5 KB of replies to `*IDN?` unread before
 `WAV:FRAM?`: in 12 frames out of 12 the second channel came as zeros
 with `-230`, and the block could be parsed. A stall before the frame
 gave a whole frame of a newer capture, and 200 frames before and after
-had none repeated and no error. Not tried:
+had none repeated and no error. That was before both channels were read
+into RAM ahead of the block (`Scpi::frame`). With that, on a 2C72 with
+a 10X probe on CH1 and CH2 open: 77 frames with the same stall all
+whole, without `-230`; 600 frames of `WAV:FRAM?` and `WAV:ENV? 500` with
+`SYST:KEY Up` and `Down` changing the time base between 100 and
+200 us/div at random moments, the channels of every frame of one time
+base, no `NAN`, no error; the rates of the table in "Frames" of
+`docs/scpi.md` (both channels at 200 ns/div with `SYST:REM ON`: 28.6).
+Releasing the lease before the block was sent made that 14.8: the task
+then read captures while the block went out. Not tried:
 
 - The keys in the remote mode with a finger: that they do nothing while
   a program has the port open, that the power key still turns the
   device off, and that a key ends the mode when nobody has the port
   open. `SYST:KEY` was seen to act, and the port being closed to end
   the mode.
-- A key that changes a setting in the middle of a frame, which leaves
-  zeros for the second channel and `-230`.
+- Whether a key ever came between the reads of the two channels of a
+  frame in the runs above, so that the next capture was read
+  (`FRAME_TRIES`): nothing tells it from the host.
+- The SCPI task hangs, seen twice on a 2C72, and once with debug output:
+  after the stall above (70 `*IDN?` left unread before `WAV:FRAM?`)
+  had run for a while, mostly right after other sessions with
+  `SYST:REM ON`, the task stopped in the middle of the `*IDN?` lines,
+  after a frame was sent whole and its lease released. A new session
+  gets no reply either; the USB task still sees the port opened and
+  closed, the screen and the keys work. Pulling the cable out and in
+  ends it. Not looked into yet; whether the firmware before the frames
+  were read into RAM has it too is not known.
 - A read of the roll or of a slow acquisition that is dropped
   (`capture_to` gives `None`) leaves no capture held, since `samples`
   were written over; before, the one of before stayed held over them.

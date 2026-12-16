@@ -122,8 +122,8 @@ const START_HEARD: Duration = Duration::from_millis(20);
 const TRIGGER_HYSTERESIS: u8 = 10;
 /// The longest `Remote::Lease` keeps a capture: one that is not taken
 /// back, as when the host went away in the middle of a frame, ends by
-/// itself. A frame takes a few milliseconds; one sent to a host so slow
-/// that a new capture was read meanwhile is not mixed of two: the
+/// itself. `scpi` reads both channels into RAM before it sends them;
+/// should another capture be read between the two all the same, the
 /// `Waveform` of each channel has the number of its capture, which
 /// `scpi` compares.
 const LEASE: Duration = Duration::from_millis(500);

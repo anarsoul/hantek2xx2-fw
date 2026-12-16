@@ -14,6 +14,8 @@
 
 use core::fmt::{self, Write};
 
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::mutex::{Mutex as AsyncMutex, MutexGuard};
 use embassy_time::{Duration, Instant, Timer};
 
 use crate::awg::{Parameter, Wave};
@@ -42,6 +44,9 @@ const KEY_HOLD_MS: i64 = 10_000;
 /// every point of it.
 const POINTS: core::ops::RangeInclusive<i64> = 100..=524_288;
 const ENVELOPE_POINTS: usize = 1500;
+/// Captures `WAV:FRAM?` and `WAV:ENV?` try to read, one after another,
+/// before they give up with `NO_DATA`.
+const FRAME_TRIES: usize = 3;
 /// Bytes of reduced points that are sent at a time.
 const CHUNK: usize = 256;
 
@@ -812,11 +817,38 @@ async fn send(samples: &[u8], points: &Reduction) {
     }
 }
 
-type WaveformGuard = embassy_sync::mutex::MutexGuard<
-    'static,
-    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
-    fpga::Waveform,
->;
+/// The first channel of a frame while the second is read, see
+/// `Scpi::frame`.
+static FIRST: AsyncMutex<CriticalSectionRawMutex, [u8; fpga::DEPTH]> =
+    AsyncMutex::new([0; fpga::DEPTH]);
+
+/// All channels of one capture, read and not sent yet.
+struct Frame {
+    /// The samples of the first channel when both are on.
+    first: Option<MutexGuard<'static, CriticalSectionRawMutex, [u8; fpga::DEPTH]>>,
+    /// The samples of the last channel, the only one if one is on.
+    last: WaveformGuard,
+    points: Reduction,
+    channels: [bool; 2],
+    settings: fpga::Settings,
+    trigger: i32,
+    sequence: u32,
+}
+
+/// Why `Scpi::frame` read no frame.
+enum Unread {
+    /// The capture of this number went while its channels were read.
+    Lost(u32),
+    Error(i16),
+}
+
+impl From<i16> for Unread {
+    fn from(code: i16) -> Self {
+        Self::Error(code)
+    }
+}
+
+type WaveformGuard = MutexGuard<'static, CriticalSectionRawMutex, fpga::Waveform>;
 
 struct Scpi {
     /// The oldest first.
@@ -985,89 +1017,111 @@ impl Scpi {
     }
 
     /// Waits for a capture that was not sent yet and sends it, see
-    /// `frame`.
+    /// `frame`. A capture that went while its channels were read is not
+    /// sent: another is waited for, `FRAME_TRIES` times at the most.
     async fn next_frame(&mut self, envelope: Option<usize>) -> Result<(), i16> {
-        self.fresh(self.snapped.or(self.frame_sent)).await?;
-        self.snapped = None;
-        remote(Remote::Lease(true)).await?;
-        let sent = self.frame(envelope).await;
-        let _ = remote(Remote::Lease(false)).await;
-        self.frame_sent = Some(sent?);
-        Ok(())
-    }
-
-    /// Sends the capture that is held, which `Remote::Lease` keeps
-    /// meanwhile, as OpenOSC does: a block with a line of the number of
-    /// the capture and the number of channels, a line for each channel
-    /// with its name and its preamble, and then the points of each:
-    /// those of `WAV:DATA?`, or of the whole capture the least and the
-    /// greatest of `envelope` buckets at the most. Its number, if it was
-    /// sent.
-    async fn frame(&mut self, envelope: Option<usize>) -> Result<u32, i16> {
-        let mut head: Out<160> = Out::new();
-        // What the first channel was sent with, and of which capture.
-        let mut sent: Option<(Reduction, u32)> = None;
-        let mut channels = [false; 2];
-        for channel in 0..2 {
-            if sent.is_some() && !channels[channel] {
-                continue;
-            }
-            let found = match self.waveform(channel, false).await {
-                Ok(waveform) => match envelope {
-                    Some(buckets) => Ok(Reduction::new(0..waveform.points, buckets, Mode::Peak)),
-                    None => self.reduction(waveform.points),
-                }
-                .map(|points| (waveform, points)),
-                Err(code) => Err(code),
+        let mut than = self.snapped.or(self.frame_sent);
+        for _ in 0..FRAME_TRIES {
+            self.fresh(than).await?;
+            self.snapped = None;
+            remote(Remote::Lease(true)).await?;
+            let read = match self.frame(envelope).await {
+                // The lease lasts while the block is sent, though the
+                // channels are in RAM: in the remote mode the task would
+                // read the next capture meanwhile, which takes the time
+                // of the processor from the USB, and fewer frames come.
+                Ok(frame) => Ok(self.send_frame(frame).await),
+                Err(unread) => Err(unread),
             };
-            let Some(first) = &sent else {
-                let (waveform, points) = match found {
-                    Ok(found) => found,
-                    // The first channel may be off. Nothing was sent yet
-                    // if the other has no capture either.
-                    Err(_) if channel == 0 => continue,
-                    Err(code) => return Err(code),
-                };
-                // The length of the block is its first part, so the
-                // lines of all channels come first.
-                channels = waveform.settings.channels.map(|c| c.on);
-                let count = channels.iter().filter(|&&on| on).count();
-                let _ = writeln!(head, "{},{}", waveform.sequence, count);
-                for other in (0..2).filter(|&ch| channels[ch]) {
-                    let _ = write!(head, "CHAN{},", other + 1);
-                    let (settings, trigger) = (&waveform.settings, waveform.trigger);
-                    preamble(&mut head, settings, trigger, &points, other);
-                    let _ = head.write_char('\n');
+            let _ = remote(Remote::Lease(false)).await;
+            match read {
+                Ok(sequence) => {
+                    self.frame_sent = Some(sequence);
+                    return Ok(());
                 }
-                let length = head.len + count * points.bytes();
-                let _ = write!(self.answer(), "#9{:09}", length);
-                self.out.flush().await;
-                head.flush().await;
-                send(&waveform.samples, &points).await;
-                sent = Some((points, waveform.sequence));
-                continue;
-            };
-            match found {
-                Ok((waveform, points)) if points == first.0 && waveform.sequence == first.1 => {
-                    send(&waveform.samples, &points).await;
-                }
-                // Gone since the first channel was sent: a key changed a
-                // setting, or the host took so long that `fpga::LEASE`
-                // ended and another capture was read. The block has its
-                // length.
-                _ => {
-                    let mut left = first.0.bytes();
-                    while left > 0 {
-                        let n = left.min(64);
-                        usb::reply(&[0; 64][..n]).await;
-                        left -= n;
-                    }
-                    // Not a `NAN` after the block.
-                    self.error(NO_DATA);
-                }
+                Err(Unread::Lost(sequence)) => than = Some(sequence),
+                Err(Unread::Error(code)) => return Err(code),
             }
         }
-        sent.map(|(_, sequence)| sequence).ok_or(NO_DATA)
+        Err(NO_DATA)
+    }
+
+    /// Reads all channels that are on of the capture that is held, which
+    /// `Remote::Lease` keeps meanwhile: the first into `FIRST`, the last
+    /// stays in `fpga::WAVEFORM`. Of `WAV:DATA?`, or of the whole capture
+    /// the least and the greatest of `envelope` buckets at the most.
+    async fn frame(&self, envelope: Option<usize>) -> Result<Frame, Unread> {
+        let points = |waveform: &WaveformGuard| match envelope {
+            Some(buckets) => Ok(Reduction::new(0..waveform.points, buckets, Mode::Peak)),
+            None => self.reduction(waveform.points),
+        };
+        // The first channel may be off.
+        let (channel, waveform) = match self.waveform(0, false).await {
+            Ok(waveform) => (0, waveform),
+            Err(_) => (1, self.waveform(1, false).await?),
+        };
+        let reduction = points(&waveform)?;
+        let channels = waveform.settings.channels.map(|c| c.on);
+        let (settings, trigger, sequence) = (waveform.settings, waveform.trigger, waveform.sequence);
+        if !channels[channel] {
+            return Err(Unread::Error(NO_DATA));
+        }
+        let mut first = None;
+        let mut last = waveform;
+        if channels == [true; 2] {
+            // CH1 had no capture though it is on.
+            if channel == 1 {
+                return Err(Unread::Lost(sequence));
+            }
+            let mut copy = FIRST.lock().await;
+            let n = last.points;
+            copy[..n].copy_from_slice(&last.samples[..n]);
+            first = Some(copy);
+            // So that `Remote::Waveform` can fill it again.
+            drop(last);
+            last = match self.waveform(1, false).await {
+                Ok(waveform) => waveform,
+                Err(_) => return Err(Unread::Lost(sequence)),
+            };
+            // A key changed a setting, or `fpga::LEASE` ended and another
+            // capture was read.
+            if last.sequence != sequence || points(&last).as_ref() != Ok(&reduction) {
+                return Err(Unread::Lost(sequence));
+            }
+        }
+        Ok(Frame {
+            first,
+            last,
+            points: reduction,
+            channels,
+            settings,
+            trigger,
+            sequence,
+        })
+    }
+
+    /// Sends what `frame` read, as OpenOSC does: a block with a line of
+    /// the number of the capture and the number of channels, a line for
+    /// each channel with its name and its preamble, and then the points
+    /// of each. Its number.
+    async fn send_frame(&mut self, frame: Frame) -> u32 {
+        let mut head: Out<160> = Out::new();
+        let count = frame.channels.iter().filter(|&&on| on).count();
+        let _ = writeln!(head, "{},{}", frame.sequence, count);
+        for channel in (0..2).filter(|&ch| frame.channels[ch]) {
+            let _ = write!(head, "CHAN{},", channel + 1);
+            preamble(&mut head, &frame.settings, frame.trigger, &frame.points, channel);
+            let _ = head.write_char('\n');
+        }
+        let length = head.len + count * frame.points.bytes();
+        let _ = write!(self.answer(), "#9{:09}", length);
+        self.out.flush().await;
+        head.flush().await;
+        if let Some(first) = &frame.first {
+            send(&first[..], &frame.points).await;
+        }
+        send(&frame.last.samples, &frame.points).await;
+        frame.sequence
     }
 
     /// Measures the points of a channel of the capture that is held:
