@@ -418,6 +418,79 @@ Read from the code, none of it seen on a device. In the order to be done.
   commands of `docs/scpi.md`, and a program finds its way back with
   `*ESE`, hence not higher.
 
+## Found in the second review of 2026-12-15
+
+Read from the code at `c3266a2`, none of it seen on a device. What the
+first review had already found is left out. In the order to be done.
+
+- A capture that is all zeros is dropped. `Fpga::capture_to` takes a
+  capture of one channel for one of both channels in turn (see
+  "Captures with the samples in every second byte" in
+  `docs/quirks.md`) when its even or its odd samples are all 0, which
+  they also are when the whole signal is below the ADC's range: the
+  screen keeps the capture of before, `WAV:...` has none, and a single
+  sweep (`SING`, `TFOR`) starts again and does not end. To do: drop it
+  only if one half is all 0 and the other is not.
+- Taking the cable out leaves the keys locked in the remote mode. Only
+  DTR sets `usb::OPEN`, and with the cable out it does not go low: the
+  cable task clears `HOST` only. With `SYST:REM ON` the keys stay
+  ignored (`keys.rs`) until the device is turned off, or the cable is
+  put back and a program opens and closes the port; a program that
+  opens it then gets no new session either, since `OPEN` was already
+  true. To do: when the external power goes away (and on a bus reset),
+  do what DTR going low does: `OPEN` false and `ui::end_remote()`.
+- `restore` writes the copy of the calibration at `0x0806f000` when the
+  backup's differs from the device's (`flasher/dfu/src/lib.rs`), with a
+  warning only, and the test `restore_pages` wants it so: against "leave
+  alone in any case" in `AGENTS.md`. The backup of another scope puts
+  that scope's copy there, which the stock firmware reads when the UFM
+  has none (`docs/calibration.md`). To do: never write that page in
+  `restore`, and say so in the warning; the test with it.
+- The window of the flasher writes to the device that is chosen when
+  the write is confirmed, not to the one it was asked for: when the
+  chosen device goes away, `receive` (`flasher/gui/src/app.rs`) chooses
+  the first of the others. With two devices in DFU mode, a restore can
+  go to the other one. To do: keep the device in `Asking`, and refuse
+  if it is no longer there.
+- After `STOP` and another probe attenuation, the screen and SCPI give
+  other voltages for the same capture: `ui::measure` takes the probe as
+  it is set now, and `WAV:PRE?`, `WAV:DATA?` and `MEAS:...` the one the
+  capture was taken with (`Capture::settings`). To do: the probe as it
+  is now for SCPI too, as on the screen; the V/div and the rest stay
+  those of the capture.
+- `CLEAR_FEATURE(ENDPOINT_HALT)` leaves the data toggle as it was:
+  `endpoint_set_stalled` in `src/usb_driver.rs` sets the endpoint back
+  to `NAK` or `VALID` and keeps `DTOG`. The USB specification (9.4.5)
+  has it set back to DATA0, which the host does too, so the next packet
+  after a halt is cleared can be lost or taken twice. A host clears a
+  halt rarely (`libusb_clear_halt`). To do: clear `DTOG_RX` or `DTOG_TX`
+  when a halt is cleared, also of an endpoint that was not stalled; try
+  it on a device with `libusb_clear_halt`.
+- What is left of a line after another program opened the port is
+  still executed: `Scpi::line` checks the session for the replies only.
+  `SYST:KEY Time,10000;OUTP ON` turns the output on 10 s later for a
+  program that has just opened the port. To do: stop at the next
+  command, and at the next line of the same packet, when
+  `usb::session()` is not the one the line came in.
+- `TRIG:LEV?` answers whole mV: `Settings::trigger_level_mv` cuts the
+  level off to a mV, and one count is 0.4 mV at 10 mV/div, so a level
+  of one count reads `0`, and the label on the screen is no better. To
+  do: the level in µV, for SCPI and for the label.
+- `tools/scpi.py`, `csv`: the two channels, and the preamble and the
+  data of each, are read by separate queries, which can be of different
+  captures while the scope runs (see "Frames" in `docs/scpi.md`), and
+  the times are those of the first channel only. To do: read both with
+  `WAV:FRAM?`, or stop the scope first.
+- A battery reading that the screen did not take (`try_send` in
+  `battery::task`) is not sent again until the reading changes: the
+  status bar can show an old voltage for long. To do: count it as
+  printed only when it was sent.
+- `Lcd::blit` starts the DMA with a volatile write, which the compiler
+  may put before the plain writes of the pixels that come before it.
+  Not seen, and unlikely with the strip handed over by reference, but
+  nothing keeps it so. To do: a `compiler_fence(SeqCst)` before the DMA
+  is enabled, and one after `wait` has seen it end.
+
 ## Known and not done
 
 - Not to be done, since it costs too much for what it gives (decided on
