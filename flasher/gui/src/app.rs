@@ -1,0 +1,464 @@
+//! The window: the device in DFU mode, the four things to do with it, the
+//! progress and a log. The work runs in a thread of its own and tells
+//! the window what it does through a channel; another thread looks for
+//! the device once a second.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use eframe::egui;
+use hantek2xx2_dfu as dfu;
+
+enum Message {
+    Devices(Result<Vec<String>, String>),
+    Event(dfu::Event),
+    Done(Result<String, String>),
+}
+
+enum Work {
+    Backup(PathBuf),
+    Flash(dfu::Image),
+    Restore(Vec<u8>),
+    Start,
+}
+
+/// What waits for the user to say yes.
+enum Asking {
+    Flash(PathBuf, dfu::Image),
+    Restore(PathBuf, Vec<u8>),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Info,
+    Warning,
+    Error,
+}
+
+pub struct App {
+    sender: Sender<Message>,
+    receiver: Receiver<Message>,
+    devices: Result<Vec<String>, String>,
+    chosen: Option<String>,
+    busy: bool,
+    step: String,
+    progress: Option<f32>,
+    log: Vec<(Kind, String)>,
+    asking: Option<Asking>,
+    start_after: bool,
+    closing_refused: bool,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> App {
+        let (sender, receiver) = channel();
+        let poller = sender.clone();
+        let ctx = cc.egui_ctx.clone();
+        std::thread::spawn(move || {
+            loop {
+                let found = dfu::list()
+                    .map(|found| found.iter().map(dfu::Found::location).collect())
+                    .map_err(|e| e.to_string());
+                if poller.send(Message::Devices(found)).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+        App {
+            sender,
+            receiver,
+            devices: Ok(Vec::new()),
+            chosen: None,
+            busy: false,
+            step: String::new(),
+            progress: None,
+            log: Vec::new(),
+            asking: None,
+            start_after: true,
+            closing_refused: false,
+        }
+    }
+
+    fn note(&mut self, kind: Kind, text: impl Into<String>) {
+        self.log.push((kind, text.into()));
+    }
+
+    fn receive(&mut self) {
+        while let Ok(message) = self.receiver.try_recv() {
+            match message {
+                Message::Devices(found) => {
+                    if let Ok(found) = &found
+                        && !self.chosen.as_ref().is_some_and(|c| found.contains(c))
+                    {
+                        self.chosen = found.first().cloned();
+                    }
+                    self.devices = found;
+                }
+                Message::Event(dfu::Event::Step(step)) => {
+                    self.note(Kind::Info, step.clone());
+                    self.step = step;
+                    self.progress = None;
+                }
+                Message::Event(dfu::Event::Progress { done, total }) => {
+                    self.progress = Some(done as f32 / total.max(1) as f32);
+                }
+                Message::Event(dfu::Event::Warning(text)) => self.note(Kind::Warning, text),
+                Message::Done(result) => {
+                    self.busy = false;
+                    self.progress = None;
+                    self.step.clear();
+                    match result {
+                        Ok(text) => self.note(Kind::Info, text),
+                        Err(text) => self.note(Kind::Error, text),
+                    }
+                }
+            }
+        }
+    }
+
+    fn spawn(&mut self, ctx: &egui::Context, work: Work) {
+        let Some(location) = self.chosen.clone() else {
+            return;
+        };
+        let sender = self.sender.clone();
+        let ctx = ctx.clone();
+        let start_after = self.start_after;
+        self.busy = true;
+        self.closing_refused = false;
+        std::thread::spawn(move || {
+            let mut report = |event| {
+                let _ = sender.send(Message::Event(event));
+                ctx.request_repaint();
+            };
+            let result = run(&location, work, start_after, &mut report);
+            let _ = sender.send(Message::Done(result));
+            ctx.request_repaint();
+        });
+    }
+
+    fn ask_backup(&mut self, ctx: &egui::Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Save the backup of the flash")
+            .set_file_name(format!("hantek2xx2-backup-{}.bin", today()))
+            .add_filter("Backup", &["bin"])
+            .save_file()
+        else {
+            return;
+        };
+        self.spawn(ctx, Work::Backup(path));
+    }
+
+    fn ask_flash(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Choose the firmware")
+            .add_filter("Firmware", &["dfu", "bin"])
+            .pick_file()
+        else {
+            return;
+        };
+        match std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| dfu::Image::parse(&bytes).map_err(|e| e.to_string()))
+        {
+            Ok(image) => self.asking = Some(Asking::Flash(path, image)),
+            Err(text) => self.note(Kind::Error, format!("{}: {text}", name(&path))),
+        }
+    }
+
+    fn ask_restore(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Choose the backup")
+            .add_filter("Backup", &["bin"])
+            .pick_file()
+        else {
+            return;
+        };
+        match std::fs::read(&path) {
+            Ok(bytes) => self.asking = Some(Asking::Restore(path, bytes)),
+            Err(e) => self.note(Kind::Error, format!("{}: {e}", name(&path))),
+        }
+    }
+
+    fn device(&mut self, ui: &mut egui::Ui) {
+        match &self.devices {
+            Err(text) => {
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    format!("USB devices cannot be listed: {text}"),
+                );
+            }
+            Ok(found) if found.is_empty() => {
+                ui.label("No scope in DFU mode. Hold F1 while turning the scope on, and connect it to this computer.");
+            }
+            Ok(found) if found.len() == 1 => {
+                ui.label(format!("Scope in DFU mode at USB {}.", found[0]));
+            }
+            Ok(found) => {
+                let found = found.clone();
+                ui.horizontal(|ui| {
+                    ui.label("More than one device is in DFU mode. Use the one at USB");
+                    egui::ComboBox::from_id_salt("device")
+                        .selected_text(self.chosen.clone().unwrap_or_default())
+                        .show_ui(ui, |ui| {
+                            for location in found {
+                                ui.selectable_value(
+                                    &mut self.chosen,
+                                    Some(location.clone()),
+                                    location,
+                                );
+                            }
+                        });
+                });
+            }
+        }
+    }
+
+    fn actions(&mut self, ui: &mut egui::Ui) {
+        let ready = !self.busy && self.chosen.is_some();
+        ui.add_enabled_ui(ready, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button("Back up the flash")
+                    .on_hover_text("Read the whole flash twice into a file. Do this before the first write, and keep the file.")
+                    .clicked()
+                {
+                    self.ask_backup(ui.ctx());
+                }
+                if ui
+                    .button("Write firmware")
+                    .on_hover_text("Write a firmware from a .dfu or .bin file.")
+                    .clicked()
+                {
+                    self.ask_flash();
+                }
+                if ui
+                    .button("Restore a backup")
+                    .on_hover_text("Write a backup of the whole flash back. The bootloader is not written.")
+                    .clicked()
+                {
+                    self.ask_restore();
+                }
+                if ui
+                    .button("Start the firmware")
+                    .on_hover_text("Leave DFU mode without writing anything.")
+                    .clicked()
+                {
+                    self.spawn(ui.ctx(), Work::Start);
+                }
+            });
+            ui.checkbox(&mut self.start_after, "Start the firmware after a write");
+        });
+    }
+
+    fn confirm(&mut self, ctx: &egui::Context) {
+        let Some(asking) = &self.asking else { return };
+        let (title, text, button) = match asking {
+            Asking::Flash(path, image) => (
+                format!("Write {}?", name(path)),
+                format!(
+                    "{} bytes are written from {:#010x}. The firmware in the scope is replaced.",
+                    image.size(),
+                    dfu::APP_START
+                ),
+                "Write",
+            ),
+            Asking::Restore(path, _) => (
+                format!("Restore {}?", name(path)),
+                format!(
+                    "Everything from {:#010x} to the end of the flash becomes what the backup holds: \
+                     the firmware, its settings and those of the stock firmware. \
+                     The bootloader is not written.",
+                    dfu::APP_START
+                ),
+                "Restore",
+            ),
+        };
+        let mut answer = None;
+        egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.heading(title);
+            ui.add_space(6.0);
+            ui.label(text);
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button(button).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        match answer {
+            Some(true) => {
+                let work = match self.asking.take() {
+                    Some(Asking::Flash(_, image)) => Work::Flash(image),
+                    Some(Asking::Restore(_, bytes)) => Work::Restore(bytes),
+                    None => return,
+                };
+                self.spawn(ctx, work);
+            }
+            Some(false) => self.asking = None,
+            None => {}
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.receive();
+        let ctx = ui.ctx().clone();
+
+        // A write cut short leaves a firmware that does not start; the
+        // bootloader is still there, but there is no need for that.
+        if ctx.input(|i| i.viewport().close_requested()) && self.busy {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.closing_refused = true;
+        }
+
+        egui::Panel::top("device").show(ui, |ui| {
+            ui.add_space(6.0);
+            self.device(ui);
+            ui.add_space(6.0);
+            self.actions(ui);
+            ui.add_space(6.0);
+        });
+        egui::Panel::bottom("progress").show(ui, |ui| {
+            ui.add_space(4.0);
+            if self.closing_refused {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "Wait until the work ends before closing the window.",
+                );
+            }
+            if self.busy {
+                ui.label(&self.step);
+                ui.add(egui::ProgressBar::new(self.progress.unwrap_or(0.0)).show_percentage());
+            } else {
+                ui.label("Ready.");
+            }
+            ui.add_space(4.0);
+        });
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .stick_to_bottom(true)
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    for (kind, text) in &self.log {
+                        let color = match kind {
+                            Kind::Info => ui.visuals().text_color(),
+                            Kind::Warning => ui.visuals().warn_fg_color,
+                            Kind::Error => ui.visuals().error_fg_color,
+                        };
+                        ui.colored_label(color, text);
+                    }
+                });
+        });
+        self.confirm(&ctx);
+    }
+}
+
+fn name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// The device at `location`, opened.
+fn open(location: &str, report: &mut dyn FnMut(dfu::Event)) -> Result<dfu::Dfu, String> {
+    let found = dfu::list().map_err(|e| e.to_string())?;
+    let device = found
+        .iter()
+        .find(|f| f.location() == location)
+        .ok_or("The scope is no longer in DFU mode.")?;
+    report(dfu::Event::Step(format!(
+        "Opening the scope at USB {location}"
+    )));
+    device.open().map_err(|e| e.to_string())
+}
+
+/// Does the work; what it gives is the last line of the log.
+fn run(
+    location: &str,
+    work: Work,
+    start_after: bool,
+    report: &mut dyn FnMut(dfu::Event),
+) -> Result<String, String> {
+    let failed = |e: dfu::Error| e.to_string();
+    let mut flash = open(location, report)?;
+    match work {
+        Work::Backup(path) => {
+            let data = dfu::backup(&mut flash, report).map_err(failed)?;
+            // A backup is the one copy of what a device had: never
+            // written over.
+            std::fs::File::create_new(&path)
+                .and_then(|mut file| {
+                    use std::io::Write;
+                    file.write_all(&data)?;
+                    file.sync_all()
+                })
+                .map_err(|e| match e.kind() {
+                    std::io::ErrorKind::AlreadyExists => {
+                        format!(
+                            "{} exists already. Choose another name for the backup.",
+                            path.display()
+                        )
+                    }
+                    _ => format!("{}: {e}", path.display()),
+                })?;
+            Ok(format!(
+                "Saved {} bytes to {}. Keep this file.",
+                data.len(),
+                path.display()
+            ))
+        }
+        Work::Flash(image) => {
+            dfu::write_image(&mut flash, &image, report).map_err(failed)?;
+            if start_after {
+                dfu::start_firmware(&mut flash, report).map_err(failed)?;
+                Ok("The firmware was written, checked and started.".into())
+            } else {
+                Ok("The firmware was written and checked.".into())
+            }
+        }
+        Work::Restore(bytes) => {
+            let done = dfu::restore(&mut flash, &bytes, report).map_err(failed)?;
+            let text = format!(
+                "The backup was restored: {} pages written and checked.",
+                done.pages
+            );
+            if start_after {
+                dfu::start_firmware(&mut flash, report).map_err(failed)?;
+                Ok(format!("{text} The firmware was started."))
+            } else {
+                Ok(text)
+            }
+        }
+        Work::Start => {
+            dfu::start_firmware(&mut flash, report).map_err(failed)?;
+            Ok("The firmware was started.".into())
+        }
+    }
+}
+
+/// Today's date, UTC, as 2026-12-15, for the name of a backup.
+fn today() -> String {
+    let days = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400) as i64;
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}

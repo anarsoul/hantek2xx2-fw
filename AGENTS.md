@@ -16,6 +16,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 - `tools/size.sh`: section sizes and the RAM left for the stack; fails below `least` in it.
 - `tools/stack.py`: goes through the screens of a running device and prints the stack used after each step, for `least` in `tools/size.sh`; turn the device on anew first.
 - `tools/scpi.py`: SCPI commands to a running device, a capture as CSV, the screen as PNG (needs pyserial). How to try a change on a device without the keys: [agents/scpi-testing.md](agents/scpi-testing.md).
+- `flasher/`: the flasher, a workspace of its own built for the computer: `cd flasher && cargo test && cargo clippy --all-targets`. `hantek-flash` and `hantek-flash-gui` write to a device: never run `flash`, `restore` or `leave` without the user knowing; `list`, `check` and `backup` only read.
 - Host tests (`cargo test` cannot build for this `no_std` target): `rustc --edition 2024 --test src/<m>.rs -o /tmp/<m> && /tmp/<m>` for `awg`, `cursors`, `measure`, `record`, `reduce`.
 
 CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors, the build, `tools/size.sh` and `tools/build-dfu.sh`. Keep it in step when a module gets host tests or a build step is added.
@@ -23,7 +24,7 @@ CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as 
 ## Things that can brick a device
 
 - **PB4 is the chip select of the FPGA's configuration port.** The same SPI port that reads the calibration out of the FPGA's user flash (UFM) can erase the FPGA's configuration, of which no copy exists anywhere. The firmware may have code for reading and writing the UFM on that port and for nothing else. The calibration and serial number live in that UFM, not in the processor's flash. See "Read this first" in `docs/README.md` and `docs/calibration.md`.
-- **Flash layout** (`memory.x`, which asserts these at link time; `tools/elf2bin.sh` and `tools/mkdfu.py` check them again):
+- **Flash layout** (`memory.x`, which asserts these at link time; `tools/elf2bin.sh`, `tools/mkdfu.py` and the flasher in `flasher/` check them again):
   - `0x08000000..0x08005000`: Hantek's bootloader. Not write-protected; never in an image.
   - `0x08005000..0x0804b000`: this firmware.
   - `0x0804b000..0x0805e000`: data saved by the stock application; left alone so that going back to the stock firmware works.
@@ -63,6 +64,7 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
 - `dmm.rs`: the multimeter (CS7721). `awg.rs`: the generator without the hardware.
 - `storage.rs`: settings and zero calibration in flash. `record.rs`: the form of those records.
 - `mcu.rs`: which make of processor. `stack.rs`: stack use for `SYST:STAC?`.
+- `flasher/`: the flasher on the computer, `dfu` (the library), `cli` and `gui`. Never anything below `0x08005000`: `Layout::writable` in `flasher/dfu/src/layout.rs`, asked by `Dfu::erase` and `Dfu::write`, the only places an erase or a write is sent.
 
 ## Remote control: SCPI
 

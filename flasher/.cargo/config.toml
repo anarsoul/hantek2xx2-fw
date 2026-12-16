@@ -1,0 +1,10 @@
+# The .cargo/config.toml at the top of the repository builds for the
+# scope: these programs are for the computer that builds them, or for the
+# target given with --target.
+[build]
+target = "host-tuple"
+
+# A fresh Windows has no VCRUNTIME140.dll: with the C runtime linked in,
+# the .exe needs nothing but Windows itself.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

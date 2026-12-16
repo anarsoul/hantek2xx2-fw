@@ -1,0 +1,16 @@
+[package]
+name = "hantek2xx2-flash-gui"
+description = "Writes the firmware of the Hantek 2C42, 2C72, 2D42 and 2D72: the window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hantek-flash-gui"
+path = "src/main.rs"
+
+[dependencies]
+hantek2xx2-dfu = { path = "../dfu" }
+eframe = "0.38"
+rfd = "0.18"

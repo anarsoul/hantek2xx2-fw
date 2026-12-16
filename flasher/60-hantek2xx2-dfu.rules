@@ -1,0 +1,10 @@
+# Lets the user at the desk use the bootloader of the Hantek 2C42, 2C72,
+# 2D42 and 2D72 in DFU mode, 0483:df11, without root: for hantek-flash,
+# hantek-flash-gui and dfu-util. ST's other devices in DFU mode have the
+# same IDs and are let through too.
+#
+#   sudo cp 60-hantek2xx2-dfu.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload
+#
+# then put the scope in DFU mode again.
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="df11", TAG+="uaccess"

@@ -1,6 +1,7 @@
 # Builds the firmware and keeps the image as an artifact of the run:
-# the .dfu file for dfu-util or ST's DfuSe Demo, the plain image, and
-# the ELF with its debug information.
+# the .dfu file for dfu-util, the flasher or ST's DfuSe Demo, the plain
+# image, and the ELF with its debug information. Builds and tests the
+# flasher too, for Linux, Windows and macOS.
 name: Build
 
 on:
@@ -92,4 +93,98 @@ jobs:
         with:
           name: hantek2xx2-fw-${{ steps.files.outputs.tag }}
           path: out/
+          if-no-files-found: error
+
+  # The flasher, a workspace of its own for the computer: see flasher/.
+  flasher-check:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: flasher
+    steps:
+      - uses: actions/checkout@v7
+
+      # The toolchain and its components are those of
+      # flasher/rust-toolchain.toml.
+      - name: Install the Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: flasher
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace
+
+  flasher-build:
+    name: flasher-build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # An older Ubuntu, for an older glibc: 2.35 and newer.
+          - name: x86_64-linux
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - name: x86_64-windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: aarch64-macos
+            os: macos-latest
+            target: aarch64-apple-darwin
+    defaults:
+      run:
+        shell: bash
+        working-directory: flasher
+    steps:
+      # The history and the tags, for the name of the artifact.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install the Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: flasher
+          key: ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release --locked --workspace --target ${{ matrix.target }}
+
+      # A tarball keeps the executable bit, which an artifact does not.
+      - name: Collect the files
+        id: files
+        run: |
+          tag=$(git describe --tags --always --abbrev=7)
+          release="target/${{ matrix.target }}/release"
+          mkdir out
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "$release/hantek-flash.exe" "$release/hantek-flash-gui.exe" out/
+          else
+            tar czf "out/hantek-flash-$tag-${{ matrix.name }}.tar.gz" \
+              -C "$release" hantek-flash hantek-flash-gui
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            cp 60-hantek2xx2-dfu.rules out/
+          fi
+          ls -l out
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hantek-flash-${{ steps.files.outputs.tag }}-${{ matrix.name }}
+          path: flasher/out/
           if-no-files-found: error

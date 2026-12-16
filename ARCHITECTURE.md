@@ -160,3 +160,14 @@ How the code is put together, module by module. The rules that keep a device fro
 - `src/stack.rs`: fills the unused stack with a pattern at start and counts what is left of it, for `SYST:STAC?`: what something new may take of the RAM.
 
 - Timer use is constrained by the board: TIM1 (backlight, multimeter wave), TIM4 and TIM8 (buzzer) are taken, so embassy's time driver is on TIM2.
+
+## The flasher
+
+`flasher/` is a Cargo workspace of its own, built for the computer
+(`flasher/.cargo/config.toml` sets `build.target = "host-tuple"` over the
+`thumbv7m` of the top). It writes through Hantek's bootloader; see "The
+bootloader as a USB device" in `docs/bootloader.md`.
+
+- `flasher/dfu`: the library. `layout.rs` reads the layout of the flash from the name of alternate setting 0 and has the limits: `Layout::writable` refuses anything below `0x08005000`, whatever the bootloader says. `file.rs` reads a `.dfu` file (CRC, IDs, alternate setting 0) or a plain image, and `Image::check` holds the rules of `tools/mkdfu.py` and more: everything in `0x08005000..0x0804b000`, on page boundaries, no two pieces on one page, a first word the bootloader starts. `device.rs` is DfuSe on nusb; `Dfu::erase` and `Dfu::write` are the only places that send an erase or a write, and ask `Layout::writable` first. `lib.rs` has the operations on the trait `Flash`, which the tests implement with a model of the flash: `backup` (two reads, compared), `write_image` (erase, write, read back), `restore` (all but the bootloader, only the pages that differ, read back), `start_firmware` (leaves DFU mode only if the first word at `0x08005000` is a stack pointer). Its tests run with `cargo test`.
+- `flasher/cli`: `hantek-flash`, the command line.
+- `flasher/gui`: `hantek-flash-gui`, the window on eframe and wgpu. On Windows it takes the adapter by rank, Direct3D 12 first (`windows_adapter`, as in rusty6022), and a software adapter when wgpu fails. The device is looked for once a second in a thread; the work runs in another and tells the window through a channel. The window is not closed while a write runs.

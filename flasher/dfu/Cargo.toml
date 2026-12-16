@@ -1,0 +1,10 @@
+[package]
+name = "hantek2xx2-dfu"
+description = "DfuSe through Hantek's bootloader of the 2C42, 2C72, 2D42 and 2D72"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nusb = "0.2.9"
