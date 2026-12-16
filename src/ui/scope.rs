@@ -591,10 +591,7 @@ pub struct Redraw {
 }
 
 pub struct Scope {
-    /// Two: one is composed while the DMA sends the other.
-    strips: [Strip; 2],
-    /// The one to compose next.
-    next: usize,
+    strips: strip::Pair,
     /// What is on the screen: the traces, or the figure of the X-Y
     /// mode.
     shown: fpga::Picture,
@@ -612,8 +609,7 @@ pub struct Scope {
 impl Scope {
     pub const fn new() -> Self {
         Self {
-            strips: [Strip::new(), Strip::new()],
-            next: 0,
+            strips: strip::Pair::new(),
             shown: fpga::Picture::new(),
             marks: None,
             measured: None,
@@ -646,7 +642,7 @@ impl Scope {
     /// last, which nothing needs between two redraws: for the picture
     /// of the screen, which the RAM has no buffer of its own for.
     pub fn row(&mut self) -> &mut [u16] {
-        self.strips[self.next].scratch(crate::lcd::WIDTH as usize)
+        self.strips.scratch(crate::lcd::WIDTH as usize)
     }
 
     /// The measurements that are shown.
@@ -775,9 +771,7 @@ impl Scope {
                 }
             }
             // Not the one that was sent last: the DMA may still be at it.
-            let strip = &mut self.strips[self.next];
-            self.next = 1 - self.next;
-            strip.start(x, BACKGROUND);
+            let strip = self.strips.start(x, BACKGROUND);
             grid(strip);
             if settings.xy {
                 figure(strip, new.figure(), CHANNEL_COLOURS[marks.front]);
@@ -810,7 +804,7 @@ impl Scope {
             if let Some(message) = &self.message {
                 message_box(strip, message);
             }
-            strip.send(lcd);
+            self.strips.send(lcd);
             redraw.strips += 1;
             redraw.busy += start.elapsed();
             yield_now().await;

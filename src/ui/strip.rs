@@ -62,7 +62,7 @@ impl Strip {
     /// The first `len` pixels as memory for something else than a
     /// strip. For one that the DMA is not sending; `start` begins it
     /// anew before it is drawn.
-    pub fn scratch(&mut self, len: usize) -> &mut [u16] {
+    fn scratch(&mut self, len: usize) -> &mut [u16] {
         &mut self.pixels[..len]
     }
 
@@ -122,8 +122,9 @@ impl Strip {
     }
 
     /// Has the DMA send the strip, which goes on after this returns:
-    /// the strip is to be left alone until another one was sent.
-    pub fn send(&self, lcd: &mut Lcd) {
+    /// the strip is to be left alone until another one was sent. Only
+    /// through `Pair`, which keeps to that.
+    fn send(&self, lcd: &mut Lcd) {
         lcd.blit(
             self.x as u16,
             AREA_TOP as u16,
@@ -131,5 +132,45 @@ impl Strip {
             AREA_HEIGHT as u16,
             &self.pixels,
         );
+    }
+}
+
+/// Two strips: one is composed while the DMA sends the other. The one
+/// that was sent last is not given out until the other was sent, which
+/// waits for the DMA (`Lcd::blit`): what the DMA reads is not changed
+/// under it.
+pub struct Pair {
+    strips: [Strip; 2],
+    /// The one that was sent last, which the DMA may still be at.
+    sent: usize,
+}
+
+impl Pair {
+    pub const fn new() -> Self {
+        Self {
+            strips: [Strip::new(), Strip::new()],
+            sent: 1,
+        }
+    }
+
+    /// Begins the strip whose first column is `x`, all of one colour, in
+    /// the one that was not sent last. `send` sends it.
+    pub fn start(&mut self, x: i32, colour: Rgb565) -> &mut Strip {
+        let strip = &mut self.strips[1 - self.sent];
+        strip.start(x, colour);
+        strip
+    }
+
+    /// Has the DMA send the strip that `start` gave out, and gives out
+    /// the other one from then on.
+    pub fn send(&mut self, lcd: &mut Lcd) {
+        self.sent = 1 - self.sent;
+        self.strips[self.sent].send(lcd);
+    }
+
+    /// The first `len` pixels of the strip that was not sent last, as
+    /// memory for something else: nothing needs it between two redraws.
+    pub fn scratch(&mut self, len: usize) -> &mut [u16] {
+        self.strips[1 - self.sent].scratch(len)
     }
 }

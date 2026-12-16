@@ -253,7 +253,9 @@ impl Lcd {
     /// The DMA sends them, and goes on after this has returned: the
     /// pixels are to be left as they are until something else was drawn,
     /// which waits for it. A wrong picture is all that comes of it if
-    /// they are not.
+    /// they are not, since the DMA only reads the memory: that is why
+    /// this is not `unsafe`. `ui::strip::Pair`, the one caller, keeps to
+    /// it by its type.
     pub fn blit(&mut self, x: u16, top: u16, width: u16, height: u16, pixels: &[u16]) {
         if width == 0
             || height == 0

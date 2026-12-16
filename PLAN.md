@@ -347,6 +347,14 @@ had none repeated and no error. Not tried:
   5.1 KB of the stack were never used after these runs, 5.5 KB at
   start.
 
+From the review of 2026-12-15, built and not run:
+
+- `strip::Pair`, which has the two strips of the traces composed and
+  sent in turn as `Scope` did before: the screen, the persistence and
+  a picture of the screen as before.
+- `console::flush` giving up after about 250 ms: what was printed
+  before the power off still comes out whole on the console.
+
 ## Before the first release
 
 - USB IDs of our own in place of the test number `1209:0001`, which
@@ -372,9 +380,6 @@ Read from the code, none of it seen on a device. In the order to be done.
   longer waits for the screen to take the notice, and `console::flush`
   gives up after about 250 ms. Whether the check belongs to the
   executor of the power key is to be weighed against its ADC.
-- `Lcd::blit` is a safe function whose bytes the DMA reads after it
-  returns: right with the callers there are, not made so by its type.
-  (`usb::reply_block` waits for the task when it is dropped, `Taken`.)
 
 ## Known and not done
 
