@@ -382,6 +382,15 @@ Read from the code, none of it seen on a device. In the order to be done.
   longer waits for the screen to take the notice, and `console::flush`
   gives up after about 250 ms. Whether the check belongs to the
   executor of the power key is to be weighed against its ADC.
+- Priority: medium. A query on a line that is not executed gets no
+  reply: a line longer than 128 bytes (`-223`) or with bytes that are
+  not UTF-8 (`-101`) only puts the error into the queue
+  (`scpi::task`), so the program waits for its timeout. "Syntax" in
+  `docs/scpi.md` says that a query that fails answers `NAN`. To do:
+  answer `NAN` for every query of such a line, or one `NAN` if its
+  queries cannot be counted; then take this out. Rare with the
+  commands of `docs/scpi.md`, and a program finds its way back with
+  `*ESE`, hence not higher.
 
 ## Known and not done
 

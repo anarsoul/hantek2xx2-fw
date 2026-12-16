@@ -65,15 +65,23 @@ For the rest see `PLAN.md`.
 - Add `?` for a query. Most settings can be queried: `TIM:SCAL?`.
 - Numbers may have an exponent or a unit: `1e-3`, `1 ms`, `500mV`. The
   units are s, ms, us, ns, ps; V, mV, uV; Hz, kHz, MHz; %. Without a unit
-  a number is in s, V, Hz or percent.
+  a number is in s, V, Hz or percent. A number that is a count, a ratio
+  or a sample rate takes no unit, and a unit gives `-131`: those of
+  `*ESE`, `CHAN<n>:PROB`, `ACQ:SRAT:MAX`, `DISP:BRIG`, `WAV:STAR`,
+  `WAV:STOP`, `WAV:POIN`, `WAV:ENV?` and the time of `SYST:KEY`.
+- A setting that is `ON|OFF` also takes `1` and `0`, and its query
+  answers `1` or `0`.
 - Replies give numbers in s, V, Hz and percent: `1.0e-03`.
 - Some commands have a second name:
   `SYST:ERR:NEXT?` and `SYST:ERR:ALL?` for `SYST:ERR?` (both answer one
   error), `TIM:MAIN:SCAL` and `TIM:MAIN:OFFS` for `TIM:SCAL` and
   `TIM:OFFS`, `SOUR1:FREQ` and `FREQ` for `SOUR:FREQ`, `OUTP:STAT` for
-  `OUTP`, and `SYST:GEN:PRES?` and `SYST:GEN:FORC` for `SYST:AWG:PRES?`
-  and `SYST:AWG:FORC`.
-- A line can have 128 characters.
+  `OUTP`, `SYST:GEN:PRES?` and `SYST:GEN:FORC` for `SYST:AWG:PRES?`
+  and `SYST:AWG:FORC`, `SYST:BEEP` for `SYST:BEEP:STAT`,
+  `MEASurement:ITEM?` for `MEAS:ITEM?`, and `CONF:MVOL` for
+  `CONF:MVOL:DC`.
+- A line can have 128 bytes, the CR of CR LF included: 127 characters
+  with CR LF. A longer line is not executed and gives `-223`.
 
 A command that fails puts an error into a queue of 8. A query that fails
 answers `NAN`. Read the queue with `SYST:ERR?` until it answers
@@ -121,7 +129,7 @@ a key is what a query answers afterwards.
 | `*STB?` | Read the status byte: 4 if the error queue is not empty, 32 if the event register is not 0. |
 | `*OPC?` | Wait for a single sweep to finish, then answer `1`. If the program sends anything while the scope waits, the wait ends and the answer is `0`; what was sent is executed after that. |
 | `*OPC`, `*WAI` | Wait for a single sweep to finish. `*OPC` then sets 1 in the event register. |
-| `SYST:LOG ON\|OFF` | Send the debug console output to the port too. It is off after power-on. Its lines are mixed with the replies. |
+| `SYST:LOG ON\|OFF` | Send the debug console output to the port too. It is off after power-on. Its lines are mixed with the replies. The query answers `1` or `0`. |
 | `SYST:REM ON\|OFF` | Turn the remote mode on or off. In the remote mode the scope does not draw the traces and shows `Remote control is active.`, so that a program can read captures faster with `WAV:FRAM?`: see "Frames". The keys of the front panel are locked while a program has the port open, except the power key; `SYST:KEY` works. The remote mode ends with `SYST:REM OFF`, with `*RST`, and when the program closes the port. If no program has the port open, any key ends it, and does nothing else. It is off after power-on. The query answers `1` or `0`. |
 | `SYST:KEY <key>[,<ms>]` | Press a key of the front panel and release it after the given time, 0 ms to 10000 ms; at once without a time. `SYST:KEY F1,1200` holds `F1` for 1.2 s. An unknown key gives `-224`. |
 | `DISP:DATA?` | The screen as a block: `#9`, the number of bytes as 9 digits, a BMP file, LF. |
@@ -133,7 +141,7 @@ a key is what a query answers afterwards.
 | `CURS:XDEL?` | The time from cursor A to cursor B in seconds. |
 | `CURS:YDEL?` | The voltage from cursor A to cursor B in volts. |
 | `CURS:SOUR?` | The channel that the voltage cursors measure: `CHAN1` or `CHAN2`. It is the selected channel, which the `Channel` key and `F3` after the multi-function key change. |
-| `SYST:BEEP:STAT ON\|OFF` | Turn the key sound on or off. |
+| `SYST:BEEP:STAT ON\|OFF` | Turn the key sound on or off. The query answers `1` or `0`. |
 | `CAL:ZERO` | Run the zero calibration of the channels that are on. Short their inputs to ground first. It takes about 26 s with one channel on and longer with both; the next reply comes when it is finished. An input that is not at 0 V gives `-340`. It also measures the two halves of the ADC for the interleaved sampling of a channel that is on alone, see `CAL:ZERO:INT?`. |
 | `CAL:ZERO:CLE` | Discard the corrections of the zero calibration, those of the interleaved sampling included. |
 | `CAL:ZERO:INT?` | The corrections that the zero calibration measured for the interleaved sampling (below 1 us/div with one channel on), in ADC counts, at the present V/div of each channel: 16 numbers, what is added to the even and to the odd samples of CH1 at 250 MS/s, 200 MS/s, 142.9 MS/s and 76.9 MS/s, then the same of CH2. `NAN` is a channel that was not measured: the factory value is used for it. |
@@ -245,14 +253,16 @@ What `AUT` sets:
 
 ## Channels
 
-`<n>` is 1 or 2.
+`<n>` is 1 or 2. `CHAN` without a number and `CHAN0` are CH1, here and
+in the values of `TRIG:EDGE:SOUR`, `WAV:SOUR` and `MEAS:ITEM?`. A higher
+number gives `-114`.
 
 | Command | |
 | --- | --- |
-| `CHAN<n>:DISP ON\|OFF` | Turn the channel on or off. One channel is always on: turning off the only one gives `-221`. Turning off the trigger channel moves the trigger to the other channel. |
+| `CHAN<n>:DISP ON\|OFF` | Turn the channel on or off. One channel is always on: turning off the only one gives `-221`. While the trigger channel is off, the scope triggers on the other channel, and `TRIG:EDGE:SOUR?` answers that one. When the channel is turned on again, the trigger goes back to it. |
 | `CHAN<n>:COUP DC\|AC\|GND` | Coupling. |
 | `CHAN<n>:PROB <ratio>` | Probe attenuation: 1, 10, 100 or 1000. Another value gives `-224`. All voltages of the channel are multiplied by it: V/div, vertical position, trigger level, measurements and the waveform preamble. |
-| `CHAN<n>:SCAL <V/div>` | V/div at the probe tip: 10 mV to 10 V in steps of 1, 2, 5 with a 1X probe, 100 mV to 100 V with a 10X probe. Another value is rounded to the nearest step. A value outside the range sets the smallest or the largest V/div, without an error. |
+| `CHAN<n>:SCAL <V/div>` | V/div at the probe tip: 10 mV to 10 V in steps of 1, 2, 5 with a 1X probe, 100 mV to 100 V with a 10X probe. Another value is rounded to the nearest step. A value outside the range sets the smallest or the largest V/div, without an error. Zero or a negative value gives `-222`. |
 | `CHAN<n>:BWL 20M\|OFF` | Bandwidth limit of 20 MHz. `ON` is accepted for `20M`. The query answers `20M` or `OFF`. `F4` of the channel does the same. Seen on a device: a signal of 10 MHz is 8 % smaller with the limit. |
 | `CHAN<n>:OFFS <V>` | Vertical position: the voltage by which 0 V is above the middle of the screen. The range is 4 divisions each way, the step 1/25 of a division. The position is kept in divisions: a new V/div changes the value in V. |
 
@@ -260,7 +270,7 @@ What `AUT` sets:
 
 | Command | |
 | --- | --- |
-| `TIM:SCAL <s/div>` | Time base, 5 ns to 500 s in steps of 1, 2, 5. Another value is rounded to the nearest step. A value outside the range sets the fastest or the slowest time base, without an error. |
+| `TIM:SCAL <s/div>` | Time base, 5 ns to 500 s in steps of 1, 2, 5. Another value is rounded to the nearest step. A value outside the range sets the fastest or the slowest time base, without an error. Zero or a negative value gives `-222`. |
 | `TIM:OFFS <s>` | Time of the middle of the screen, counted from the trigger. A positive value moves the trigger to the left. The range is 9 divisions each way; the step is 1/25 of a division. |
 
 `TRIG:POS` sets the same thing in percent, see "Trigger".
@@ -304,7 +314,7 @@ to the nearest 1/25 of a division.
 | `WAV:MODE RAW`, `WAV:FORM BYTE` | Accepted for compatibility. How many points are sent is set with `WAV:STAR`, `WAV:STOP` and `WAV:POIN`. `WAV:MODE NORM` and `MAX` are accepted and mean the same. |
 | `WAV:STAR <n>`, `WAV:STOP <n>` | First and last point to read, 1 to 3072; another number gives `-222`. After power-on and `*RST`: all of them. If the capture has no point in this range, `WAV:DATA?`, `WAV:RAW?`, `WAV:FRAM?` and `WAV:MEAS?` give `-230`, and `WAV:PRE?` too while `WAV:POIN` is not 0. |
 | `WAV:POIN <n>` | Send at most this many points: 100 to 524288, or 0 for every point. Another number gives `-222`. See "Fewer points" below. |
-| `WAV:POIN:MODE STR\|PEAK\|MEAN` | What is sent if `WAV:POIN` is not 0. Another word gives `-224`. |
+| `WAV:POIN:MODE STR\|PEAK\|MEAN` | What is sent if `WAV:POIN` is not 0. `STR` is short for `STRide`. Another word gives `-224`. |
 | `WAV:PRE?` | Preamble: `<format>,<type>,<points>,<count>,<x increment>,<x origin>,<x reference>,<y increment>,<y origin>,<y reference>`. |
 | `WAV:DATA?` | The points as a block: `#9`, the number of bytes as 9 digits, the bytes, LF. |
 | `WAV:RAW?` | The points as `WAV:DATA?` gives them, but as the ADC gave them: without the gain correction and without the correction of the interleaved sampling. `WAV:PRE?` does not describe these bytes. `WAV:POIN` has no effect on it. For examining the ADC. |
@@ -375,6 +385,7 @@ For example, 1000 points with `WAV:POIN 300` are 250 buckets of 4.
 capture. `WAV:STAR`, `WAV:STOP` and `WAV:POIN` have no effect on it and do
 not change. `<buckets>` is 100 to 524288, at most as many are sent, and
 1500 without a number: a capture of 3072 points is 1024 buckets of 3.
+Another number gives `-222`.
 
 `WAV:POIN` is 0 and the mode is `STR` after power-on, after `*RST` and
 whenever a program opens the port.
@@ -456,7 +467,7 @@ the remote mode.
 
 | Command | |
 | --- | --- |
-| `WAV:MEAS? [SCR\|REC]` | Measure the channel of `WAV:SOUR` in the capture that the scope holds. `SCR`, the default, measures the points from `WAV:STAR` to `WAV:STOP`; `REC` measures all points. |
+| `WAV:MEAS? [SCR\|REC]` | Measure the channel of `WAV:SOUR` in the capture that the scope holds. `SCR`, the default, measures the points from `WAV:STAR` to `WAV:STOP`; `REC` measures all points. Another word gives `-224`. |
 | `MEAS:ITEM? <item>[,CHAN<n>]` | One measurement of all points of a channel. Without a channel it is that of `WAV:SOUR`. |
 
 The reply to `WAV:MEAS?` has 17 fields, as in OpenOSC:
@@ -534,7 +545,7 @@ says `This model has no AWG.`
 
 | Command | What it does |
 | --- | --- |
-| `SYST:MODE GENerator` | Selects the signal generator screen. The oscilloscope stops while it is selected. The output keeps its state when you select the oscilloscope again, so the oscilloscope can measure the generator's signal. `SYST:MODE?` answers `GEN`. |
+| `SYST:MODE GENerator` | Selects the signal generator screen. `SYST:MODE AWG` does the same. The oscilloscope stops while it is selected. The output keeps its state when you select the oscilloscope again, so the oscilloscope can measure the generator's signal. `SYST:MODE?` answers `GEN`. |
 | `SOUR:FUNC SQUare\|RAMP\|SINusoid\|TRAPezoid` | Selects the waveform. A frequency above the limit of the new waveform is set to that limit. The query answers `SQU`, `RAMP`, `SIN` or `TRAP`. |
 | `SOUR:FREQ <Hz>` | Sets the frequency: 1 Hz to 10 MHz for a square wave, 1 MHz for a ramp, 25 MHz for a sine wave and 5 MHz for a trapezoid, in steps of 1 Hz. `kHz` and `MHz` are accepted. The query answers in Hz: `1000`. |
 | `SOUR:VOLT <V>` | Sets the amplitude, 0 V to 2.5 V. It is the peak: the signal goes from the offset less the amplitude to the offset plus the amplitude, so 1 V is 2 Vpp. The amplitude and the offset together cannot exceed 2.5 V. The query answers in V: `2.0e+00`. |
