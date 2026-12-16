@@ -443,6 +443,20 @@ From the review of 2026-12-15, built and not run:
     0) and which pages a restore writes. `tools/flash.sh`, which
     `cargo run` uses, stays on dfu-util until the flasher was run on a
     device.
+- `ACQ:SRAT?` and `ACQ:SRAT:MAX?` with 9 significant digits, rounded:
+  `7.14285714e+07` in place of `7.142857e+07`. `Sci` in `src/scpi.rs`
+  gives 7 at the most and cuts the rest off, which leaves a rate of
+  500 MHz / 7 or / 13 up to 43 Sa/s low. Every rate is 10^9 / k Sa/s
+  with a whole k, from 250 MSa/s to 0.2 Sa/s at 500 s/div: 9 digits,
+  the most that 250 MSa/s has, make it right to 1 Sa/s, and the slow
+  ones have a fraction, so the reply cannot be a whole number. To do:
+  the number of digits as a field of `Sci`, 7 for every other reply;
+  rounding in place of cutting off; the allowance of a millionth in
+  `ACQ:SRAT:MAX` kept, so that a reply of before (`1.428571e+08`) sets
+  the same limit, with its comment; the replies in `docs/scpi.md`. A
+  program that reads the reply into a 32-bit float still loses the
+  digits after the seventh. Whether the reply is to be a plain decimal
+  (`71428571.43`) instead is not decided.
 - Worth doing, not needed: the auto power off and the backlight timer
   of the stock firmware; an empty battery seen once, since 3.1 V is a
   guess (`docs/power.md`).
