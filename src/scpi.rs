@@ -1438,11 +1438,15 @@ impl Scpi {
             }
             (Cmd::MaxRate, false) => {
                 // The fastest limit that is not above the rate asked
-                // for; the slowest one if all are.
+                // for; the slowest one if all are. The query's reply
+                // has seven digits, cut off, which leaves it up to a
+                // millionth below the rate: that much is allowed, so
+                // that the reply sent back sets the same limit.
                 let asked = number(value()?, &[], 0)?;
+                let allowed = asked.saturating_add(asked / 1_000_000);
                 let limit = RateLimit::ALL
                     .into_iter()
-                    .find(|l| l.max_rate() <= asked)
+                    .find(|l| l.max_rate() <= allowed)
                     .unwrap_or(RateLimit::Grade40);
                 remote(Remote::RateLimit(limit)).await?;
             }
