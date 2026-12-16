@@ -6,9 +6,10 @@ requests on GitHub. For anything larger than a fix, open an issue first
 and say what you have in mind: it is cheaper to agree on it before it is
 written.
 
-[AGENTS.md](AGENTS.md) tells how the code is laid out and what the
-hardware does that is not obvious. It is written for agents, and is as
-true for people: read it before a change. What is known of the hardware
+[ARCHITECTURE.md](ARCHITECTURE.md) tells how the code is laid out, and
+[AGENTS.md](AGENTS.md) the rules it relies on and what the hardware does
+that is not obvious. The latter is written for agents, and is as true for
+people: read both before a change. What is known of the hardware
 and of the stock firmware is in [docs/](docs/README.md); read the file
 there on the part you change before writing a driver for it.
 
@@ -101,8 +102,8 @@ change on a device from the command line, without anyone at the keys.
 - A SCPI command for every new setting, so that it can be tested without
   the keys, and `docs/scpi.md` kept in step with `src/scpi.rs`.
 - `README.md` kept true, when what the user sees changes.
-- `AGENTS.md` kept true, when the layout changes or something new is
-  learned of the hardware, and the file in `docs/` for what is learned of
+- `ARCHITECTURE.md` and `AGENTS.md` kept true, when the layout changes
+  or something new is learned of the hardware, and the file in `docs/` for what is learned of
   the hardware or the stock firmware. The docs mark what was read from
   the code (C), what is guessed (G) and what was seen on a device: keep
   the three apart.
