@@ -7,26 +7,24 @@ seen on a device, and write what was seen where it belongs in `docs/`.
 ## Not tried on a device
 
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`) was
-built and run on Linux without a device: its tests (the `.dfu` file,
-the limits, a model of the flash for the backup, the write, the restore
-and the start), `hantek-flash check` with this firmware's `.dfu` and
-`.bin` and with Hantek's `HantekHTX2021090901.dfu`, and the window
-opened. Not tried:
+run on Linux with a 2C72 (2026-12-15): `list`; `backup`, the same file
+as dfu-util's upload of the whole flash; `flash` of this firmware's
+`.dfu` over a build before it, which read 118 pages, wrote 1, checked
+it and asked for the start without an error, 1.4 s in all. On the
+computer only: the tests (the `.dfu` file, the limits, a model of the
+flash), `hantek-flash check` with Hantek's `HantekHTX2021090901.dfu`,
+the window opened. Not tried:
 
-- Anything on a device: `list`, `backup`, `flash`, `restore`, `leave`.
-  Read first: `list` and `backup`, a backup compared with one of
-  dfu-util. What the flasher sends was read in the code of the
-  bootloader ("The requests, as the code handles them" in
-  `docs/bootloader.md`): the upload of four bytes in `start_firmware`,
-  the blocks of a page written after its erase without a set address,
-  and the leave by a download of length 0 are taken there. How long a
-  write of the firmware takes, and a second write of the same, which
-  is to write nothing.
+- A write of many pages, and how long it takes: the blocks of a page
+  after its erase without a set address were seen for one page only.
+- A second write of the same firmware, which is to write nothing.
+- `restore`; `leave` by itself and its refusal with no firmware; the
+  window with a device.
 - Windows with WinUSB put on by Zadig, and macOS; the builds of
   Windows and macOS in CI.
 - The window on Windows with Direct3D 12, and the software adapter.
 - `tools/flash.sh`, which `cargo run` uses, is on dfu-util still: to be
-  moved to `hantek-flash flash` once the flasher was run on a device.
+  moved to `hantek-flash flash`.
 
 The commands for zoyi_gui (`*ESE`, `SYST:CAP?`, `SYST:DMM:RES?`,
 `SYST:DMM:STAT?`) were run on a 2C72 with nothing at the inputs of the

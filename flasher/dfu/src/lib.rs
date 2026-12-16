@@ -134,15 +134,34 @@ impl Written {
     /// What was done, for the user.
     pub fn summary(&self) -> String {
         match (self.written, self.unchanged) {
-            (0, unchanged) => {
-                format!("Nothing was written: all {unchanged} pages already held it.")
-            }
-            (written, 0) => format!("{written} pages were written and checked."),
-            (written, unchanged) => {
-                format!("{written} pages were written and checked; {unchanged} already held it.")
-            }
+            (0, unchanged) => format!(
+                "Nothing was written: {} already held it.",
+                match unchanged {
+                    1 => "the page".to_owned(),
+                    n => format!("all {n} pages"),
+                }
+            ),
+            (written, 0) => format!("{} written and checked.", pages(written)),
+            (written, unchanged) => format!(
+                "{} written and checked; {} already held it.",
+                pages(written),
+                count(unchanged, "page", "pages")
+            ),
         }
     }
+}
+
+fn count(n: usize, one: &str, more: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {more}")
+    }
+}
+
+/// "1 page was", "3 pages were".
+fn pages(n: usize) -> String {
+    count(n, "page was", "pages were")
 }
 
 impl std::ops::AddAssign for Written {
@@ -190,13 +209,19 @@ fn update(
     };
     if changed.is_empty() {
         report(Event::Step(format!(
-            "All {pages} pages already hold what is to be written"
+            "{} already {} what is to be written",
+            match pages {
+                1 => "The page".to_owned(),
+                n => format!("All {n} pages"),
+            },
+            if pages == 1 { "holds" } else { "hold" }
         )));
         return Ok(done);
     }
     report(Event::Step(format!(
-        "Writing {} of {pages} pages, the others are the same",
-        changed.len()
+        "Writing {} of {}, the others are the same",
+        changed.len(),
+        count(pages, "page", "pages")
     )));
     let block = flash.block().min(PAGE) as usize;
     let total = changed.len() as u32 * PAGE;
@@ -461,6 +486,25 @@ mod tests {
         );
         start_firmware(&mut model, &mut |_| {}).unwrap();
         assert!(model.left);
+    }
+
+    #[test]
+    fn summaries() {
+        let text = |written, unchanged| Written { written, unchanged }.summary();
+        assert_eq!(
+            text(1, 117),
+            "1 page was written and checked; 117 pages already held it."
+        );
+        assert_eq!(
+            text(3, 1),
+            "3 pages were written and checked; 1 page already held it."
+        );
+        assert_eq!(text(2, 0), "2 pages were written and checked.");
+        assert_eq!(
+            text(0, 118),
+            "Nothing was written: all 118 pages already held it."
+        );
+        assert_eq!(text(0, 1), "Nothing was written: the page already held it.");
     }
 
     #[test]
