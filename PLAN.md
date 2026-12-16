@@ -18,8 +18,10 @@ opened. Not tried:
   dfu-util. What the flasher sends was read in the code of the
   bootloader ("The requests, as the code handles them" in
   `docs/bootloader.md`): the upload of four bytes in `start_firmware`,
-  the set address before each block and the leave by a download of
-  length 0 are taken there.
+  the blocks of a page written after its erase without a set address,
+  and the leave by a download of length 0 are taken there. How long a
+  write of the firmware takes, and a second write of the same, which
+  is to write nothing.
 - Windows with WinUSB put on by Zadig, and macOS; the builds of
   Windows and macOS in CI.
 - The window on Windows with Direct3D 12, and the software adapter.

@@ -417,20 +417,17 @@ fn run(
             ))
         }
         Work::Flash(image) => {
-            dfu::write_image(&mut flash, &image, report).map_err(failed)?;
+            let done = dfu::write_image(&mut flash, &image, report).map_err(failed)?;
             if start_after {
                 dfu::start_firmware(&mut flash, report).map_err(failed)?;
-                Ok("The firmware was written, checked and started.".into())
+                Ok(format!("{} The firmware was started.", done.summary()))
             } else {
-                Ok("The firmware was written and checked.".into())
+                Ok(done.summary())
             }
         }
         Work::Restore(bytes) => {
             let done = dfu::restore(&mut flash, &bytes, report).map_err(failed)?;
-            let text = format!(
-                "The backup was restored: {} pages written and checked.",
-                done.pages
-            );
+            let text = format!("The backup was restored. {}", done.summary());
             if start_after {
                 dfu::start_firmware(&mut flash, report).map_err(failed)?;
                 Ok(format!("{text} The firmware was started."))

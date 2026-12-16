@@ -239,9 +239,10 @@ fn run(arguments: Arguments) -> Result<(), String> {
             let image = dfu::Image::parse(&read_file(&path)?).map_err(failed)?;
             let mut flash = open(device)?;
             eprintln!("Writing {} bytes from {path}", image.size());
-            dfu::write_image(&mut flash, &image, &mut |e| reporter.event(e)).map_err(failed)?;
+            let done =
+                dfu::write_image(&mut flash, &image, &mut |e| reporter.event(e)).map_err(failed)?;
             reporter.end_line();
-            eprintln!("The firmware was written and checked.");
+            eprintln!("{}", done.summary());
             if arguments.leave {
                 dfu::start_firmware(&mut flash, &mut |e| reporter.event(e)).map_err(failed)?;
             }
@@ -252,10 +253,7 @@ fn run(arguments: Arguments) -> Result<(), String> {
             let done =
                 dfu::restore(&mut flash, &data, &mut |e| reporter.event(e)).map_err(failed)?;
             reporter.end_line();
-            eprintln!(
-                "The backup was restored: {} pages written and checked.",
-                done.pages
-            );
+            eprintln!("The backup was restored. {}", done.summary());
             if arguments.leave {
                 dfu::start_firmware(&mut flash, &mut |e| reporter.event(e)).map_err(failed)?;
             }

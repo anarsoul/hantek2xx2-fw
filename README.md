@@ -114,8 +114,9 @@ flasher reads it twice and saves it only if both reads are the same:
 
     hantek-flash backup backup.bin
 
-Then write the firmware. The flasher writes it, reads it back, and the
-device leaves DFU mode and starts it (`--no-leave` to stay in DFU mode):
+Then write the firmware. The flasher writes the pages that do not hold
+it already, reads them back, and the device leaves DFU mode and starts it
+(`--no-leave` to stay in DFU mode):
 
     hantek-flash flash hantek2xx2-fw.dfu
 

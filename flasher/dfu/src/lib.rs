@@ -120,32 +120,116 @@ pub fn backup(flash: &mut dyn Flash, report: &mut dyn FnMut(Event)) -> Result<Ve
     Ok(first)
 }
 
-/// Erases each page and writes its data, a page at most of it each,
-/// leaving out blocks that are blank after the erase.
-fn write_pages(
-    flash: &mut dyn Flash,
-    pages: &[(u32, &[u8])],
-    report: &mut dyn FnMut(Event),
-) -> Result<(), Error> {
-    let total: u32 = pages.iter().map(|(_, data)| data.len() as u32).sum();
-    let block = flash.block().min(PAGE) as usize;
-    let mut done = 0;
-    report(Event::Progress { done, total });
-    for &(address, data) in pages {
-        debug_assert!(address.is_multiple_of(PAGE) && data.len() as u32 <= PAGE);
-        flash.erase(address)?;
-        for (n, chunk) in data.chunks(block).enumerate() {
-            if chunk.iter().any(|&b| b != 0xff) {
-                // The flash is written in words: a block ends on one.
-                let mut chunk = chunk.to_vec();
-                chunk.resize(chunk.len().next_multiple_of(4), 0xff);
-                flash.write(address + (n * block) as u32, &chunk)?;
+/// What a write did, in pages of 2 KB.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Written {
+    /// The pages that were written, or only erased when they are to be
+    /// blank.
+    pub written: usize,
+    /// The pages that already held what was to be written.
+    pub unchanged: usize,
+}
+
+impl Written {
+    /// What was done, for the user.
+    pub fn summary(&self) -> String {
+        match (self.written, self.unchanged) {
+            (0, unchanged) => {
+                format!("Nothing was written: all {unchanged} pages already held it.")
+            }
+            (written, 0) => format!("{written} pages were written and checked."),
+            (written, unchanged) => {
+                format!("{written} pages were written and checked; {unchanged} already held it.")
             }
         }
-        done += data.len() as u32;
-        report(Event::Progress { done, total });
     }
-    Ok(())
+}
+
+impl std::ops::AddAssign for Written {
+    fn add_assign(&mut self, other: Written) {
+        self.written += other.written;
+        self.unchanged += other.unchanged;
+    }
+}
+
+fn blank(data: &[u8]) -> bool {
+    data.iter().all(|&b| b == 0xff)
+}
+
+/// The pages of the region from `start`, whole pages, in which the flash
+/// `now` is not `expected`.
+pub fn changed_pages(start: u32, now: &[u8], expected: &[u8]) -> Vec<u32> {
+    now.chunks(PAGE as usize)
+        .zip(expected.chunks(PAGE as usize))
+        .enumerate()
+        .filter(|(_, (now, expected))| now != expected)
+        .map(|(n, _)| start + n as u32 * PAGE)
+        .collect()
+}
+
+/// Makes the region from `start`, which holds `now`, hold `expected`:
+/// only the pages that differ, each erased unless it is blank already,
+/// and only the blocks of it that are not blank written. The pages
+/// written are read back. A write into a page that is not blank would
+/// fail on the STM32F103, and the bootloader would not say so: a page is
+/// erased unless all of it is blank.
+fn update(
+    flash: &mut dyn Flash,
+    start: u32,
+    now: &[u8],
+    expected: &[u8],
+    report: &mut dyn FnMut(Event),
+) -> Result<Written, Error> {
+    debug_assert!(start.is_multiple_of(PAGE) && expected.len().is_multiple_of(PAGE as usize));
+    debug_assert_eq!(now.len(), expected.len());
+    let changed = changed_pages(start, now, expected);
+    let pages = expected.len() / PAGE as usize;
+    let done = Written {
+        written: changed.len(),
+        unchanged: pages - changed.len(),
+    };
+    if changed.is_empty() {
+        report(Event::Step(format!(
+            "All {pages} pages already hold what is to be written"
+        )));
+        return Ok(done);
+    }
+    report(Event::Step(format!(
+        "Writing {} of {pages} pages, the others are the same",
+        changed.len()
+    )));
+    let block = flash.block().min(PAGE) as usize;
+    let total = changed.len() as u32 * PAGE;
+    report(Event::Progress { done: 0, total });
+    for (n, &address) in changed.iter().enumerate() {
+        let at = (address - start) as usize;
+        let page = &expected[at..at + PAGE as usize];
+        if !blank(&now[at..at + PAGE as usize]) {
+            flash.erase(address)?;
+        }
+        for (k, chunk) in page.chunks(block).enumerate() {
+            if !blank(chunk) {
+                flash.write(address + (k * block) as u32, chunk)?;
+            }
+        }
+        report(Event::Progress {
+            done: (n as u32 + 1) * PAGE,
+            total,
+        });
+    }
+    report(Event::Step("Checking what was written".into()));
+    let total = changed.len() as u32 * PAGE;
+    report(Event::Progress { done: 0, total });
+    for (n, &address) in changed.iter().enumerate() {
+        let at = (address - start) as usize;
+        let read = flash.read(address, PAGE, &mut |_| {})?;
+        compare(address, &expected[at..at + PAGE as usize], &read)?;
+        report(Event::Progress {
+            done: (n as u32 + 1) * PAGE,
+            total,
+        });
+    }
+    Ok(done)
 }
 
 /// The first place where `read` is not `expected`, as an error.
@@ -161,69 +245,37 @@ fn compare(address: u32, expected: &[u8], read: &[u8]) -> Result<(), Error> {
     }
 }
 
-/// Writes a firmware image and reads it back.
+/// Writes a firmware image: what each element covers, to the end of its
+/// last page, which is left blank after the data, as an erase would
+/// leave it. Pages that already hold that are not written.
 pub fn write_image(
     flash: &mut dyn Flash,
     image: &Image,
     report: &mut dyn FnMut(Event),
-) -> Result<(), Error> {
+) -> Result<Written, Error> {
     image.check()?;
-    for element in &image.elements {
-        if !element.data.is_empty() {
-            flash
-                .layout()
-                .writable(element.address, element.data.len() as u32)?;
-        }
-    }
-    let pages: Vec<(u32, &[u8])> = image
-        .elements
-        .iter()
-        .flat_map(|element| {
-            element
-                .data
-                .chunks(PAGE as usize)
-                .enumerate()
-                .map(|(n, data)| (element.address + n as u32 * PAGE, data))
-        })
-        .collect();
-    report(Event::Step("Writing the firmware".into()));
-    write_pages(flash, &pages, report)?;
-    report(Event::Step("Checking what was written".into()));
+    let mut done = Written::default();
     for element in image.elements.iter().filter(|e| !e.data.is_empty()) {
-        let read = read_reporting(flash, element.address, element.data.len() as u32, report)?;
-        compare(element.address, &element.data, &read)?;
+        let mut expected = element.data.clone();
+        expected.resize(expected.len().next_multiple_of(PAGE as usize), 0xff);
+        flash
+            .layout()
+            .writable(element.address, expected.len() as u32)?;
+        report(Event::Step("Reading the flash".into()));
+        let now = read_reporting(flash, element.address, expected.len() as u32, report)?;
+        done += update(flash, element.address, &now, &expected, report)?;
     }
-    Ok(())
-}
-
-/// The pages from `0x08005000` on in which the flash `now` is not the
-/// `backup`, both of the whole flash from `start`.
-pub fn pages_to_restore(start: u32, now: &[u8], backup: &[u8]) -> Vec<u32> {
-    let skip = (APP_START - start) as usize;
-    now[skip..]
-        .chunks(PAGE as usize)
-        .zip(backup[skip..].chunks(PAGE as usize))
-        .enumerate()
-        .filter(|(_, (now, backup))| now != backup)
-        .map(|(n, _)| APP_START + n as u32 * PAGE)
-        .collect()
-}
-
-/// What a restore did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Restored {
-    /// The pages that were erased and written.
-    pub pages: usize,
+    Ok(done)
 }
 
 /// Writes a backup of the whole flash back, from `0x08005000` to the
 /// end: the bootloader is left as it is. Only the pages that differ are
-/// written; everything from `0x08005000` on is read back after.
+/// written.
 pub fn restore(
     flash: &mut dyn Flash,
     backup: &[u8],
     report: &mut dyn FnMut(Event),
-) -> Result<Restored, Error> {
+) -> Result<Written, Error> {
     let layout = flash.layout().clone();
     if backup.len() as u64 != layout.size() as u64 {
         return Err(Error::File(format!(
@@ -251,35 +303,13 @@ pub fn restore(
     }
     let copy = (CALIBRATION_COPY - layout.start) as usize
         ..(CALIBRATION_COPY - layout.start + PAGE) as usize;
-    if now[copy.clone()] != backup[copy.clone()] && now[copy].iter().any(|&b| b != 0xff) {
+    if now[copy.clone()] != backup[copy.clone()] && !blank(&now[copy]) {
         report(Event::Warning(format!(
             "The copy of the calibration at {CALIBRATION_COPY:#010x} in the backup is not the \
              one in the device. Is the backup of another scope? The one in the backup is written."
         )));
     }
-    let changed = pages_to_restore(layout.start, &now, backup);
-    if changed.is_empty() {
-        report(Event::Step(
-            "The flash is already the same as the backup".into(),
-        ));
-        return Ok(Restored { pages: 0 });
-    }
-    let pages: Vec<(u32, &[u8])> = changed
-        .iter()
-        .map(|&address| {
-            let at = (address - layout.start) as usize;
-            (address, &backup[at..at + PAGE as usize])
-        })
-        .collect();
-    report(Event::Step(format!(
-        "Writing {} pages of the backup",
-        pages.len()
-    )));
-    write_pages(flash, &pages, report)?;
-    report(Event::Step("Checking what was written".into()));
-    let read = read_reporting(flash, APP_START, layout.end() - APP_START, report)?;
-    compare(APP_START, &backup[boot..], &read)?;
-    Ok(Restored { pages: pages.len() })
+    update(flash, APP_START, &now[boot..], &backup[boot..], report)
 }
 
 /// Leaves DFU mode if there is a firmware the bootloader starts, as it
@@ -310,8 +340,10 @@ mod tests {
         erased: Vec<u32>,
         writes: usize,
         left: bool,
-        /// A read that gives one byte wrong, for the backup.
-        flaky: Option<u32>,
+        /// One byte wrong in a read: at that address, in the read of
+        /// that number, counted from 0.
+        flaky: Option<(u32, usize)>,
+        reads: usize,
     }
 
     impl Model {
@@ -327,6 +359,7 @@ mod tests {
                 writes: 0,
                 left: false,
                 flaky: None,
+                reads: 0,
             }
         }
     }
@@ -347,9 +380,13 @@ mod tests {
             self.layout.readable(address, length)?;
             let at = (address - self.layout.start) as usize;
             let mut data = self.memory[at..at + length as usize].to_vec();
-            if let Some(wrong) = self.flaky.take() {
+            if let Some((wrong, number)) = self.flaky
+                && number == self.reads
+                && (address..address + length).contains(&wrong)
+            {
                 data[(wrong - address) as usize] ^= 1;
             }
+            self.reads += 1;
             progress(length);
             Ok(data)
         }
@@ -390,7 +427,7 @@ mod tests {
         let mut model = Model::new();
         let copy = backup(&mut model, &mut |_| {}).unwrap();
         assert_eq!(copy, model.memory);
-        model.flaky = Some(0x0800_1234);
+        model.flaky = Some((0x0800_1234, 2));
         assert_eq!(
             backup(&mut model, &mut |_| {}),
             Err(Error::Unstable {
@@ -427,9 +464,72 @@ mod tests {
     }
 
     #[test]
+    fn same_again() {
+        let mut model = Model::new();
+        let image = Image::from_bin(&firmware(5000)).unwrap();
+        let first = write_image(&mut model, &image, &mut |_| {}).unwrap();
+        assert_eq!(
+            first,
+            Written {
+                written: 3,
+                unchanged: 0
+            }
+        );
+        model.erased.clear();
+        model.writes = 0;
+        let again = write_image(&mut model, &image, &mut |_| {}).unwrap();
+        assert_eq!(
+            again,
+            Written {
+                written: 0,
+                unchanged: 3
+            }
+        );
+        assert!(model.erased.is_empty());
+        assert_eq!(model.writes, 0);
+
+        // One byte different: one page.
+        let mut other = firmware(5000);
+        other[3000] ^= 1;
+        let image = Image::from_bin(&other).unwrap();
+        let done = write_image(&mut model, &image, &mut |_| {}).unwrap();
+        assert_eq!(
+            done,
+            Written {
+                written: 1,
+                unchanged: 2
+            }
+        );
+        assert_eq!(model.erased, vec![APP_START + PAGE]);
+        assert_eq!(model.writes, 2);
+        assert_eq!(&model.memory[0x5000..0x5000 + 5000], &other[..]);
+    }
+
+    #[test]
+    fn blank_not_erased() {
+        let mut model = Model::new();
+        model.memory[0x5000..0x5000 + 2 * 2048].fill(0xff);
+        // The second page is blank but for a byte: erased.
+        model.memory[0x5000 + 2048 + 7] = 0;
+        let data = firmware(4096);
+        let image = Image::from_bin(&data).unwrap();
+        let done = write_image(&mut model, &image, &mut |_| {}).unwrap();
+        assert_eq!(
+            done,
+            Written {
+                written: 2,
+                unchanged: 0
+            }
+        );
+        assert_eq!(model.erased, vec![APP_START + PAGE]);
+        assert_eq!(&model.memory[0x5000..0x5000 + 4096], &data[..]);
+    }
+
+    #[test]
     fn verify_fails() {
         let mut model = Model::new();
-        model.flaky = Some(APP_START + 100);
+        // The read before the write, then the read after it.
+        model.flaky = Some((APP_START + 100, 1));
         let image = Image::from_bin(&firmware(4096)).unwrap();
         // The write is right: the read after it is not.
         assert_eq!(
@@ -453,7 +553,13 @@ mod tests {
         backup_copy[0x100] ^= 1;
         let mut events = Vec::new();
         let done = restore(&mut model, &backup_copy, &mut |e| events.push(e)).unwrap();
-        assert_eq!(done, Restored { pages: 4 });
+        assert_eq!(
+            done,
+            Written {
+                written: 4,
+                unchanged: 242
+            }
+        );
         assert_eq!(
             model.erased,
             vec![APP_START, APP_START + PAGE, 0x0800_6800, 0x0806_f000]
@@ -476,7 +582,10 @@ mod tests {
         model.erased.clear();
         assert_eq!(
             restore(&mut model, &backup_copy, &mut |_| {}).unwrap(),
-            Restored { pages: 0 }
+            Written {
+                written: 0,
+                unchanged: 246
+            }
         );
         assert!(model.erased.is_empty());
     }

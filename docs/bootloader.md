@@ -152,7 +152,8 @@ What follows from it:
 - A write of a length that is not a multiple of 4 is padded with `0xff`
   to one, in the buffer.
 - The pointer is set by an erase too: after one, the blocks of that page
-  can be written as blocks 2 and 3 without a set address.
+  can be written as blocks 2 and 3 without a set address, which the
+  flasher does. A set address costs a wait of 100 ms like a write.
 - The upload has no state of its own beyond 9: a short block does not
   end it, ABORT does.
 - Leaving: after a download of length 0 and a GETSTATUS, the status

@@ -3,6 +3,7 @@
 //! USB device" in `docs/bootloader.md`; the requests are those of the DFU
 //! specification 1.1 and of ST's AN3156.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use nusb::descriptors::language_id::US_ENGLISH;
@@ -38,6 +39,26 @@ const FUNCTIONAL: u8 = 0x21;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest an erase or a write may keep the bootloader busy.
 const BUSY_LIMIT: Duration = Duration::from_secs(10);
+
+/// The step between blocks of an upload or a download, which the
+/// bootloader has as a constant: a block `n` is at `(n - 2) * 1024`
+/// from the pointer.
+const STRIDE: u32 = 1024;
+
+/// The block number that is at `address` from the pointer, if the
+/// pointer is known and is the start of the page of `address`, as after
+/// the erase of that page.
+fn block_number(pointer: Option<u32>, address: u32) -> Option<u16> {
+    let pointer = pointer?;
+    if pointer != address / PAGE * PAGE {
+        return None;
+    }
+    let offset = address - pointer;
+    if !offset.is_multiple_of(STRIDE) {
+        return None;
+    }
+    u16::try_from(offset / STRIDE + 2).ok()
+}
 
 /// A device in DFU mode, found and not yet opened.
 pub struct Found {
@@ -87,6 +108,9 @@ pub struct Dfu {
     interface: Interface,
     layout: Layout,
     description: Description,
+    /// The address pointer of the bootloader, where it is known: set by
+    /// a set address and by an erase, kept by everything else.
+    pointer: Cell<Option<u32>>,
 }
 
 fn usb(error: nusb::Error) -> Error {
@@ -194,10 +218,13 @@ impl Dfu {
             .ok_or_else(|| Error::Device("The device has no DFU functional descriptor.".into()))?;
         let bytes = functional.as_bytes();
         let transfer_size = u16::from_le_bytes([bytes[5], bytes[6]]);
-        if transfer_size == 0 {
-            return Err(Error::Device(
-                "The device gives a transfer size of 0.".into(),
-            ));
+        // The bootloader finds the address of a block with a step of
+        // 1024 bytes of its own, whatever it says the size is.
+        if transfer_size != STRIDE as u16 {
+            return Err(Error::Device(format!(
+                "The bootloader gives a transfer size of {transfer_size} bytes; \
+                 that of the scope is {STRIDE}."
+            )));
         }
 
         let layout = Layout::parse(alternates.first().map_or("", String::as_str))?;
@@ -218,6 +245,7 @@ impl Dfu {
                 version: info.device_version(),
                 transfer_size,
             },
+            pointer: Cell::new(None),
         };
         dfu.to_idle()?;
         Ok(dfu)
@@ -334,7 +362,10 @@ impl Dfu {
     fn set_address(&self, address: u32) -> Result<(), Error> {
         let mut data = [SET_ADDRESS, 0, 0, 0, 0];
         data[1..].copy_from_slice(&address.to_le_bytes());
-        self.command(&data)
+        self.pointer.set(None);
+        self.command(&data)?;
+        self.pointer.set(Some(address));
+        Ok(())
     }
 }
 
@@ -393,7 +424,11 @@ impl Flash for Dfu {
         }
         let mut data = [ERASE, 0, 0, 0, 0];
         data[1..].copy_from_slice(&address.to_le_bytes());
-        self.command(&data)
+        // The erase sets the pointer to its address too.
+        self.pointer.set(None);
+        self.command(&data)?;
+        self.pointer.set(Some(address));
+        Ok(())
     }
 
     fn write(&mut self, address: u32, data: &[u8]) -> Result<(), Error> {
@@ -404,9 +439,16 @@ impl Flash for Dfu {
                 "A block is larger than the transfer size.".into(),
             ));
         }
-        self.set_address(address)?;
-        // Block 2 is at the address that was set.
-        self.out(DNLOAD, 2, data)?;
+        // After the erase of its page, a block is written without a set
+        // address: that is a wait of 100 ms less.
+        let number = match block_number(self.pointer.get(), address) {
+            Some(number) => number,
+            None => {
+                self.set_address(address)?;
+                2
+            }
+        };
+        self.out(DNLOAD, number, data)?;
         self.finish()
     }
 
@@ -417,5 +459,22 @@ impl Flash for Dfu {
         // it answers, if anything, does not matter.
         let _ = self.status();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_from_the_pointer() {
+        assert_eq!(block_number(None, 0x0800_5000), None);
+        assert_eq!(block_number(Some(0x0800_5000), 0x0800_5000), Some(2));
+        assert_eq!(block_number(Some(0x0800_5000), 0x0800_5400), Some(3));
+        assert_eq!(block_number(Some(0x0800_5000), 0x0800_5200), None);
+        // Not the page of the address: a set address first.
+        assert_eq!(block_number(Some(0x0800_5000), 0x0800_5800), None);
+        assert_eq!(block_number(Some(0x0800_5800), 0x0800_5000), None);
+        assert_eq!(block_number(Some(0x0800_0000), 0x0800_5000), None);
     }
 }
