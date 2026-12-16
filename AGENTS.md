@@ -37,13 +37,16 @@ CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as 
 - Pins are held by keeping their embassy `Output` alive: dropping one turns the pin into an input, which for PE1 means power off.
 - Only `ui` draws on the screen; other tasks send it an `Event` through `ui::EVENTS`. There is no frame buffer: the RAM (64 KB) does not have room for one.
 - A new setting goes at the end of `record::Settings` with its default in `Saved::START`; nothing there is removed, moved or given another meaning, and `SETTINGS_VERSION` stays.
-- Every new setting gets a SCPI command; keep `docs/scpi.md` in step with `src/scpi.rs`.
+- Every new setting gets a SCPI command, listed in `docs/scpi.md`.
 - Every write to the FPGA is sent twice (`Fpga::write`), except the start, register `17` (`Fpga::write_start`). Reads go through `Fpga::receive`.
 - No floats where whole numbers do: numbers are whole units of a power of ten.
 - The version string (`FW_VERSION`, from `build.rs`) has to fit into a `Label`, 20 characters.
 - Timers: TIM1 (backlight, multimeter wave), TIM4 and TIM8 (buzzer) are taken; embassy's time driver is on TIM2.
 - `src/usb_driver.rs` replaces embassy-stm32's USB driver, which does not work on some clones (`docs/clones.md`). Keep the counters it prints after a bus reset.
-- Keep [ARCHITECTURE.md](ARCHITECTURE.md) in step when a module is added or changes what it does.
+- Keep the documents in step with the code, in the same commit as the change:
+  - [README.md](README.md) when a feature is added, removed or changes what the user sees ("Features", "Remote control", "Building", "Flashing").
+  - [ARCHITECTURE.md](ARCHITECTURE.md) when a module is added or changes what it does.
+  - [docs/scpi.md](docs/scpi.md) when a SCPI command is added, removed, or changes its arguments, reply or limits in `src/scpi.rs`.
 
 ## Modules
 
