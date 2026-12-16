@@ -349,9 +349,6 @@ had none repeated and no error. Not tried:
 
 From the review of 2026-12-15, built and not run:
 
-- `strip::Pair`, which has the two strips of the traces composed and
-  sent in turn as `Scope` did before: the screen, the persistence and
-  a picture of the screen as before.
 - `console::flush` giving up after about 250 ms: what was printed
   before the power off still comes out whole on the console.
 
