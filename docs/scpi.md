@@ -281,8 +281,11 @@ and at 100 ms/div and slower the capture begins a little before the left
 edge of the screen. Take the time of the first point from the preamble,
 not from `TRIG:POS`. `TRIGREC=FIXED` in `SYST:CAP?` says so.
 
-The level is kept as a position on the screen. It stays there when V/div
-changes, so its voltage changes: set V/div first, then the level.
+The level keeps its voltage when the trigger channel's vertical position
+or V/div changes, and its marker moves on the screen. It stops at 4
+divisions from the middle of the screen, and its voltage changes then:
+read `TRIG:EDGE:LEV?` after such a change. A new V/div rounds the level
+to the nearest 1/25 of a division.
 
 ## Waveform data
 

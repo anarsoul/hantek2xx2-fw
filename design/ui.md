@@ -113,8 +113,7 @@ other three.
   the colour of the source: ΔT and 1/ΔT, ΔV, from A to B.
 - The box and the box of the measurements have an outline while the
   focus is here.
-- A cursor is kept as a place on the screen, in pixels, as the level
-  of the trigger is. It stays where it is when the time base, V/div or
+- A cursor is kept as a place on the screen, in pixels. It stays where it is when the time base, V/div or
   a position changes, and reads another value then.
 - Not in the X-Y mode. In the roll only the voltage cursors: there is
   no trigger to count a time from.

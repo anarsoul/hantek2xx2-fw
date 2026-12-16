@@ -129,6 +129,11 @@ const LEASE: Duration = Duration::from_millis(500);
 pub const LEVEL_LIMIT: i8 = 100;
 /// What a key changes the level by: a fifth of a division.
 const LEVEL_STEP: i8 = 5;
+
+/// A trigger level in counts of the screen, within `LEVEL_LIMIT`.
+fn level(counts: i32) -> i8 {
+    counts.clamp(i32::from(-LEVEL_LIMIT), i32::from(LEVEL_LIMIT)) as i8
+}
 /// A sweep that gave no capture for this long, besides the time a
 /// capture takes, is waiting for its trigger.
 const PATIENCE: Duration = Duration::from_millis(300);
@@ -538,8 +543,8 @@ pub struct Trigger {
     pub slope: Slope,
     pub sweep: Sweep,
     /// The level on the screen, in its counts from the middle, 25 to a
-    /// division: `-LEVEL_LIMIT` to `LEVEL_LIMIT`. It stays where it is on
-    /// the screen when V/div changes.
+    /// division: `-LEVEL_LIMIT` to `LEVEL_LIMIT`. `Settings::set_position`
+    /// and `Settings::set_scale` move it so that it keeps its voltage.
     pub level: i8,
     /// `TRIGGER_FORCE` is set.
     pub force: bool,
@@ -750,6 +755,39 @@ impl Settings {
     pub fn trigger_level_mv(&self) -> i32 {
         let input = &self.channels[self.trigger_channel()];
         (i32::from(self.trigger.level) - i32::from(input.position)) * input.division_mv() / 25
+    }
+
+    /// Moves channel `ch` to `position`. The trigger level of that
+    /// channel moves with it and keeps its voltage, as on other scopes,
+    /// unless it would go past `LEVEL_LIMIT`, where it stops.
+    pub fn set_position(&mut self, ch: usize, position: i8) {
+        let position = position.clamp(-VERTICAL_LIMIT, VERTICAL_LIMIT);
+        if ch == self.trigger_channel() {
+            let shift = i32::from(position) - i32::from(self.channels[ch].position);
+            self.trigger.level = level(i32::from(self.trigger.level) + shift);
+        }
+        self.channels[ch].position = position;
+    }
+
+    /// Sets V/div of channel `ch`, an index of `SCALE_MV`. The trigger
+    /// level of that channel keeps its voltage, to the nearest count,
+    /// unless it would go past `LEVEL_LIMIT`, where it stops.
+    pub fn set_scale(&mut self, ch: usize, scale: u8) {
+        let scale = scale.min(SCALES as u8 - 1);
+        let input = &self.channels[ch];
+        if ch == self.trigger_channel() && scale != input.scale {
+            let position = i32::from(input.position);
+            let above = i32::from(self.trigger.level) - position;
+            let (old, new) = (
+                SCALE_MV[usize::from(input.scale).min(SCALES - 1)],
+                SCALE_MV[usize::from(scale)],
+            );
+            let product = above * old;
+            // To the nearest, half way away from 0.
+            let above = (product + product.signum() * new / 2) / new;
+            self.trigger.level = level(position + above);
+        }
+        self.channels[ch].scale = scale;
     }
 
     /// The trigger and control register without the bit of the
@@ -2151,7 +2189,7 @@ impl Fpga {
     }
 
     /// Sets what a new position of a channel changes: the offset, and
-    /// the trigger level, which stays where it is on the screen.
+    /// the trigger level, which `Settings::set_position` moved with it.
     fn set_position(&mut self) {
         self.write_offsets();
         self.write_level();
@@ -3244,7 +3282,7 @@ pub async fn task(pins: Pins) {
                             }
                         }
                         Remote::Scale { channel, scale } => {
-                            new.channels[channel].scale = scale.min(SCALES as u8 - 1);
+                            new.set_scale(channel, scale);
                             Ok(())
                         }
                         Remote::Probe { channel, probe } => {
@@ -3252,8 +3290,7 @@ pub async fn task(pins: Pins) {
                             Ok(())
                         }
                         Remote::Vertical { channel, position } => {
-                            new.channels[channel].position =
-                                position.clamp(-VERTICAL_LIMIT, VERTICAL_LIMIT);
+                            new.set_position(channel, position);
                             Ok(())
                         }
                         Remote::Timebase(timebase) => {
@@ -3427,7 +3464,7 @@ pub async fn task(pins: Pins) {
                     if new == old {
                         continue;
                     }
-                    fpga.settings.channels[channel].scale = new;
+                    fpga.settings.set_scale(channel, new);
                     // While stopped nothing is written: the run sets
                     // everything up anew.
                     if running {
@@ -3518,7 +3555,7 @@ pub async fn task(pins: Pins) {
                     if new == old {
                         continue;
                     }
-                    fpga.settings.channels[channel].position = new;
+                    fpga.settings.set_position(channel, new);
                     if running {
                         fpga.set_position();
                         fpga.start();
