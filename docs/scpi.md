@@ -95,6 +95,15 @@ answers `NAN`. Read the queue with `SYST:ERR?` until it answers
 | `100` | `AUT` found no signal on a channel that is on. |
 | `-350` | The error queue was full; errors were lost. |
 
+Read the replies as they come. The serial driver of the host keeps what
+the program has not read yet, as much as it has room for. If the host
+takes nothing for 2 s, the scope drops the reply that waits, without an
+error, and goes on with the next part of the reply or the next line. A
+long reply, such as a block or `DISP:DATA?`, then arrives cut short or
+with a gap. After such a pause, discard what arrives and find the next
+reply with `*ESE`, as described in its entry below. Replies to a program
+that closed the port are not sent to the next program that opens it.
+
 The keys of the scope work during remote control. A setting changed with
 a key is what a query answers afterwards.
 
