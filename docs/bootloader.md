@@ -121,6 +121,37 @@ size 1024 bytes, DFU version `0x011a`, which is ST's DfuSe extension:
 dfu-util 0.11 does all of this with `-s`. Pages are 2 KB, so a write has
 to start on a page boundary; `0x08005000` is one.
 
+### The serial number string
+
+The string descriptor of `iSerialNumber` (index 3) is made from the
+processor's unique ID, not from the serial number of the scope in the UFM:
+it has nothing to do with the `CN...-70` printed on the device or given by
+`*IDN?`. Read from the bootloader of the 2C72 dump (C). A device was
+seen to give 12 hex digits, as below; they were not checked against its
+unique ID.
+
+It is ST's `Get_SerialNum` of the example, at `0x08001b06`, called first
+thing by the start of USB (`0x0800100c`) when F1 sends the bootloader into
+DFU mode:
+
+1. Reads the three words of the unique ID: `UID0` at `0x1ffff7e8`, `UID1`
+   at `0x1ffff7ec`, `UID2` at `0x1ffff7f0`.
+2. `s = UID0 + UID2`, modulo 2^32.
+3. If `s` is not 0: writes `s` as 8 hex digits, then the top 16 bits of
+   `UID1` as 4 hex digits, into the descriptor in RAM (`0x20000258`, 26
+   bytes; the digits at `+2` and `+18`). `0x08001b64` writes the digits
+   most significant first, in capitals, as UTF-16.
+4. If `s` is 0: the descriptor stays as it is, `STM32` and seven NUL
+   characters (its initial value at `0x080032c0`). A clone whose unique ID
+   reads as zeros would show that.
+
+For example, a device that gives `4A40A1320037` has
+`UID0 + UID2 = 0x4a40a132` and `UID1 >> 16 = 0x0037`. The full ID
+cannot be got back from the string: the low half of `UID1` is left out,
+and `UID0` and `UID2` are only known as their sum.
+The string is different from one processor to another in practice, not
+by construction.
+
 ### The requests, as the code handles them
 
 Read from the bootloader of the 2C72 dump (C), not tried beyond what
