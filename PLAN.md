@@ -367,12 +367,10 @@ had none repeated and no error. Not tried:
 
 Read from the code, none of it seen on a device. In the order to be done.
 
-- `to_trace` does all its work within `SCREEN.lock`, a critical section
-  with every interrupt off: the power key, USB and the key scan wait for
-  it. Not measured; the loops over 3072 samples of each channel make it
-  likely about 1 ms. Every user of `SCREEN` (`fpga::task`, `ui`) is in
-  the main executor, so a `ThreadModeRawMutex` would do, and leave the
-  interrupts on.
+- `SCREEN` in `fpga.rs` is under a `PanicRawMutex` now, not a critical
+  section, so that the power key, USB and the key scan do not wait
+  while `to_trace` works on it (about 1 ms by a guess, never measured).
+  Not run on a device.
 - The power off for an empty battery is in `battery::task`, in the
   main executor: with that one hung, the battery is drained, and
   `EVENTS.send(Event::BatteryEmpty)` waits for room without a limit.

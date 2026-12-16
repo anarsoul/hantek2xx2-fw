@@ -28,7 +28,7 @@ use embassy_stm32::spi::mode::Master;
 use embassy_stm32::spi::{Config, Spi};
 use embassy_stm32::time::Hertz;
 use embassy_sync::blocking_mutex::Mutex;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, PanicRawMutex};
 use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex as AsyncMutex;
 use embassy_sync::signal::Signal;
@@ -379,7 +379,12 @@ struct Screen {
     capture: Option<(u32, Capture)>,
 }
 
-static SCREEN: Mutex<CriticalSectionRawMutex, RefCell<Screen>> = Mutex::new(RefCell::new(Screen {
+/// Not a critical section: `to_trace` works on it for a long time, and
+/// the power key, USB and the key scan are not to wait for that. Every
+/// user (`fpga::task`, `ui`) is in the main executor and does not wait
+/// while it holds it, so two cannot meet; if one in another executor
+/// ever did, it would panic, and the panic turns the power off.
+static SCREEN: Mutex<PanicRawMutex, RefCell<Screen>> = Mutex::new(RefCell::new(Screen {
     picture: Picture::new(),
     capture: None,
 }));
