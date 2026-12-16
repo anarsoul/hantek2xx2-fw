@@ -440,14 +440,6 @@ Read from the code, none of it seen on a device. In the order to be done.
 Read from the code at `c3266a2`, none of it seen on a device. What the
 first review had already found is left out. In the order to be done.
 
-- A capture that is all zeros is dropped. `Fpga::capture_to` takes a
-  capture of one channel for one of both channels in turn (see
-  "Captures with the samples in every second byte" in
-  `docs/quirks.md`) when its even or its odd samples are all 0, which
-  they also are when the whole signal is below the ADC's range: the
-  screen keeps the capture of before, `WAV:...` has none, and a single
-  sweep (`SING`, `TFOR`) starts again and does not end. To do: drop it
-  only if one half is all 0 and the other is not.
 - `restore` writes the copy of the calibration at `0x0806f000` when the
   backup's differs from the device's (`flasher/dfu/src/lib.rs`), with a
   warning only, and the test `restore_pages` wants it so: against "leave

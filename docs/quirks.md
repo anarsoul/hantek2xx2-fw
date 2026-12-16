@@ -175,7 +175,13 @@ as the others, see the table.
 **A new firmware** should in any case:
 
 - Check each capture of a single channel for zeros in every second byte
-  and drop it. `hanteker_gui` does that today, for both firmwares.
+  and drop it. `hanteker_gui` does that today, for both firmwares. Not
+  when every byte is zero: that is a signal below the ADC's range. Seen
+  with the open firmware, on a 2C72, with -1.24 V at CH1 and 0 V at the
+  bottom of the screen: some captures are all zero, which a check of
+  either half alone took for the fault, so that a single sweep did not
+  end, 4 times in 30. Dropped only when the other half is not zero, 20
+  single sweeps of 20 ended, each with a capture that was all zero.
 - Send every write twice, right after each other. The writes are
   idempotent, except register `17`, which starts an acquisition: send
   that once and read the status to see whether it was heard. The

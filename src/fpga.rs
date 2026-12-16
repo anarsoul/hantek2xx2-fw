@@ -1259,7 +1259,7 @@ pub struct Counters {
     /// Captures read and found good.
     pub captures: u32,
     /// Captures dropped: no end address in range, or zero in every second
-    /// byte.
+    /// byte and not in the others.
     pub dropped: u32,
     /// Captures that were not read, since the screen had one too short a
     /// time before: see `SCREEN_PERIOD`.
@@ -2521,7 +2521,9 @@ impl Fpga {
         self.samples(start as u16, samples);
 
         // A capture the FPGA took of both channels in turn while one was
-        // off, see "A write may not be heard either" in `docs/quirks.md`.
+        // off, see "A write may not be heard either" in `docs/quirks.md`:
+        // zero in every second byte and not in the others. Zero in every
+        // byte is a signal below the ADC's range, and is kept.
         if !both && valid.len() == DEPTH {
             let (even, odd) = samples
                 .as_chunks::<2>()
@@ -2530,7 +2532,7 @@ impl Fpga {
                 .fold((true, true), |(e, o), pair| {
                     (e && pair[0] == 0, o && pair[1] == 0)
                 });
-            if even || odd {
+            if even != odd {
                 return None;
             }
         }
