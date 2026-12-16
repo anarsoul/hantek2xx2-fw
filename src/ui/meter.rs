@@ -13,6 +13,7 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
+use super::functions::Chooser;
 use super::scope::{Message, message_place};
 use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, Si, draw_label, draw_strokes};
 use super::theme::{AREA_HEIGHT, AREA_TOP, BACKGROUND, BAR, TEXT, TEXT_DIM};
@@ -347,6 +348,8 @@ pub struct Meter {
     /// screen.
     message: Option<Message>,
     message_shown: Option<Message>,
+    /// The window in which a function is chosen, while it is open.
+    chooser: Option<Chooser>,
 }
 
 /// A message in its box, as `scope` has it over the traces.
@@ -368,7 +371,30 @@ impl Meter {
             shown: None,
             message: None,
             message_shown: None,
+            chooser: None,
         }
+    }
+
+    /// Opens the window in which a function is chosen, with the frame
+    /// on `function`.
+    pub fn open_chooser(&mut self, function: Function) {
+        self.chooser = Some(Chooser::at(function));
+    }
+
+    /// Closes the window: the reading is drawn again.
+    pub fn close_chooser(&mut self) {
+        if self.chooser.take().is_some() {
+            self.shown = None;
+        }
+    }
+
+    pub fn chooser(&mut self) -> Option<&mut Chooser> {
+        self.chooser.as_mut()
+    }
+
+    /// The function the frame is on, while the window is open.
+    pub fn chosen(&self) -> Option<Function> {
+        self.chooser.as_ref().map(Chooser::selected)
     }
 
     /// The message that the next `draw` shows over the reading, or
@@ -381,15 +407,32 @@ impl Meter {
     /// over it.
     pub fn invalidate(&mut self) {
         self.shown = None;
+        if let Some(chooser) = &mut self.chooser {
+            chooser.invalidate();
+        }
     }
 
     /// Makes the screen show `status`. Only what differs from what is
     /// there is drawn.
     pub fn draw(&mut self, lcd: &mut Lcd, status: &dmm::Status) {
+        let message = self.message != self.message_shown;
+        // The window in place of the reading, with the message over it.
+        if let Some(chooser) = &mut self.chooser {
+            if message && self.message_shown.is_some() {
+                chooser.invalidate();
+            }
+            self.message_shown = self.message;
+            let drew = chooser.draw(lcd, status.function);
+            if (drew || message)
+                && let Some(message) = &self.message
+            {
+                message_box(lcd, message);
+            }
+            return;
+        }
         let new = Shown::of(status);
         // What was under a message that is gone or another is drawn
         // anew.
-        let message = self.message != self.message_shown;
         if message && self.message_shown.is_some() {
             self.shown = None;
         }

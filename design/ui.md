@@ -155,9 +155,12 @@ column that is a least and a greatest one.
   last seconds of readings at the bottom. `F1`–`F4`: function, range
   (auto/manual), hold, relative. Built so far (`src/ui/meter.rs`): the
   reading in digits of seven segments with its unit, the function and
-  `AUTO` above, the minimum and the maximum below; `F1` the function,
-  `F2` AC or DC, `F3` relative, `F4` a new minimum and maximum,
-  `Run/Stop` hold. No strip chart. The chip chooses the
+  `AUTO` above, the minimum and the maximum below; `F1`, `Up` or `Down`
+  open a window with all functions in rows by their input (V/Ohm, mA,
+  A), where the arrows move a frame, `Enter` or `F1` apply and `F4`
+  cancels: a function is set once, not at every step, since every
+  change switches the input path and takes 150 to 750 ms; `F2` AC or
+  DC, `F3` relative, `F4` a new minimum and maximum, `Run/Stop` hold. No strip chart. The chip chooses the
   range; whether its RANGE key can be reached is not known, see
   `docs/dmm.md`.
 - AWG: a list of parameters (type, frequency, amplitude, offset, duty

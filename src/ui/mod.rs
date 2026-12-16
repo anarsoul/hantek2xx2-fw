@@ -14,6 +14,7 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
 
 mod bars;
+mod functions;
 mod generator;
 mod menu;
 mod meter;
@@ -299,19 +300,6 @@ fn generator_keys(view: &generator::View) -> [Option<Cell>; 4] {
     ]
 }
 
-/// The functions of the multimeter as `F1`, `Up` and `Down` go through
-/// them. `F2` chooses AC where there is one.
-const METER_FUNCTIONS: [Function; 8] = [
-    Function::DcV,
-    Function::DcMv,
-    Function::Resistance,
-    Function::Continuity,
-    Function::Diode,
-    Function::Capacitance,
-    Function::DcA,
-    Function::DcMa,
-];
-
 /// The same function for the other of AC and DC, if it has one.
 fn meter_other(function: Function) -> Option<Function> {
     Some(match function {
@@ -325,22 +313,12 @@ fn meter_other(function: Function) -> Option<Function> {
     })
 }
 
-/// A function as `METER_FUNCTIONS` has it: for DC.
+/// The DC function of an AC one, and any other as it is.
 fn meter_dc(function: Function) -> Function {
     match function {
         Function::AcV | Function::AcA | Function::AcMa => meter_other(function).unwrap_or(function),
         _ => function,
     }
-}
-
-/// The function after or before this one, round again after the last.
-fn meter_step(function: Function, forward: bool) -> Function {
-    let count = METER_FUNCTIONS.len();
-    let at = METER_FUNCTIONS
-        .iter()
-        .position(|&f| f == meter_dc(function))
-        .unwrap_or(0);
-    METER_FUNCTIONS[(at + if forward { 1 } else { count - 1 }) % count]
 }
 
 /// What the bars show of the multimeter.
@@ -349,12 +327,18 @@ struct MeterView {
     function: Function,
     hold: bool,
     relative: bool,
+    /// The function the frame is on, while the window in which one is
+    /// chosen is open.
+    chosen: Option<Function>,
 }
 
 /// The labels of `F1` to `F4` with the multimeter on the screen.
 fn meter_keys(meter: MeterView) -> [Option<Cell>; 4] {
     let MeterView {
-        function, relative, ..
+        function,
+        relative,
+        chosen,
+        ..
     } = meter;
     let cell = |name, value: &str| {
         Some(Cell {
@@ -363,6 +347,14 @@ fn meter_keys(meter: MeterView) -> [Option<Cell>; 4] {
             colour: TEXT,
         })
     };
+    if let Some(chosen) = chosen {
+        return [
+            cell("Apply", chosen.name()),
+            None,
+            None,
+            cell("Cancel", function.name()),
+        ];
+    }
     let name = meter_dc(function).name();
     let ac = matches!(function, Function::AcV | Function::AcA | Function::AcMa);
     [
@@ -1485,6 +1477,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     function: status.function,
                     hold: status.hold,
                     relative: status.relative,
+                    chosen: meter.as_ref().and_then(Meter::chosen),
                 });
                 let last = view.awg;
                 view.awg = (generator.on && !status.on).then(|| generator::View {
@@ -1676,6 +1669,15 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 // `fpga` tell when it is so. The multimeter takes the
                 // place of the generator by itself.
                 if let "DMM" | "Scope" | "AWG" = name {
+                    // `DMM` closes the window in which a function is
+                    // chosen, as `F4` does.
+                    if let Some(screen) = &mut meter
+                        && let Some(meter_view) = &mut view.meter
+                    {
+                        screen.close_chooser();
+                        meter_view.chosen = None;
+                        draw_bars(&mut lcd, &mut bars, &view, &settings);
+                    }
                     let _ = dmm::COMMANDS.try_send(dmm::Command::On(name == "DMM"));
                     if name != "DMM" {
                         let mode = GeneratorSet::Mode(name == "AWG");
@@ -1725,18 +1727,54 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 }
                 // The keys of the multimeter. The settings list, when it
                 // is open, has the keys it has with the scope.
-                if meter.is_some() && menu.is_none() {
+                if let Some(screen) = &mut meter
+                    && menu.is_none()
+                {
                     let status = dmm::status();
                     let function = |function| Some(dmm::Command::Function(function));
-                    let command = match name {
-                        "F1" | "Down" => function(meter_step(status.function, true)),
-                        "Up" => function(meter_step(status.function, false)),
-                        "F2" => meter_other(status.function).and_then(function),
-                        "F3" => Some(dmm::Command::Relative(!status.relative)),
-                        "F4" => Some(dmm::Command::ResetStatistics),
-                        "Run/Stop" => Some(dmm::Command::Hold(!status.hold)),
-                        _ => None,
+                    let command = if let Some(chooser) = screen.chooser() {
+                        // The window in which a function is chosen:
+                        // the function is set once, when it is
+                        // applied. `Menu` closes it for the list.
+                        match name {
+                            "Up" | "Down" | "Left" | "Right" => {
+                                chooser.step(name);
+                                None
+                            }
+                            "Enter" | "F1" => {
+                                let chosen = chooser.selected();
+                                screen.close_chooser();
+                                (chosen != status.function)
+                                    .then_some(dmm::Command::Function(chosen))
+                            }
+                            "F4" | "Menu" => {
+                                screen.close_chooser();
+                                None
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        match name {
+                            "F1" | "Up" | "Down" => {
+                                screen.open_chooser(status.function);
+                                None
+                            }
+                            "F2" => meter_other(status.function).and_then(function),
+                            "F3" => Some(dmm::Command::Relative(!status.relative)),
+                            "F4" => Some(dmm::Command::ResetStatistics),
+                            "Run/Stop" => Some(dmm::Command::Hold(!status.hold)),
+                            _ => None,
+                        }
                     };
+                    // The labels of the keys, which are others while the
+                    // window is open.
+                    let chosen = screen.chosen();
+                    if let Some(meter_view) = &mut view.meter
+                        && meter_view.chosen != chosen
+                    {
+                        meter_view.chosen = chosen;
+                        draw_bars(&mut lcd, &mut bars, &view, &settings);
+                    }
                     // Lost if two are waiting already: a function takes
                     // a second to be set.
                     if let Some(command) = command {

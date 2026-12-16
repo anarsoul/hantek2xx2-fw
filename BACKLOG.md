@@ -88,6 +88,16 @@ they were moved after the Ω was seen a row above the letters beside
 it. Put off: the strip chart of the last
 readings of `design/ui.md`; a manual range.
 
+The window in which a function of the multimeter is chosen
+(`src/ui/functions.rs`; `F1`, `Up` or `Down` on the screen of the
+multimeter) was run on a 2C72 with `SYST:KEY` and pictures of the
+screen: the frame at the edges and back in its column after a shorter
+row, the labels of `F1` and `F4`, one function set by `Enter` and none
+while the frame moved, `F4`, `DMM` and `Menu` closing it without a
+change. Not seen: a message over it. Which input each function is
+measured at (V/Ohm, mA, A, the rows of the window) is a guess from the
+front panel, not seen.
+
 A message over the multimeter (`Meter::set_message`), which `The
 battery is empty.` is for the 3 s before the device turns off: not
 run. It needs a battery that is empty.
