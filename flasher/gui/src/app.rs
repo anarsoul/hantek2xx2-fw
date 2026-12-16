@@ -3,9 +3,10 @@
 //! the window what it does through a channel; another thread looks for
 //! the device once a second.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
 use hantek2xx2_dfu as dfu;
@@ -13,7 +14,8 @@ use hantek2xx2_dfu as dfu;
 enum Message {
     Devices(Result<Vec<String>, String>),
     Event(dfu::Event),
-    Done(Result<String, String>),
+    /// The lines for the log, or the error.
+    Done(Result<Vec<String>, String>),
 }
 
 enum Work {
@@ -106,12 +108,17 @@ impl App {
                     self.progress = Some(done as f32 / total.max(1) as f32);
                 }
                 Message::Event(dfu::Event::Warning(text)) => self.note(Kind::Warning, text),
+                Message::Event(dfu::Event::Took { .. }) => {}
                 Message::Done(result) => {
                     self.busy = false;
                     self.progress = None;
                     self.step.clear();
                     match result {
-                        Ok(text) => self.note(Kind::Info, text),
+                        Ok(lines) => {
+                            for line in lines {
+                                self.note(Kind::Info, line);
+                            }
+                        }
                         Err(text) => self.note(Kind::Error, text),
                     }
                 }
@@ -381,13 +388,25 @@ fn open(location: &str, report: &mut dyn FnMut(dfu::Event)) -> Result<dfu::Dfu, 
     device.open().map_err(|e| e.to_string())
 }
 
-/// Does the work; what it gives is the last line of the log.
+/// Does the work; what it gives are the last lines of the log: what was
+/// done, and the time it took when something was read or written.
 fn run(
     location: &str,
     work: Work,
     start_after: bool,
     report: &mut dyn FnMut(dfu::Event),
-) -> Result<String, String> {
+) -> Result<Vec<String>, String> {
+    let since = Instant::now();
+    let times = Cell::new(dfu::Times::default());
+    let mut report = |event: dfu::Event| {
+        let mut added = times.get();
+        added.add(&event);
+        times.set(added);
+        report(event);
+    };
+    let report = &mut report;
+    // Taken before the firmware is started, which is not timed.
+    let took = || times.get().summary(since.elapsed());
     let failed = |e: dfu::Error| e.to_string();
     let mut flash = open(location, report)?;
     match work {
@@ -410,34 +429,42 @@ fn run(
                     }
                     _ => format!("{}: {e}", path.display()),
                 })?;
-            Ok(format!(
-                "Saved {} bytes to {}. Keep this file.",
-                data.len(),
-                path.display()
-            ))
+            Ok(vec![
+                format!(
+                    "Saved {} bytes to {}. Keep this file.",
+                    data.len(),
+                    path.display()
+                ),
+                took(),
+            ])
         }
         Work::Flash(image) => {
             let done = dfu::write_image(&mut flash, &image, report).map_err(failed)?;
+            let took = took();
             if start_after {
                 dfu::start_firmware(&mut flash, report).map_err(failed)?;
-                Ok(format!("{} The firmware was started.", done.summary()))
+                Ok(vec![
+                    format!("{} The firmware was started.", done.summary()),
+                    took,
+                ])
             } else {
-                Ok(done.summary())
+                Ok(vec![done.summary(), took])
             }
         }
         Work::Restore(bytes) => {
             let done = dfu::restore(&mut flash, &bytes, report).map_err(failed)?;
             let text = format!("The backup was restored. {}", done.summary());
+            let took = took();
             if start_after {
                 dfu::start_firmware(&mut flash, report).map_err(failed)?;
-                Ok(format!("{text} The firmware was started."))
+                Ok(vec![format!("{text} The firmware was started."), took])
             } else {
-                Ok(text)
+                Ok(vec![text, took])
             }
         }
         Work::Start => {
             dfu::start_firmware(&mut flash, report).map_err(failed)?;
-            Ok("The firmware was started.".into())
+            Ok(vec!["The firmware was started.".into()])
         }
     }
 }

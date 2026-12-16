@@ -4,8 +4,9 @@
 use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Instant;
 
-use dfu::{Dfu, Error, Event};
+use dfu::{Dfu, Error, Event, Times};
 use hantek2xx2_dfu as dfu;
 
 const USAGE: &str = "Usage: hantek-flash [--device BUS:ADDRESS] COMMAND
@@ -92,10 +93,12 @@ fn parse() -> Result<Option<Arguments>, String> {
 }
 
 /// Prints the events of an operation: a line for each step, the
-/// progress on it in percent.
+/// progress on it in percent; and adds up the time it took.
 struct Reporter {
     step: String,
     percent: Option<u32>,
+    times: Times,
+    since: Instant,
 }
 
 impl Reporter {
@@ -103,7 +106,15 @@ impl Reporter {
         Reporter {
             step: String::new(),
             percent: None,
+            times: Times::default(),
+            since: Instant::now(),
         }
+    }
+
+    /// The time each phase took, and the time since the start.
+    fn times(&mut self) {
+        self.end_line();
+        eprintln!("{}", self.times.summary(self.since.elapsed()));
     }
 
     fn end_line(&mut self) {
@@ -113,6 +124,7 @@ impl Reporter {
     }
 
     fn event(&mut self, event: Event) {
+        self.times.add(&event);
         match event {
             Event::Step(step) => {
                 self.end_line();
@@ -131,6 +143,7 @@ impl Reporter {
                 self.end_line();
                 eprintln!("Warning: {text}");
             }
+            Event::Took { .. } => {}
         }
     }
 }
@@ -234,6 +247,7 @@ fn run(arguments: Arguments) -> Result<(), String> {
                 .and_then(|()| file.sync_all())
                 .map_err(|e| format!("{path}: {e}"))?;
             eprintln!("Saved {} bytes to {path}. Keep this file.", data.len());
+            reporter.times();
         }
         Command::Flash(path) => {
             let image = dfu::Image::parse(&read_file(&path)?).map_err(failed)?;
@@ -243,6 +257,7 @@ fn run(arguments: Arguments) -> Result<(), String> {
                 dfu::write_image(&mut flash, &image, &mut |e| reporter.event(e)).map_err(failed)?;
             reporter.end_line();
             eprintln!("{}", done.summary());
+            reporter.times();
             if arguments.leave {
                 dfu::start_firmware(&mut flash, &mut |e| reporter.event(e)).map_err(failed)?;
             }
@@ -254,6 +269,7 @@ fn run(arguments: Arguments) -> Result<(), String> {
                 dfu::restore(&mut flash, &data, &mut |e| reporter.event(e)).map_err(failed)?;
             reporter.end_line();
             eprintln!("The backup was restored. {}", done.summary());
+            reporter.times();
             if arguments.leave {
                 dfu::start_firmware(&mut flash, &mut |e| reporter.event(e)).map_err(failed)?;
             }

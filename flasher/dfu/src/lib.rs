@@ -10,6 +10,7 @@ pub mod file;
 pub mod layout;
 
 use std::fmt;
+use std::time::{Duration, Instant};
 
 pub use device::{Description, Dfu, Found, list};
 pub use file::{Element, Image};
@@ -63,6 +64,87 @@ pub enum Event {
     Progress { done: u32, total: u32 },
     /// Something the user should know, which does not stop the work.
     Warning(String),
+    /// A part of the work ended, after `time`.
+    Took { phase: Phase, time: Duration },
+}
+
+/// The parts of the work that are timed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// Reading the flash, for a backup or before a write.
+    Read,
+    /// Erasing and writing pages.
+    Write,
+    /// Reading back what was written.
+    Verify,
+}
+
+/// The time each phase took in all, added up from `Event::Took`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Times {
+    pub read: Duration,
+    pub write: Duration,
+    pub verify: Duration,
+}
+
+impl Times {
+    /// Adds the time of `event` if it is an `Event::Took`.
+    pub fn add(&mut self, event: &Event) {
+        if let Event::Took { phase, time } = event {
+            *match phase {
+                Phase::Read => &mut self.read,
+                Phase::Write => &mut self.write,
+                Phase::Verify => &mut self.verify,
+            } += *time;
+        }
+    }
+
+    /// The times for the user, with `total` the time of the whole
+    /// operation: "Time: reading 25.1 s, writing 3.2 s, checking 1.0 s;
+    /// 29.5 s in all." Phases that did not run are left out.
+    pub fn summary(&self, total: Duration) -> String {
+        let parts: Vec<String> = [
+            ("reading", self.read),
+            ("writing", self.write),
+            ("checking", self.verify),
+        ]
+        .iter()
+        .filter(|(_, time)| !time.is_zero())
+        .map(|(name, time)| format!("{name} {}", seconds(*time)))
+        .collect();
+        if parts.is_empty() {
+            format!("Time: {}.", seconds(total))
+        } else {
+            format!("Time: {}; {} in all.", parts.join(", "), seconds(total))
+        }
+    }
+}
+
+/// "4.2 s", "1 min 5.3 s".
+fn seconds(time: Duration) -> String {
+    let tenths = (time.as_millis() + 50) / 100;
+    let (minutes, tenths) = (tenths / 600, tenths % 600);
+    let s = format!("{}.{} s", tenths / 10, tenths % 10);
+    if minutes == 0 {
+        s
+    } else {
+        format!("{minutes} min {s}")
+    }
+}
+
+/// Runs `work` and reports the time it took as `phase`.
+fn timed<T>(
+    phase: Phase,
+    report: &mut dyn FnMut(Event),
+    work: impl FnOnce(&mut dyn FnMut(Event)) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let since = Instant::now();
+    let result = work(report)?;
+    report(Event::Took {
+        phase,
+        time: since.elapsed(),
+    });
+    Ok(result)
 }
 
 /// The flash as the bootloader gives it: `Dfu` on a device, a model of
@@ -92,14 +174,16 @@ fn read_reporting(
     length: u32,
     report: &mut dyn FnMut(Event),
 ) -> Result<Vec<u8>, Error> {
-    report(Event::Progress {
-        done: 0,
-        total: length,
-    });
-    flash.read(address, length, &mut |done| {
+    timed(Phase::Read, report, |report| {
         report(Event::Progress {
-            done,
+            done: 0,
             total: length,
+        });
+        flash.read(address, length, &mut |done| {
+            report(Event::Progress {
+                done,
+                total: length,
+            })
         })
     })
 }
@@ -225,35 +309,40 @@ fn update(
     )));
     let block = flash.block().min(PAGE) as usize;
     let total = changed.len() as u32 * PAGE;
-    report(Event::Progress { done: 0, total });
-    for (n, &address) in changed.iter().enumerate() {
-        let at = (address - start) as usize;
-        let page = &expected[at..at + PAGE as usize];
-        if !blank(&now[at..at + PAGE as usize]) {
-            flash.erase(address)?;
-        }
-        for (k, chunk) in page.chunks(block).enumerate() {
-            if !blank(chunk) {
-                flash.write(address + (k * block) as u32, chunk)?;
+    timed(Phase::Write, report, |report| {
+        report(Event::Progress { done: 0, total });
+        for (n, &address) in changed.iter().enumerate() {
+            let at = (address - start) as usize;
+            let page = &expected[at..at + PAGE as usize];
+            if !blank(&now[at..at + PAGE as usize]) {
+                flash.erase(address)?;
             }
+            for (k, chunk) in page.chunks(block).enumerate() {
+                if !blank(chunk) {
+                    flash.write(address + (k * block) as u32, chunk)?;
+                }
+            }
+            report(Event::Progress {
+                done: (n as u32 + 1) * PAGE,
+                total,
+            });
         }
-        report(Event::Progress {
-            done: (n as u32 + 1) * PAGE,
-            total,
-        });
-    }
+        Ok(())
+    })?;
     report(Event::Step("Checking what was written".into()));
-    let total = changed.len() as u32 * PAGE;
-    report(Event::Progress { done: 0, total });
-    for (n, &address) in changed.iter().enumerate() {
-        let at = (address - start) as usize;
-        let read = flash.read(address, PAGE, &mut |_| {})?;
-        compare(address, &expected[at..at + PAGE as usize], &read)?;
-        report(Event::Progress {
-            done: (n as u32 + 1) * PAGE,
-            total,
-        });
-    }
+    timed(Phase::Verify, report, |report| {
+        report(Event::Progress { done: 0, total });
+        for (n, &address) in changed.iter().enumerate() {
+            let at = (address - start) as usize;
+            let read = flash.read(address, PAGE, &mut |_| {})?;
+            compare(address, &expected[at..at + PAGE as usize], &read)?;
+            report(Event::Progress {
+                done: (n as u32 + 1) * PAGE,
+                total,
+            });
+        }
+        Ok(())
+    })?;
     Ok(done)
 }
 
@@ -652,5 +741,47 @@ mod tests {
             Err(Error::Refused(_))
         ));
         assert!(!model.left);
+    }
+
+    #[test]
+    fn times() {
+        let mut model = Model::new();
+        let mut phases = Vec::new();
+        let mut image = Image {
+            elements: vec![Element {
+                address: APP_START,
+                data: model.memory[0x5000..0x5800].to_vec(),
+            }],
+        };
+        image.elements[0].data[0x100] ^= 1;
+        write_image(&mut model, &image, &mut |e| {
+            if let Event::Took { phase, .. } = e {
+                phases.push(phase);
+            }
+        })
+        .unwrap();
+        assert_eq!(phases, [Phase::Read, Phase::Write, Phase::Verify]);
+        let mut times = Times::default();
+        for (phase, ms) in [
+            (Phase::Read, 900),
+            (Phase::Read, 1200),
+            (Phase::Write, 3250),
+            (Phase::Verify, 40),
+        ] {
+            times.add(&Event::Took {
+                phase,
+                time: Duration::from_millis(ms),
+            });
+        }
+        times.add(&Event::Step("Reading the flash".into()));
+        assert_eq!(times.read, Duration::from_millis(2100));
+        assert_eq!(
+            times.summary(Duration::from_millis(65_340)),
+            "Time: reading 2.1 s, writing 3.3 s, checking 0.0 s; 1 min 5.3 s in all."
+        );
+        assert_eq!(
+            Times::default().summary(Duration::from_millis(420)),
+            "Time: 0.4 s."
+        );
     }
 }
