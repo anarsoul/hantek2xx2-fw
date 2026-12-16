@@ -15,10 +15,11 @@ opened. Not tried:
 
 - Anything on a device: `list`, `backup`, `flash`, `restore`, `leave`.
   Read first: `list` and `backup`, a backup compared with one of
-  dfu-util. That the bootloader takes an upload of a length that is not
-  the transfer size (the four bytes of `start_firmware`), the write of a
-  block after a set address each time, and the leave by a download of
-  length 0 (as dfu-util's `:leave`).
+  dfu-util. What the flasher sends was read in the code of the
+  bootloader ("The requests, as the code handles them" in
+  `docs/bootloader.md`): the upload of four bytes in `start_firmware`,
+  the set address before each block and the leave by a download of
+  length 0 are taken there.
 - Windows with WinUSB put on by Zadig, and macOS; the builds of
   Windows and macOS in CI.
 - The window on Windows with Direct3D 12, and the software adapter.

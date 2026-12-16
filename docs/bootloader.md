@@ -121,6 +121,46 @@ size 1024 bytes, DFU version `0x011a`, which is ST's DfuSe extension:
 dfu-util 0.11 does all of this with `-s`. Pages are 2 KB, so a write has
 to start on a page boundary; `0x08005000` is one.
 
+### The requests, as the code handles them
+
+Read from the bootloader of the 2C72 dump (C), not tried beyond what
+dfu-util does. It is ST's example, `dfu_mal.c` and `usb_prop.c`
+compiled. Variables: the state at `0x200007b8`, the block number at
+`0x200007a0`, the length at `0x200007a4`, the address pointer at
+`0x20000300`, the buffer of a download at `0x20000308` (1024 bytes, up
+to the next variable). The 2D72 has the same code at other addresses
+(the commands at `0x08001072`, the write at `0x0800114e`, the upload at
+`0x08001564`).
+
+| Request | Where | What it does |
+| --- | --- | --- |
+| DNLOAD, length > 0 | `0x08001294`, copy at `0x080016e0` | Taken in state 2 (idle) or 5 (download idle), stalled otherwise. Keeps the block number and the length, copies the data into the buffer, state 3. |
+| DNLOAD, length 0 | `0x08001342` | In state 2 or 5: state 6 (manifest sync), manifestation flagged. |
+| GETSTATUS | `0x08001784` | In state 3 with a length: state 4 (busy) and the poll timeout of the table at `0x08002f28` (100 ms for an erase and for anything else in `0x08......`); without one: state 5. In state 6: state 7. The reply is made before the work is done. |
+| (status stage of GETSTATUS) | `0x0800110a` | In state 4 the work is done here, in the interrupt: block 0 with `0x21` and a length of exactly 5 sets the pointer; `0x41` with a length of exactly 5 sets the pointer to the address and erases the page there; block 2 or more writes the length at `(block - 2) * 1024 + pointer`. There is no mass erase. Then the block number and the length are 0, state 3. In state 7: leaves, see below. |
+| UPLOAD | `0x08001564` | Taken in state 2 or 9 (upload idle), stalled otherwise. Block 2 or more: state 9, and the reply is the length asked for, read straight from `(block - 2) * 1024 + pointer` (`MAL_Read` at `0x08001c68` is a bare `bx lr`: the address is the data). Any length, any address. Block 0: the list of commands. Block 1: puts 15 into the state, a bug of the code. |
+| ABORT | `0x08001342` | In state 2, 3, 5, 6 or 9: state 2, block number and length 0; the pointer stays. In any other state it is answered and does nothing. |
+| CLRSTATUS | `0x08001342` | In state 10 (error): state 2. In any other: state 10 with errUNKNOWN. |
+
+What follows from it:
+
+- **Nothing is checked.** `MAL_Erase` (`0x08001c18`) erases the page at
+  any address, `MAL_Write` (`0x08001c26`) programs words at any address,
+  and neither reports a failure: the status stays 0. A host that does
+  not keep away from `0x08000000..0x08005000` erases the bootloader, and
+  only a read after the write tells that a write failed.
+- A write of a length that is not a multiple of 4 is padded with `0xff`
+  to one, in the buffer.
+- The pointer is set by an erase too: after one, the blocks of that page
+  can be written as blocks 2 and 3 without a set address.
+- The upload has no state of its own beyond 9: a short block does not
+  end it, ABORT does.
+- Leaving: after a download of length 0 and a GETSTATUS, the status
+  stage clears the flag and, as the functional descriptor does not say
+  manifestation tolerant (bit 2 of `0x0b`), puts state 8 and calls
+  `0x08001af8`: `NVIC_SystemReset` (`0x08001914`). The bootloader starts
+  anew, reads F1 and the first word at `0x08005000` as at power-on.
+
 ## The .dfu file
 
 ST's DfuSe format, version 1. All numbers are little endian.
