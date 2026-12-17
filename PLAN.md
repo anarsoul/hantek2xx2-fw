@@ -543,6 +543,17 @@ Not seen yet:
   newer capture (its number is not sent), and the scan and the roll in
   the remote mode.
 
+The fixes after the review of the spectrum (2026-12-16), none of them
+run on a device. To be seen:
+
+- A single sweep that waits for its trigger in the spectrum, then the
+  other frequency scale, then the trigger: the trace, the grid and the
+  cursors have the same scale. At 1 s/div the same while a scan runs.
+- The spectrum while stopped, then another probe attenuation: the
+  trace and the levels at the cursors move by 20 dB for a factor of
+  10, and `WAV:SPEC?` gives the new volts per count. In Y-T,
+  `WAV:PRE?` and `MEAS:...` give the voltages that the screen shows.
+
 ## Before the first release
 
 - USB IDs of our own in place of the test number `1209:0001`, which
@@ -599,12 +610,6 @@ first review had already found is left out. In the order to be done.
   the first of the others. With two devices in DFU mode, a restore can
   go to the other one. To do: keep the device in `Asking`, and refuse
   if it is no longer there.
-- After `STOP` and another probe attenuation, the screen and SCPI give
-  other voltages for the same capture: `ui::measure` takes the probe as
-  it is set now, and `WAV:PRE?`, `WAV:DATA?` and `MEAS:...` the one the
-  capture was taken with (`Capture::settings`). To do: the probe as it
-  is now for SCPI too, as on the screen; the V/div and the rest stay
-  those of the capture.
 - `CLEAR_FEATURE(ENDPOINT_HALT)` leaves the data toggle as it was:
   `endpoint_set_stalled` in `src/usb_driver.rs` sets the endpoint back
   to `NAK` or `VALID` and keeps `DTOG`. The USB specification (9.4.5)

@@ -1703,15 +1703,20 @@ pub struct Capture {
 
 impl Capture {
     /// Takes the settings of `settings` that are only of how a capture is
-    /// shown, the frequency scale, the window, the averaging, the top of
-    /// the grid and dB/div of the spectrum, so that a capture held while
-    /// stopped is shown with them.
+    /// shown, the probes, and of the spectrum the frequency scale, the
+    /// window, the averaging, the top of the grid and dB/div, so that a
+    /// capture held while stopped is shown with them, and one that was
+    /// started before they changed too. The acquisition is not started
+    /// anew for them.
     fn show_as(&mut self, settings: &Settings) {
         self.settings.log_frequency = settings.log_frequency;
         self.settings.fft_window = settings.fft_window;
         self.settings.fft_average = settings.fft_average;
         self.settings.fft_reference = settings.fft_reference;
         self.settings.fft_scale = settings.fft_scale;
+        for (of, now) in self.settings.channels.iter_mut().zip(&settings.channels) {
+            of.probe = now.probe;
+        }
     }
 }
 
@@ -3038,7 +3043,7 @@ impl Fpga {
         }
         let period = (edges >= 2).then(|| ((last - first) * 10 / (edges - 1)) as u16);
 
-        Some(Capture {
+        let mut capture = Capture {
             settings,
             valid: (valid.start as u16, valid.end as u16),
             edge: edge.map(from_pre),
@@ -3050,7 +3055,10 @@ impl Fpga {
             levels,
             timing,
             peak: None,
-        })
+        };
+        // Those may have changed since the start.
+        capture.show_as(&self.settings);
+        Some(capture)
     }
 }
 
@@ -3470,9 +3478,11 @@ impl SpectrumAverage {
 
     /// Of the settings, those that change the levels of a spectrum: not
     /// the position of the trigger, nor the trigger, nor the frequency
-    /// scale, nor where the spectrum is on the screen.
+    /// scale, nor where the spectrum is on the screen, nor the probes:
+    /// the levels are in counts, and become dBV when they are drawn.
     fn key(settings: &Settings) -> Settings {
         Settings {
+            channels: settings.channels.map(|c| Input { probe: 0, ..c }),
             position: 0,
             trigger: Settings::START.trigger,
             log_frequency: false,
@@ -3529,7 +3539,11 @@ impl SpectrumAverage {
             *bytes = self.bins.level(k).to_le_bytes();
         }
         waveform.points = fft::BINS;
-        waveform.settings = self.of;
+        // With the probes as they are now, which the key leaves out.
+        waveform.settings = Settings {
+            channels: settings.channels,
+            ..self.of
+        };
         waveform.sequence = self.sequence;
         waveform.trigger = 0;
         waveform.spectra = match self.of.fft_average {
@@ -4279,6 +4293,7 @@ pub async fn task(pins: Pins) {
                                 s.fft_average,
                                 s.fft_reference,
                                 s.fft_scale,
+                                s.channels.map(|c| c.probe),
                             )
                         };
                         if shown_as(&new) != shown_as(&old)
@@ -4424,6 +4439,26 @@ pub async fn task(pins: Pins) {
                     input.probe = (input.probe + 1) % PROBES.len() as u8;
                     println!("scope: CH{} probe {}X", channel + 1, input.probe());
                     EVENTS.send(Event::Settings(fpga.settings)).await;
+                    if let Some(capture) = held.as_mut() {
+                        capture.show_as(&fpga.settings);
+                    }
+                    // The levels of the spectrum are others; the traces
+                    // are not, and `ui` measures with the probe as it is
+                    // now.
+                    if fpga.settings.fft()
+                        && let Some(capture) = held
+                    {
+                        to_trace(
+                            &mut samples,
+                            &capture,
+                            [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
+                            fpga.settings.position,
+                            fpga.settings.view,
+                            &mut average,
+                            Shown::Again(sequence),
+                        );
+                        EVENTS.send(Event::Capture).await;
+                    }
                 }
                 Command::Vertical { channel, .. } | Command::VerticalMiddle { channel } => {
                     let old = fpga.settings.channels[channel].position;
