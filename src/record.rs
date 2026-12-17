@@ -297,6 +297,11 @@ layout! {
         /// 1 when one channel alone is sampled by both halves of the ADC
         /// in turn below 1 us/div, 0 when by one half.
         interleave: u8,
+        /// The level of the top of the grid of the spectrum, in
+        /// hundredths of a dBV.
+        fft_reference: i16,
+        /// dB/div of the spectrum: 10, 5 or 2.
+        fft_scale: u8,
     }
 }
 
@@ -428,6 +433,8 @@ mod tests {
         fft_window: 37,
         fft_average: 38,
         interleave: 39,
+        fft_reference: -4000,
+        fft_scale: 41,
     };
     /// No field as in `SOME`.
     const OTHERS: Settings = Settings {
@@ -470,6 +477,8 @@ mod tests {
         fft_window: 100,
         fft_average: 100,
         interleave: 100,
+        fft_reference: 100,
+        fft_scale: 100,
     };
 
     /// A page in RAM that is written as the flash is.

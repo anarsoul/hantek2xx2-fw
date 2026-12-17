@@ -186,18 +186,17 @@ pub fn voltage_y(uv: i64, position: i8, division_mv: i32) -> Option<i16> {
 }
 
 /// The level of a cursor in the spectrum, in hundredths of a dBV: `y`
-/// in counts above the middle, `position` of the channel, and `top`,
-/// the level of the top of the grid with the channel at its place
-/// (`fft::top_dbv`). A count is 0.4 dB: 10 dB/div.
-pub fn level_cdb(y: i16, position: i8, top: i32) -> i32 {
-    top - 40 * (Y_MAX as i32 + i32::from(position) - i32::from(y))
+/// in counts above the middle, `top`, the level of the top of the grid,
+/// and `count`, the hundredths of a dB of a count (`fft::count_cdb`).
+pub fn level_cdb(y: i16, top: i32, count: i32) -> i32 {
+    top - count * (Y_MAX as i32 - i32::from(y))
 }
 
 /// The count for a level in hundredths of a dBV, the nearest one; `None`
 /// if it is not on the screen.
-pub fn level_y(cdb: i64, position: i8, top: i32) -> Option<i16> {
-    let below = div_round(i64::from(top) - cdb, 40);
-    i16::try_from(i64::from(Y_MAX) + i64::from(position) - below)
+pub fn level_y(cdb: i64, top: i32, count: i32) -> Option<i16> {
+    let below = div_round(i64::from(top) - cdb, i64::from(count));
+    i16::try_from(i64::from(Y_MAX) - below)
         .ok()
         .filter(|y| (Y_MIN..=Y_MAX).contains(y))
 }
@@ -318,20 +317,21 @@ mod tests {
 
     #[test]
     fn levels() {
-        // The top of the grid at 10 dBV, the channel at its place.
-        assert_eq!(level_cdb(Y_MAX, 0, 1000), 1000);
-        assert_eq!(level_cdb(Y_MAX - 25, 0, 1000), 0);
-        assert_eq!(level_cdb(0, 0, 1000), -3000);
-        // The spectrum moved up a division: the top is 10 dB lower.
-        assert_eq!(level_cdb(Y_MAX, 25, 1000), 0);
-        for position in [-20i8, 0, 35] {
+        // The top of the grid at 10 dBV, 10 dB/div.
+        assert_eq!(level_cdb(Y_MAX, 1000, 40), 1000);
+        assert_eq!(level_cdb(Y_MAX - 25, 1000, 40), 0);
+        assert_eq!(level_cdb(0, 1000, 40), -3000);
+        // 2 dB/div.
+        assert_eq!(level_cdb(Y_MAX - 25, 1000, 8), 800);
+        for count in [40, 20, 8] {
             for y in Y_MIN..=Y_MAX {
-                let cdb = level_cdb(y, position, -3000);
-                assert_eq!(level_y(i64::from(cdb), position, -3000), Some(y));
-                assert_eq!(level_y(i64::from(cdb) + 19, position, -3000), Some(y));
+                let cdb = level_cdb(y, -3000, count);
+                assert_eq!(level_y(i64::from(cdb), -3000, count), Some(y));
+                let near = i64::from(count / 2 - 1);
+                assert_eq!(level_y(i64::from(cdb) + near, -3000, count), Some(y));
             }
         }
-        assert_eq!(level_y(1100, 0, 1000), None);
-        assert_eq!(level_y(-9000, 0, 1000), None);
+        assert_eq!(level_y(1100, 1000, 40), None);
+        assert_eq!(level_y(-9000, 1000, 40), None);
     }
 }

@@ -373,12 +373,27 @@ pub fn dbv_offset(division_mv: i32) -> i32 {
     amplitude_db(division_mv.max(1) as u64) - 8796 - 301
 }
 
-/// The level at the top of the grid, in hundredths of a dBV, with the
-/// spectrum at its place: that of a sine of four divisions, 100 counts,
+/// The level at the top of the grid that `Enter` sets, in hundredths of
+/// a dBV: that of a sine of four divisions of the channel, 100 counts,
 /// up to the next whole 10 dB.
 pub fn top_dbv(division_mv: i32) -> i32 {
     let full = amplitude_db(100) + dbv_offset(division_mv);
     -(-full).div_euclid(1000) * 1000
+}
+
+/// The choices of dB/div, in the order of the key.
+pub const SCALES: [u8; 3] = [10, 5, 2];
+
+/// The lowest and the highest level of the top of the grid, in
+/// hundredths of a dBV: well past those of `top_dbv` at 10 mV/div with
+/// a 1X probe, -30 dBV, and at 10 V/div with a 1000X one, 90 dBV.
+pub const REFERENCE_LOWEST: i16 = -16000;
+pub const REFERENCE_HIGHEST: i16 = 12000;
+
+/// A count of the screen, a 25th of a division, in hundredths of a dB
+/// at `db_per_division`.
+pub const fn count_cdb(db_per_division: u8) -> i32 {
+    db_per_division as i32 * 4
 }
 
 /// The frequency of a division of the spectrum, in mHz: the largest
@@ -976,6 +991,10 @@ mod tests {
         assert_eq!(top_dbv(10), -3000);
         // 2 V/div: 15.05 dBV.
         assert_eq!(top_dbv(2000), 2000);
+        assert!(top_dbv(10) > i32::from(REFERENCE_LOWEST));
+        assert!(top_dbv(10_000_000) < i32::from(REFERENCE_HIGHEST));
+        assert_eq!(count_cdb(10), 40);
+        assert_eq!(count_cdb(2), 8);
         // 102.4 kS/s at 1 ms/div: at most 4.27 kHz.
         assert_eq!(division_mhz(102_400_000), 2_000_000);
         // 250 MS/s: at most 10.4 MHz.

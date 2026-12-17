@@ -125,6 +125,8 @@ enum Cmd {
     FrequencyScale,
     FftWindow,
     FftAverage,
+    FftReference,
+    FftScale,
     MaxRate,
     /// One capture without a trigger.
     TriggerForce,
@@ -222,7 +224,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 124] = [
+const COMMANDS: [(&str, Cmd); 126] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -294,6 +296,8 @@ const COMMANDS: [(&str, Cmd); 124] = [
     ("DISPlay:FFT:FREQuency", Cmd::FrequencyScale),
     ("DISPlay:FFT:WINDow", Cmd::FftWindow),
     ("DISPlay:FFT:AVERage", Cmd::FftAverage),
+    ("DISPlay:FFT:REFerence", Cmd::FftReference),
+    ("DISPlay:FFT:SCALe", Cmd::FftScale),
     ("CURSor:MODE", Cmd::CursorMode),
     ("CURSor:XA", Cmd::CursorX(0)),
     ("CURSor:XB", Cmd::CursorX(1)),
@@ -486,20 +490,13 @@ fn cursor_frequencies(settings: &fpga::Settings) -> [i64; 2] {
         .map(|x| axis.mhz((x - cursors::X_MIN) as u32) as i64)
 }
 
-/// The channel of the spectrum, the one that is on, and the level of the
-/// top of the grid with it at its place, in hundredths of a dBV.
-fn spectrum_input(settings: &fpga::Settings) -> (fpga::Input, i32) {
-    let input = settings.channels[usize::from(!settings.channels[0].on)];
-    (input, fft::top_dbv(input.division_mv()))
-}
-
 /// The level of the cursors A and B in the spectrum, in hundredths of a
 /// dBV.
 fn cursor_levels(settings: &fpga::Settings) -> [i64; 2] {
-    let (input, top) = spectrum_input(settings);
+    let (top, count) = settings.fft_grid();
     ui::cursors()
         .y
-        .map(|y| i64::from(cursors::level_cdb(y, input.position, top)))
+        .map(|y| i64::from(cursors::level_cdb(y, top, count)))
 }
 
 /// A decimal number, with an exponent or one of `units` or neither, as a
@@ -1657,6 +1654,29 @@ impl Scpi {
                     n => write!(self.answer(), "{}", n),
                 };
             }
+            (Cmd::FftReference, false) => {
+                let cdb = number(value()?, &DECIBELS, -2)?;
+                let range = i64::from(fft::REFERENCE_LOWEST)..=i64::from(fft::REFERENCE_HIGHEST);
+                if !range.contains(&cdb) {
+                    return Err(OUT_OF_RANGE);
+                }
+                remote(Remote::FftReference(cdb as i16)).await?;
+            }
+            (Cmd::FftReference, true) => {
+                let cdb = i64::from(settings.fft_reference);
+                let _ = write!(self.answer(), "{}", Sci(cdb, -2));
+            }
+            (Cmd::FftScale, false) => {
+                let db = number(value()?, &DECIBELS, 0)?;
+                let db = u8::try_from(db)
+                    .ok()
+                    .filter(|db| fft::SCALES.contains(db))
+                    .ok_or(ILLEGAL_VALUE)?;
+                remote(Remote::FftScale(db)).await?;
+            }
+            (Cmd::FftScale, true) => {
+                let _ = write!(self.answer(), "{}", settings.fft_scale);
+            }
             (Cmd::FrequencyScale, true) => {
                 let _ = write!(
                     self.answer(),
@@ -2103,13 +2123,12 @@ impl Scpi {
                 let [a, b] = cursor_frequencies(&settings);
                 let _ = write!(self.answer(), "{}", Sci(b - a, -3));
             }
-            // And dBV, a count being 0.4 dB.
+            // And dBV, a count being a 25th of a division.
             (Cmd::CursorY(which), false) if settings.fft() => {
                 let cdb = number(value()?, &DECIBELS, -2)?;
-                let (input, top) = spectrum_input(&settings);
+                let (top, count) = settings.fft_grid();
                 let mut cursors = ui::cursors();
-                cursors.y[which] =
-                    cursors::level_y(cdb, input.position, top).ok_or(OUT_OF_RANGE)?;
+                cursors.y[which] = cursors::level_y(cdb, top, count).ok_or(OUT_OF_RANGE)?;
                 ui::request_cursors(cursors).await;
             }
             (Cmd::CursorY(which), true) if settings.fft() => {

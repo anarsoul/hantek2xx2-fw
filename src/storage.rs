@@ -368,6 +368,8 @@ impl Saved {
             fft_window: s.fft_window.index(),
             fft_average: s.fft_average,
             interleave: u8::from(s.interleave),
+            fft_reference: s.fft_reference,
+            fft_scale: s.fft_scale,
         }
     }
 
@@ -460,6 +462,18 @@ impl Saved {
                 start.settings.fft_average
             },
             interleave: flag(r.interleave).unwrap_or(start.settings.interleave),
+            fft_reference: if (crate::fft::REFERENCE_LOWEST..=crate::fft::REFERENCE_HIGHEST)
+                .contains(&r.fft_reference)
+            {
+                r.fft_reference
+            } else {
+                start.settings.fft_reference
+            },
+            fft_scale: if crate::fft::SCALES.contains(&r.fft_scale) {
+                r.fft_scale
+            } else {
+                start.settings.fft_scale
+            },
         };
         // The numbers of the generator go together, and so do those of
         // the cursors.

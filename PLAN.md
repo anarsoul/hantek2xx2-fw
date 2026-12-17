@@ -463,6 +463,21 @@ the held capture anew without adding it, the same to the pixel. A
 change of V/div started it again. The label `Max hold` and the cycle of
 `F4`, `MAX` and `maximum` by SCPI, `0` and `5` -224, `MAX` kept over a
 power off. 6524 bytes of stack used.
+The keys after `Channel` with the spectrum (2026-12-16), with the test
+signal of 1 kHz and a 10X probe: the top of the grid was 10 dBV after
+the update from a build without it, and `Enter` put it at 30 dBV at
+500 mV/div; `Up` and `Down` moved it by 2, 1 and 1 dB at 10, 5 and
+2 dB/div, the offset of the channel staying 0. From 0.5 to 2 V/div the
+fundamental stayed at -1.3 to -1.7 dBV (`WAV:SPEC?`) and in its place
+on the screen; at 0.2 V/div, 10 divisions of the signal, it was
+clipped: -6.9 dBV, and nothing on the screen said so. Cursor A of the
+level at -10 dBV read -4 dBV at 2 dB/div and -20 dBV at 10 dB/div;
+`DISP:FFT:SCAL 7`, `DISP:FFT:REF 130` and `-161` were refused. `F2`
+showed the spectrum of CH2, still in FFT, with the keys and the outline
+on CH2; while stopped it turned CH1 on, the held capture of CH2 drawn
+with the new top of the grid until the run. `-105dBV AC` in the status
+bar. The top of the grid and dB/div kept over a power off; 4536 bytes
+of stack used after it.
 Not seen yet:
 
 - How long a spectrum takes. Seen on a device: 20 ms in all at first,
@@ -475,8 +490,9 @@ Not seen yet:
   the 24-bit values by halfword and byte, radix 4.
 - The noise floor of the ADC, with nothing on the input, against the
   floor of the FFT, about 90 dB below a full-scale sine.
-- Moving the spectrum with `Up` and `Down`, the level of the top grid
-  line in the status bar, and the scan at 100 ms/div and slower.
+- The scan of the spectrum at 100 ms/div and slower.
+- `Auto` with the spectrum, which puts the top of the grid at
+  `fft::top_dbv` of the V/div it found.
 - A capture of both channels held while stopped, then `FFT`: nothing is
   shown until the next run, and `WAV:SPEC?` answers `-230`.
 - `WAV:SPEC?` (2026-12-16), seen on a 2C72 with the test signal of
@@ -693,11 +709,13 @@ Planned on 2026-12-16. The spectrum of one channel is in the code, see
 - Think the keys and the screen of the spectrum through. The
   multi-function key has cursors in frequency and level now, with `F4`
   on the peaks, `F2` after `Time` a logarithmic frequency scale, `F3`
-  the window and `F4` the averaging or max hold.
-  To decide:
-  what else `F1` to `F4` do after `Channel` (dB/div, the
-  reference level), how much of the
-  trigger matters, and what the status bar shows.
+  the window and `F4` the averaging or max hold; after `Channel`, `F2`
+  the channel of the spectrum, `F4` dB/div and the arrows the top of
+  the grid in dBV. To decide: how much of the trigger matters, and what
+  the status bar shows (dB/div is only in the label of `F4`).
+- A sign that the signal is clipped in the spectrum: V/div does not
+  move it any more, so nothing on the screen tells that the V/div is
+  too fine.
 
 - Welch's method
   over the three blocks of 1024 of a capture, put off: three to five

@@ -878,6 +878,13 @@ pub struct Settings {
     /// the sample rate less its frequency into the spectrum, see "7. The
     /// interleaved samples do not match" in `docs/quirks.md`.
     pub interleave: bool,
+    /// The level of the top of the grid of the spectrum, in hundredths
+    /// of a dBV at the tip of the probe: `fft::REFERENCE_LOWEST` to
+    /// `fft::REFERENCE_HIGHEST`. Not that of the input: V/div does not
+    /// move the spectrum.
+    pub fft_reference: i16,
+    /// dB/div of the spectrum, of `fft::SCALES`.
+    pub fft_scale: u8,
 }
 
 impl Settings {
@@ -918,6 +925,9 @@ impl Settings {
         fft_window: fft::Window::Hann,
         fft_average: 1,
         interleave: true,
+        // `fft::top_dbv` at 500 mV/div with a 1X probe.
+        fft_reference: 1000,
+        fft_scale: 10,
     };
 
     /// The channel mode of the calibration: 0 with one channel on, 1 with
@@ -935,6 +945,38 @@ impl Settings {
     /// The spectrum.
     pub fn fft(&self) -> bool {
         self.view == View::Fft
+    }
+
+    /// The channel of the spectrum: the one that is on.
+    pub fn spectrum_channel(&self) -> usize {
+        usize::from(!self.channels[0].on)
+    }
+
+    /// The level of the top of the grid of the spectrum in hundredths of
+    /// a dBV, and the hundredths of a dB of a count of the screen.
+    pub fn fft_grid(&self) -> (i32, i32) {
+        (
+            i32::from(self.fft_reference),
+            fft::count_cdb(self.fft_scale),
+        )
+    }
+
+    /// Moves the spectrum a fifth of a division up or down, as `Up` and
+    /// `Down` move a trace, but by 1 dB at least, so that the top of the
+    /// grid stays at a whole dB; or with `None` puts the top of the grid
+    /// at `fft::top_dbv` of the channel, as `Enter` does.
+    fn move_spectrum(&mut self, up: Option<bool>) {
+        let (top, count) = self.fft_grid();
+        let step = (5 * count).max(100);
+        let top = match up {
+            // Up: the top of the grid is lower.
+            Some(up) => top + if up { -step } else { step },
+            None => fft::top_dbv(self.channels[self.spectrum_channel()].division_mv()),
+        };
+        self.fft_reference = top.clamp(
+            i32::from(fft::REFERENCE_LOWEST),
+            i32::from(fft::REFERENCE_HIGHEST),
+        ) as i16;
     }
 
     /// The frequencies along the screen with the spectrum, by the sample
@@ -1196,6 +1238,15 @@ pub enum Command {
     FftWindow,
     /// The next number of spectra that are averaged.
     FftAverage,
+    /// The next dB/div of the spectrum, of `fft::SCALES`.
+    FftScale,
+    /// The spectrum of the other channel: it is turned on and the one
+    /// of the spectrum off.
+    FftSource,
+    /// What `Vertical` and `VerticalMiddle` are with the spectrum: it
+    /// moves up or down, see `Settings::move_spectrum`, and not the
+    /// channel.
+    MoveSpectrum(Option<bool>),
     /// A change of the trigger.
     Trigger(TriggerChange),
     /// From the remote control. `ANSWER` tells how it went.
@@ -1366,6 +1417,11 @@ pub enum Remote {
     FftWindow(fft::Window),
     /// How many spectra are averaged, of `fft::AVERAGES`.
     FftAverage(u8),
+    /// The level of the top of the grid of the spectrum, in hundredths
+    /// of a dBV.
+    FftReference(i16),
+    /// dB/div of the spectrum, of `fft::SCALES`.
+    FftScale(u8),
     Sweep(Sweep),
     /// Not a channel that is off.
     Source(usize),
@@ -1643,13 +1699,15 @@ pub struct Capture {
 
 impl Capture {
     /// Takes the settings of `settings` that are only of how a capture is
-    /// shown, the frequency scale, the window and the averaging of the
-    /// spectrum, so that
-    /// a capture held while stopped is shown with them.
+    /// shown, the frequency scale, the window, the averaging, the top of
+    /// the grid and dB/div of the spectrum, so that a capture held while
+    /// stopped is shown with them.
     fn show_as(&mut self, settings: &Settings) {
         self.settings.log_frequency = settings.log_frequency;
         self.settings.fft_window = settings.fft_window;
         self.settings.fft_average = settings.fft_average;
+        self.settings.fft_reference = settings.fft_reference;
+        self.settings.fft_scale = settings.fft_scale;
     }
 }
 
@@ -3200,6 +3258,10 @@ async fn auto_set(
     let ok = fpga.auto_set(samples).await;
     if ok {
         *running = true;
+        // The spectrum where `Enter` puts it for the V/div found.
+        if fpga.settings.fft() {
+            fpga.settings.move_spectrum(None);
+        }
     }
     run(fpga, led_run, led_stop, *running).await;
     EVENTS.send(Event::Settings(fpga.settings)).await;
@@ -3376,12 +3438,14 @@ impl SpectrumAverage {
 
     /// Of the settings, those that change the levels of a spectrum: not
     /// the position of the trigger, nor the trigger, nor the frequency
-    /// scale.
+    /// scale, nor where the spectrum is on the screen.
     fn key(settings: &Settings) -> Settings {
         Settings {
             position: 0,
             trigger: Settings::START.trigger,
             log_frequency: false,
+            fft_reference: 0,
+            fft_scale: 0,
             ..*settings
         }
     }
@@ -3445,6 +3509,12 @@ impl SpectrumAverage {
     }
 }
 
+/// dB/div of the spectrum after `db`, for the key.
+fn next_scale(db: u8) -> u8 {
+    let at = fft::SCALES.iter().position(|&s| s == db).unwrap_or(0);
+    fft::SCALES[(at + 1) % fft::SCALES.len()]
+}
+
 /// The number of spectra averaged after `n`, for the key.
 fn next_average(n: u8) -> u8 {
     let at = fft::AVERAGES.iter().position(|&a| a == n).unwrap_or(0);
@@ -3452,9 +3522,8 @@ fn next_average(n: u8) -> u8 {
 }
 
 /// The spectrum of a capture for the screen, in place of the trace of
-/// its channel: 1024 samples about the trigger, at 10 dB/div with the
-/// top of the grid at `fft::top_dbv` and the position of the channel,
-/// and at 1, 2 or 5 Hz/div times a power of ten up to half the sample
+/// its channel: 1024 samples about the trigger, at the top of the grid
+/// and dB/div of `Settings::fft_grid`, and at 1, 2 or 5 Hz/div times a power of ten up to half the sample
 /// rate (`fft::division_mhz`), as the trace of a column is drawn: from
 /// where the one before ended to the highest bin in it. With the peak
 /// in the capture. Nothing if both channels are on, whose samples fill
@@ -3504,15 +3573,15 @@ fn to_spectrum(
         if let Some((ch, buf)) = done {
             let input = &settings.channels[ch];
             let offset = fft::dbv_offset(input.division_mv());
-            let top = fft::top_dbv(input.division_mv());
-            let up = GRID_TOP + i32::from(input.position);
-            // A level on the screen: 40 hundredths of a dB to a count.
+            let (top, count) = settings.fft_grid();
+            // A level on the screen: `count` hundredths of a dB to a
+            // count.
             let y = |k: usize| {
                 let level = i32::from(fft::level(buf, k.min(fft::BINS - 1)));
                 if level == i32::from(fft::SILENT) {
                     -1
                 } else {
-                    up - (top - level - offset).div_euclid(40)
+                    GRID_TOP - (top - level - offset).div_euclid(count)
                 }
             };
             let axis = settings.axis();
@@ -3763,6 +3832,16 @@ pub async fn task(pins: Pins) {
             {
                 continue;
             }
+            // The arrows of a channel move the spectrum and not the
+            // channel, whose offset would take the signal out of the
+            // range of the ADC.
+            let command = match command {
+                Command::Vertical { up, .. } if fpga.settings.fft() => {
+                    Command::MoveSpectrum(Some(up))
+                }
+                Command::VerticalMiddle { .. } if fpga.settings.fft() => Command::MoveSpectrum(None),
+                command => command,
+            };
             match command {
                 Command::RunStop => {
                     running = !running;
@@ -3952,6 +4031,15 @@ pub async fn task(pins: Pins) {
                             new.fft_average = n;
                             Ok(())
                         }
+                        Remote::FftReference(cdb) => {
+                            new.fft_reference =
+                                cdb.clamp(fft::REFERENCE_LOWEST, fft::REFERENCE_HIGHEST);
+                            Ok(())
+                        }
+                        Remote::FftScale(db) => {
+                            new.fft_scale = db;
+                            Ok(())
+                        }
                         // One capture without a trigger: the bit is
                         // taken back when it came.
                         Remote::Force => {
@@ -4119,8 +4207,15 @@ pub async fn task(pins: Pins) {
                         }
                         // The capture that is here is shown anew, as
                         // after the keys that move the trigger.
-                        let shown_as =
-                            |s: &Settings| (s.log_frequency, s.fft_window, s.fft_average);
+                        let shown_as = |s: &Settings| {
+                            (
+                                s.log_frequency,
+                                s.fft_window,
+                                s.fft_average,
+                                s.fft_reference,
+                                s.fft_scale,
+                            )
+                        };
                         if shown_as(&new) != shown_as(&old)
                             && let Some(capture) = held.as_mut()
                         {
@@ -4413,14 +4508,28 @@ pub async fn task(pins: Pins) {
                 Command::Mode
                 | Command::FrequencyScale
                 | Command::FftWindow
-                | Command::FftAverage => {
+                | Command::FftAverage
+                | Command::FftScale
+                | Command::FftSource
+                | Command::MoveSpectrum(_) => {
                     let old = fpga.settings;
                     let mut new = old;
                     match command {
                         Command::FrequencyScale => new.log_frequency = !old.log_frequency,
                         Command::FftWindow => new.fft_window = old.fft_window.next(),
                         Command::FftAverage => new.fft_average = next_average(old.fft_average),
+                        Command::FftScale => new.fft_scale = next_scale(old.fft_scale),
+                        Command::FftSource if old.fft() => {
+                            let ch = old.spectrum_channel();
+                            new.channels[ch].on = false;
+                            new.channels[1 - ch].on = true;
+                        }
+                        Command::FftSource => continue,
+                        Command::MoveSpectrum(up) => new.move_spectrum(up),
                         _ => new.view = old.view.next(old.timebase >= timebase::SCAN_FROM),
+                    }
+                    if new == old {
+                        continue;
                     }
                     if new.xy() {
                         new.channels[0].on = true;
@@ -4431,7 +4540,8 @@ pub async fn task(pins: Pins) {
                     }
                     if new.fft() {
                         println!(
-                            "scope: FFT, {}, {}, average of {}{}",
+                            "scope: FFT of CH{}, {}, {}, average of {}{}, top {} cdBV, {} dB/div",
+                            new.spectrum_channel() + 1,
                             if new.log_frequency { "log" } else { "linear" },
                             new.fft_window.name(),
                             new.fft_average,
@@ -4439,7 +4549,9 @@ pub async fn task(pins: Pins) {
                                 " (max hold)"
                             } else {
                                 ""
-                            }
+                            },
+                            new.fft_reference,
+                            new.fft_scale
                         );
                     } else {
                         println!("scope: {}", new.view.name());

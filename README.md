@@ -45,11 +45,17 @@ Oscilloscope:
   frequency. Set `Interleaved sampling` in the settings list to `Off` to
   sample with one half only, at half the rate and without the image.
 - Spectrum (FFT) of one channel: press `F1` after `Time` until the label
-  says `FFT`. The other channel is turned off. The spectrum has 10 dB/div
-  in dBV (the RMS of a sine) and starts at 0 Hz. The time base sets the
+  says `FFT`. The other channel is turned off. The spectrum is in dBV
+  (the RMS of a sine) and starts at 0 Hz. The time base sets the
   sample rate, and a division is 1, 2 or 5 Hz times a power of ten, so
   that the screen shows up to half the sample rate. The status bar shows the
-  level of the top grid line and the frequency of a division. Press `F2`
+  level of the top grid line and the frequency of a division. After
+  `Channel`, `Up` and `Down` move the spectrum by a fifth of a division,
+  and by 1 dB at least; `Enter` puts the top grid line just above a sine
+  of four divisions at the channel's V/div. V/div does not move the
+  spectrum: it changes the noise floor and the level at which the signal
+  is clipped. Press `F4` after `Channel` for 10, 5 or 2 dB/div, and `F2`
+  for the spectrum of the other channel. Press `F2`
   after `Time` for a logarithmic frequency scale: from the first FFT bin
   to half the sample rate, 2.7 decades, with lines at each decade and at
   2 to 9 times it, and the frequency of each decade at the top of the

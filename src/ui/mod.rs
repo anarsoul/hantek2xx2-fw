@@ -434,6 +434,36 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
         ))
     };
     match focus {
+        // With the spectrum, `F2` is the channel of it in place of the
+        // channel on or off, and `F4` dB/div in place of the bandwidth
+        // limit.
+        Focus::Channel(channel) if settings.fft() => {
+            let input = &settings.channels[channel];
+            let source = settings.spectrum_channel();
+            let colour = CHANNEL_COLOURS[channel];
+            let scale = Label::of(format_args!("{} dB/div", settings.fft_scale));
+            [
+                cell(
+                    "Coupling",
+                    input.coupling.name(),
+                    colour,
+                    Some(Command::Coupling { channel }),
+                ),
+                cell(
+                    "Source",
+                    ["CH1", "CH2"][source],
+                    CHANNEL_COLOURS[source],
+                    Some(Command::FftSource),
+                ),
+                cell(
+                    "Probe",
+                    ["1X", "10X", "100X", "1000X"][usize::from(input.probe).min(3)],
+                    colour,
+                    Some(Command::Probe { channel }),
+                ),
+                cell("Scale", scale.as_str(), colour, Some(Command::FftScale)),
+            ]
+        }
         Focus::Channel(channel) => {
             let input = &settings.channels[channel];
             let colour = CHANNEL_COLOURS[channel];
@@ -618,19 +648,11 @@ impl Markers {
     }
 }
 
-/// The channel of the spectrum: the one that is on.
-fn spectrum_channel(settings: &fpga::Settings) -> usize {
-    usize::from(!settings.channels[0].on)
-}
-
 /// The level of the cursors A and B of the level in the spectrum, in
 /// hundredths of a dBV.
 fn cursor_levels(cursors: &Cursors, settings: &fpga::Settings) -> [i32; 2] {
-    let input = &settings.channels[spectrum_channel(settings)];
-    let top = crate::fft::top_dbv(input.division_mv());
-    cursors
-        .y
-        .map(|y| cursors::level_cdb(y, input.position, top))
+    let (top, count) = settings.fft_grid();
+    cursors.y.map(|y| cursors::level_cdb(y, top, count))
 }
 
 /// A difference of frequencies in mHz: "-2.000 kHz".
@@ -784,7 +806,7 @@ fn overlay(view: &View, settings: &fpga::Settings) -> scope::Overlay {
             y: voltage.then_some(cursors.y),
             moved: cursors.moved.each(),
             lines,
-            channel: spectrum_channel(settings),
+            channel: settings.spectrum_channel(),
             outlined: view.focus == Focus::Measure,
         };
     }
@@ -964,13 +986,16 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
     bars.field(lcd, bars::STATE, state);
     for (channel, input) in settings.channels.iter().enumerate() {
         let text = if input.on && settings.fft() {
-            // The level of the top of the grid, at 10 dB/div.
-            let top = crate::fft::top_dbv(input.division_mv()) - 40 * i32::from(input.position);
-            Label::of(format_args!(
-                "{} dBV {}",
-                (top + 50 * top.signum()) / 100,
-                input.coupling.name()
-            ))
+            // The level of the top of the grid, without the space
+            // where the field is too short for it.
+            let top = i32::from(settings.fft_reference);
+            let db = (top + 50 * top.signum()) / 100;
+            let text = Label::of(format_args!("{} dBV {}", db, input.coupling.name()));
+            if text.len() > bars::CHANNEL_CHARS {
+                Label::of(format_args!("{}dBV {}", db, input.coupling.name()))
+            } else {
+                text
+            }
         } else if input.on {
             Label::of(format_args!(
                 "{} {}",
@@ -2151,6 +2176,15 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         }
                         cursor_key(name, &mut view, &settings, false);
                         None
+                    }
+                    // The spectrum of the other channel, which the keys
+                    // act on after it.
+                    "F2" if settings.fft() && matches!(was, Focus::Channel(_)) => {
+                        channel = 1 - settings.spectrum_channel();
+                        KEYS_CHANNEL.store(channel as u8, Ordering::Relaxed);
+                        view.channel = channel;
+                        view.focus = Focus::Channel(channel);
+                        Some(Command::FftSource)
                     }
                     "F1" | "F2" | "F3" | "F4" => {
                         let n = usize::from(name.as_bytes()[1] - b'1');

@@ -28,6 +28,8 @@ const FIELD_TOP: i32 = STATUS_TOP + 2;
 /// Characters of the field of the trigger, and of the time base.
 pub const TRIGGER_CHARS: usize = PLACES[TRIGGER].1;
 pub const TIME_CHARS: usize = PLACES[TIME].1;
+/// Characters of the field of a channel.
+pub const CHANNEL_CHARS: usize = PLACES[CH1].1;
 /// Characters that fit in the label of a function key.
 const CELL_CHARS: usize = 13;
 
