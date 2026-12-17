@@ -115,7 +115,9 @@ a frequency and a duty cycle that you can set. On a 2D42 or 2D72 the same
 screen sets the signal generator.
 
 The firmware saves the settings when you turn the scope off with the
-power key. It turns the scope off when the battery is below 3.1 V.
+power key. It turns the scope off when the battery is empty: below
+3.3 V on the cells, or below 3.1 V by the stock firmware's reading on
+processors other than kind 3 (see `docs/clones.md`).
 
 It has no arbitrary waveforms, and it does not talk to the programs
 made for the stock firmware.

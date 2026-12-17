@@ -215,9 +215,19 @@ four segments at 4.15 V on external power, without a plus while PB7
 was high (the battery was full), and with the plus, steady, once the
 battery was used a little and the charger connected again. Not seen:
 
-- Fewer segments. The steps of the segments are a guess.
-- The red icon below 3.3 V, which needs a battery that is nearly
+- Fewer segments, at the steps of 3.45, 3.52, 3.61 and 3.82 V taken
+  from one discharge on kind 3 (`docs/power.md`).
+- The red icon below 3.42 V, which needs a battery that is nearly
   empty.
+- The icon on processors other than kind 3, which has steps of its own:
+  3.4, 3.6, 3.75 and 3.9 V, red below 3.3 V (`STOCK_STEPS`).
+- The corrected reading of kind 3 (`battery_mv`): the line is from the
+  points of one device at full backlight. Seen on full cells: 4.104 V on
+  battery against 4.10 V by a multimeter, 4.128 V on USB, four segments.
+  Not seen: lower voltages, a lower backlight, and the power off at
+  3.3 V, below the 3.36 V where the stock threshold turned it off.
+- The first reading after a start dropped, and a reading the screen did
+  not take sent again.
 - Without a battery the charger's status toggles, so the plus is
   expected to blink then.
 
@@ -597,8 +607,9 @@ before its samples are there, which is to leave the screen empty.
   digits after the seventh. Whether the reply is to be a plain decimal
   (`71428571.43`) instead is not decided.
 - Worth doing, not needed: the auto power off and the backlight timer
-  of the stock firmware; an empty battery seen once: 3.1 V is the
-  threshold of the stock firmware (`docs/power.md`), not seen to work.
+  of the stock firmware; an empty battery seen once at the stock
+  threshold of 3.1 V (`docs/power.md`); kind 3 now turns off at 3.3 V
+  on the corrected reading, not seen.
 
 ## Found in the review of 2026-12-15
 
@@ -653,10 +664,6 @@ first review had already found is left out. In the order to be done.
   captures while the scope runs (see "Frames" in `docs/scpi.md`), and
   the times are those of the first channel only. To do: read both with
   `WAV:FRAM?`, or stop the scope first.
-- A battery reading that the screen did not take (`try_send` in
-  `battery::task`) is not sent again until the reading changes: the
-  status bar can show an old voltage for long. To do: count it as
-  printed only when it was sent.
 - `Lcd::blit` starts the DMA with a volatile write, which the compiler
   may put before the plain writes of the pixels that come before it.
   Not seen, and unlikely with the strip handed over by reference, but

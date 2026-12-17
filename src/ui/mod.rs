@@ -220,22 +220,48 @@ const REPEAT_PERIOD: Duration = Duration::from_millis(120);
 const REPEAT_FASTER_AFTER: Duration = Duration::from_secs(2);
 const REPEAT_PERIOD_FASTER: Duration = Duration::from_millis(50);
 
-/// The battery is shown as empty below this, in mV. See `battery`, which
-/// turns the device off a little lower.
-const BATTERY_LOW: u32 = 3300;
+/// When the battery icon changes, in mV as `battery` gives the voltage.
+struct BatterySteps {
+    /// Red below this, on battery power.
+    low: u32,
+    /// One segment more from each of these.
+    segments: [u32; bars::BATTERY_SEGMENTS as usize],
+}
 
-/// The voltages in mV from which the battery icon has one segment more.
-/// They are among the steps the stock firmware compares the voltage with;
-/// which of its steps draws what was not read.
-const BATTERY_STEPS: [u32; bars::BATTERY_SEGMENTS as usize] = [3400, 3600, 3750, 3900];
+/// Kind 3: from one discharge of a device, backlight at its brightest
+/// and the scope capturing, with the voltage of the cells as `battery`
+/// corrects it ("Charging" in `docs/power.md`). Each segment is a quarter
+/// of the time to the power off, the last goes out some 30 minutes before
+/// it, and the icon is red for the last 20.
+const CORRECTED_STEPS: BatterySteps = BatterySteps {
+    low: 3420,
+    segments: [3450, 3520, 3610, 3820],
+};
+/// Other kinds, whose reading is that of the stock firmware, 3.1 V at the
+/// power off: no discharge was recorded on them. The segments are among
+/// the steps the stock firmware compares the voltage with; which of its
+/// steps draws what was not read.
+const STOCK_STEPS: BatterySteps = BatterySteps {
+    low: 3300,
+    segments: [3400, 3600, 3750, 3900],
+};
+
+/// The steps for the reading `battery` makes on this kind of processor.
+fn battery_steps(kind: Kind) -> &'static BatterySteps {
+    match kind {
+        Kind::NoJep106 => &CORRECTED_STEPS,
+        _ => &STOCK_STEPS,
+    }
+}
+
 /// How far above a step the voltage has to be for a segment more than is
 /// shown, so that a voltage at a step does not make one blink.
 const BATTERY_HYSTERESIS: u32 = 30;
 
 /// The segments of the battery icon for a voltage, `shown` being those
 /// it has now.
-fn battery_level(mv: u32, shown: Option<u8>) -> u8 {
-    let above = |mv: u32| BATTERY_STEPS.iter().filter(|&&step| mv >= step).count() as u8;
+fn battery_level(mv: u32, shown: Option<u8>, steps: &BatterySteps) -> u8 {
+    let above = |mv: u32| steps.segments.iter().filter(|&&step| mv >= step).count() as u8;
     let level = above(mv);
     match shown {
         Some(shown) if level > shown => above(mv.saturating_sub(BATTERY_HYSTERESIS)).max(shown),
@@ -886,6 +912,8 @@ struct View {
     battery: Option<(u32, bool, bool)>,
     /// The segments of the battery icon.
     battery_level: u8,
+    /// The voltage is so low that the icon is red on battery power.
+    battery_low: bool,
     /// The multimeter, if that is on.
     meter: Option<MeterView>,
     /// The generator, if its screen is on.
@@ -919,12 +947,12 @@ impl View {
 }
 
 fn draw_battery(lcd: &mut Lcd, bars: &mut Bars, view: &View) {
-    if let Some((mv, external, charging)) = view.battery {
+    if let Some((_, external, charging)) = view.battery {
         bars.battery(
             lcd,
             bars::Battery {
                 level: view.battery_level,
-                low: mv < BATTERY_LOW && !external,
+                low: view.battery_low && !external,
                 charging,
             },
         );
@@ -1575,6 +1603,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         focus: Focus::Channel(channel),
         battery: None,
         battery_level: 0,
+        battery_low: false,
         meter: None,
         awg: None,
         generator: false,
@@ -1878,7 +1907,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 charging,
             } => {
                 let shown = view.battery.map(|_| view.battery_level);
-                view.battery_level = battery_level(mv, shown);
+                let steps = battery_steps(mcu.kind);
+                view.battery_level = battery_level(mv, shown, steps);
+                view.battery_low = mv < steps.low;
                 view.battery = Some((mv, external, charging));
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }

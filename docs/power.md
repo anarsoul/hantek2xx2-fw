@@ -153,8 +153,8 @@ brightest, a multimeter on the cells against the reading printed last
 
 So the formula reads about 0.14..0.15 V (4..4.5 %) low there, and taking
 0.103 V off makes it worse, not better. The points lie within 0.18 V of
-each other: whether the error is an offset or a scale (the 800 of kind 3,
-or a divider not quite 2:3) is not known. It did not grow as the supply
+each other; a point on full cells, below, is neither the same offset nor
+the same scale. It did not grow as the supply
 fell (`ref` from 1110 to 1169). In the same run, from about 3.55 V by the
 formula (3.45 V shown) down, `adc` stayed at 3146..3158 while `ref` rose
 from 1058 to 1169: the 3.3 V supply falls with the battery there (G: its
@@ -179,9 +179,14 @@ nothing taken off (external power):
 |---|---|---|---|---|
 | 3086 | 1060 | 3.493 V | 3.44 V | 0.053 V |
 | 3117 | 1059 | 3.532 V | 3.47 V | 0.062 V |
+| 3235 | 1060 | 3.662 V | 3.60 V | 0.062 V |
 
 So charging, the formula reads about 0.05..0.06 V high; on battery, at
-nearly the same voltage, about 0.15 V low. The input of the ADC is then
+nearly the same voltage, about 0.15 V low. The last point taken with the
+cable pulled two minutes later shows both on the same cells: they fell
+only to 3.58 V by the multimeter, while the reading fell to 3.442 V by
+the formula (`adc = 3150, ref = 1098`, 3.339 V shown), 0.138 V low; with
+the cable in again `ref` was back at 1059. The input of the ADC is then
 not the cells themselves: G, something between them and the divider
 (protection, a switch, a shunt, wires) drops about 0.1 V either way
 with the current through it. One correction for both cannot be right,
@@ -195,13 +200,65 @@ drawn on average; a charger of about 1 A then leaves little for the
 cells. Not measured: a USB meter between the charger and the device,
 with the device on and off, would tell.
 
+At the end of the charge (`charging = 0`, charged with the device off
+on USB), the multimeter read 4.13 V on the cells, both with the device
+off and on USB power. Turned on twice on USB, the device read 4.162 V
+and 4.160 V by the formula (`adc = 3687, ref = 1063` and `adc = 3689,
+ref = 1064`), 0.03 V high, and no later reading differed by 20 mV or
+more. With the cable pulled the reading fell to 3.996 V by the formula
+(`adc = 3543, ref = 1064`, 3.892 V shown) and the multimeter read
+4.11 V right after: 0.114 V (2.8 %) low. At 3.56 V the formula read
+0.149 V (4.2 %) low: an offset alone would give 0.149 V here, a scale
+alone about 0.17 V, so the error is neither (G: a drop that depends on
+the current the device draws, which is not the same at both voltages).
+
+What this firmware makes of it, on kind 3 only (`battery_mv` in
+`src/battery.rs`), the voltage of the cells taken as:
+
+- on battery, `formula * 0.952 + 0.306 V`: a line through the seven
+  points with the cable pulled above (3.38..4.11 V), within 7 mV of each.
+  It holds for the load they were taken at, the backlight at its
+  brightest and the scope capturing; with less current the drop should
+  be less (G). Below 3.38 V it is drawn on, not measured.
+- on external power, the formula less 0.05 V while charging and less
+  0.03 V when not.
+
+Seen on the same device with it, at the end of a charge: 4.128 V on USB
+in the settings list (4.13 V by the multimeter in the morning), and with
+the cable pulled 4.104 V against 4.10 V by the multimeter.
+
+The other kinds keep the stock firmware's reading (0.103 V off on battery)
+and its threshold of 3.1 V: nothing was compared on them.
+
+The discharge above by time, from its log (one reading every 20 mV), with
+the voltage of the cells by that line; 295 minutes to the power off:
+
+| Time left | Shown then (stock) | Cells, by the line |
+|---|---|---|
+| 100 % | 3.857 V | 4.08 V |
+| 75 % | 3.585 V | 3.82 V |
+| 50 % | 3.369 V | 3.61 V |
+| 25 % | 3.272 V | 3.52 V |
+| 10 % | 3.19 V | 3.44 V |
+| 0 % | 3.106 V | 3.36 V |
+
+The steps of the battery icon on kind 3 (`CORRECTED_STEPS` in
+`src/ui/mod.rs`) are taken from it: a segment for each quarter of the
+time, the last one out at 3.45 V, red below 3.42 V. With the steps the icon had before (3.4,
+3.6, 3.75, 3.9 V on the stock reading) it never had four segments on
+battery, had none from half the time on, and was red with a third of it
+left. A device of kind 3 turns off below 3.3 V by the line, later than at
+the 3.36 V of the stock threshold: how much later was not measured.
+The other kinds keep those earlier steps (`STOCK_STEPS`), red below
+3.3 V, as their reading is still the stock one: the steps of kind 3 on
+it would make the icon red 0.3 V above their power off.
+
 The first reading after each start, a second before the next, was far
 higher, seen at all 12 starts while charging: 3.717..3.775 V by the
 formula (`adc` 3284..3335) against 3.468..3.532 V (`adc` 3067..3117)
 a second later, `ref` the same. The cells were at 3.44..3.47 V by the
 multimeter then, so the first reading is not their voltage. Why was not
-found out. The device turns off only after 5 readings in a row below
-`EMPTY_MV`, so one such reading does not turn it off, nor keep it on.
+found out. This firmware drops the first reading.
 
 What the firmware does with the four pins (set up at `0x0801f8a8`):
 
