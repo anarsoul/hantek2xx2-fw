@@ -142,6 +142,12 @@ def main():
         w.send("TIM:MODE MAIN")
         w.report("X-Y")
 
+        # Turns channel 2 off; at a fast and a slow time base.
+        w.send("TIM:MODE FFT", wait=2)
+        w.send("TIM:SCAL 1e-3", wait=2)
+        w.send("TIM:MODE MAIN", "CHAN2:DISP ON")
+        w.report("spectrum")
+
         w.send("TIM:SCAL 0.1", "ACQ:ROLL ON", wait=4)
         w.send("ACQ:ROLL OFF")
         w.report("roll")

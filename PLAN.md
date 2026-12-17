@@ -405,7 +405,11 @@ a perfect square wave): the peak box said 1.002 kHz and -1.3 dBV, and
 the tops of the columns at 1, 3 and 5 kHz on the screen were at
 -1.6, -11.2 and -15.2 dBV, where a DFT of 1024 samples of the same
 capture in f64 on the computer gave -1.64, -11.27 and -15.47 dBV in
-the bins nearest to them: within a pixel, 0.4 dB. Not seen yet:
+the bins nearest to them: within a pixel, 0.4 dB. The stack: 6412 bytes
+at the most since power-on after a session of spectra at many time
+bases and `tools/stack.py`, which now has a step for the spectrum;
+below the 6500 that `least` in `tools/size.sh` is made of. Not seen
+yet:
 
 - How long a spectrum takes. Seen on a device: 20 ms in all at first,
   when the columns took divisions of 64 bits, which the processor does
@@ -415,8 +419,6 @@ the bins nearest to them: within a pixel, 0.4 dB. Not seen yet:
   make it faster if needed: the largest value of a stage found in the
   butterflies of the stage before and not in a pass of its own, loads of
   the 24-bit values by halfword and byte, radix 4.
-- The stack: `tools/stack.py` with the spectrum on, for `least` in
-  `tools/size.sh`.
 - At 100 kHz and 1 MHz with a fast time base: the image that the gain
   of the two halves of the ADC makes, which is not corrected.
 - The noise floor of the ADC, with nothing on the input, against the
