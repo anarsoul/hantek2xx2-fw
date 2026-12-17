@@ -1786,20 +1786,22 @@ impl Fpga {
 
     /// Reads the UFM through the configuration port, again if that
     /// fails. Between two frames of the registers, so PA4 is high.
+    /// `record` is where it is read to: memory the caller does not need
+    /// yet, so that the task's memory has no room of its own for it.
     async fn read_calibration(
         &mut self,
         config: &mut ufm::Port,
+        record: &mut [u8; ufm::SIZE],
     ) -> Result<Calibration, ufm::Error> {
-        let mut record = [0; ufm::SIZE];
         let mut result = Ok(());
         for _ in 0..ATTEMPTS {
             self.cs.set_high();
-            result = config.read(&mut self.spi, &mut record).await;
+            result = config.read(&mut self.spi, record).await;
             if result.is_ok() {
                 break;
             }
         }
-        result.map(|()| Calibration::new(record))
+        result.map(|()| Calibration::new(*record))
     }
 
     /// Of the calibration, for a channel as it is set: the offset DAC
@@ -3746,8 +3748,14 @@ pub async fn task(pins: Pins) {
     // 2 KB: in the memory of the task, which is static.
     let mut average = SpectrumAverage::new();
 
-    // First, as in the stock firmware.
-    let serial = match fpga.read_calibration(&mut config).await {
+    // First, as in the stock firmware. Into the memory of the samples,
+    // which no capture needs yet, and which is cleared again after.
+    // Does not fail: the size is checked.
+    const _: () = assert!(MEMORY >= ufm::SIZE);
+    let record = samples.first_chunk_mut().unwrap();
+    let calibration = fpga.read_calibration(&mut config, record).await;
+    samples.fill(0);
+    let serial = match calibration {
         Ok(calibration) => {
             let factors = calibration.current_factors();
             println!(

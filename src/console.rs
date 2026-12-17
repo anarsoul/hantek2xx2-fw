@@ -23,12 +23,12 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
 /// Bytes waiting to be sent.
-const BUFFER: usize = 2048;
+const BUFFER: usize = 1024;
 /// The longest piece printed at once; what is beyond is cut off.
 const PIECE: usize = 256;
 /// Turns of the loops in `flush` before it gives up: about 250 ms at
 /// least, a turn being a microsecond and more, where a full buffer takes
-/// 180 ms. A USART that never gets ready, which was not seen, would hold
+/// 90 ms. A USART that never gets ready, which was not seen, would hold
 /// up the power off with it.
 const FLUSH_TURNS: u32 = 250_000;
 
