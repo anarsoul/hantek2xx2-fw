@@ -1069,6 +1069,7 @@ fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; m
     // than any grade of the AD9288 is made for, see "At 125 MS/s a half
     // of the ADC leaves codes out" in `docs/quirks.md`.
     values[menu::RATE_LIMIT] = Label::of(format_args!("{}", settings.rate_limit.name()));
+    values[menu::INTERLEAVE] = Label::of(format_args!("{}", on_off(settings.interleave)));
     values[menu::ZERO] = Label::of(format_args!(
         "{}",
         match (view.state, info.zero) {
@@ -1109,8 +1110,10 @@ fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; m
         ));
     }
     if let Some((_, counters)) = info.link {
-        values[menu::UNANSWERED] = Label::of(format_args!("{}", counters.unanswered));
-        values[menu::DROPPED] = Label::of(format_args!("{}", counters.dropped));
+        values[menu::LINK] = Label::of(format_args!(
+            "{} / {}",
+            counters.unanswered, counters.dropped
+        ));
     }
     values
 }
@@ -1180,6 +1183,7 @@ fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
                 round: true,
             });
         }
+        ("Left" | "Right" | "Enter", menu::INTERLEAVE) => return Some(Command::Interleave),
         ("Enter", menu::ZERO) => return Some(Command::ZeroCalibration),
         ("Enter", menu::RESET) => {
             if menu.confirm_reset() {

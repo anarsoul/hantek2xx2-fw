@@ -872,6 +872,12 @@ pub struct Settings {
     /// How many spectra are averaged, of `fft::AVERAGES`; 1 is none,
     /// `fft::MAX_HOLD` max hold.
     pub fft_average: u8,
+    /// One channel alone is sampled by both halves of the ADC in turn
+    /// below 1 us/div, at twice the rate. Off, by one half: the
+    /// halves differ in gain, which puts an image of the signal at half
+    /// the sample rate less its frequency into the spectrum, see "7. The
+    /// interleaved samples do not match" in `docs/quirks.md`.
+    pub interleave: bool,
 }
 
 impl Settings {
@@ -911,6 +917,7 @@ impl Settings {
         log_frequency: false,
         fft_window: fft::Window::Hann,
         fft_average: 1,
+        interleave: true,
     };
 
     /// The channel mode of the calibration: 0 with one channel on, 1 with
@@ -1055,9 +1062,9 @@ impl Settings {
     }
 
     /// The one channel that is on is sampled by both halves of the ADC
-    /// in turn, at twice the rate.
+    /// in turn, at twice the rate, unless `interleave` is off.
     pub fn interleaved(&self) -> bool {
-        self.mode() == 0 && self.timebase < timebase::INTERLEAVED_BELOW
+        self.interleave && self.mode() == 0 && self.timebase < timebase::INTERLEAVED_BELOW
     }
 
     /// The two dividers of the clock, what is written with `c8 07` and
@@ -1165,6 +1172,8 @@ pub enum Command {
     /// one (`Right`), and with `round` round again after the last
     /// (`Enter`, the faster one). The row of the settings list.
     RateLimit { slower: bool, round: bool },
+    /// `Settings::interleave` on or off.
+    Interleave,
     /// A channel a step up or down on the screen.
     Vertical { channel: usize, up: bool },
     /// A channel to the middle of the screen.
@@ -1371,6 +1380,8 @@ pub enum Remote {
     AutoSet,
     /// `Settings::rate_limit`.
     RateLimit(RateLimit),
+    /// `Settings::interleave`.
+    Interleave(bool),
     /// Puts the samples of a channel of the capture that is held into
     /// `WAVEFORM`: with the corrections, or `raw`, as the FPGA gave
     /// them.
@@ -2600,7 +2611,7 @@ impl Fpga {
             let roll = new.roll() != old.roll();
             // In the roll a move of the trigger writes nothing.
             let pre = !new.roll() && new.pre_post() != old.pre_post();
-            let rate = new.rate_limit != old.rate_limit;
+            let rate = new.rate_limit != old.rate_limit || new.interleave != old.interleave;
             if new.timebase != old.timebase || rate {
                 self.set_timebase().await;
             } else if roll || pre {
@@ -3925,6 +3936,10 @@ pub async fn task(pins: Pins) {
                             new.rate_limit = on;
                             Ok(())
                         }
+                        Remote::Interleave(on) => {
+                            new.interleave = on;
+                            Ok(())
+                        }
                         Remote::LogFrequency(on) => {
                             new.log_frequency = on;
                             Ok(())
@@ -4204,6 +4219,20 @@ pub async fn task(pins: Pins) {
                         timebase::rate(fpga.settings.sample_period()),
                         fpga.settings.clock().0,
                         fpga.settings.clock().1,
+                        fpga.settings.mode_register()
+                    );
+                    if running {
+                        fpga.set_timebase().await;
+                        fpga.start();
+                    }
+                    EVENTS.send(Event::Settings(fpga.settings)).await;
+                }
+                Command::Interleave => {
+                    fpga.settings.interleave = !fpga.settings.interleave;
+                    println!(
+                        "scope: interleaved sampling {}, now {}, mode register {:02x}",
+                        fpga.settings.interleave,
+                        timebase::rate(fpga.settings.sample_period()),
                         fpga.settings.mode_register()
                     );
                     if running {

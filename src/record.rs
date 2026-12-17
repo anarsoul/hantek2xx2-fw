@@ -294,6 +294,9 @@ layout! {
         /// How many spectra are averaged: 1 (none), 4, 16 or 64; 0 is max
         /// hold.
         fft_average: u8,
+        /// 1 when one channel alone is sampled by both halves of the ADC
+        /// in turn below 1 us/div, 0 when by one half.
+        interleave: u8,
     }
 }
 
@@ -424,6 +427,7 @@ mod tests {
         frequency_scale: 36,
         fft_window: 37,
         fft_average: 38,
+        interleave: 39,
     };
     /// No field as in `SOME`.
     const OTHERS: Settings = Settings {
@@ -465,6 +469,7 @@ mod tests {
         frequency_scale: 100,
         fft_window: 100,
         fft_average: 100,
+        interleave: 100,
     };
 
     /// A page in RAM that is written as the flash is.

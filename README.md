@@ -38,6 +38,12 @@ Oscilloscope:
   with two (80 MS/s grade), or to 76.9 MS/s and 38.5 MS/s (40 MS/s
   grade). The scope scans from 100 ms/div on, and has a roll mode and
   an X-Y mode.
+- Below 1 us/div a channel that is on alone is sampled by both halves of
+  the ADC in turn, at twice the rate. The two halves differ a little in
+  gain, which shows in the spectrum as an image of the signal, 36 to
+  45 dB below it at 200 MS/s, at half the sample rate less its
+  frequency. Set `Interleaved sampling` in the settings list to `Off` to
+  sample with one half only, at half the rate and without the image.
 - Spectrum (FFT) of one channel: press `F1` after `Time` until the label
   says `FFT`. The other channel is turned off. The spectrum has 10 dB/div
   in dBV (the RMS of a sine) and starts at 0 Hz. The time base sets the

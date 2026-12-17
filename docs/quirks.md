@@ -285,10 +285,49 @@ amplitude at 7.3 MHz of the even samples over that of the odd ones:
 The image is what a difference of gain makes, (1 - g) / (1 + g) of the
 signal: 0.942 gives -30.5 dBc. It is not on the trace to the eye, but it
 is in a spectrum, as a mirror of the signal about a quarter of the
-sample rate of the pair. The ratio changes with V/div, so a correction
-would be one more value for each V/div, measured with a signal. The
-offsets of the halves differed by 8 mV, about a fifth of a count at
-that V/div.
+sample rate of the pair. The offsets of the halves differed by 8 mV,
+about a fifth of a count at that V/div.
+
+Measured again on the same device, 2026-12-16, channel 1 alone, the
+test signal through a 10X probe at 500 mV/div, `WAV:RAW?`, the
+amplitude of each half from a fit of a sine at the signal's frequency
+to its samples (the even over the odd), and the image at Fs/2 - f in a
+DFT with the Hann window, of three captures:
+
+| Frequency | Even over odd, 200 MS/s | Image, 200 MS/s | Even over odd, 250 MS/s | Image, 250 MS/s |
+| --- | --- | --- | --- | --- |
+| A square wave, its two levels | 0.9865 | | 0.9863 | |
+| 0.5 MHz | 0.988 | | 0.987 | |
+| 1 MHz | 0.988 | -44.8 dBc | 0.986 | -43.0 dBc |
+| 2 MHz | 0.989 | | 0.987 | |
+| 3.3 MHz | 0.989 | -45.4 dBc | 1.000 | -47.1 dBc |
+| 5.1 MHz | 0.982 | | 0.959 | |
+| 7.3 MHz | 0.967 | -36.0 dBc | 0.917 | -27.1 dBc |
+
+The phases of the two halves were within 0.004 rad of each other at
+200 MS/s and 0.012 rad at 250 MS/s: what is between them is a gain,
+not a time. The gain has a part that is the same at every frequency,
+about 1.3 %, and one that grows with the frequency, the more at
+250 MS/s, where each half is clocked beyond its rating ("7a" below). A
+test signal above 7.3 MHz was too small to measure. The value at
+3.3 MHz and 250 MS/s is the odd one out; the harmonics of the square
+wave folded near it are a guess.
+
+With the odd samples multiplied by 0.9865, the gain of the square
+wave, the image went down to -57.5 dBc at 1 MHz and -54.2 dBc at
+3.3 MHz at 200 MS/s, and to -59.7 dBc at 1 MHz at 250 MS/s; but only
+to -40.9 dBc at 7.3 MHz, where 0.965 gave -53.4 dBc, and it went up to
+-41.8 dBc at 3.3 MHz and 250 MS/s. A correction of the gain by one
+number for each sample rate helps below a few MHz only. Nor is the
+difference of the halves a straight line of the level: with the trace
+moved by the position over the ADC's range, the even less the odd was
+8.9 counts at code 56 and 7.2 at code 244, the steps between them a
+quarter to a half of a count off a line.
+
+The open firmware corrects the offsets of the halves and not the gain.
+`Interleaved sampling` in the settings list (`ACQ:INT OFF`) samples a
+channel that is on alone with one half, at half the rate, without the
+image.
 
 ### 7a. At 125 MS/s a half of the ADC leaves codes out
 

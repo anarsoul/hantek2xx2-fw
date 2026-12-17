@@ -15,17 +15,19 @@ pub const SOUND: usize = 1;
 pub const TEST_SIGNAL: usize = 2;
 pub const PERSISTENCE: usize = 3;
 pub const RATE_LIMIT: usize = 4;
-pub const ZERO: usize = 5;
-pub const RESET: usize = 6;
-const SETTINGS: usize = 7;
+pub const INTERLEAVE: usize = 5;
+pub const ZERO: usize = 6;
+pub const RESET: usize = 7;
+const SETTINGS: usize = 8;
 /// The rows that only tell something.
-pub const FIRMWARE: usize = 7;
-pub const PROCESSOR: usize = 8;
-pub const FPGA: usize = 9;
-pub const SERIAL: usize = 10;
-pub const BATTERY: usize = 11;
-pub const UNANSWERED: usize = 12;
-pub const DROPPED: usize = 13;
+pub const FIRMWARE: usize = 8;
+pub const PROCESSOR: usize = 9;
+pub const FPGA: usize = 10;
+pub const SERIAL: usize = 11;
+pub const BATTERY: usize = 12;
+/// The counters of the FPGA link: reads without an answer and captures
+/// dropped.
+pub const LINK: usize = 13;
 pub const ROWS: usize = 14;
 
 const NAMES: [&str; ROWS] = [
@@ -34,6 +36,7 @@ const NAMES: [&str; ROWS] = [
     "Test signal",
     "Persistence",
     "Max sample rate",
+    "Interleaved sampling",
     "Zero calibration",
     "Reset settings",
     "Firmware",
@@ -41,13 +44,12 @@ const NAMES: [&str; ROWS] = [
     "FPGA",
     "Serial number",
     "Battery",
-    "Unanswered reads",
-    "Dropped captures",
+    "Unanswered/dropped",
 ];
 
 const LEFT: i32 = 10;
 /// Characters of a name; the value begins after them.
-const NAME: usize = 17;
+const NAME: usize = 21;
 const VALUE_LEFT: i32 = LEFT + NAME as i32 * CHAR_WIDTH;
 const TITLE_TOP: i32 = AREA_TOP + 2;
 /// The font is as high: fourteen rows and the hint fit so, and no

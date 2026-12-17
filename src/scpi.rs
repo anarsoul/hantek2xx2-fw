@@ -120,6 +120,8 @@ enum Cmd {
     /// The bandwidth limit of a channel.
     Limit,
     RateLimit,
+    /// One channel alone sampled by both halves of the ADC.
+    Interleave,
     FrequencyScale,
     FftWindow,
     FftAverage,
@@ -220,7 +222,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 123] = [
+const COMMANDS: [(&str, Cmd); 124] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -254,6 +256,7 @@ const COMMANDS: [(&str, Cmd); 123] = [
     ("TRIGger:POSition", Cmd::TriggerPosition),
     ("ACQuire:SRATe", Cmd::SampleRate),
     ("ACQuire:SRATe:LIMit", Cmd::RateLimit),
+    ("ACQuire:INTerleave", Cmd::Interleave),
     ("ACQuire:SRATe:MAXimum", Cmd::MaxRate),
     ("ACQuire:MDEPth", Cmd::Depth),
     ("ACQuire:ROLL", Cmd::Roll),
@@ -1599,6 +1602,12 @@ impl Scpi {
                     RateLimit::Off
                 };
                 remote(Remote::RateLimit(limit)).await?;
+            }
+            (Cmd::Interleave, false) => {
+                remote(Remote::Interleave(on_off(value()?)?)).await?;
+            }
+            (Cmd::Interleave, true) => {
+                let _ = write!(self.answer(), "{}", u8::from(settings.interleave));
             }
             (Cmd::FrequencyScale, false) => {
                 let arg = value()?;

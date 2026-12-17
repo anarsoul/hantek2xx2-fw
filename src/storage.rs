@@ -367,6 +367,7 @@ impl Saved {
             frequency_scale: u8::from(s.log_frequency),
             fft_window: s.fft_window.index(),
             fft_average: s.fft_average,
+            interleave: u8::from(s.interleave),
         }
     }
 
@@ -458,6 +459,7 @@ impl Saved {
             } else {
                 start.settings.fft_average
             },
+            interleave: flag(r.interleave).unwrap_or(start.settings.interleave),
         };
         // The numbers of the generator go together, and so do those of
         // the cursors.

@@ -705,7 +705,10 @@ Planned on 2026-12-16. The spectrum of one channel is in the code, see
   noise matters: the scale of each spectrum (its halvings) would have
   to be the same first.
 - A correction of the gain of each half of the ADC with the interleaved
-  sampling, by V/div, as the zero calibration has one of the offset:
-  the image it leaves is -40 dBc at 500 mV/div. It needs a signal to be
-  measured with, such as the test signal, and a place in the record of
-  the zero calibration.
+  sampling, put off (2026-12-16): the gain differs by about 1.3 % at
+  low frequencies and by 3 to 8 % at 7.3 MHz, so one number for each
+  sample rate takes the image from -45 to -55 dBc below a few MHz only
+  ("7. The interleaved samples do not match" in `docs/quirks.md`).
+  `Interleaved sampling` (`ACQ:INT OFF`) leaves the image out at half
+  the rate. A correction that follows the frequency, a short filter on
+  one half, would need a measurement over the band.
