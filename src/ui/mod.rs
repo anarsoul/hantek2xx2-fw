@@ -920,6 +920,24 @@ fn draw_battery(lcd: &mut Lcd, bars: &mut Bars, view: &View) {
     }
 }
 
+/// With the spectrum: its channel, if the capture on the screen reached
+/// the end of the ADC's range in it (a byte of 0 or 255, as auto set
+/// takes it). The spectrum of such a capture has harmonics that the
+/// signal does not have, and a fundamental too low.
+fn spectrum_clipped(settings: &fpga::Settings) -> Option<usize> {
+    if !settings.fft() {
+        return None;
+    }
+    let (_, capture) = fpga::shown()?;
+    if !capture.settings.fft() {
+        return None;
+    }
+    let channel = capture.settings.spectrum_channel();
+    let stats = capture.channels[channel]?;
+    (channel == settings.spectrum_channel() && (stats.min == u8::MIN || stats.max == u8::MAX))
+        .then_some(channel)
+}
+
 /// Brings the status bar and the labels of the function keys up to date.
 fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Settings) {
     let plain = |text: Label, colour| Field {
@@ -984,8 +1002,18 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         plain(Label::of(format_args!("No FPGA")), ERROR)
     };
     bars.field(lcd, bars::STATE, state);
+    let clipped = spectrum_clipped(settings);
     for (channel, input) in settings.channels.iter().enumerate() {
-        let text = if input.on && settings.fft() {
+        let text = if clipped == Some(channel) {
+            // In place of the level: the user is to choose a larger
+            // V/div, which the spectrum does not show otherwise.
+            let text = Label::of(format_args!("Clipped {}", input.coupling.name()));
+            if text.len() > bars::CHANNEL_CHARS {
+                Label::of(format_args!("Clipped"))
+            } else {
+                text
+            }
+        } else if input.on && settings.fft() {
             // The level of the top of the grid, without the space
             // where the field is too short for it.
             let top = i32::from(settings.fft_reference);
@@ -1007,7 +1035,11 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         };
         let field = Field {
             text,
-            colour: CHANNEL_COLOURS[channel],
+            colour: if clipped == Some(channel) {
+                ERROR
+            } else {
+                CHANNEL_COLOURS[channel]
+            },
             outlined: view.focus == Focus::Channel(channel),
         };
         bars.field(lcd, [bars::CH1, bars::CH2][channel], field);
@@ -1551,6 +1583,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     // was, and what they were made of: a capture with the means in it.
     let mut average = Average::new();
     let mut measured_at = Instant::now();
+    // The channel of the spectrum, if its capture was clipped when the
+    // status bar was drawn last.
+    let mut clipped: Option<usize> = None;
     let mut measured_of: Option<fpga::Capture> = None;
     // The number of the capture that was added to `average` last.
     let mut added: Option<u32> = None;
@@ -1854,6 +1889,12 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 // Once: two events may tell of the same capture, when
                 // the next one came before the first event was read.
                 average.add_shown(&mut added);
+                // The sign of a clipped spectrum, when it came or went.
+                let now = spectrum_clipped(&settings);
+                if now != clipped {
+                    clipped = now;
+                    draw_bars(&mut lcd, &mut bars, &view, &settings);
+                }
                 if menu.is_none() && meter.is_none() && awg.is_none() {
                     // Numbers that change ten times a second cannot be
                     // read, and take time to draw: the mean of the

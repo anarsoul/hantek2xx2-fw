@@ -54,7 +54,10 @@ Oscilloscope:
   and by 1 dB at least; `Enter` puts the top grid line just above a sine
   of four divisions at the channel's V/div. V/div does not move the
   spectrum: it changes the noise floor and the level at which the signal
-  is clipped. Press `F4` after `Channel` for 10, 5 or 2 dB/div, and `F2`
+  is clipped. When the signal goes beyond the range of the ADC, the
+  channel's field in the status bar shows `Clipped` in red: the spectrum
+  then has harmonics that the signal does not have. Press `Right` after
+  `Channel` for a larger V/div. Press `F4` after `Channel` for 10, 5 or 2 dB/div, and `F2`
   for the spectrum of the other channel. Press `F2`
   after `Time` for a logarithmic frequency scale: from the first FFT bin
   to half the sample rate, 2.7 decades, with lines at each decade and at

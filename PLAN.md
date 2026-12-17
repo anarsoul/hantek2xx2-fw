@@ -478,6 +478,13 @@ on CH2; while stopped it turned CH1 on, the held capture of CH2 drawn
 with the new top of the grid until the run. `-105dBV AC` in the status
 bar. The top of the grid and dB/div kept over a power off; 4536 bytes
 of stack used after it.
+The sign of a clipped spectrum (2026-12-16), with the test signal of
+1 kHz and a 10X probe: the field of CH1 said `Clipped DC` in red at
+200 mV/div and 50 mV/div (cursor A on the fundamental at -12.7 dBV in
+place of -1.1 dBV), `0 dBV DC` at 500 mV/div and 1 V/div, the same on
+three screens taken one after the other; it did not blink at the
+border. `F2` (Source) to CH2, with nothing on it, while clipped: the
+sign went and CH2 showed `0 dBV DC`; `F2` back to CH1 brought it back.
 Not seen yet:
 
 - How long a spectrum takes. Seen on a device: 20 ms in all at first,
@@ -713,9 +720,6 @@ Planned on 2026-12-16. The spectrum of one channel is in the code, see
   the channel of the spectrum, `F4` dB/div and the arrows the top of
   the grid in dBV. To decide: how much of the trigger matters, and what
   the status bar shows (dB/div is only in the label of `F4`).
-- A sign that the signal is clipped in the spectrum: V/div does not
-  move it any more, so nothing on the screen tells that the V/div is
-  too fine.
 
 - Welch's method
   over the three blocks of 1024 of a capture, put off: three to five
