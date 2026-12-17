@@ -58,8 +58,10 @@ Multimeter: DC and AC voltage, DC and AC current, resistance, continuity,
 the diode test and capacitance, with hold, the relative mode, and the
 minimum and maximum ([Multimeter](MANUAL.md#multimeter)).
 
-Signal generator on a 2D42 or 2D72: square, ramp, sine and trapezoid. On
-a 2C42 or 2C72, a square test signal from 0 V to 2 V, with a frequency
+Signal generator on a 2D42 or 2D72: square, ramp, sine, trapezoid and
+arbitrary waveforms. Load one period of an arbitrary waveform from a
+computer with `SOUR:ARB:DATA`; the four that the stock firmware saved can
+be selected too. On a 2C42 or 2C72, a square test signal from 0 V to 2 V, with a frequency
 and a duty cycle that you can set
 ([Signal generator](MANUAL.md#signal-generator-and-test-signal)).
 
@@ -67,8 +69,7 @@ Remote control over USB with SCPI commands
 ([Remote control](#remote-control)). The scope saves its settings when you
 turn it off with the power key.
 
-It has no arbitrary waveforms, and it does not talk to the programs
-made for the stock firmware.
+It does not talk to the programs made for the stock firmware.
 
 ## Screenshots
 

@@ -149,8 +149,9 @@ struct Shown {
     limited: bool,
     wave: Wave,
     /// What the picture was drawn of: the generator with everything but
-    /// the shape as at the start.
+    /// the shape as at the start, and the table of `SOUR:ARB:DATA`.
     shape: Generator,
+    table: u32,
     rows: [Row; ROWS],
 }
 
@@ -173,6 +174,7 @@ impl Shown {
                 trapezoid: settings.trapezoid,
                 ..Generator::START
             },
+            table: crate::arbitrary::revision(),
             rows,
         }
     }
@@ -187,7 +189,8 @@ fn picture(lcd: &mut Lcd, shape: &Generator) {
     let middle = top + height / 2;
     fill(lcd, (left + 1, middle, width - 2, 1), GRID_DOTS);
     let row = |column: i32| {
-        let sample = shape.sample((column * awg::SAMPLES as i32 / PICTURE_WIDTH) as usize);
+        let i = (column * awg::SAMPLES as i32 / PICTURE_WIDTH) as usize;
+        let sample = crate::arbitrary::sample(shape, i);
         middle - i32::from(sample) * PICTURE_PEAK / 32767
     };
     let mut before = row(0);
@@ -288,7 +291,7 @@ impl Screen {
                 BACKGROUND,
             );
         }
-        if old.map(|old| old.shape) != Some(new.shape) {
+        if old.map(|old| (old.shape, old.table)) != Some((new.shape, new.table)) {
             picture(lcd, &new.shape);
         }
         for (n, &row) in new.rows.iter().enumerate() {

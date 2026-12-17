@@ -9,6 +9,7 @@
 
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
+mod arbitrary;
 mod awg;
 mod battery;
 mod calibration;

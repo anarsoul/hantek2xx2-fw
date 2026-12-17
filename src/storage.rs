@@ -375,13 +375,23 @@ impl Saved {
             },
         };
         // The numbers of the generator go together, and so do those of
-        // the cursors.
+        // the cursors. The table of `SOUR:ARB:DATA` is gone after the
+        // device was off: a square wave in its place, at no more than its
+        // highest frequency, so that the rest is kept. A wave that is
+        // there keeps its frequency, and its check.
         let generator = Wave::ALL
             .get(usize::from(r.wave))
-            .map(|&wave| Generator {
+            .map(|&wave| {
+                if crate::arbitrary::there(wave) {
+                    (wave, r.frequency)
+                } else {
+                    (Wave::Square, r.frequency.min(Wave::Square.max_frequency()))
+                }
+            })
+            .map(|(wave, frequency)| Generator {
                 output: r.output == 1,
                 wave,
-                frequency: r.frequency,
+                frequency,
                 amplitude: r.amplitude,
                 offset: r.offset,
                 duty: r.duty,
@@ -617,5 +627,54 @@ fn report(what: &str, result: Result<bool, Error>) {
         Ok(true) => println!("storage: {} saved", what),
         Ok(false) => println!("storage: {} as saved before", what),
         Err(e) => println!("storage: {} not saved: {:?}", what, e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A saved wave that is not there after the start, at a frequency a
+    /// square wave cannot have: the square wave at its highest, and the
+    /// rest of the generator as saved.
+    #[test]
+    fn wave_not_there() {
+        for wave in [Wave::Arbitrary, Wave::Stock1] {
+            let mut saved = Saved::START;
+            saved.generator = Generator {
+                wave,
+                frequency: 20_000_000,
+                amplitude: 500,
+                offset: -300,
+                duty: 30,
+                output: true,
+                ..Generator::START
+            };
+            let loaded = Saved::of(&saved.record().bytes()).generator;
+            assert_eq!(
+                loaded,
+                Generator {
+                    wave: Wave::Square,
+                    frequency: Wave::Square.max_frequency(),
+                    ..saved.generator
+                },
+                "{wave:?}"
+            );
+        }
+    }
+
+    /// A wave that is there, at a frequency it cannot have: the
+    /// generator of `START`, as for any value that cannot be set.
+    #[test]
+    fn frequency_too_high() {
+        let mut saved = Saved::START;
+        saved.generator = Generator {
+            wave: Wave::Sine,
+            frequency: 40_000_000,
+            amplitude: 500,
+            ..Generator::START
+        };
+        let loaded = Saved::of(&saved.record().bytes()).generator;
+        assert_eq!(loaded, Generator::START);
     }
 }

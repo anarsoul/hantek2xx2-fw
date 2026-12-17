@@ -28,7 +28,7 @@ CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as 
 - **Flash layout** (`memory.x`, which asserts these at link time; `tools/elf2bin.sh`, `tools/mkdfu.py` and the flasher in `flasher/` check them again):
   - `0x08000000..0x08005000`: Hantek's bootloader. Not write-protected; never in an image.
   - `0x08005000..0x0804b000`: this firmware.
-  - `0x0804b000..0x0805e000`: data saved by the stock application; left alone so that going back to the stock firmware works.
+  - `0x0804b000..0x0805e000`: data saved by the stock application; left alone so that going back to the stock firmware works. `flash::stock_wave` reads its four arbitrary waves at `0x0805a000..0x0805bc00` for `src/arbitrary.rs`, and nothing writes there.
   - `0x0805e000..0x08060000`: four pages where this firmware saves its settings and its zero calibration (`src/storage.rs`, `src/flash.rs`), in an area the stock firmware leaves blank. They are the only flash the firmware writes. The bootloader is in the same flash without write protection: `flash::address` is the one place an address for a write is made, from a page number, and it panics on any outside the four pages. Keep it so, and give no function there an address to write to.
   - `0x0806f000..0x0806f800`: stock copy of a part of the calibration; leave alone unless explicitly asked: the flasher's `restore` writes it only with `--calibration` or the box ticked in the window.
 - **PE1 keeps the supply of the board on.** A firmware that hangs with PE1 high cannot be turned off by the power key and drains the battery. Hence the panic handler and `HardFault` in `src/power.rs` print through `console::Emergency` and call `power::off()` (standby mode). Keep every failure path ending there.
@@ -66,7 +66,7 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
 - `link.rs`: the SPI to the FPGA. `leds.rs`: the LEDs of `Run/Stop`. `fpga.rs`: the registers of the FPGA and the scope: settings, captures, auto set, zero calibration, generator. `timebase.rs`: the 34 time bases.
 - `ufm.rs`: read-only UFM access on PB4. `calibration.rs`: the calibration record from the UFM.
 - `measure.rs`: measurements of a channel. `fft.rs`: the spectrum of 1024 samples, in fixed point. `reduce.rs`: fewer points for `WAV:POIN` and `WAV:ENV?`. `cursors.rs`: cursors without the hardware.
-- `dmm.rs`: the multimeter (CS7721); `cs7721.rs`: its pins. `awg.rs`: the generator without the hardware.
+- `dmm.rs`: the multimeter (CS7721); `cs7721.rs`: its pins. `awg.rs`: the generator without the hardware. `arbitrary.rs`: the tables of its arbitrary waves.
 - `storage.rs`: settings and zero calibration in flash; `flash.rs`: the four pages, the only writes of the flash. `record.rs`: the form of those records.
 - `mcu.rs`: which make of processor. `stack.rs`: stack use for `SYST:STAC?`. `time.rs`: `Instant::now` and `Timer::after` in one place, to keep the image small.
 - `sim/`: the virtual device: the drivers of the computer, `sim/fpga.rs` the model of the FPGA, `sim/signal.rs` the inputs, `sim/window.rs` the window. `print.rs`: the macros `print!` and `println!`.

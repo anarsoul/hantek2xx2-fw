@@ -81,7 +81,11 @@ For the rest see `PLAN.md`.
   `MEASurement:ITEM?` for `MEAS:ITEM?`, and `CONF:MVOL` for
   `CONF:MVOL:DC`.
 - A line can have 128 bytes, the CR of CR LF included: 127 characters
-  with CR LF. A longer line is not executed and gives `-223`.
+  with CR LF. A longer line is not executed and gives `-223`. The bytes
+  of the block of `SOUR:ARB:DATA` do not count.
+- A definite-length block (`#`, the number of digits of the length, the
+  length in bytes, the bytes) is taken only by `SOUR:ARB:DATA`; its
+  bytes may hold LF. An indefinite-length block (`#0`) is not taken.
 
 A command that fails puts an error into a queue of 8. A query that fails
 answers `NAN`. Read the queue with `SYST:ERR?` until it answers
@@ -92,10 +96,11 @@ answers `NAN`. Read the queue with `SYST:ERR?` until it answers
 | `-101`, `-104`, `-131` | The line or a number could not be read, or the unit is unknown. |
 | `-109` | The command needs a value. |
 | `-113` | Unknown command, or a command that is only a query, or the reverse. |
+| `-161` | A block of `SOUR:ARB:DATA` was cut short or is not of definite length, or a line has more than one block. |
 | `-114` | There is no channel with that number. |
 | `-221` | Not possible with the current settings. |
 | `-222` | The value is out of range. |
-| `-223` | The line is too long. |
+| `-223` | The line is too long, or a block of `SOUR:ARB:DATA` has the wrong number of bytes. |
 | `-224` | The value is not one of those allowed. |
 | `-230` | There is no capture to read, no point of it between `WAV:STAR` and `WAV:STOP`, or no reading of the multimeter. |
 | `-241` | The model has no signal generator. |
@@ -612,8 +617,11 @@ says `This model has no AWG.`
 | Command | What it does |
 | --- | --- |
 | `SYST:MODE GENerator` | Selects the signal generator screen. `SYST:MODE AWG` does the same. The oscilloscope stops while it is selected. The output keeps its state when you select the oscilloscope again, so the oscilloscope can measure the generator's signal. `SYST:MODE?` answers `GEN`. |
-| `SOUR:FUNC SQUare\|RAMP\|SINusoid\|TRAPezoid` | Selects the waveform. A frequency above the limit of the new waveform is set to that limit. The query answers `SQU`, `RAMP`, `SIN` or `TRAP`. |
-| `SOUR:FREQ <Hz>` | Sets the frequency: 1 Hz to 10 MHz for a square wave, 1 MHz for a ramp, 25 MHz for a sine wave and 5 MHz for a trapezoid, in steps of 1 Hz. `kHz` and `MHz` are accepted. The query answers in Hz: `1000`. |
+| `SOUR:FUNC SQUare\|RAMP\|SINusoid\|TRAPezoid\|ARBitrary\|ARB1\|ARB2\|ARB3\|ARB4` | Selects the waveform. `ARB` is the waveform loaded with `SOUR:ARB:DATA`; `ARB1` to `ARB4` are the arbitrary waveforms that the stock firmware saved. An arbitrary waveform that is not there gives `-221`. A frequency above the limit of the new waveform is set to that limit. The query answers `SQU`, `RAMP`, `SIN`, `TRAP`, `ARB` or `ARB1` to `ARB4`. |
+| `SOUR:FREQ <Hz>` | Sets the frequency: 1 Hz to 10 MHz for a square wave, 1 MHz for a ramp, 25 MHz for a sine wave and an arbitrary waveform, and 5 MHz for a trapezoid, in steps of 1 Hz. For an arbitrary waveform it is the frequency of the whole table. `kHz` and `MHz` are accepted. The query answers in Hz: `1000`. |
+| `SOUR:ARB:DATA <block>` | Loads one period of an arbitrary waveform: a definite-length block (`#` and the number of digits of the length, the length in bytes, the bytes) of 2 to 1024 codes of 16 bits, the low byte first, each from 0 (the lowest voltage, offset minus amplitude) to 4095 (the highest). End the line with LF after the block. The output plays 512 samples a period: each code is held for 512 / points of them, so 512 codes are played as they are and 1024 every other one. The waveform is kept until the next one is loaded or the scope is turned off. `SOUR:ARB:DATA` without a block gives `-104`. A block with an odd length or too few or too many codes gives `-223`, a code above 4095 `-222`, a block that is cut short or not of definite length `-161`; the table is then empty, and with `ARB` selected the output stays at the offset. If bytes stop coming for 2 s in a block, the line is dropped with `-161`, and the table is empty too. Put a space between `SOUR:ARB:DATA` and the block: without one, the block is not taken, and its bytes are read as commands. Send one block a line: a line with two is not executed, gives `-161` and leaves the table empty. A line with a block that is not executed for another reason (too long, not UTF-8, or cut off by another program opening the port) leaves the table empty too. If `ARB` is selected, the output changes to the new waveform at once. |
+| `SOUR:ARB:DATA?` | Answers the loaded codes as a block in the same format; `#10` if there is none. |
+| `SOUR:ARB:POIN?` | Answers the number of loaded codes; `0` if there is none. |
 | `SOUR:VOLT <V>` | Sets the amplitude, 0 V to 2.5 V. It is the peak: the signal goes from the offset less the amplitude to the offset plus the amplitude, so 1 V is 2 Vpp. The amplitude and the offset together cannot exceed 2.5 V. The query answers in V: `2.0e+00`. |
 | `SOUR:VOLT:OFFS <V>` | Sets the DC offset, -2.5 V to 2.5 V. |
 | `SOUR:PULS:DCYC <percent>` | Sets the duty cycle of the square wave, 0 % to 100 %. |
@@ -624,8 +632,10 @@ says `This model has no AWG.`
 | `SYST:AWG:FORC ON\|OFF` | Treats the scope as a model with a signal generator, for testing the screen and the commands on a 2C42 or 2C72. The setting is lost at power-off. A model without a generator puts out a square wave from 0 V to 2 V whatever the waveform is: its frequency and duty cycle follow the settings, and the amplitude, the offset and `OUTP OFF` have no effect. `OFF` restores the test signal. |
 
 A value that cannot be set gives `-222`. The settings of the generator
-are saved with the others at power-off. The arbitrary waveforms of the
-stock firmware are not supported.
+are saved with the others at power-off. A saved `ARB` becomes `SQU`
+after the scope is turned on, as its table is lost; so does a saved
+`ARB1` to `ARB4` that the flash no longer holds. Its frequency is then
+10 MHz at most, and the other settings are kept.
 
 The queries answer what the output carries. Without a generator that is
 the test signal: `SOUR:FUNC?` answers `SQU`, `SOUR:VOLT?` `1.0e+00`,
@@ -760,8 +770,8 @@ was counted, the count is 0 and the minimum, the maximum and the mean are
 ## Not there yet
 
 `WAV:VIEW?`, the frequency counter (`CHAN<n>:FCNT?`), `AUTO`, `RANGE` and
-the other commands of the multimeter, and the arbitrary waveforms of the
-generator (`SOUR:ARB:...`). They answer `-113`.
+the other commands of the multimeter, and `SOUR:ARB:SRAT` and
+`SOUR:ARB:SOUR?` of the generator. They answer `-113`.
 
 ## Differences from OpenOSC
 
@@ -792,6 +802,10 @@ fields of `SYST:CAP?`:
   averages the power. The noise floor is about 2.5 dB lower than with
   OpenOSC; the level of a sine is the same. `<averaged>` is `MAX` with
   max hold, and `<window>` may be `FLAT`, which OpenOSC does not have.
+- `SOUR:ARB:DATA` empties the table when a block is refused; OpenOSC
+  keeps the one before. The table is played at the frequency of
+  `SOUR:FREQ`, 512 samples a period, not at a sample rate
+  (`SOUR:ARB:SRAT`), and `SOUR:FREQ` works without a table.
 - `WAV:SOUR`, `WAV:STAR`, `WAV:STOP` and `*ESE` keep their values when a
   program opens the port. OpenOSC sets them anew. Set them at the start, or
   send `WAV:STAR 1` and `WAV:STOP 3072`.
