@@ -16,8 +16,9 @@ flash=286720
 # `SYST:STAC?` answers after every screen was opened and after the
 # zero calibration (tools/stack.py): 6500 bytes, on 2026-12-15, with
 # the interrupts on while `to_trace` runs; 6572 on 2026-12-16 after the
-# cursors and the logarithmic scale of the spectrum.
-least=7596
+# cursors and the logarithmic scale of the spectrum; 6652 on 2026-12-16
+# after the window and the average of the spectrum, with the cursors.
+least=7676
 
 arm-none-eabi-size -A "$elf" | awk -v ram=$ram -v flash=$flash -v least=$least '
     $1 ~ /^\.(vector_table|text|rodata|data|bss|uninit)$/ { size[$1] = $2 }

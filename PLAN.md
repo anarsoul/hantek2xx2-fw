@@ -435,6 +435,18 @@ window, on 1.001 kHz at -1.1 dBV with Hann and on 1.014 kHz at
 11.0 ms and 11.9 to 12.1 ms. A change of the window while stopped drew
 the same capture anew with it, by the key and by `DISP:FFT:WIND`; the
 window was kept over a power off; 6516 bytes of stack used after that.
+The average of the spectra (`F4` after `Time`, `DISP:FFT:AVER`), with
+the test signal at 1 ms/div and the Hann window: with 64 the noise
+floor was a smooth line in which the even harmonics showed, and `F4`
+of the cursors put A on 1.001 kHz at -1.1 dBV, as without it. A change
+from 500 mV/div to 1 V/div started it again: the noise was rough at
+first and smooth after 4 s. While stopped, 20 moves of the trigger drew
+the held capture anew without adding it: the trace was the same to the
+pixel. `OFF`, `4`, `16` and `64` by the key and by SCPI, others -224,
+and the setting kept over a power off. A spectrum took 13.4 to 13.6 ms
+in all, 0.5 ms more than without the average. The stack: 6652 bytes,
+for which `least` in `tools/size.sh` is raised; `tools/stack.py`
+after a power on, 6392.
 Not seen yet:
 
 - How long a spectrum takes. Seen on a device: 20 ms in all at first,
@@ -451,6 +463,11 @@ Not seen yet:
   line in the status bar, and the scan at 100 ms/div and slower.
 - A capture of both channels held while stopped, then `FFT`: nothing is
   shown until the next run.
+- `F4` of the cursors after `CURS:XA 0`, sent over SCPI, once in
+  about four put A on the second highest peak (2.960 kHz) or on a low
+  one (17.60 kHz at -66.9 dBV) and not on the highest, with and without
+  the average, a pause of 0.3 s between them or not. Not looked into:
+  where `next_peak` starts from then.
 
 ## Before the first release
 
@@ -657,16 +674,18 @@ Planned on 2026-12-16. The spectrum of one channel is in the code, see
 
 - Think the keys and the screen of the spectrum through. The
   multi-function key has cursors in frequency and level now, with `F4`
-  on the peaks, `F2` after `Time` a logarithmic frequency scale and `F3`
-  the window.
+  on the peaks, `F2` after `Time` a logarithmic frequency scale, `F3`
+  the window and `F4` the averaging.
   To decide:
   what else `F1` to `F4` do after `Channel` (dB/div, the
   reference level, max hold), how much of the
   trigger matters, and what the status bar shows.
 
-- Averaging over captures (`F4` after `Time`, in place of the sample
-  rate: off, 4, 16 or 64), then max hold. Welch's method over the three
-  blocks of 1024 of a capture, put off: three to five FFTs a capture.
+- Max hold, which can share the 2 KB of the average. Welch's method
+  over the three blocks of 1024 of a capture, put off: three to five
+  FFTs a capture. The average in power and not in dB, if the level of
+  noise matters: the scale of each spectrum (its halvings) would have
+  to be the same first.
 - A correction of the gain of each half of the ADC with the interleaved
   sampling, by V/div, as the zero calibration has one of the offset:
   the image it leaves is -40 dBc at 500 mV/div. It needs a signal to be

@@ -291,6 +291,8 @@ layout! {
         /// The window of the spectrum: 0 rectangular, 1 Hann, 2 flat
         /// top.
         fft_window: u8,
+        /// How many spectra are averaged: 1 (none), 4, 16 or 64.
+        fft_average: u8,
     }
 }
 
@@ -420,6 +422,7 @@ mod tests {
         trapezoid: [33, 34, 35],
         frequency_scale: 36,
         fft_window: 37,
+        fft_average: 38,
     };
     /// No field as in `SOME`.
     const OTHERS: Settings = Settings {
@@ -460,6 +463,7 @@ mod tests {
         trapezoid: [100; 3],
         frequency_scale: 100,
         fft_window: 100,
+        fft_average: 100,
     };
 
     /// A page in RAM that is written as the flash is.

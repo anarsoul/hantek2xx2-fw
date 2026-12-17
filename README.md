@@ -50,8 +50,13 @@ Oscilloscope:
   grid. The FFT has 1024 points. Press `F3` after `Time` to choose the
   window: `Hann` (the default) for general use, `Flat top` for an
   accurate amplitude of a sine wherever it falls between two FFT bins,
-  or `Rect` (rectangular) for the narrowest peak. The cursors read the
-  spectrum:
+  or `Rect` (rectangular) for the narrowest peak. Press `F4` after
+  `Time` to average 4, 16 or 64 spectra, which makes the noise smoother
+  and shows small signals in it. The average is of the levels in dB,
+  so the noise floor is about 2.5 dB lower than without averaging; the
+  level of a sine stays the same. A change of a setting that changes
+  the signal, such as V/div or the time base, starts the average again.
+  The cursors read the spectrum:
   press the multi-function key, then `F1` to turn on the frequency
   cursors, the level cursors or both. The box at the top right shows
   the frequency of each frequency cursor and the level of the spectrum

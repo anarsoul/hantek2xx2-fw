@@ -569,6 +569,71 @@ impl Axis {
     }
 }
 
+/// The choices of how many spectra are averaged; 1 is no averaging.
+pub const AVERAGES: [u8; 4] = [1, 4, 16, 64];
+
+/// The level that a `SILENT` bin counts as in an average: 150 dB below
+/// one count, far below anything an 8-bit ADC gives.
+const AVERAGE_FLOOR: i32 = -15000;
+
+/// The average of the levels of the spectra that `add` was given, bin by
+/// bin, in dB: the mean of the first `n` and then an exponential average
+/// with a weight of `1/n` for the newest, as the "average" of a bench
+/// scope. Averaging in dB and not in power puts the level of noise
+/// about 2.5 dB lower; that of a sine is the same.
+pub struct Average {
+    /// In 1/256 of a hundredth of a dB, so that a step of `1/64` of a
+    /// small difference is not lost.
+    levels: [i32; BINS],
+    /// How many spectra are in it, up to the `n` of `add`.
+    count: u8,
+}
+
+impl Average {
+    pub const fn new() -> Self {
+        Self {
+            levels: [0; BINS],
+            count: 0,
+        }
+    }
+
+    /// Starts again with nothing.
+    pub fn clear(&mut self) {
+        self.count = 0;
+    }
+
+    /// How many spectra are in it.
+    pub fn count(&self) -> u8 {
+        self.count
+    }
+
+    /// Adds the levels in `buf`, after `spectrum`, with a weight of one
+    /// over the number of spectra in it, `n` at the most, and puts the
+    /// average into `buf`.
+    pub fn add(&mut self, buf: &mut [u8; BYTES], n: u8) {
+        let count = (u16::from(self.count) + 1).min(u16::from(n.max(1)));
+        self.count = count as u8;
+        let k = i32::from(count);
+        for (bin, sum) in self.levels.iter_mut().enumerate() {
+            let level = match level(buf, bin) {
+                SILENT => AVERAGE_FLOOR,
+                v => i32::from(v),
+            } << 8;
+            *sum += (level - *sum) / k;
+        }
+        self.show(buf);
+    }
+
+    /// Puts the average into `buf`, in place of the levels there.
+    pub fn show(&self, buf: &mut [u8; BYTES]) {
+        for (bin, &sum) in self.levels.iter().enumerate() {
+            let v = (sum + 128) >> 8;
+            let v = if v <= AVERAGE_FLOOR { SILENT } else { v as i16 };
+            set(buf, bin, i32::from(v));
+        }
+    }
+}
+
 /// The highest bin from 1 to `end`, less one, after `spectrum` with
 /// `window`, and where the peak is by a parabola through it and the
 /// bins either side: the bin in thousandths and the level. Of a sine,
@@ -954,6 +1019,69 @@ mod tests {
                 assert!((top - 4000).abs() <= cdb, "{name} {bin}: {top}");
             }
         }
+    }
+
+    fn spectrum_of(x: &[f64]) -> [u8; BYTES] {
+        let mut buf = [0u8; BYTES];
+        spectrum(&mut buf, Window::Hann, |n| x[n].round() as i32);
+        buf
+    }
+
+    #[test]
+    fn average_mean_then_exponential() {
+        let mut average = Average::new();
+        let levels = |buf: &[u8; BYTES]| (0..BINS).map(|k| level(buf, k)).collect::<Vec<_>>();
+        // Sines of 100, 50 and 25 counts: 40, 33.98 and 27.96 dB; the
+        // mean of the first three is 33.98 dB.
+        let mut want = 0.0;
+        for (n, amplitude) in [100.0, 50.0, 25.0].into_iter().enumerate() {
+            let mut buf = spectrum_of(&sine(100.0, amplitude, 128.0));
+            let one = f64::from(level(&buf, 100));
+            want += (one - want) / (n + 1) as f64;
+            average.add(&mut buf, 4);
+            assert_eq!(usize::from(average.count()), n + 1);
+            assert!((f64::from(level(&buf, 100)) - want).abs() <= 1.0, "{n}");
+        }
+        // Then a weight of 1/64 at the most: after many of 40 dB the
+        // average is within a hundredth of a dB of it, with no step
+        // lost to the rounding.
+        let forty = spectrum_of(&sine(100.0, 100.0, 128.0));
+        for _ in 0..1000 {
+            let mut buf = forty;
+            average.add(&mut buf, 64);
+            assert!(average.count() <= 64);
+        }
+        let mut buf = forty;
+        average.add(&mut buf, 64);
+        assert_eq!(average.count(), 64);
+        assert!((i32::from(level(&buf, 100)) - i32::from(level(&forty, 100))).abs() <= 1);
+        assert_eq!(levels(&buf)[99], levels(&forty)[99]);
+        // One more of 25 counts moves it by a 64th of the difference.
+        let mut buf = spectrum_of(&sine(100.0, 25.0, 128.0));
+        let step = (i32::from(level(&forty, 100)) - i32::from(level(&buf, 100))) / 64;
+        average.add(&mut buf, 64);
+        assert!((i32::from(level(&forty, 100)) - i32::from(level(&buf, 100)) - step).abs() <= 1);
+        // Off: the spectrum as it is.
+        average.clear();
+        let mut buf = spectrum_of(&sine(37.3, 60.0, 128.0));
+        let before = levels(&buf);
+        average.add(&mut buf, 1);
+        assert_eq!(levels(&buf), before);
+        average.add(&mut buf, 1);
+        assert_eq!(levels(&buf), before);
+    }
+
+    #[test]
+    fn average_of_silence() {
+        let mut average = Average::new();
+        let mut flat = spectrum_of(&[77.0; POINTS]);
+        average.add(&mut flat, 16);
+        assert!((0..BINS).all(|k| level(&flat, k) == SILENT));
+        // A silent bin is far down in the average, not left out.
+        let mut buf = spectrum_of(&sine(100.0, 100.0, 128.0));
+        average.add(&mut buf, 16);
+        let half = i32::from(level(&buf, 100));
+        assert!((half - (4000 + AVERAGE_FLOOR) / 2).abs() <= 1, "{half}");
     }
 
     #[test]

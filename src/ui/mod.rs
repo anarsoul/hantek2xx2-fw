@@ -495,14 +495,25 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
                         )
                     })
                     .flatten(),
-                Some((
-                    Cell {
-                        name: "Sample rate",
-                        value: rate,
-                        colour: TEXT_DIM,
-                    },
-                    None,
-                )),
+                if settings.fft() {
+                    let n = settings.fft_average;
+                    let value = Label::of(format_args!("{}", n));
+                    cell(
+                        "Average",
+                        if n > 1 { value.as_str() } else { "Off" },
+                        TEXT,
+                        Some(Command::FftAverage),
+                    )
+                } else {
+                    Some((
+                        Cell {
+                            name: "Sample rate",
+                            value: rate,
+                            colour: TEXT_DIM,
+                        },
+                        None,
+                    ))
+                },
             ]
         }
         // `measure_keys` has the labels of the cursors and the

@@ -828,6 +828,8 @@ pub struct Settings {
     pub log_frequency: bool,
     /// The window of the spectrum.
     pub fft_window: fft::Window,
+    /// How many spectra are averaged, of `fft::AVERAGES`; 1 is none.
+    pub fft_average: u8,
 }
 
 impl Settings {
@@ -866,6 +868,7 @@ impl Settings {
         rate_limit: RateLimit::Grade100,
         log_frequency: false,
         fft_window: fft::Window::Hann,
+        fft_average: 1,
     };
 
     /// The channel mode of the calibration: 0 with one channel on, 1 with
@@ -1140,6 +1143,8 @@ pub enum Command {
     FrequencyScale,
     /// The next window of the spectrum.
     FftWindow,
+    /// The next number of spectra that are averaged.
+    FftAverage,
     /// A change of the trigger.
     Trigger(TriggerChange),
     /// From the remote control. `ANSWER` tells how it went.
@@ -1308,6 +1313,8 @@ pub enum Remote {
     LogFrequency(bool),
     /// The window of the spectrum.
     FftWindow(fft::Window),
+    /// How many spectra are averaged, of `fft::AVERAGES`.
+    FftAverage(u8),
     Sweep(Sweep),
     /// Not a channel that is off.
     Source(usize),
@@ -1551,11 +1558,13 @@ pub struct Capture {
 
 impl Capture {
     /// Takes the settings of `settings` that are only of how a capture is
-    /// shown, the frequency scale and the window of the spectrum, so that
+    /// shown, the frequency scale, the window and the averaging of the
+    /// spectrum, so that
     /// a capture held while stopped is shown with them.
     fn show_as(&mut self, settings: &Settings) {
         self.settings.log_frequency = settings.log_frequency;
         self.settings.fft_window = settings.fft_window;
+        self.settings.fft_average = settings.fft_average;
     }
 }
 
@@ -3137,9 +3146,11 @@ fn to_trace(
     corrections: [Correction; 2],
     position: i16,
     view: View,
+    average: &mut SpectrumAverage,
+    shown: Shown,
 ) {
     if view == View::Fft {
-        to_spectrum(samples, capture, corrections);
+        to_spectrum(samples, capture, corrections, average, shown);
         return;
     }
     let samples = &*samples;
@@ -3252,6 +3263,72 @@ fn counts(sample: i32, correction: Correction) -> i32 {
     (from_zero + GAIN_ONE / 2) >> GAIN_BITS
 }
 
+/// How a capture comes to `to_trace`, for the average of the spectrum.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// A new capture that is complete: it goes into the average.
+    New,
+    /// The capture that is held, shown anew: the average as it is,
+    /// unless the settings changed.
+    Again,
+    /// A part of a slow acquisition, or the roll: as it is, and not
+    /// into the average.
+    Partial,
+}
+
+/// The average of the spectra of the captures, with the settings it is
+/// of.
+struct SpectrumAverage {
+    bins: fft::Average,
+    of: Settings,
+}
+
+impl SpectrumAverage {
+    const fn new() -> Self {
+        Self {
+            bins: fft::Average::new(),
+            of: Settings::START,
+        }
+    }
+
+    /// Of the settings, those that change the levels of a spectrum: not
+    /// the position of the trigger, nor the trigger, nor the frequency
+    /// scale.
+    fn key(settings: &Settings) -> Settings {
+        Settings {
+            position: 0,
+            trigger: Settings::START.trigger,
+            log_frequency: false,
+            ..*settings
+        }
+    }
+
+    /// Puts into `buf`, the spectrum of a capture with `settings`, what
+    /// is to be shown of it: the spectrum averaged with those before,
+    /// which start anew if the settings are others.
+    fn take(&mut self, buf: &mut [u8; fft::BYTES], settings: &Settings, shown: Shown) {
+        if shown == Shown::Partial {
+            return;
+        }
+        let key = Self::key(settings);
+        if key != self.of {
+            self.of = key;
+            self.bins.clear();
+        }
+        if shown == Shown::New || self.bins.count() == 0 {
+            self.bins.add(buf, settings.fft_average);
+        } else {
+            self.bins.show(buf);
+        }
+    }
+}
+
+/// The number of spectra averaged after `n`, for the key.
+fn next_average(n: u8) -> u8 {
+    let at = fft::AVERAGES.iter().position(|&a| a == n).unwrap_or(0);
+    fft::AVERAGES[(at + 1) % fft::AVERAGES.len()]
+}
+
 /// The spectrum of a capture for the screen, in place of the trace of
 /// its channel: 1024 samples about the trigger, at 10 dB/div with the
 /// top of the grid at `fft::top_dbv` and the position of the channel,
@@ -3260,7 +3337,13 @@ fn counts(sample: i32, correction: Correction) -> i32 {
 /// where the one before ended to the highest bin in it. With the peak
 /// in the capture. Nothing if both channels are on, whose samples fill
 /// the memory, or if there are not enough of them yet.
-fn to_spectrum(samples: &mut [u8; MEMORY], capture: &Capture, corrections: [Correction; 2]) {
+fn to_spectrum(
+    samples: &mut [u8; MEMORY],
+    capture: &Capture,
+    corrections: [Correction; 2],
+    average: &mut SpectrumAverage,
+    shown: Shown,
+) {
     let started = Instant::now();
     let mut capture = *capture;
     capture.peak = None;
@@ -3290,6 +3373,7 @@ fn to_spectrum(samples: &mut [u8; MEMORY], capture: &Capture, corrections: [Corr
             counts(raw(samples, layout, correction, first + n), correction)
         });
         FFT_US.store(begun.elapsed().as_micros() as u32, Ordering::Relaxed);
+        average.take(buf, &settings, shown);
         Some((ch, &*buf))
     });
     SCREEN.lock(|screen| {
@@ -3412,6 +3496,8 @@ pub async fn task(pins: Pins) {
     // Held for good: dropping it would turn PB4 into an input.
     let mut config = pins.config;
     let mut samples = [0u8; MEMORY];
+    // 2 KB: in the memory of the task, which is static.
+    let mut average = SpectrumAverage::new();
 
     // First, as in the stock firmware.
     let serial = match fpga.read_calibration(&mut config).await {
@@ -3737,6 +3823,10 @@ pub async fn task(pins: Pins) {
                             new.fft_window = window;
                             Ok(())
                         }
+                        Remote::FftAverage(n) => {
+                            new.fft_average = n;
+                            Ok(())
+                        }
                         // One capture without a trigger: the bit is
                         // taken back when it came.
                         Remote::Force => {
@@ -3903,7 +3993,8 @@ pub async fn task(pins: Pins) {
                         }
                         // The capture that is here is shown anew, as
                         // after the keys that move the trigger.
-                        let shown_as = |s: &Settings| (s.log_frequency, s.fft_window);
+                        let shown_as =
+                            |s: &Settings| (s.log_frequency, s.fft_window, s.fft_average);
                         if shown_as(&new) != shown_as(&old)
                             && let Some(capture) = held.as_mut()
                         {
@@ -3920,6 +4011,8 @@ pub async fn task(pins: Pins) {
                                 [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                                 new.position,
                                 new.view,
+                                &mut average,
+                                Shown::Again,
                             );
                             EVENTS.send(Event::Capture).await;
                         }
@@ -4171,16 +4264,22 @@ pub async fn task(pins: Pins) {
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             new,
                             fpga.settings.view,
+                            &mut average,
+                            Shown::Again,
                         );
                         EVENTS.send(Event::Capture).await;
                     }
                 }
-                Command::Mode | Command::FrequencyScale | Command::FftWindow => {
+                Command::Mode
+                | Command::FrequencyScale
+                | Command::FftWindow
+                | Command::FftAverage => {
                     let old = fpga.settings;
                     let mut new = old;
                     match command {
                         Command::FrequencyScale => new.log_frequency = !old.log_frequency,
                         Command::FftWindow => new.fft_window = old.fft_window.next(),
+                        Command::FftAverage => new.fft_average = next_average(old.fft_average),
                         _ => new.view = old.view.next(old.timebase >= timebase::SCAN_FROM),
                     }
                     if new.xy() {
@@ -4192,9 +4291,10 @@ pub async fn task(pins: Pins) {
                     }
                     if new.fft() {
                         println!(
-                            "scope: FFT, {}, {}",
+                            "scope: FFT, {}, {}, average of {}",
                             if new.log_frequency { "log" } else { "linear" },
-                            new.fft_window.name()
+                            new.fft_window.name(),
+                            new.fft_average
                         );
                     } else {
                         println!("scope: {}", new.view.name());
@@ -4215,6 +4315,8 @@ pub async fn task(pins: Pins) {
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             new.position,
                             new.view,
+                            &mut average,
+                            Shown::Again,
                         );
                         EVENTS.send(Event::Capture).await;
                     }
@@ -4315,6 +4417,8 @@ pub async fn task(pins: Pins) {
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             fpga.settings.position,
                             fpga.settings.view,
+                            &mut average,
+                            Shown::Partial,
                         );
                         let _ = EVENTS.try_send(Event::Capture);
                     }
@@ -4405,6 +4509,8 @@ pub async fn task(pins: Pins) {
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             fpga.settings.position,
                             fpga.settings.view,
+                            &mut average,
+                            Shown::New,
                         );
                         if done {
                             EVENTS.send(Event::Capture).await;
@@ -4441,6 +4547,8 @@ pub async fn task(pins: Pins) {
                                 [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                                 fpga.settings.position,
                                 fpga.settings.view,
+                                &mut average,
+                                Shown::Partial,
                             );
                             let _ = EVENTS.try_send(Event::Capture);
                         }

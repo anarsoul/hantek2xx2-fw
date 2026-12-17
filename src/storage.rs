@@ -366,6 +366,7 @@ impl Saved {
             trapezoid: generator.trapezoid,
             frequency_scale: u8::from(s.log_frequency),
             fft_window: s.fft_window.index(),
+            fft_average: s.fft_average,
         }
     }
 
@@ -452,6 +453,11 @@ impl Saved {
             log_frequency: flag(r.frequency_scale).unwrap_or(start.settings.log_frequency),
             fft_window: crate::fft::Window::from_index(r.fft_window)
                 .unwrap_or(start.settings.fft_window),
+            fft_average: if crate::fft::AVERAGES.contains(&r.fft_average) {
+                r.fft_average
+            } else {
+                start.settings.fft_average
+            },
         };
         // The numbers of the generator go together, and so do those of
         // the cursors.

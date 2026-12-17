@@ -122,6 +122,7 @@ enum Cmd {
     RateLimit,
     FrequencyScale,
     FftWindow,
+    FftAverage,
     MaxRate,
     /// One capture without a trigger.
     TriggerForce,
@@ -217,7 +218,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 121] = [
+const COMMANDS: [(&str, Cmd); 122] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -286,6 +287,7 @@ const COMMANDS: [(&str, Cmd); 121] = [
     ("DISPlay:PERSistence", Cmd::Persistence),
     ("DISPlay:FFT:FREQuency", Cmd::FrequencyScale),
     ("DISPlay:FFT:WINDow", Cmd::FftWindow),
+    ("DISPlay:FFT:AVERage", Cmd::FftAverage),
     ("CURSor:MODE", Cmd::CursorMode),
     ("CURSor:XA", Cmd::CursorX(0)),
     ("CURSor:XB", Cmd::CursorX(1)),
@@ -1561,6 +1563,24 @@ impl Scpi {
                     "{}",
                     ["RECT", "HANN", "FLAT"][usize::from(settings.fft_window.index())]
                 );
+            }
+            (Cmd::FftAverage, false) => {
+                let arg = value()?;
+                let n = if keyword("OFF", arg).is_some() {
+                    1
+                } else {
+                    arg.parse::<u8>().map_err(|_| ILLEGAL_VALUE)?
+                };
+                if !crate::fft::AVERAGES.contains(&n) {
+                    return Err(ILLEGAL_VALUE);
+                }
+                remote(Remote::FftAverage(n)).await?;
+            }
+            (Cmd::FftAverage, true) => {
+                let _ = match settings.fft_average {
+                    1 => write!(self.answer(), "OFF"),
+                    n => write!(self.answer(), "{}", n),
+                };
             }
             (Cmd::FrequencyScale, true) => {
                 let _ = write!(
