@@ -66,7 +66,10 @@ Oscilloscope:
   after `Time` for a logarithmic frequency scale: from the first FFT bin
   to half the sample rate, 2.7 decades, with lines at each decade and at
   2 to 9 times it, and the frequency of each decade at the top of the
-  grid. The FFT has 1024 points. Press `F3` after `Time` to choose the
+  grid. Hz/div in the status bar is gray after a change of the time base
+  until a new spectrum is on the screen: while the scope is stopped, the
+  grid and the cursors stay those of the spectrum on the screen. The FFT
+  has 1024 points. Press `F3` after `Time` to choose the
   window: `Hann` (the default) for general use, `Flat top` for an
   accurate amplitude of a sine wherever it falls between two FFT bins,
   or `Rect` (rectangular) for the narrowest peak. Press `F4` after

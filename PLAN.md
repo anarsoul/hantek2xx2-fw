@@ -563,6 +563,12 @@ run on a device. To be seen:
   grid and the frequency scale: the spectrum of before stays and is
   drawn with them. Another window leaves the screen empty until the
   samples are there.
+- The spectrum while stopped, then another time base: the grid, the
+  cursors and `CURS:XA?` stay those of the spectrum on the screen,
+  Hz/div is the new one, dim, and after `RUN` all are of the new one.
+- `STOP` in the spectrum with a signal that changes: the cursors read
+  the spectrum that stays (`WAV:SPEC?` has its levels). While stopped,
+  `F2` after `Time` twice in a row gives the first readings again.
 
 ## Before the first release
 

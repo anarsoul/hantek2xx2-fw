@@ -534,6 +534,22 @@ pub fn shown() -> Option<(u32, Capture)> {
     SCREEN.lock(|s| s.borrow().capture)
 }
 
+/// The frequencies along the screen: those of the spectrum that is on
+/// it, which keeps the sample rate and the scale it was drawn with until
+/// the next one is drawn, and for good while stopped; those of
+/// `settings` if there is none.
+pub fn spectrum_axis(settings: &Settings) -> fft::Axis {
+    SCREEN.lock(|s| {
+        s.borrow()
+            .capture
+            .as_ref()
+            .map(|(_, c)| &c.settings)
+            .filter(|of| of.fft())
+            .unwrap_or(settings)
+            .axis()
+    })
+}
+
 /// The wait between two looks at the FPGA, in which the other tasks of
 /// the main executor run.
 const POLL: Duration = Duration::from_millis(5);

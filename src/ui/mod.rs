@@ -621,7 +621,9 @@ fn cursors_shown(cursors: &Cursors, settings: &fpga::Settings) -> (bool, bool) {
 /// their frequency in mHz and the level of the spectrum there, in
 /// hundredths of a dBV, if it has one. Taken when a cursor moves and
 /// twice a second, as the measurements are: numbers that change with
-/// every capture cannot be read.
+/// every capture cannot be read. While stopped, of every capture that is
+/// shown, and when it stops, of the last one: they are to be those of
+/// the spectrum that stays.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Markers {
     /// The places of the cursors they were taken at.
@@ -639,7 +641,7 @@ impl Markers {
     /// is that of its left edge, and its level that of its highest bin;
     /// on the column of the peak, the peak between the bins.
     fn take(cursors: &Cursors, settings: &fpga::Settings) -> Self {
-        let axis = settings.axis();
+        let axis = fpga::spectrum_axis(settings);
         let peak = fpga::shown()
             .filter(|(_, c)| c.settings.fft())
             .and_then(|(_, c)| c.peak);
@@ -717,7 +719,8 @@ fn measure_keys(view: &View, settings: &fpga::Settings) -> [Option<Cell>; 4] {
                 Decibels(cursor_levels(cursors, settings)[n], "dBV")
             ))
         } else if time {
-            let mhz = settings.axis().mhz((cursors.x[n] - cursors::X_MIN) as u32);
+            let column = (cursors.x[n] - cursors::X_MIN) as u32;
+            let mhz = fpga::spectrum_axis(settings).mhz(column);
             Label::of(format_args!(
                 "{}",
                 Si {
@@ -1074,7 +1077,13 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
     };
     let time = Field {
         text,
-        colour: TEXT,
+        // Dim while the spectrum on the screen still has the frequencies
+        // of another time base, as the grid and the cursors have.
+        colour: if settings.fft() && settings.axis() != fpga::spectrum_axis(settings) {
+            TEXT_DIM
+        } else {
+            TEXT
+        },
         outlined: view.focus == Focus::Time,
     };
     bars.field(lcd, bars::TIME, time);
@@ -1604,6 +1613,8 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     // The channel of the spectrum, if its capture was clipped when the
     // status bar was drawn last.
     let mut clipped: Option<usize> = None;
+    // And the frequencies of the spectrum that was on the screen then.
+    let mut axis = fpga::spectrum_axis(&settings);
     let mut measured_of: Option<fpga::Capture> = None;
     // The number of the capture that was added to `average` last.
     let mut added: Option<u32> = None;
@@ -1889,6 +1900,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 }
                 view.state = new;
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
+                // The overlay is drawn with them at the top of the loop.
+                if new == fpga::State::Stopped && settings.fft() {
+                    view.markers = Markers::take(&view.cursors, &settings);
+                }
                 // Of the captures that came since the last ones, which
                 // stay when stopped.
                 if let Some(mean) = average.take()
@@ -1907,11 +1922,17 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 // Once: two events may tell of the same capture, when
                 // the next one came before the first event was read.
                 average.add_shown(&mut added);
-                // The sign of a clipped spectrum, when it came or went.
-                let now = spectrum_clipped(&settings);
-                if now != clipped {
-                    clipped = now;
+                // The sign of a clipped spectrum, when it came or went,
+                // and the colour of Hz/div, when the spectrum has another
+                // sample rate.
+                let now = (spectrum_clipped(&settings), fpga::spectrum_axis(&settings));
+                if now != (clipped, axis) {
+                    (clipped, axis) = now;
                     draw_bars(&mut lcd, &mut bars, &view, &settings);
+                }
+                let stopped = view.state == fpga::State::Stopped;
+                if stopped && settings.fft() {
+                    view.markers = Markers::take(&view.cursors, &settings);
                 }
                 if menu.is_none() && meter.is_none() && awg.is_none() {
                     // Numbers that change ten times a second cannot be
@@ -2172,7 +2193,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         if let Some((first, last)) = fpga::next_peak(after) {
                             // The column of the peak between the bins if
                             // it is in the run, the middle if not.
-                            let axis = settings.axis();
+                            let axis = fpga::spectrum_axis(&settings);
                             let column = fpga::shown()
                                 .and_then(|(_, c)| c.peak)
                                 .and_then(|p| axis.column(p.mhz))

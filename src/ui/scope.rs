@@ -60,7 +60,10 @@ impl Marks {
             trigger: (!settings.roll() && !settings.xy() && !settings.fft())
                 .then_some((settings.trigger.level, settings.position)),
             xy: settings.xy(),
-            log: settings.fft().then(|| settings.axis().grid()).flatten(),
+            log: settings
+                .fft()
+                .then(|| fpga::spectrum_axis(settings).grid())
+                .flatten(),
         }
     }
 

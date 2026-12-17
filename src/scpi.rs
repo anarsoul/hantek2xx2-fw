@@ -481,10 +481,22 @@ fn cursor_voltages(settings: &fpga::Settings) -> [i64; 2] {
         .map(|y| cursors::voltage_uv(y, input.position, input.division_mv()))
 }
 
+/// The frequencies along the spectrum for the cursors: while the scope
+/// runs, those of the settings, which the next spectrum has, so that a
+/// cursor can be put right after the time base; while stopped, those of
+/// the spectrum that stays on the screen. The remote mode draws none.
+fn cursor_axis(settings: &fpga::Settings) -> fft::Axis {
+    if fpga::status().running || ui::remote() {
+        settings.axis()
+    } else {
+        fpga::spectrum_axis(settings)
+    }
+}
+
 /// The frequency of the cursors A and B in the spectrum, in mHz: that
 /// of the left edge of their column.
 fn cursor_frequencies(settings: &fpga::Settings) -> [i64; 2] {
-    let axis = settings.axis();
+    let axis = cursor_axis(settings);
     ui::cursors()
         .x
         .map(|x| axis.mhz((x - cursors::X_MIN) as u32) as i64)
@@ -2137,7 +2149,7 @@ impl Scpi {
                 let mhz = number(value()?, &FREQUENCY, -3)?;
                 let column = u64::try_from(mhz)
                     .ok()
-                    .and_then(|mhz| settings.axis().column(mhz))
+                    .and_then(|mhz| cursor_axis(&settings).column(mhz))
                     .ok_or(OUT_OF_RANGE)?;
                 let mut cursors = ui::cursors();
                 cursors.x[which] = column as i16 + cursors::X_MIN;
