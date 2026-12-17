@@ -2414,6 +2414,12 @@ impl Fpga {
     /// Tells the screen and the remote control what there is of a
     /// generator; `on` is whether its screen is.
     async fn publish(&self, on: bool) {
+        self.tell_generator(on);
+        EVENTS.send(Event::Generator).await;
+    }
+
+    /// `publish` for the remote control alone.
+    fn tell_generator(&self, on: bool) {
         let status = GeneratorStatus {
             present: self.present(),
             forced: self.forced,
@@ -2421,7 +2427,6 @@ impl Fpga {
             settings: self.signal(),
         };
         GENERATOR.lock(|g| g.set(status));
-        EVENTS.send(Event::Generator).await;
     }
 
     /// The factors of the generator from the calibration.
@@ -3749,16 +3754,19 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
         }
     );
 
+    if !fpga.present() {
+        fpga.generator.limit();
+    }
+
+    // A program may ask `*IDN?` as soon as the device is on the bus.
+    fpga.tell_generator(false);
+    STATUS.lock(|s| s.set(Status { serial, ..s.get() }));
     // USB waits for this, see `usb::identify`.
     crate::usb::identify(serial, fpga.has_generator);
     // After it: the 5 KB take the console 0.4 s, which USB would wait
     // for too (seen on a device).
     if let Some(calibration) = &fpga.calibration {
         calibration.print();
-    }
-
-    if !fpga.present() {
-        fpga.generator.limit();
     }
 
     fpga.set_up().await;

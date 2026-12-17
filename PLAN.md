@@ -15,6 +15,10 @@ the generator, the LEDs of `Run/Stop`, the keys, the multimeter with a
 reading, the battery, the settings after turning off and on, SCPI with
 a capture and with the port opened anew in the middle of one.
 
+`*IDN?` right after the device is on the bus (2026-12-17): the model was
+`2Cx2` and the serial number `0` until the first pass of `fpga::task`,
+about 0.5 s later. Seen on the virtual device only.
+
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`) was
 run on Linux with a 2C72 (2026-12-15), the command line and the window:
 `list`; `backup`, the same file as dfu-util's upload of the whole flash;
