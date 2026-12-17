@@ -261,6 +261,74 @@ pub fn level(buf: &[u8; BYTES], k: usize) -> i16 {
     get(buf, k) as i16
 }
 
+/// 20 log10 of `n`, in hundredths of a dB; `n` is not 0.
+pub fn amplitude_db(n: u64) -> i32 {
+    ((i64::from(log2(n)) * 2 * CENTI_DB_PER_LOG2 + (1 << 31)) >> 32) as i32
+}
+
+/// What is added to the level of a bin to have it in dBV, the RMS of
+/// the sine: a count is a 25th of `division_mv`, and the RMS of a sine
+/// is its amplitude over the square root of 2. In hundredths of a dB.
+pub fn dbv_offset(division_mv: i32) -> i32 {
+    // 20 log10(25 * 1000) and 20 log10(sqrt(2)).
+    amplitude_db(division_mv.max(1) as u64) - 8796 - 301
+}
+
+/// The level at the top of the grid, in hundredths of a dBV, with the
+/// spectrum at its place: that of a sine of four divisions, 100 counts,
+/// up to the next whole 10 dB.
+pub fn top_dbv(division_mv: i32) -> i32 {
+    let full = amplitude_db(100) + dbv_offset(division_mv);
+    -(-full).div_euclid(1000) * 1000
+}
+
+/// The frequency of a division of the spectrum, in mHz: the largest
+/// of 1, 2 and 5 times a power of ten at which the 12 divisions of the
+/// screen go no higher than half the sample rate `rate`, in mHz too.
+pub fn division_mhz(rate: u64) -> u64 {
+    let most = rate / 24;
+    let mut best = 1;
+    let mut decade = 1u64;
+    loop {
+        for m in [1, 2, 5] {
+            if m * decade > most {
+                return best;
+            }
+            best = m * decade;
+        }
+        decade *= 10;
+    }
+}
+
+/// The highest bin from 1 to `end`, less one, after `spectrum`, and
+/// where the peak is by a parabola through it and the bins either
+/// side: the bin in thousandths, within 0.03 of a bin, and the level,
+/// within 0.35 dB of that of a sine. `None` if all are `SILENT`.
+pub fn peak(buf: &[u8; BYTES], end: usize) -> Option<(u32, i32)> {
+    let end = end.min(BINS);
+    let k = (1..end).max_by_key(|&k| level(buf, k))?;
+    let b = i32::from(level(buf, k));
+    if b == i32::from(SILENT) {
+        return None;
+    }
+    let around = |k: usize| {
+        let v = i32::from(level(buf, k));
+        (v != i32::from(SILENT)).then_some(v)
+    };
+    let (Some(a), Some(c)) = (around(k - 1), around(k + 1).filter(|_| k + 1 < BINS)) else {
+        return Some((k as u32 * 1000, b));
+    };
+    let curve = a - 2 * b + c;
+    if curve >= 0 {
+        return Some((k as u32 * 1000, b));
+    }
+    // The top of the parabola: (a - c) / 2 curve bins from `k`, and
+    // (a - c)^2 / 8 curve above `b`.
+    let shift = 500 * (a - c) / curve;
+    let top = b - (a - c) * (a - c) / (8 * curve);
+    Some(((k as i32 * 1000 + shift) as u32, top))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,8 +482,46 @@ mod tests {
     }
 
     #[test]
+    fn scales() {
+        assert_eq!(amplitude_db(1), 0);
+        assert_eq!(amplitude_db(10), 2000);
+        assert_eq!(amplitude_db(100), 4000);
+        // 1 V/div: a sine of 100 counts is 4 V, 2.83 V RMS, 9.03 dBV.
+        assert_eq!(4000 + dbv_offset(1000), 903);
+        assert_eq!(top_dbv(1000), 1000);
+        // 10 mV/div: 40 mV, -30.97 dBV.
+        assert_eq!(top_dbv(10), -3000);
+        // 2 V/div: 15.05 dBV.
+        assert_eq!(top_dbv(2000), 2000);
+        // 102.4 kS/s at 1 ms/div: at most 4.27 kHz.
+        assert_eq!(division_mhz(102_400_000), 2_000_000);
+        // 250 MS/s: at most 10.4 MHz.
+        assert_eq!(division_mhz(250_000_000_000), 10_000_000_000);
+        assert_eq!(division_mhz(240_000_000_000), 10_000_000_000);
+        assert_eq!(division_mhz(239_999_999_999), 5_000_000_000);
+        assert_eq!(division_mhz(0), 1);
+    }
+
+    #[test]
+    fn peak_between_bins() {
+        for bin in [100.0, 100.25, 100.5, 57.8] {
+            let mut buf = [0u8; BYTES];
+            let x = sine(bin, 100.0, 128.0);
+            spectrum(&mut buf, |n| x[n].round() as i32);
+            let (at, top) = peak(&buf, BINS).unwrap();
+            assert!((f64::from(at) - bin * 1000.0).abs() < 30.0, "{bin}: {at}");
+            // Within 0.35 dB of the 40 dB of the sine: half way between
+            // two bins the parabola is 0.32 dB high.
+            assert!((top - 4000).abs() <= 35, "{bin}: {top}");
+        }
+    }
+
+    #[test]
     fn flat() {
         let got = run(&[77.0; POINTS]);
         assert!(got.iter().all(|&v| v == SILENT));
+        let mut buf = [0u8; BYTES];
+        spectrum(&mut buf, |_| 77);
+        assert_eq!(peak(&buf, BINS), None);
     }
 }

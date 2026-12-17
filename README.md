@@ -38,6 +38,14 @@ Oscilloscope:
   with two (80 MS/s grade), or to 76.9 MS/s and 38.5 MS/s (40 MS/s
   grade). The scope scans from 100 ms/div on, and has a roll mode and
   an X-Y mode.
+- Spectrum (FFT) of one channel: press `F1` after `Time` until the label
+  says `FFT`. The other channel is turned off. The spectrum has 10 dB/div
+  in dBV (the RMS of a sine) and starts at 0 Hz. The time base sets the
+  sample rate, and a division is 1, 2 or 5 Hz times a power of ten, so
+  that the screen shows up to half the sample rate. The status bar shows the
+  level of the top grid line and the frequency of a division, and the
+  box at the bottom left shows the frequency and the level of the
+  highest peak. The FFT has 1024 points and a Hann window.
 - Edge trigger on either channel, rising or falling, with auto, normal
   and single sweep. `F4` forces a capture.
 - `Auto` finds V/div, the vertical position, the time base and the
@@ -64,8 +72,8 @@ screen sets the signal generator.
 The firmware saves the settings when you turn the scope off with the
 power key. It turns the scope off when the battery is below 3.1 V.
 
-It has no FFT and no arbitrary waveforms, and it does not
-talk to the programs made for the stock firmware.
+It has no arbitrary waveforms, and it does not talk to the programs
+made for the stock firmware.
 
 ## Screenshots
 

@@ -32,13 +32,14 @@ fn sample_y(sample: i32) -> i32 {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Marks {
     /// Where 0 V of each channel is, in counts above the middle; none
-    /// for one that is off. It is marked left of the grid.
+    /// for one that is off, and in the spectrum. It is marked left of
+    /// the grid.
     zero: [Option<i8>; 2],
     /// The channel that is drawn over the other: the one the keys act on.
     front: usize,
     /// The level of the trigger, in counts from the middle, and where it
     /// is in time, in columns from the middle. None in the roll, which
-    /// has no trigger.
+    /// has no trigger, and in the spectrum, which has no time.
     trigger: Option<(i8, i16)>,
     /// The X-Y mode: 0 V of channel 1 is marked above the grid, and
     /// the trigger not at all.
@@ -48,9 +49,11 @@ struct Marks {
 impl Marks {
     fn of(settings: &fpga::Settings, front: usize) -> Self {
         Self {
-            zero: settings.channels.map(|c| c.on.then_some(c.position)),
+            zero: settings
+                .channels
+                .map(|c| (c.on && !settings.fft()).then_some(c.position)),
             front,
-            trigger: (!settings.roll() && !settings.xy())
+            trigger: (!settings.roll() && !settings.xy() && !settings.fft())
                 .then_some((settings.trigger.level, settings.position)),
             xy: settings.xy(),
         }
@@ -528,13 +531,15 @@ impl Afterglow {
     }
 
     /// Whether it is on with these settings. Not in the X-Y mode, which
-    /// has no columns, nor in the roll, where the trace moves.
+    /// has no columns, nor in the roll, where the trace moves, nor in the
+    /// spectrum.
     fn on(&self, settings: &fpga::Settings) -> bool {
         PERSISTENCE[usize::from(self.mode) % PERSISTENCE.len()]
             .1
             .is_some()
             && !settings.xy()
             && !settings.roll()
+            && !settings.fft()
     }
 
     /// Before a redraw: empties it if its time is over or if the traces

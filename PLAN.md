@@ -393,6 +393,27 @@ From the review of 2026-12-15, built and not run:
 - `console::flush` giving up after about 250 ms: what was printed
   before the power off still comes out whole on the console.
 
+The spectrum (`TIM:MODE FFT`, `F1` after `Time`), built and tested on
+the computer only (2026-12-16):
+
+- The test signal of 1 kHz, a square wave of 0 V to 2 V, should show its
+  fundamental at -0.9 dBV, the third harmonic 9.5 dB below and the fifth
+  14 dB below, and the peak box 1 kHz and -0.9 dBV.
+- How long a spectrum takes: the console line of once a second says it;
+  about 6 ms by the disassembly.
+- The stack: `tools/stack.py` with the spectrum on, for `least` in
+  `tools/size.sh`.
+- At 100 kHz and 1 MHz with a fast time base: the image that the gain
+  of the two halves of the ADC makes, which is not corrected.
+- At a slow time base: whether a signal of 1 MHz is folded into the
+  spectrum. How the FPGA lowers the sample rate is not known.
+- The noise floor of the ADC, with nothing on the input, against the
+  floor of the FFT, about 90 dB below a full-scale sine.
+- Moving the spectrum with `Up` and `Down`, the level of the top grid
+  line in the status bar, and the scan at 100 ms/div and slower.
+- A capture of both channels held while stopped, then `FFT`: nothing is
+  shown until the next run.
+
 ## Before the first release
 
 - USB IDs of our own in place of the test number `1209:0001`, which
@@ -593,47 +614,8 @@ first review had already found is left out. In the order to be done.
 
 ### The spectrum (FFT)
 
-Planned on 2026-12-16. A spectrum of one channel in place of the traces,
-as a fourth mode after Y-T, the roll and X-Y.
-
-- One channel only. The FFT mode turns the other channel off, and
-  turning that one on again leaves it, as turning a channel off leaves
-  X-Y. With one channel on, a capture is read into the first 3072
-  bytes of the 6144 of `samples` in `fpga::task`: the other 3072 hold
-  the FFT, so no RAM is added (about 3.2 KB are left above `least` of
-  `tools/size.sh`). The samples stay as they are, so a stopped capture
-  is shown again in Y-T.
-- `src/fft.rs`: a real FFT of 1024 points as a complex one of 512 in
-  place, radix 2, Q15 with a block exponent (a stage is halved only when
-  a value comes near the limit, and the halvings are added back as
-  6.02 dB each), from one table of a quarter of a cosine of 256 values,
-  which also gives the Hann window. The mean is taken off first. The
-  magnitude in hundredths of a dB by an integer `log2`. No floats. Host
-  tests against a plain DFT, run by CI.
-- `fpga.rs`: 1024 samples about the trigger, with the correction, once
-  the capture has them all (not while a slow capture is still read).
-  The vertical scale is 10 dB/div in dBV (the RMS of a sine), by V/div
-  and the probe attenuation; the top of the grid is the level of a
-  full-scale sine rounded up to 10 dB, and `Up` and `Down` move the
-  spectrum as they move a channel. The horizontal scale is 1-2-5 Hz/div,
-  at most Fs/2 over 12 divisions. Each column of the `Picture` is the
-  line from the column before, as a trace is drawn. The peak, its
-  frequency between bins by a parabola, is put into the `Capture`.
-- `ui`: `F1` after `Time` goes Y-T, Roll, X-Y, FFT. The status bar has
-  Hz/div in the field of the time base and the reference level in that
-  of the channel; the box of the measurements has the peak. No
-  persistence, cursors, or marks of the trigger and of 0 V.
-- SCPI: `TIM:MODE FFT`. The mode is saved as 3 in the `mode` of
-  `record::Settings`.
-- To check on a device: the test signal of 1 kHz, a square wave of 0 V
-  to 2 V, has its fundamental at -0.9 dBV, the third harmonic 9.5 dB
-  below and the fifth 14 dB below. At 100 kHz and 1 MHz with a fast
-  time base, the image that the gain of the two halves of the ADC
-  makes, which is not corrected. At a slow time base, whether a signal
-  of 1 MHz is folded into the spectrum: how the FPGA lowers the sample
-  rate is not known.
-
-Later:
+Planned on 2026-12-16. The spectrum of one channel is in the code, see
+"Not tried on a device". Later:
 
 - Welch's method over the three blocks of 1024 of a capture, averaging
   over captures, max hold, the choice of the window (rectangular, Hann,
@@ -665,4 +647,6 @@ Later:
   ```
 
   with `debug_assert!(m < 1 << 24)` and the check of every m as a host
-  test.
+  test. The FFT is of 24 bits, so a magnitude may reach 2^25: shift it
+  below 2^24 first and add the shift to `exp`, or use `as f32`, which
+  rounds.

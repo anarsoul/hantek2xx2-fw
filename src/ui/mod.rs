@@ -28,7 +28,7 @@ use generator::Grouped;
 use menu::Menu;
 use meter::Meter;
 use scope::Scope;
-use text::{Label, PerDivision, Si, Time, Volts};
+use text::{Dbv, HertzPerDivision, Label, PerDivision, Si, Time, Volts};
 use theme::{CHANNEL_COLOURS, ERROR, GOOD, TEXT, TEXT_DIM, TRIGGER};
 
 use crate::buzzer;
@@ -534,8 +534,8 @@ const MEASURE_NAMES: [&str; MEASURE_SETS as usize] = [
 /// a time from.
 fn cursors_shown(cursors: &Cursors, settings: &fpga::Settings) -> (bool, bool) {
     (
-        cursors.mode.time() && !settings.roll() && !settings.xy(),
-        cursors.mode.voltage() && !settings.xy(),
+        cursors.mode.time() && !settings.roll() && !settings.xy() && !settings.fft(),
+        cursors.mode.voltage() && !settings.xy() && !settings.fft(),
     )
 }
 
@@ -777,7 +777,15 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
     };
     bars.field(lcd, bars::STATE, state);
     for (channel, input) in settings.channels.iter().enumerate() {
-        let text = if input.on {
+        let text = if input.on && settings.fft() {
+            // The level of the top of the grid, at 10 dB/div.
+            let top = crate::fft::top_dbv(input.division_mv()) - 40 * i32::from(input.position);
+            Label::of(format_args!(
+                "{} dBV {}",
+                (top + 50 * top.signum()) / 100,
+                input.coupling.name()
+            ))
+        } else if input.on {
             Label::of(format_args!(
                 "{} {}",
                 PerDivision(input.division_mv()),
@@ -793,8 +801,21 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         };
         bars.field(lcd, [bars::CH1, bars::CH2][channel], field);
     }
+    let text = if settings.fft() {
+        let rate = 1_000_000_000_000_000 / settings.sample_period();
+        let division = HertzPerDivision(crate::fft::division_mhz(rate));
+        // Without the space where the field is too short for it.
+        let text = Label::of(format_args!("{}", division));
+        if text.len() > bars::TIME_CHARS {
+            Label::of(format_args!("{:#}", division))
+        } else {
+            text
+        }
+    } else {
+        Label::of(format_args!("{}", timebase::name(settings.timebase)))
+    };
     let time = Field {
-        text: Label::of(format_args!("{}", timebase::name(settings.timebase))),
+        text,
         colour: TEXT,
         outlined: view.focus == Focus::Time,
     };
@@ -1127,6 +1148,29 @@ fn measure(
     capture: Option<&fpga::Capture>,
     settings: &fpga::Settings,
 ) -> scope::Measurements {
+    // The spectrum has its peak, whatever the set, in the colour of the
+    // channel that is on.
+    if settings.fft() {
+        let shown = capture.map_or(channel, |c| usize::from(!c.settings.channels[0].on));
+        let lines = match capture.and_then(|c| c.peak) {
+            Some(peak) => [
+                Label::of(format_args!(
+                    "Peak {}",
+                    Si {
+                        value: peak.mhz,
+                        exponent: -3,
+                        unit: "Hz"
+                    }
+                )),
+                Label::of(format_args!("Level {}", Dbv(peak.dbv))),
+            ],
+            None => [
+                Label::of(format_args!("Peak --")),
+                Label::of(format_args!("Level --")),
+            ],
+        };
+        return Some((lines, shown));
+    }
     if set == 0 {
         return None;
     }

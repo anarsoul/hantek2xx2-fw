@@ -13,6 +13,7 @@ mod calibration;
 mod console;
 mod cursors;
 mod dmm;
+mod fft;
 mod fpga;
 mod keys;
 mod lcd;

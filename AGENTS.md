@@ -60,7 +60,7 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
 - `ui/`: the drawing loop (`mod.rs`), status bar and labels (`bars.rs`), traces in strips (`scope.rs`, `strip.rs`), settings list (`menu.rs`), multimeter (`meter.rs`, `functions.rs`) and generator (`generator.rs`) screens, `theme.rs`, `text.rs`.
 - `fpga.rs`: the link to the FPGA and the scope: settings, captures, auto set, zero calibration, generator. `timebase.rs`: the 34 time bases.
 - `ufm.rs`: read-only UFM access on PB4. `calibration.rs`: the calibration record from the UFM.
-- `measure.rs`: measurements of a channel. `reduce.rs`: fewer points for `WAV:POIN` and `WAV:ENV?`. `cursors.rs`: cursors without the hardware.
+- `measure.rs`: measurements of a channel. `fft.rs`: the spectrum of 1024 samples, in fixed point. `reduce.rs`: fewer points for `WAV:POIN` and `WAV:ENV?`. `cursors.rs`: cursors without the hardware.
 - `dmm.rs`: the multimeter (CS7721). `awg.rs`: the generator without the hardware.
 - `storage.rs`: settings and zero calibration in flash. `record.rs`: the form of those records.
 - `mcu.rs`: which make of processor. `stack.rs`: stack use for `SYST:STAC?`.

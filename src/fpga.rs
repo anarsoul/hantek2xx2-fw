@@ -18,6 +18,7 @@
 
 use core::cell::{Cell, RefCell};
 use core::ops::Range;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use embassy_futures::select::select;
 use embassy_stm32::Peri;
@@ -36,6 +37,7 @@ use embassy_time::{Duration, Instant, Timer};
 
 use crate::awg::{self, Generator, Parameter, Wave};
 use crate::calibration::{Calibration, Serial};
+use crate::fft;
 use crate::measure;
 use crate::record::{Halves, RATES};
 use crate::storage::Interleave;
@@ -684,6 +686,11 @@ pub enum View {
     /// Channel 2 over channel 1 in place of both over the time. Only
     /// with both channels on. Nothing of the acquisition is other for it.
     Xy,
+    /// The spectrum of the one channel that is on, in place of its
+    /// trace: its FFT is done in the half of the memory of the samples
+    /// that the other channel leaves free. Nothing of the acquisition is
+    /// other for it.
+    Fft,
 }
 
 impl View {
@@ -693,7 +700,8 @@ impl View {
         match self {
             Self::Yt if can_roll => Self::Roll,
             Self::Yt | Self::Roll => Self::Xy,
-            Self::Xy => Self::Yt,
+            Self::Xy => Self::Fft,
+            Self::Fft => Self::Yt,
         }
     }
 
@@ -703,6 +711,7 @@ impl View {
             Self::Yt => "Y-T",
             Self::Roll => "Roll",
             Self::Xy => "X-Y",
+            Self::Fft => "FFT",
         }
     }
 }
@@ -775,15 +784,33 @@ impl Settings {
         self.view == View::Xy
     }
 
-    /// Leaves the X-Y mode if not both channels are on, and the roll
-    /// if the time base has none.
+    /// The spectrum.
+    pub fn fft(&self) -> bool {
+        self.view == View::Fft
+    }
+
+    /// Leaves the X-Y mode if not both channels are on, the spectrum if
+    /// both are, and the roll if the time base has none.
     fn keep_view(&mut self) {
         let both = self.channels.iter().all(|c| c.on);
         if (self.view == View::Xy && !both)
+            || (self.view == View::Fft && both)
             || (self.view == View::Roll && self.timebase < timebase::SCAN_FROM)
         {
             self.view = View::Yt;
         }
+    }
+
+    /// Shows the spectrum of channel `keep`, or of the other one if that
+    /// is off, and turns the other off.
+    fn show_spectrum(&mut self, keep: usize) {
+        let keep = if self.channels[keep.min(1)].on {
+            keep.min(1)
+        } else {
+            1 - keep.min(1)
+        };
+        self.channels[1 - keep].on = false;
+        self.view = View::Fft;
     }
 
     fn mode(&self) -> usize {
@@ -1165,6 +1192,9 @@ pub enum Remote {
     Roll(bool),
     /// The X-Y mode, which turns both channels on and ends the roll.
     Xy(bool),
+    /// The spectrum, which turns off the channel the keys do not act on
+    /// and ends the roll.
+    Fft(bool),
     Sweep(Sweep),
     /// Not a channel that is off.
     Source(usize),
@@ -1357,6 +1387,15 @@ impl Levels {
     }
 }
 
+/// The highest bin of a spectrum, between the bins.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Peak {
+    /// Its frequency, in mHz.
+    pub mhz: u64,
+    /// Its level, in hundredths of a dBV.
+    pub dbv: i32,
+}
+
 /// What is known of a capture besides its samples.
 #[derive(Clone, Copy)]
 pub struct Capture {
@@ -1371,6 +1410,8 @@ pub struct Capture {
     pub channels: [Option<Stats>; 2],
     pub levels: [Option<Levels>; 2],
     pub timing: [Option<Timing>; 2],
+    /// Of the spectrum, which `to_trace` makes.
+    pub peak: Option<Peak>,
     /// The first sample past the trigger level on an edge of the slope
     /// set, the nearest to where the trigger should be and within 16
     /// samples of it, counted from there. `None` if there is no such
@@ -2726,6 +2767,7 @@ impl Fpga {
             channels,
             levels,
             timing,
+            peak: None,
         })
     }
 }
@@ -2746,8 +2788,7 @@ struct Correction {
 /// A sample with the correction. The gain as the stock firmware does it
 /// for one channel, see "How it is applied" in `docs/calibration.md`.
 fn corrected(sample: i32, correction: Correction) -> u8 {
-    let from_zero = (sample + correction.shift - correction.zero) * correction.gain;
-    (((from_zero + GAIN_ONE / 2) >> GAIN_BITS) + correction.zero).clamp(0, 255) as u8
+    (counts(sample, correction) + correction.zero).clamp(0, 255) as u8
 }
 
 /// The sample `i` of a channel as the FPGA gave it, with what is added
@@ -2968,12 +3009,18 @@ async fn auto_set(
 /// one line and an edge is drawn however it falls; with a sample every
 /// 40 columns it is that line.
 fn to_trace(
-    samples: &[u8; MEMORY],
+    samples: &mut [u8; MEMORY],
     capture: &Capture,
     corrections: [Correction; 2],
     position: i16,
-    xy: bool,
+    view: View,
 ) {
+    if view == View::Fft {
+        to_spectrum(samples, capture, corrections);
+        return;
+    }
+    let samples = &*samples;
+    let xy = view == View::Xy;
     let settings = &capture.settings;
     // A column is `step` long and a sample `unit`, in the same measure.
     let (step, unit) = timebase::samples_per_column(settings.timebase, settings.sample_period());
@@ -3061,6 +3108,115 @@ fn to_trace(
             }
         }
     });
+}
+
+/// How long the last spectrum took, in us, for the console.
+static SPECTRUM_US: AtomicU32 = AtomicU32::new(0);
+
+/// The sample of a trace at the top of the grid: four divisions above
+/// the middle.
+const GRID_TOP: i32 = MIDDLE + 100;
+
+// The FFT works in the samples that a capture of one channel leaves free.
+const _: () = assert!(MEMORY - DEPTH >= fft::BYTES);
+
+/// A sample with the gain correction, in counts from 0 V, without the
+/// limits of the screen.
+fn counts(sample: i32, correction: Correction) -> i32 {
+    let from_zero = (sample + correction.shift - correction.zero) * correction.gain;
+    (from_zero + GAIN_ONE / 2) >> GAIN_BITS
+}
+
+/// The spectrum of a capture for the screen, in place of the trace of
+/// its channel: 1024 samples about the trigger, at 10 dB/div with the
+/// top of the grid at `fft::top_dbv` and the position of the channel,
+/// and at 1, 2 or 5 Hz/div times a power of ten up to half the sample
+/// rate (`fft::division_mhz`), as the trace of a column is drawn: from
+/// where the one before ended to the highest bin in it. With the peak
+/// in the capture. Nothing if both channels are on, whose samples fill
+/// the memory, or if there are not enough of them yet.
+fn to_spectrum(samples: &mut [u8; MEMORY], capture: &Capture, corrections: [Correction; 2]) {
+    let started = Instant::now();
+    let mut capture = *capture;
+    capture.peak = None;
+    let settings = capture.settings;
+    let ch = match settings.channels.map(|c| c.on) {
+        [true, false] => Some(0),
+        [false, true] => Some(1),
+        _ => None,
+    };
+    let (valid, trigger) = (
+        (usize::from(capture.valid.0), usize::from(capture.valid.1)),
+        settings.pre() as i32 + i32::from(capture.crossing),
+    );
+    let (samples, free) = samples.split_at_mut(DEPTH);
+    let done = ch.and_then(|ch| {
+        let layout = settings.layout(ch)?;
+        let buf = free.first_chunk_mut::<{ fft::BYTES }>()?;
+        if valid.1 < valid.0 + fft::POINTS {
+            return None;
+        }
+        let first = (trigger.max(0) as usize)
+            .saturating_sub(fft::POINTS / 2)
+            .clamp(valid.0, valid.1 - fft::POINTS);
+        let correction = corrections[ch];
+        fft::spectrum(buf, |n| {
+            counts(raw(samples, layout, correction, first + n), correction)
+        });
+        Some((ch, &*buf))
+    });
+    SCREEN.lock(|screen| {
+        let screen = &mut *screen.borrow_mut();
+        let picture = &mut screen.picture;
+        picture.clear(false);
+        if let Some((ch, buf)) = done {
+            let input = &settings.channels[ch];
+            // In mHz, the measure of `fft::division_mhz`.
+            let rate = 1_000_000_000_000_000 / settings.sample_period();
+            let division = fft::division_mhz(rate);
+            let offset = fft::dbv_offset(input.division_mv());
+            let top = fft::top_dbv(input.division_mv());
+            let up = GRID_TOP + i32::from(input.position);
+            // A level on the screen: 40 hundredths of a dB to a count.
+            let y = |k: usize| {
+                let level = i32::from(fft::level(buf, k.min(fft::BINS - 1)));
+                if level == i32::from(fft::SILENT) {
+                    -1
+                } else {
+                    i64::from(up - (top - level - offset).div_euclid(40))
+                }
+            };
+            // A column is `step` long and a bin `unit`, in the same
+            // measure.
+            let (step, unit) = (division as i64 * fft::POINTS as i64, 25 * rate as i64);
+            let between = |point: i64| {
+                let (k, part) = ((point / unit) as usize, point % unit);
+                let (before, after) = (y(k), y(k + 1));
+                before + (after - before) * part / unit
+            };
+            for (n, column) in picture.trace_mut(ch).iter_mut().enumerate() {
+                let from = n as i64 * step;
+                let to = from + step;
+                let (first, last) = (between(from), between(to));
+                let (min, max) = ((from / unit) as usize + 1..=(to / unit) as usize)
+                    .map(y)
+                    .fold((first.min(last), first.max(last)), |(lo, hi), v| {
+                        (lo.min(v), hi.max(v))
+                    });
+                *column = (min.clamp(0, 255) as u8, max.clamp(0, 255) as u8);
+            }
+            let end = (COLUMNS as i64 * step / unit) as usize + 2;
+            capture.peak = fft::peak(buf, end).map(|(at, level)| Peak {
+                mhz: u64::from(at) * rate / (1000 * fft::POINTS as u64),
+                dbv: level + offset,
+            });
+        }
+        let number = screen
+            .capture
+            .map_or(0, |(number, _)| number.wrapping_add(1));
+        screen.capture = Some((number, capture));
+    });
+    SPECTRUM_US.store(started.elapsed().as_micros() as u32, Ordering::Relaxed);
 }
 
 /// The letter and the digit of the model, `C` and `7` of `2C72`: D with
@@ -3466,6 +3622,14 @@ pub async fn task(pins: Pins) {
                                 Ok(())
                             }
                         }
+                        Remote::Fft(on) => {
+                            if on {
+                                new.show_spectrum(crate::ui::keys_channel());
+                            } else if new.fft() {
+                                new.view = View::Yt;
+                            }
+                            Ok(())
+                        }
                         Remote::Xy(on) => {
                             if on {
                                 new.view = View::Xy;
@@ -3584,11 +3748,11 @@ pub async fn task(pins: Pins) {
                             && let Some(capture) = held
                         {
                             to_trace(
-                                &samples,
+                                &mut samples,
                                 &capture,
                                 [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                                 new.position,
-                                new.xy(),
+                                new.view,
                             );
                             EVENTS.send(Event::Capture).await;
                         }
@@ -3835,11 +3999,11 @@ pub async fn task(pins: Pins) {
                     // too.
                     if let Some(capture) = held {
                         to_trace(
-                            &samples,
+                            &mut samples,
                             &capture,
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             new,
-                            fpga.settings.xy(),
+                            fpga.settings.view,
                         );
                         EVENTS.send(Event::Capture).await;
                     }
@@ -3852,6 +4016,9 @@ pub async fn task(pins: Pins) {
                         new.channels[0].on = true;
                         new.channels[1].on = true;
                     }
+                    if new.fft() {
+                        new.show_spectrum(crate::ui::keys_channel());
+                    }
                     println!("scope: {}", new.view.name());
                     // The other channel on, or the roll, where the
                     // trigger may have been moved, which writes nothing.
@@ -3861,11 +4028,11 @@ pub async fn task(pins: Pins) {
                     // is here is shown anew.
                     if let Some(capture) = held {
                         to_trace(
-                            &samples,
+                            &mut samples,
                             &capture,
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             new.position,
-                            new.xy(),
+                            new.view,
                         );
                         EVENTS.send(Event::Capture).await;
                     }
@@ -3961,11 +4128,11 @@ pub async fn task(pins: Pins) {
                     state = State::Roll;
                     if !remote {
                         to_trace(
-                            &samples,
+                            &mut samples,
                             &capture,
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             fpga.settings.position,
-                            fpga.settings.xy(),
+                            fpga.settings.view,
                         );
                         let _ = EVENTS.try_send(Event::Capture);
                     }
@@ -4051,11 +4218,11 @@ pub async fn task(pins: Pins) {
                     if !remote && (done || shown.elapsed() >= SCREEN_PERIOD) {
                         shown = Instant::now();
                         to_trace(
-                            &samples,
+                            &mut samples,
                             &capture,
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             fpga.settings.position,
-                            fpga.settings.xy(),
+                            fpga.settings.view,
                         );
                         if done {
                             EVENTS.send(Event::Capture).await;
@@ -4087,11 +4254,11 @@ pub async fn task(pins: Pins) {
                         };
                         if !remote {
                             to_trace(
-                                &samples,
+                                &mut samples,
                                 &capture,
                                 [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                                 fpga.settings.position,
-                                fpga.settings.xy(),
+                                fpga.settings.view,
                             );
                             let _ = EVENTS.try_send(Event::Capture);
                         }
@@ -4155,6 +4322,9 @@ pub async fn task(pins: Pins) {
                         }
                         if let Some(first) = l.first_edge {
                             print!(" first edge {},", first);
+                        }
+                        if l.settings.fft() {
+                            print!(" spectrum {} us,", SPECTRUM_US.load(Ordering::Relaxed));
                         }
                         if let Some(halves) = l.halves {
                             print!(" even less odd");

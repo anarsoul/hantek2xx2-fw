@@ -329,6 +329,7 @@ impl Saved {
                 View::Yt => 0,
                 View::Roll => 1,
                 View::Xy => 2,
+                View::Fft => 3,
             },
             source: s.trigger.source,
             slope: match s.trigger.slope {
@@ -413,6 +414,7 @@ impl Saved {
             view: match r.mode {
                 1 if timebase >= timebase::SCAN_FROM => View::Roll,
                 2 if channels[0].on && channels[1].on => View::Xy,
+                3 if channels[0].on != channels[1].on => View::Fft,
                 _ => View::Yt,
             },
             trigger: Trigger {

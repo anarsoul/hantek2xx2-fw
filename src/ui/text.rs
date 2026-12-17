@@ -209,3 +209,33 @@ impl fmt::Display for PerDivision {
         }
     }
 }
+
+/// Hz/div of the spectrum in mHz, which is 1, 2 or 5 of a power of ten:
+/// "500 mHz", "2 kHz", "10 MHz"; "500mHz" with `{:#}`.
+pub struct HertzPerDivision(pub u64);
+
+impl fmt::Display for HertzPerDivision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (value, prefix) = match self.0 {
+            ..1_000 => (self.0, "m"),
+            1_000..1_000_000 => (self.0 / 1_000, ""),
+            1_000_000..1_000_000_000 => (self.0 / 1_000_000, "k"),
+            _ => (self.0 / 1_000_000_000, "M"),
+        };
+        // `{:#}` without the space.
+        let space = if f.alternate() { "" } else { " " };
+        write!(f, "{}{}{}Hz", value, space, prefix)
+    }
+}
+
+/// A level in hundredths of a dBV, to a tenth: "-0.9 dBV".
+pub struct Dbv(pub i32);
+
+impl fmt::Display for Dbv {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let tenths = (self.0 + 5 * self.0.signum()) / 10;
+        let sign = if tenths < 0 { "-" } else { "" };
+        let tenths = tenths.unsigned_abs();
+        write!(f, "{}{}.{} dBV", sign, tenths / 10, tenths % 10)
+    }
+}

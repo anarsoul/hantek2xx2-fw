@@ -255,7 +255,7 @@ layout! {
     Settings {
         channels: [Input; 2],
         timebase: u8,
-        /// 0 Y-T, 1 roll, 2 X-Y.
+        /// 0 Y-T, 1 roll, 2 X-Y, 3 the spectrum.
         mode: u8,
         source: u8,
         /// 0 rising, 1 falling, 2 either.

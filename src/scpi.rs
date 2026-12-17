@@ -1532,8 +1532,11 @@ impl Scpi {
                     remote(Remote::Xy(true)).await?;
                 } else if keyword("ROLL", arg).is_some() {
                     remote(Remote::Roll(true)).await?;
+                } else if keyword("FFT", arg).is_some() {
+                    remote(Remote::Fft(true)).await?;
                 } else if keyword("MAIN", arg).is_some() {
                     remote(Remote::Xy(false)).await?;
+                    remote(Remote::Fft(false)).await?;
                     remote(Remote::Roll(false)).await?;
                 } else {
                     return Err(ILLEGAL_VALUE);
@@ -1544,6 +1547,7 @@ impl Scpi {
                     fpga::View::Yt => "MAIN",
                     fpga::View::Roll => "ROLL",
                     fpga::View::Xy => "XY",
+                    fpga::View::Fft => "FFT",
                 });
             }
             (Cmd::Roll, true) => {
