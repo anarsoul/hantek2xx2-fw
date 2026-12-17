@@ -13,10 +13,14 @@ src/ui/name_font-LICENSE.txt, which has to go with the bitmaps.
 
 Each character is a box as wide as its advance and 24 rows high, with the
 foot of a capital at row 18 of the `TEXT_HEIGHT` of src/ui/large.rs; a
-character whose ink goes past its advance gets a wider box.
+character whose ink goes past its advance gets a wider box. Where one bit a
+pixel leaves a whole column or more without ink than the outline's side
+bearings (`side_bearings`), the box is that much narrower; where it leaves
+the columns without ink on one side, they are shared as those bearings are.
 Of the rows only those that some character has ink in are kept. The bits of
 all boxes are one after the other, row by row, the first the highest bit.
 """
+import math
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
@@ -41,6 +45,17 @@ def render(font, ch):
     return [[pixels[x, y] for x in range(48)] for y in range(48)], round(font.getlength(ch))
 
 
+def side_bearings(path, ch):
+    """The pixels without ink left and right of `ch` within its advance,
+    as the outline has them: drawn 20 times as large and smooth."""
+    size = 20 * SIZE
+    font = ImageFont.truetype(path, size)
+    image = Image.new("L", (3 * size, 2 * size), 0)
+    ImageDraw.Draw(image).text((size, 3 * size // 2), ch, font=font, fill=255, anchor="ls")
+    x0, _, x1, _ = image.getbbox()
+    return (x0 - size) / 20, (size + font.getlength(ch) - x1) / 20
+
+
 def main():
     font = ImageFont.truetype(sys.argv[1], SIZE)
     capital, _ = render(font, "H")
@@ -58,6 +73,26 @@ def main():
         ink = [x for x in range(48) if any(rows[y][x] for y in range(48))]
         left = min(8, ink[0]) if ink else 8
         width = max(advance, ink[-1] - left + 1 if ink else 0)
+        if ink:
+            # The columns without ink on either side. One bit a pixel can
+            # make a glyph narrower than its outline and leave what it
+            # takes off on one side: "W" was 9 columns of ink at the left
+            # of 11, so that "AWG" read "AW G". A whole column or more
+            # than the outline's side bearings is taken off the box, and
+            # where the two sides differ by 2 or more, they are shared as
+            # those bearings are; an exact tie leaves the column on the
+            # right.
+            lead, trail = ink[0] - left, width - (ink[-1] - left + 1)
+            bearings = side_bearings(sys.argv[1], ch)
+            extra = int(lead + trail - sum(bearings))
+            if extra >= 1 or abs(trail - lead) >= 2:
+                # Never more than the blank columns: side bearings below 0
+                # would otherwise cut into the ink.
+                width -= min(lead + trail, max(0, extra))
+                slack = width - (ink[-1] - ink[0] + 1)
+                share = bearings[0] / sum(bearings) if sum(bearings) > 0 else 0.5
+                lead = min(slack, max(0, math.floor(slack * share + 0.5 - 1e-9)))
+                left = ink[0] - lead
         box = [[0] * width for _ in range(HEIGHT)]
         for y in range(48):
             for x in range(width):
@@ -65,6 +100,9 @@ def main():
                     if not 0 <= y + shift < HEIGHT:
                         sys.exit("%r does not fit into %d rows" % (ch, HEIGHT))
                     box[y + shift][x] = 1
+        # All of the ink is in the box.
+        if sum(map(sum, box)) != sum(map(sum, rows)):
+            sys.exit("%r does not fit into its box of %d columns" % (ch, width))
         boxes.append((ch, width, box))
     used = [y for y in range(HEIGHT) if any(any(box[y]) for _, _, box in boxes)]
     first, last = used[0], used[-1]
