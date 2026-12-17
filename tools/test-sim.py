@@ -180,6 +180,22 @@ def generator(program):
         d.no_errors("the multimeter")
 
 
+def spectrum(program):
+    """The peak of the Hann window between two bins, at 20.3 bins: from
+    the amplitudes of three bins, where a parabola through their levels
+    in dB is 0.016 bins off. The noise of the ADC moves it up to 0.003
+    bins (50 captures), so 0.008 is allowed."""
+    with Device(program, "--ch1", "sine,198242,1") as d:
+        d.settle("*RST", "TIM:SCAL 1e-5", "TIM:MODE FFT", "DISP:FFT:WIND HANN",
+                 "DISP:FFT:AVER OFF")
+        d.scope.write("WAV:SNAP")
+        head = d.scope.block("WAV:SPEC?").partition(b"\n")[0].decode().split(",")
+        width, peak = float(head[3]), float(head[4])
+        check("bin width", width, 9765.625, 0.001)
+        check("Hann peak at 20.3 bins, in bins", (peak - 198242) / width, 0, 0.008)
+        d.no_errors("the spectrum")
+
+
 def connections(program):
     """A program that goes away while SCPI waits for a capture that does
     not come, with input left, does not keep the next one out."""
@@ -207,6 +223,7 @@ def main():
     scope_mode(program)
     time_bases(program)
     generator(program)
+    spectrum(program)
     connections(program)
     print("%d failed" % failed)
     sys.exit(1 if failed else 0)
