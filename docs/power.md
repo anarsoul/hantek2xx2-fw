@@ -139,16 +139,38 @@ steady over ten seconds, as at the end of a charge; that the charge had
 ended was not checked otherwise.
 
 Seen on a device of kind 3 with this firmware, two 18650 cells in
-parallel, on battery for three hours with the backlight at its brightest:
-at `adc = 3156, ref = 1110` the formula of kind 3 gives 3.41 V, 3.31 V
-after the 0.103 V is taken off, while a multimeter on the cells read
-3.56 V. So the formula reads about 0.15 V (4 %) low there, and taking
-0.103 V off makes it worse, not better. One point only: whether the error
-is an offset or a scale (the 800 of kind 3, or a divider not quite 2:3)
-is not known. In the same run, from about 3.55 V by the formula (3.45 V
-shown) down, `adc` stayed at 3156..3158 while `ref` rose from 1058 to
-1110: the 3.3 V supply falls with the battery there (G: its regulator out
-of regulation), and the reading falls only by `ref`.
+parallel, after three to five hours on battery with the backlight at its
+brightest, a multimeter on the cells against the reading printed last
+(which is within 0.02 V of the one at the time):
+
+| `adc` | `ref` | Formula of kind 3 | After 0.103 V off | Multimeter | Formula low by |
+|---|---|---|---|---|---|
+| 3156 | 1110 | 3.411 V | 3.308 V | 3.56 V | 0.149 V |
+| 3151 | 1115 | 3.391 V | 3.288 V | 3.53 V | 0.139 V |
+| 3148 | 1134 | 3.331 V | 3.228 V | 3.48 V | 0.149 V |
+| 3146 | 1147 | 3.291 V | 3.188 V | 3.44 V | 0.149 V |
+| 3146 | 1169 | 3.229 V | 3.126 V | 3.38 V | 0.151 V |
+
+So the formula reads about 0.14..0.15 V (4..4.5 %) low there, and taking
+0.103 V off makes it worse, not better. The points lie within 0.18 V of
+each other: whether the error is an offset or a scale (the 800 of kind 3,
+or a divider not quite 2:3) is not known. It did not grow as the supply
+fell (`ref` from 1110 to 1169). In the same run, from about 3.55 V by the
+formula (3.45 V shown) down, `adc` stayed at 3146..3158 while `ref` rose
+from 1058 to 1169: the 3.3 V supply falls with the battery there (G: its
+regulator out of regulation), and the reading falls almost only by `ref`.
+
+The same run from start to end: taken off USB at the end of a charge
+(`charging = 0`, the cells not measured; the first reading on battery
+3.857 V shown, so about 4.1 V by the table above), with the scope
+capturing CH1 and the backlight at its brightest all the time, the device
+printed `battery empty, power off` 4 h 54 min later, showed the notice
+on the screen, saved its settings and turned off. The last reading
+printed before was 3.106 V shown (`adc = 3143, ref = 1175`), about
+3.36 V on the cells. The scope dropped no capture up to then. A few
+minutes after, turned off, a multimeter read 3.38 V on the cells: with
+the device on they were only about 0.02 V lower, far from the 0.103 V
+the stock firmware takes off.
 
 What the firmware does with the four pins (set up at `0x0801f8a8`):
 
