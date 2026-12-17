@@ -3,7 +3,7 @@
 //! `design/ui.md`.
 //!
 //! The screen has no frame buffer: 64 KB of RAM do not hold one. A strip
-//! is 20 columns of the area of the traces, 8000 bytes.
+//! is 16 columns of the area of the traces, 6400 bytes.
 
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -35,7 +35,7 @@ impl DrawTarget for Strip {
 }
 
 /// Columns of a strip.
-pub const WIDTH: i32 = 20;
+pub const WIDTH: i32 = 16;
 /// Strips of the screen.
 pub const COUNT: i32 = lcd::WIDTH as i32 / WIDTH;
 

@@ -125,10 +125,10 @@ column that is a least and a greatest one.
 
 ## Rendering
 
-- Waveform area in vertical strips of 20 px: 20 × 200 × 2 = 8000 bytes.
+- Waveform area in vertical strips of 16 px: 16 × 200 × 2 = 6400 bytes.
   For each strip: fill the background, draw the grid, the traces, the
   markers and the parts of overlays that fall in it, then send it to the
-  panel with a column/page address window. Two strip buffers (16 KB) so
+  panel with a column/page address window. Two strip buffers (12.5 KB) so
   DMA can send one while the processor draws the next; start with one
   buffer and plain CPU writes, add DMA later.
 - Traces are drawn per column: for each x, a vertical line from the
@@ -243,7 +243,7 @@ the device and what was not, as the rest of the repository does.
   it points.
 - `Enter` on the trigger puts the level half way up the signal; on the
   time base it puts the trigger back in the middle.
-- The strips span x 0..320, 16 of them, so the marks left and right of
+- The strips span x 0..320, 20 of them, so the marks left and right of
   the grid are in the first and the last.
 - The grid is the 300 columns of a trace, x 10..310, with its frame on
   the first and the last of them, and 200 rows, y 16..216: a count of a
