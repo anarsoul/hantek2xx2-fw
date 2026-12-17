@@ -493,6 +493,29 @@ and `Single` after `TRIG:SWE`, in yellow; after `Trig` the label of
 after `Channel` to CH2: the dB/div in the field of CH1, the field of
 the trigger in blue, and `Level 200 mV`. Back in Y-T: `Off` for CH2,
 `/ 1.14 V` and `Source CH1` as before.
+`Auto` with the spectrum (2026-12-16), with the test signal of 1 kHz
+and a 10X probe: from 5 V/div and the top of the grid at -20 dBV, and
+from 50 mV/div and -40 dBV by the key, it set 500 mV/div and 10 dBV,
+which `Enter` sets too, and the spectrum stayed. A capture of both
+channels held while stopped, then `TIM:MODE FFT`: an empty grid, and
+`WAV:SPEC?` answered `-230`, after `WAV:SNAP` too; after `RUN` the
+spectrum of CH1. The noise floor, CH2 with nothing on its input:
+-68.6 dBFS (a full-scale sine of 128 counts being 0) at 10 mV/div and
+-71.7 dBFS at 100 mV/div and 1 V/div with the Hann window, the median
+of the bins, 0.8 and 0.55 counts RMS of noise; a DFT in f64 of the same
+samples gave the same to 0.1 dB, so the ADC's noise is above that of
+the FFT. The scan at 100 ms/div (1 kSa/s), with the test signal of
+100 Hz: before the fix the screen was blank at the start of each scan,
+and with `DISP:FFT:AVER 64` the spectra of the parts were shown, not
+averaged, between the averaged ones. After it the spectrum is shown and
+averaged once a capture, when 1140 to 1390 samples of it had come, and
+not again when it was complete: `averaged` of `WAV:SPEC?` went up by 1
+every 3 s; nine pictures in a row were all averaged. The level of the
+floor between the harmonics changed from capture to capture, from -44
+to -62 dB below the peak, in the samples too: the edges of the square
+wave fall on the samples in some places of a capture, 10 samples a
+period, and its harmonics fold back without an anti-aliasing filter.
+4620 bytes of stack used after that.
 Not seen yet:
 
 - How long a spectrum takes. Seen on a device: 20 ms in all at first,
@@ -503,20 +526,12 @@ Not seen yet:
   make it faster if needed: the largest value of a stage found in the
   butterflies of the stage before and not in a pass of its own, loads of
   the 24-bit values by halfword and byte, radix 4.
-- The noise floor of the ADC, with nothing on the input, against the
-  floor of the FFT, about 90 dB below a full-scale sine.
-- The scan of the spectrum at 100 ms/div and slower.
-- `Auto` with the spectrum, which puts the top of the grid at
-  `fft::top_dbv` of the V/div it found.
-- A capture of both channels held while stopped, then `FFT`: nothing is
-  shown until the next run, and `WAV:SPEC?` answers `-230`.
 - `WAV:SPEC?` (2026-12-16), seen on a 2C72 with the test signal of
   1 kHz: the header (bin width 195.3 Hz at 200 kSa/s, peak 1001.8 Hz,
   2 mV a count at 50 mV/div), a level the same as cursor A on the
   screen (-21.38 dBV against -21.4 dBV), `averaged` 1, counting up to
   64, and `MAX`, `FLAT`, `-221` in Y-T, and 6 ms a reply; zoyi_gui
-  shows it. Not seen: `-230` after a capture of both channels held
-  while stopped, and `WAV:SNAP` before it.
+  shows it.
 
 ## Before the first release
 

@@ -3288,6 +3288,9 @@ async fn auto_set(
 /// those four and the last of the column before, so that the trace is
 /// one line and an edge is drawn however it falls; with a sample every
 /// 40 columns it is that line.
+///
+/// False if the screen is left as it was: a part of a slow acquisition
+/// that has nothing new for the spectrum.
 fn to_trace(
     samples: &mut Memory,
     capture: &Capture,
@@ -3296,10 +3299,9 @@ fn to_trace(
     view: View,
     average: &mut SpectrumAverage,
     shown: Shown,
-) {
+) -> bool {
     if view == View::Fft {
-        to_spectrum(samples, capture, corrections, average, shown);
-        return;
+        return to_spectrum(samples, capture, corrections, average, shown);
     }
     let samples = samples.as_slice();
     let xy = view == View::Xy;
@@ -3390,6 +3392,7 @@ fn to_trace(
             }
         }
     });
+    true
 }
 
 /// How long the last spectrum took, in us, for the console: all of it,
@@ -3409,16 +3412,20 @@ fn counts(sample: i32, correction: Correction) -> i32 {
 }
 
 /// How a capture comes to `to_trace`, for the average of the spectrum.
+/// The acquisition is told by `Fpga::began`, the time of its start.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shown {
-    /// A new capture that is complete: it goes into the average.
-    New,
+    /// A new capture that is complete: it goes into the average, unless
+    /// a part of it went in already.
+    New(Instant),
     /// The capture that is held, shown anew: the average as it is,
     /// unless the settings changed.
     Again,
-    /// A part of a slow acquisition, or the roll: as it is, and not
-    /// into the average.
-    Partial,
+    /// A part of a slow acquisition, or the roll. With the spectrum, the
+    /// first part that has all the samples of the FFT goes into the
+    /// average as the capture would; the others leave the screen as it
+    /// is.
+    Partial(Instant),
 }
 
 /// The average of the spectra of the captures, with the settings it is
@@ -3426,6 +3433,9 @@ enum Shown {
 struct SpectrumAverage {
     bins: fft::Average,
     of: Settings,
+    /// The acquisition a part of which went into the average, see
+    /// `Shown::Partial`.
+    counted: Option<Instant>,
 }
 
 impl SpectrumAverage {
@@ -3433,6 +3443,7 @@ impl SpectrumAverage {
         Self {
             bins: fft::Average::new(),
             of: Settings::START,
+            counted: None,
         }
     }
 
@@ -3452,17 +3463,15 @@ impl SpectrumAverage {
 
     /// Puts into `buf`, the spectrum of a capture with `settings`, what
     /// is to be shown of it: the spectrum averaged with those before,
-    /// which start anew if the settings are others.
-    fn take(&mut self, buf: &mut [u8; fft::BYTES], settings: &Settings, shown: Shown) {
-        if shown == Shown::Partial {
-            return;
-        }
+    /// which start anew if the settings are others. `new` adds it to
+    /// them.
+    fn take(&mut self, buf: &mut [u8; fft::BYTES], settings: &Settings, new: bool) {
         let key = Self::key(settings);
         if key != self.of {
             self.of = key;
             self.bins.clear();
         }
-        if shown == Shown::New || self.bins.count() == 0 {
+        if new || self.bins.count() == 0 {
             match settings.fft_average {
                 fft::MAX_HOLD => self.bins.hold(buf),
                 n => self.bins.add(buf, n),
@@ -3527,14 +3536,19 @@ fn next_average(n: u8) -> u8 {
 /// rate (`fft::division_mhz`), as the trace of a column is drawn: from
 /// where the one before ended to the highest bin in it. With the peak
 /// in the capture. Nothing if both channels are on, whose samples fill
-/// the memory, or if there are not enough of them yet.
+/// the memory, or if the samples about the trigger are not all there.
+///
+/// A part of a slow acquisition is shown, and goes into the average, once
+/// it has those samples, which are then those of the complete capture:
+/// the spectrum is there long before the capture is complete. False, and
+/// the screen as it is, for the parts before and after that.
 fn to_spectrum(
     samples: &mut Memory,
     capture: &Capture,
     corrections: [Correction; 2],
     average: &mut SpectrumAverage,
     shown: Shown,
-) {
+) -> bool {
     let started = Instant::now();
     let mut capture = *capture;
     capture.peak = None;
@@ -3548,22 +3562,36 @@ fn to_spectrum(
         (usize::from(capture.valid.0), usize::from(capture.valid.1)),
         settings.pre() as i32 + i32::from(capture.crossing),
     );
+    // The samples of the FFT, where they are in the complete capture.
+    let first = (trigger.max(0) as usize)
+        .saturating_sub(fft::POINTS / 2)
+        .min(DEPTH - fft::POINTS);
+    let there = valid.0 <= first && first + fft::POINTS <= valid.1;
+    let new = match shown {
+        Shown::Partial(began) => {
+            if !there || average.counted == Some(began) {
+                return false;
+            }
+            average.counted = Some(began);
+            true
+        }
+        // Not again, if a part of it went in.
+        Shown::New(began) => average.counted.take() != Some(began),
+        Shown::Again => false,
+    };
     let (samples, buf) = samples.spectrum_parts();
     let done = ch.and_then(|ch| {
         let layout = settings.layout(ch)?;
-        if valid.1 < valid.0 + fft::POINTS {
+        if !there {
             return None;
         }
-        let first = (trigger.max(0) as usize)
-            .saturating_sub(fft::POINTS / 2)
-            .clamp(valid.0, valid.1 - fft::POINTS);
         let correction = corrections[ch];
         let begun = Instant::now();
         fft::spectrum(buf, settings.fft_window, |n| {
             counts(raw(samples, layout, correction, first + n), correction)
         });
         FFT_US.store(begun.elapsed().as_micros() as u32, Ordering::Relaxed);
-        average.take(buf, &settings, shown);
+        average.take(buf, &settings, new);
         Some((ch, &*buf))
     });
     SCREEN.lock(|screen| {
@@ -3642,6 +3670,7 @@ fn to_spectrum(
         screen.capture = Some((number, capture));
     });
     SPECTRUM_US.store(started.elapsed().as_micros() as u32, Ordering::Relaxed);
+    true
 }
 
 /// The letter and the digit of the model, `C` and `7` of `2C72`: D with
@@ -4675,7 +4704,7 @@ pub async fn task(pins: Pins) {
                             fpga.settings.position,
                             fpga.settings.view,
                             &mut average,
-                            Shown::Partial,
+                            Shown::Partial(fpga.began),
                         );
                         let _ = EVENTS.try_send(Event::Capture);
                     }
@@ -4721,6 +4750,8 @@ pub async fn task(pins: Pins) {
                     State::Auto
                 };
             } else if complete {
+                // Before the next start.
+                let began = fpga.began;
                 let capture = fpga.capture(&mut samples);
                 held = capture;
                 sequence = sequence.wrapping_add(u32::from(capture.is_some()));
@@ -4767,7 +4798,7 @@ pub async fn task(pins: Pins) {
                             fpga.settings.position,
                             fpga.settings.view,
                             &mut average,
-                            Shown::New,
+                            Shown::New(began),
                         );
                         if done {
                             EVENTS.send(Event::Capture).await;
@@ -4797,16 +4828,17 @@ pub async fn task(pins: Pins) {
                         } else {
                             State::Auto
                         };
-                        if !remote {
-                            to_trace(
+                        if !remote
+                            && to_trace(
                                 &mut samples,
                                 &capture,
                                 [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                                 fpga.settings.position,
                                 fpga.settings.view,
                                 &mut average,
-                                Shown::Partial,
-                            );
+                                Shown::Partial(fpga.began),
+                            )
+                        {
                             let _ = EVENTS.try_send(Event::Capture);
                         }
                     }
