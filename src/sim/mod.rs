@@ -10,6 +10,7 @@
 pub mod files;
 pub mod fpga;
 pub mod signal;
+pub mod websocket;
 #[cfg(feature = "window")]
 mod window;
 
@@ -32,10 +33,14 @@ const USAGE: &str = "Usage: hantek2xx2-sim [OPTIONS]
        cargo sim -- [OPTIONS]
 
 The firmware as a virtual device on the computer: the screen and the keys
-in a window, and SCPI commands on a TCP port.
+in a window, and SCPI commands on a TCP port, which is a WebSocket too.
 
 Options:
   --listen ADDRESS    address and port to listen on. Default: 127.0.0.1:5025
+  --origin URL        let web pages from URL connect, as https://example.com,
+                      or null for a page from a file. Can be given more
+                      than once. Pages from this computer and from
+                      https://fyfar.github.io can always connect
   --ch1 SIGNAL        signal at the CH1 input. Default: square,1000,2,1
   --ch2 SIGNAL        signal at the CH2 input. Default: out
                       SIGNAL is one of:
@@ -67,6 +72,8 @@ Try it with: tools/scpi.py -p socket://127.0.0.1:5025 '*IDN?'";
 
 pub struct Options {
     pub listen: String,
+    /// Of web pages, besides those that `websocket.rs` knows.
+    pub origins: Vec<String>,
     pub generator: bool,
     pub files: Files,
     /// The signals of `--ch1` and `--ch2`.
@@ -141,6 +148,7 @@ fn parse(
 ) -> Result<Options, Result<String, String>> {
     let mut options = Options {
         listen: "127.0.0.1:5025".into(),
+        origins: Vec::new(),
         generator: true,
         files: Files::default(),
         signals: [None; 2],
@@ -156,6 +164,7 @@ fn parse(
         };
         match argument.as_str() {
             "--listen" => options.listen = value()?,
+            "--origin" => options.origins.push(value()?),
             "--ch1" => options.signals[0] = Some(value()?.parse().map_err(Err)?),
             "--ch2" => options.signals[1] = Some(value()?.parse().map_err(Err)?),
             "--no-generator" => options.generator = false,

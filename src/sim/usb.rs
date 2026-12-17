@@ -1,14 +1,14 @@
 //! The serial port of the virtual device: a TCP port. A connection is a
 //! session of `port.rs`, as a program that opens the port of the scope;
 //! one at a time, the next one waits. The bytes are those of the CDC ACM
-//! port.
+//! port. A web browser gets them through a WebSocket, see `websocket.rs`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::Mutex;
 use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration as StdDuration;
 
@@ -22,12 +22,16 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use crate::calibration::Serial;
 use crate::port::{self, BLOCK, BLOCK_SENT, LOG, REPLIES, REPLY_PATIENCE};
 use crate::println;
+use crate::sim::options;
+use crate::sim::websocket::{self, Received};
 
 /// Bytes passed on at once, as a packet of USB.
 const PACKET: usize = 64;
 /// How long a program that closed its side still gets replies, as `nc`
 /// with a pipe at its input: its commands are answered.
 const LINGER: StdDuration = StdDuration::from_millis(100);
+/// How long an answer to a ping or a close waits for the thread that writes.
+const WRITER_PATIENCE: Duration = Duration::from_millis(100);
 /// As in `src/usb.rs`.
 const IDENTITY_TIMEOUT: Duration = Duration::from_secs(5);
 const FULL: Duration = Duration::from_millis(1);
@@ -77,14 +81,58 @@ fn tell(mut event: Event) {
     }
 }
 
+/// The next bytes of the program, or none when it closed the connection.
+/// `to` is the same connection, with the lock of the thread that writes.
+fn receive(stream: &mut TcpStream, web: bool, to: &Mutex<TcpStream>) -> Option<Vec<u8>> {
+    if !web {
+        let mut bytes = [0; PACKET];
+        let n = stream.read(&mut bytes).ok()?;
+        return (n > 0).then(|| bytes[..n].to_vec());
+    }
+    // Not sent if the other thread does not stop writing: it may hang on a
+    // browser that does not read, and the end of the connection is to be
+    // seen then too.
+    let send = |frame: Vec<u8>| {
+        let end = Instant::now() + WRITER_PATIENCE;
+        loop {
+            if let Ok(mut to) = to.try_lock() {
+                let _ = to.write_all(&frame);
+                return;
+            }
+            if Instant::now() >= end {
+                return;
+            }
+            thread::sleep(StdDuration::from_millis(1));
+        }
+    };
+    loop {
+        match websocket::receive(stream).ok()? {
+            Received::Bytes(bytes) if !bytes.is_empty() => return Some(bytes),
+            Received::Answer(frame) => send(frame),
+            Received::Close(frame) => {
+                send(frame);
+                return None;
+            }
+            Received::Bytes(_) | Received::Nothing => {}
+        }
+    }
+}
+
 /// Serves one connection to its end.
-fn serve(mut stream: TcpStream, connection: u32) -> std::io::Result<()> {
+fn serve(mut stream: TcpStream, connection: u32) -> io::Result<()> {
     stream.set_nodelay(true)?;
-    let mut to = stream.try_clone()?;
+    let web = websocket::accept(&mut stream, &options().origins)?;
+    let to = Arc::new(Mutex::new(stream.try_clone()?));
+    let writes = to.clone();
     let (sender, replies) = mpsc::sync_channel::<Vec<u8>>(64);
     let writer = thread::spawn(move || {
         for bytes in replies {
-            if to.write_all(&bytes).is_err() {
+            let bytes = if web {
+                websocket::message(&bytes)
+            } else {
+                bytes
+            };
+            if writes.lock().unwrap().write_all(&bytes).is_err() {
                 break;
             }
         }
@@ -97,15 +145,20 @@ fn serve(mut stream: TcpStream, connection: u32) -> std::io::Result<()> {
     });
     // Until `done` is dropped: no input comes before its connection.
     let _ = opened.recv();
-    let mut bytes = [0; PACKET];
-    while let Ok(n @ 1..) = stream.read(&mut bytes) {
-        INPUT
-            .lock()
-            .unwrap()
-            .push_back((connection, bytes[..n].to_vec()));
+    // A browser can connect first and send a request later, which is not
+    // looked at by `accept` then.
+    let late = !web && websocket::is_request(&stream, None).unwrap_or(false);
+    if late {
+        eprintln!("port: a late request of a web browser was refused");
+    }
+    while !late && let Some(bytes) = receive(&mut stream, web, &to) {
+        INPUT.lock().unwrap().push_back((connection, bytes));
         INPUT_ADDED.signal(());
     }
-    thread::sleep(LINGER);
+    // A browser closes both sides.
+    if !web {
+        thread::sleep(LINGER);
+    }
     tell(Event::Closed);
     // The writer may hang on a program that does not read.
     let _ = stream.shutdown(Shutdown::Both);

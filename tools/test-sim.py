@@ -9,8 +9,11 @@ PROGRAM is the one cargo built, if it is not given. Takes about 20 s.
 Needs pyserial. The exit status is 1 if a check failed.
 """
 
+import base64
+import hashlib
 import os
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -217,6 +220,105 @@ def connections(program):
             d.scope.port.close()
 
 
+class WebSocket:
+    """The same port as a web page uses it."""
+
+    def __init__(self, origin):
+        host, port = ADDRESS.split(":")
+        self.socket = socket.create_connection((host, int(port)), 10)
+        self.stream = self.socket.makefile("rb")
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.socket.sendall((
+            "GET /scpi HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Origin: %s\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\n\r\n"
+            % (ADDRESS, origin, key)).encode())
+        self.status = int(self.stream.readline().split()[1])
+        headers = iter(lambda: self.stream.readline().strip(), b"")
+        headers = dict(line.split(b": ", 1) for line in headers)
+        digest = hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        self.accepted = headers.get(b"Sec-WebSocket-Accept") == base64.b64encode(digest)
+
+    def close(self):
+        # The socket stays open as long as the stream is.
+        self.stream.close()
+        self.socket.close()
+
+    def send(self, opcode, data):
+        mask = os.urandom(4)
+        self.socket.sendall(bytes([0x80 | opcode, 0x80 | len(data)]) + mask
+                            + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def receive(self):
+        opcode, size = self.stream.read(2)
+        if size == 126:
+            size, = struct.unpack(">H", self.stream.read(2))
+        elif size == 127:
+            size, = struct.unpack(">Q", self.stream.read(8))
+        return opcode & 15, self.stream.read(size)
+
+    def read(self, size):
+        data = b""
+        while len(data) < size:
+            data += self.receive()[1]
+        return data
+
+
+def post(wait):
+    """What a page gets that sends a command without a WebSocket, as it
+    can to any address. `wait` is the time from the connection to it."""
+    host, port = ADDRESS.split(":")
+    reply = b""
+    with socket.create_connection((host, int(port)), 5) as s:
+        time.sleep(wait)
+        s.sendall(b"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://example.org\r\n"
+                  b"Content-Type: text/plain\r\nContent-Length: 6\r\n\r\n*IDN?\n")
+        try:
+            while data := s.recv(4096):
+                reply += data
+        except ConnectionResetError:
+            pass
+        except TimeoutError:
+            reply += b"not closed"
+    return reply
+
+
+def web_pages(program):
+    with Device(program, "--origin", "https://example.com") as d:
+        d.scope.port.close()
+        for origin, status in (("http://localhost:5173", 101), ("https://fyfar.github.io", 101),
+                               ("https://example.com", 101), ("https://example.org", 403),
+                               ("null", 403)):
+            web = WebSocket(origin)
+            check("page from " + origin, (web.status, web.accepted), (status, status == 101))
+            web.close()
+
+        reply = post(0)
+        check("POST from a page", (reply[:13], b"2D72" in reply), (b"HTTP/1.1 426 ", False))
+        reply = post(0.5)
+        check("late POST from a page", b"2D72" in reply or b"not closed" in reply, False)
+
+        web = WebSocket("http://localhost:5173")
+        # A line in two messages, as the bytes may be divided anywhere.
+        web.send(2, b"*ID")
+        web.send(2, b"N?\n")
+        reply = b""
+        while not reply.endswith(b"\n"):
+            reply += web.receive()[1]
+        check("*IDN? from a page", reply.split(b",")[0], b"hantek2xx2-fw")
+        web.send(9, b"ping")
+        check("ping", web.receive(), (10, b"ping"))
+        web.send(2, b"DISP:DATA?\n")
+        size = 320 * 240 * 2 + 66
+        picture = web.read(11 + size + 1)
+        check("picture for a page", (picture[:13], len(picture)), (b"#9%09dBM" % size, 11 + size + 1))
+        web.send(8, struct.pack(">H", 1000))
+        check("close", web.receive(), (8, struct.pack(">H", 1000)))
+        web.close()
+
+        d.scope = scpi.Scope("socket://" + ADDRESS, 5)
+        check("a program after a page", d.scope.query("*IDN?").split(",")[0], "hantek2xx2-fw")
+
+
 def main():
     program = sys.argv[1] if len(sys.argv) > 1 else find_program()
     help_text(program)
@@ -225,6 +327,7 @@ def main():
     generator(program)
     spectrum(program)
     connections(program)
+    web_pages(program)
     print("%d failed" % failed)
     sys.exit(1 if failed else 0)
 

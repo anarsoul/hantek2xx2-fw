@@ -336,6 +336,7 @@ Options follow the name of the program, or `--` after `cargo sim`:
 | `--no-flash` | Start with the default settings and signals, and do not save them. |
 | `--headless` | Run without a window. Press Ctrl-C to end the program. Without `--flash`, the program starts with the default settings and saves nothing. With `--flash`, it reads the settings from the file, but saves only the zero calibration. |
 | `--listen ADDRESS` | Set the address and port for the remote control. The default is `127.0.0.1:5025`. |
+| `--origin URL` | Let web pages from this address connect, for example `https://example.com`, or `null` for a page opened from a file. Give the option once for each address. |
 | `--quiet` | Do not print the debug output of the firmware. |
 | `--help` | List all options. |
 
@@ -371,6 +372,13 @@ instead of USB. One program can be connected at a time.
 
 For a program that connects to a network address, such as hantek2xx2-gui,
 use `127.0.0.1:5025`.
+
+A web page can connect too: the same port is a WebSocket,
+`ws://127.0.0.1:5025`. Its messages have the bytes of the serial port. The
+virtual scope accepts pages from a server on the same computer
+(`http://localhost`) and from `https://fyfar.github.io`, where OpenOSC Panel
+is. Allow others with `--origin`. The browser may ask whether the page may
+access devices on the local network: allow it.
 
 ### Limits
 
