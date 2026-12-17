@@ -172,6 +172,37 @@ minutes after, turned off, a multimeter read 3.38 V on the cells: with
 the device on they were only about 0.02 V lower, far from the 0.103 V
 the stock firmware takes off.
 
+Charged after that from USB, on the same device, with the device on and
+nothing taken off (external power):
+
+| `adc` | `ref` | Formula of kind 3 | Multimeter | Formula high by |
+|---|---|---|---|---|
+| 3086 | 1060 | 3.493 V | 3.44 V | 0.053 V |
+| 3117 | 1059 | 3.532 V | 3.47 V | 0.062 V |
+
+So charging, the formula reads about 0.05..0.06 V high; on battery, at
+nearly the same voltage, about 0.15 V low. The input of the ADC is then
+not the cells themselves: G, something between them and the divider
+(protection, a switch, a shunt, wires) drops about 0.1 V either way
+with the current through it. One correction for both cannot be right,
+and taking the 0.103 V off on battery, as the stock firmware does, goes
+the wrong way for this device. The charge was slow with the device on:
+the cells rose by 0.03 V in 55 minutes at about 3.45 V, and by about
+0.08 V in 2 h 45 min (source of the USB power not noted). G: the device
+takes nearly all the charger gives. The 4 h 54 min on battery above, if
+the cells hold 5..7 Ah together (not measured), means about 1..1.4 A
+drawn on average; a charger of about 1 A then leaves little for the
+cells. Not measured: a USB meter between the charger and the device,
+with the device on and off, would tell.
+
+The first reading after each start, a second before the next, was far
+higher, seen at all 12 starts while charging: 3.717..3.775 V by the
+formula (`adc` 3284..3335) against 3.468..3.532 V (`adc` 3067..3117)
+a second later, `ref` the same. The cells were at 3.44..3.47 V by the
+multimeter then, so the first reading is not their voltage. Why was not
+found out. The device turns off only after 5 readings in a row below
+`EMPTY_MV`, so one such reading does not turn it off, nor keep it on.
+
 What the firmware does with the four pins (set up at `0x0801f8a8`):
 
 - PC1, input: external power is there. Read every pass (`0x0801f95c`)
