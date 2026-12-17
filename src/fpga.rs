@@ -1500,6 +1500,9 @@ pub struct Status {
     pub sequence: u32,
     /// There is a capture to read with `Remote::Waveform`.
     pub held: bool,
+    /// The number of the capture that went into the spectrum last, of
+    /// those of `sequence`: `Remote::Spectrum` sends the average of it.
+    pub spectrum: u32,
 }
 
 static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::new(Status {
@@ -1510,6 +1513,7 @@ static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::n
     interleave: [None; 2],
     sequence: 0,
     held: false,
+    spectrum: 0,
 }));
 
 /// As of the last pass of the task, and of the last `ANSWER`.
@@ -3301,7 +3305,7 @@ fn to_trace(
     shown: Shown,
 ) -> bool {
     if view == View::Fft {
-        return to_spectrum(samples, capture, corrections, average, shown);
+        return to_spectrum(samples, capture, corrections, average, shown, true);
     }
     let samples = samples.as_slice();
     let xy = view == View::Xy;
@@ -3412,20 +3416,32 @@ fn counts(sample: i32, correction: Correction) -> i32 {
 }
 
 /// How a capture comes to `to_trace`, for the average of the spectrum.
-/// The acquisition is told by `Fpga::began`, the time of its start.
+/// The acquisition is told by `Fpga::began`, the time of its start; the
+/// capture by its number, `Status::sequence`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shown {
     /// A new capture that is complete: it goes into the average, unless
     /// a part of it went in already.
-    New(Instant),
+    New(Instant, u32),
     /// The capture that is held, shown anew: the average as it is,
     /// unless the settings changed.
-    Again,
+    Again(u32),
     /// A part of a slow acquisition, or the roll. With the spectrum, the
     /// first part that has all the samples of the FFT goes into the
     /// average as the capture would; the others leave the screen as it
     /// is.
-    Partial(Instant),
+    Partial(Instant, u32),
+}
+
+impl Shown {
+    /// The number of the capture.
+    fn sequence(self) -> u32 {
+        match self {
+            Shown::New(_, sequence) | Shown::Again(sequence) | Shown::Partial(_, sequence) => {
+                sequence
+            }
+        }
+    }
 }
 
 /// The average of the spectra of the captures, with the settings it is
@@ -3436,6 +3452,8 @@ struct SpectrumAverage {
     /// The acquisition a part of which went into the average, see
     /// `Shown::Partial`.
     counted: Option<Instant>,
+    /// The number of the capture that went in last, `Status::sequence`.
+    sequence: u32,
 }
 
 impl SpectrumAverage {
@@ -3444,6 +3462,7 @@ impl SpectrumAverage {
             bins: fft::Average::new(),
             of: Settings::START,
             counted: None,
+            sequence: 0,
         }
     }
 
@@ -3464,14 +3483,15 @@ impl SpectrumAverage {
     /// Puts into `buf`, the spectrum of a capture with `settings`, what
     /// is to be shown of it: the spectrum averaged with those before,
     /// which start anew if the settings are others. `new` adds it to
-    /// them.
-    fn take(&mut self, buf: &mut [u8; fft::BYTES], settings: &Settings, new: bool) {
+    /// them; `sequence` is the number of the capture.
+    fn take(&mut self, buf: &mut [u8; fft::BYTES], settings: &Settings, new: bool, sequence: u32) {
         let key = Self::key(settings);
         if key != self.of {
             self.of = key;
             self.bins.clear();
         }
         if new || self.bins.count() == 0 {
+            self.sequence = sequence;
             match settings.fft_average {
                 fft::MAX_HOLD => self.bins.hold(buf),
                 n => self.bins.add(buf, n),
@@ -3484,11 +3504,11 @@ impl SpectrumAverage {
 
 impl SpectrumAverage {
     /// Copies the levels of the spectrum that is shown into `WAVEFORM`
-    /// for the remote control, with the settings they are of; `sequence`
-    /// is that of the capture held. Refused if `settings`, those of now,
-    /// do not show the spectrum, and with `NoData` before the first of
-    /// them: one of other settings is not shown any more.
-    fn to_waveform(&self, settings: &Settings, sequence: u32) -> Result<(), Refused> {
+    /// for the remote control, with the settings they are of and the
+    /// number of the capture that went in last. Refused if `settings`,
+    /// those of now, do not show the spectrum, and with `NoData` before
+    /// the first of them: one of other settings is not shown any more.
+    fn to_waveform(&self, settings: &Settings) -> Result<(), Refused> {
         if !settings.fft() {
             return Err(Refused::Conflict);
         }
@@ -3508,7 +3528,7 @@ impl SpectrumAverage {
         }
         waveform.points = fft::BINS;
         waveform.settings = self.of;
-        waveform.sequence = sequence;
+        waveform.sequence = self.sequence;
         waveform.trigger = 0;
         waveform.spectra = match self.of.fft_average {
             fft::MAX_HOLD => fft::MAX_HOLD,
@@ -3542,12 +3562,16 @@ fn next_average(n: u8) -> u8 {
 /// it has those samples, which are then those of the complete capture:
 /// the spectrum is there long before the capture is complete. False, and
 /// the screen as it is, for the parts before and after that.
+///
+/// Without `draw`, in the remote mode, only the average is made, for
+/// `WAV:SPEC?`, and the screen is left as it is.
 fn to_spectrum(
     samples: &mut Memory,
     capture: &Capture,
     corrections: [Correction; 2],
     average: &mut SpectrumAverage,
     shown: Shown,
+    draw: bool,
 ) -> bool {
     let started = Instant::now();
     let mut capture = *capture;
@@ -3568,7 +3592,7 @@ fn to_spectrum(
         .min(DEPTH - fft::POINTS);
     let there = valid.0 <= first && first + fft::POINTS <= valid.1;
     let new = match shown {
-        Shown::Partial(began) => {
+        Shown::Partial(began, _) => {
             if !there || average.counted == Some(began) {
                 return false;
             }
@@ -3576,8 +3600,8 @@ fn to_spectrum(
             true
         }
         // Not again, if a part of it went in.
-        Shown::New(began) => average.counted.take() != Some(began),
-        Shown::Again => false,
+        Shown::New(began, _) => average.counted.take() != Some(began),
+        Shown::Again(_) => false,
     };
     let (samples, buf) = samples.spectrum_parts();
     let done = ch.and_then(|ch| {
@@ -3591,9 +3615,13 @@ fn to_spectrum(
             counts(raw(samples, layout, correction, first + n), correction)
         });
         FFT_US.store(begun.elapsed().as_micros() as u32, Ordering::Relaxed);
-        average.take(buf, &settings, new);
+        average.take(buf, &settings, new, shown.sequence());
         Some((ch, &*buf))
     });
+    if !draw {
+        SPECTRUM_US.store(started.elapsed().as_micros() as u32, Ordering::Relaxed);
+        return false;
+    }
     SCREEN.lock(|screen| {
         let screen = &mut *screen.borrow_mut();
         let picture = &mut screen.picture;
@@ -4154,7 +4182,7 @@ pub async fn task(pins: Pins) {
                         Remote::Waveform { channel, raw } => {
                             fpga.waveform(&samples, held.as_ref(), sequence, channel, raw)
                         }
-                        Remote::Spectrum => average.to_waveform(&old, sequence),
+                        Remote::Spectrum => average.to_waveform(&old),
                         Remote::Lease(on) => {
                             leased = on.then(Instant::now);
                             Ok(())
@@ -4262,7 +4290,7 @@ pub async fn task(pins: Pins) {
                                 new.position,
                                 new.view,
                                 &mut average,
-                                Shown::Again,
+                                Shown::Again(sequence),
                             );
                             EVENTS.send(Event::Capture).await;
                         }
@@ -4276,6 +4304,7 @@ pub async fn task(pins: Pins) {
                             interleave: fpga.interleave_trim,
                             sequence,
                             held: held.is_some(),
+                            spectrum: average.sequence,
                         })
                     });
                     if answer {
@@ -4529,7 +4558,7 @@ pub async fn task(pins: Pins) {
                             new,
                             fpga.settings.view,
                             &mut average,
-                            Shown::Again,
+                            Shown::Again(sequence),
                         );
                         EVENTS.send(Event::Capture).await;
                     }
@@ -4602,7 +4631,7 @@ pub async fn task(pins: Pins) {
                             new.position,
                             new.view,
                             &mut average,
-                            Shown::Again,
+                            Shown::Again(sequence),
                         );
                         EVENTS.send(Event::Capture).await;
                     }
@@ -4704,9 +4733,19 @@ pub async fn task(pins: Pins) {
                             fpga.settings.position,
                             fpga.settings.view,
                             &mut average,
-                            Shown::Partial(fpga.began),
+                            Shown::Partial(fpga.began, sequence),
                         );
                         let _ = EVENTS.try_send(Event::Capture);
+                    } else if fpga.settings.view == View::Fft {
+                        // Not drawn, but `WAV:SPEC?` has it.
+                        to_spectrum(
+                            &mut samples,
+                            &capture,
+                            [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
+                            &mut average,
+                            Shown::Partial(fpga.began, sequence),
+                            false,
+                        );
                     }
                 }
             }
@@ -4798,7 +4837,7 @@ pub async fn task(pins: Pins) {
                             fpga.settings.position,
                             fpga.settings.view,
                             &mut average,
-                            Shown::New(began),
+                            Shown::New(began, sequence),
                         );
                         if done {
                             EVENTS.send(Event::Capture).await;
@@ -4806,6 +4845,22 @@ pub async fn task(pins: Pins) {
                             // The screen can do without one if it is busy.
                             let _ = EVENTS.try_send(Event::Capture);
                         }
+                    } else if remote
+                        && fpga.settings.view == View::Fft
+                        && (done || shown.elapsed() >= SCREEN_PERIOD)
+                    {
+                        // Not drawn, but `WAV:SPEC?` has it: as often
+                        // as the screen would, not with every capture
+                        // that is read.
+                        shown = Instant::now();
+                        to_spectrum(
+                            &mut samples,
+                            &capture,
+                            [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
+                            &mut average,
+                            Shown::New(began, sequence),
+                            false,
+                        );
                     }
                 }
             } else {
@@ -4836,10 +4891,20 @@ pub async fn task(pins: Pins) {
                                 fpga.settings.position,
                                 fpga.settings.view,
                                 &mut average,
-                                Shown::Partial(fpga.began),
+                                Shown::Partial(fpga.began, sequence),
                             )
                         {
                             let _ = EVENTS.try_send(Event::Capture);
+                        } else if remote && fpga.settings.view == View::Fft {
+                            // As in the roll above.
+                            to_spectrum(
+                                &mut samples,
+                                &capture,
+                                [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
+                                &mut average,
+                                Shown::Partial(fpga.began, sequence),
+                                false,
+                            );
                         }
                     }
                 }
@@ -4857,6 +4922,7 @@ pub async fn task(pins: Pins) {
                 interleave: fpga.interleave_trim,
                 sequence,
                 held: held.is_some(),
+                spectrum: average.sequence,
             })
         });
 

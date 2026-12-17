@@ -532,6 +532,16 @@ Not seen yet:
   screen (-21.38 dBV against -21.4 dBV), `averaged` 1, counting up to
   64, and `MAX`, `FLAT`, `-221` in Y-T, and 6 ms a reply; zoyi_gui
   shows it.
+- `WAV:SPEC?` in the remote mode (2026-12-16), seen on a 2C72 with
+  the test signal at 1 ms/div: before the fix the spectrum stayed as it
+  was at `SYST:REM ON` (zoyi_gui); after it, with `DISP:FFT:AVER OFF`,
+  6 replies of 6 differed, with and without `SYST:REM`, `averaged`
+  counted up to 16 with `16`, and `WAV:SNAP` then `WAV:SPEC?` took 47
+  to 53 ms. `WAV:FRAM?` of one channel in the remote mode, FFT against
+  Y-T: 22.2 against 22.8 frames a second at 1 ms/div, 38.6 against 50.0
+  at 10 us/div. Not seen: that the spectrum after `WAV:SNAP` is of a
+  newer capture (its number is not sent), and the scan and the roll in
+  the remote mode.
 
 ## Before the first release
 

@@ -130,7 +130,7 @@ a key is what a query answers afterwards.
 | `*OPC?` | Wait for a single sweep to finish, then answer `1`. If the program sends anything while the scope waits, the wait ends and the answer is `0`; what was sent is executed after that. |
 | `*OPC`, `*WAI` | Wait for a single sweep to finish. `*OPC` then sets 1 in the event register. |
 | `SYST:LOG ON\|OFF` | Send the debug console output to the port too. It is off after power-on. Its lines are mixed with the replies. The query answers `1` or `0`. |
-| `SYST:REM ON\|OFF` | Turn the remote mode on or off. In the remote mode the scope does not draw the traces and shows `Remote control is active.`, so that a program can read captures faster with `WAV:FRAM?`: see "Frames". The keys of the front panel are locked while a program has the port open, except the power key; `SYST:KEY` works. The remote mode ends with `SYST:REM OFF`, with `*RST`, when the program closes the port, and when the USB cable is disconnected. If no program has the port open, any key ends it, and does nothing else. It is off after power-on. The query answers `1` or `0`. |
+| `SYST:REM ON\|OFF` | Turn the remote mode on or off. In the remote mode the scope does not draw the traces and shows `Remote control is active.`, so that a program can read captures faster with `WAV:FRAM?`: see "Frames". With `TIM:MODE FFT` the spectrum is still made for `WAV:SPEC?`. The keys of the front panel are locked while a program has the port open, except the power key; `SYST:KEY` works. The remote mode ends with `SYST:REM OFF`, with `*RST`, when the program closes the port, and when the USB cable is disconnected. If no program has the port open, any key ends it, and does nothing else. It is off after power-on. The query answers `1` or `0`. |
 | `SYST:KEY <key>[,<ms>]` | Press a key of the front panel and release it after the given time, 0 ms to 10000 ms; at once without a time. `SYST:KEY F1,1200` holds `F1` for 1.2 s. An unknown key gives `-224`. |
 | `DISP:DATA?` | The screen as a block: `#9`, the number of bytes as 9 digits, a BMP file, LF. |
 | `DISP:BRIG <percent>` | Backlight brightness, 10 to 100 in steps of 10. Another value from 5 on is rounded to the nearest step; a value below 5 or above 100 gives `-222`. |
@@ -326,9 +326,9 @@ to the nearest 1/25 of a division.
 | `WAV:RAW?` | The points as `WAV:DATA?` gives them, but as the ADC gave them: without the gain correction and without the correction of the interleaved sampling. `WAV:PRE?` does not describe these bytes. `WAV:POIN` has no effect on it. For examining the ADC. |
 | `WAV:FRAM?` | All channels that are on, of one capture, as one block. See "Frames" below. |
 | `WAV:ENV? [<buckets>]` | The minimum and the maximum of every part of the whole capture, for an overview. See "Fewer points" below. |
-| `WAV:SPEC?` | The spectrum that the screen shows (`TIM:MODE FFT`), as a block. See "Spectrum" below. |
+| `WAV:SPEC?` | The spectrum that the screen shows (`TIM:MODE FFT`), also in the remote mode, as a block. See "Spectrum" below. |
 | `WAV:SEQ?` | The number of the capture that the scope holds. It counts up with every capture that is read. |
-| `WAV:SNAP` | Have the next query use a capture that is newer than this command. `WAV:SNAP` itself does not wait. The next `WAV:PRE?`, `WAV:DATA?`, `WAV:RAW?`, `WAV:FRAM?`, `WAV:ENV?`, `WAV:SPEC?`, `WAV:SEQ?`, `WAV:MEAS?` or `MEAS:ITEM?` waits for that capture as `WAV:FRAM?` does, see "Frames". While the scope is stopped there is no wait. |
+| `WAV:SNAP` | Have the next query use a capture that is newer than this command. `WAV:SNAP` itself does not wait. The next `WAV:PRE?`, `WAV:DATA?`, `WAV:RAW?`, `WAV:FRAM?`, `WAV:ENV?`, `WAV:SPEC?`, `WAV:SEQ?`, `WAV:MEAS?` or `MEAS:ITEM?` waits for that capture as `WAV:FRAM?` does, see "Frames"; `WAV:SPEC?` waits for a spectrum of such a capture. While the scope is stopped there is no wait. |
 
 In the preamble, format is always 0, count is 1, and type is 0 if every
 point is one byte. The other types are in "Fewer points". These types are
@@ -476,7 +476,14 @@ the remote mode.
 ### Spectrum
 
 `WAV:SPEC?` sends the spectrum that the screen shows, with its window
-and with the averaging or max hold, in the format of OpenOSC. The reply
+and with the averaging or max hold, in the format of OpenOSC. In the
+remote mode (`SYST:REM ON`) the screen does not draw it, but the
+spectrum is made as often as the screen would show it: from a capture
+at most every 33 ms. After `WAV:SNAP`, `WAV:SPEC?` waits for a spectrum
+of a capture that is newer than the `WAV:SNAP`. The spectrum takes time of
+the processor: with it, `WAV:FRAM?` of one channel in the remote mode
+gives 39 frames a second at 10 us/div, against 50 in Y-T (seen on a
+2C72). The reply
 is a block: `#9`, the number of bytes as 9 digits, the bytes, LF. The
 bytes are a line of text and then 512 numbers:
 

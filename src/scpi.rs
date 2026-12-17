@@ -1051,6 +1051,35 @@ impl Scpi {
         }
     }
 
+    /// After a `WAV:SNAP` when there was the capture numbered `snap`:
+    /// waits for a spectrum of a capture after it, as `fresh` waits for
+    /// the capture. Not every capture that is read makes a spectrum: in
+    /// the remote mode the scope reads them all and makes a spectrum at
+    /// most every 33 ms. Without the spectrum on, or with the scope
+    /// stopped, there is nothing to wait for: `Remote::Spectrum` answers.
+    async fn fresh_spectrum(snap: Option<u32>) -> Result<(), i16> {
+        let Some(snap) = snap else {
+            return Ok(());
+        };
+        let session = usb::session();
+        let began = Instant::now();
+        loop {
+            let status = fpga::status();
+            // After `snap`, which the numbers pass on wrapping.
+            if status.spectrum.wrapping_sub(snap) as i32 > 0
+                || !status.running
+                || !status.settings.fft()
+            {
+                return Ok(());
+            }
+            let patience = FRESH_PATIENCE + status.settings.capture_time();
+            if began.elapsed() >= patience || usb::session() != session {
+                return Err(NO_DATA);
+            }
+            Timer::after(FRESH_PERIOD).await;
+        }
+    }
+
     /// Waits for a capture that was not sent yet and sends it, see
     /// `frame`. A capture that went while its channels were read is not
     /// sent: another is waited for, `FRAME_TRIES` times at the most.
@@ -1918,7 +1947,9 @@ impl Scpi {
                 self.next_frame(Some(buckets)).await?;
             }
             (Cmd::Spectrum, true) => {
+                let snap = self.snapped;
                 self.snapped().await?;
+                Self::fresh_spectrum(snap).await?;
                 remote(Remote::Spectrum).await?;
                 let spectrum = fpga::WAVEFORM.lock().await;
                 self.send_spectrum(&spectrum).await;
