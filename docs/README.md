@@ -221,7 +221,7 @@ they are after reset, floating inputs. "C" and "G" as above.
 | PD12, PD13 | Output | Key matrix, rows 1 and 0. | C |
 | PE0 | Output | Serial data of the multimeter's shift registers. | C |
 | PE1 | Output, high | Set first thing: keeps the supply of the board on. | G |
-| PE3, PE5 | Output | The two LEDs: PE5 on while running, PE3 on while stopped. | C, G which colour |
+| PE3, PE5 | Output | The two LEDs: PE5 on while running, PE3 on while stopped. PE5 is green, PE3 red (seen on a device). | C |
 | PE6 | Output | Latch of shift register A of the multimeter. | C |
 | PE7 to PE15 | Alternate | FSMC D4 to D12. | C |
 

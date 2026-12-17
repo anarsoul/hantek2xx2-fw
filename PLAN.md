@@ -9,15 +9,21 @@ put what of it was not tried under "Not tried on a device".
 ## Not tried on a device
 
 The split of the drivers from what uses them (2026-12-17: `link`,
-`leds`, `flash`, `adc`, `matrix`, `cs7721`, `port`), made for the virtual
-device. Nothing is to be different: the scope with both channels and
-the generator, the LEDs of `Run/Stop`, the keys, the multimeter with a
-reading, the battery, the settings after turning off and on, SCPI with
-a capture and with the port opened anew in the middle of one.
-
-`*IDN?` right after the device is on the bus (2026-12-17): the model was
-`2Cx2` and the serial number `0` until the first pass of `fpga::task`,
-about 0.5 s later. Seen on the virtual device only.
+`leds`, `flash`, `adc`, `matrix`, `cs7721`, `port`) was run on a 2C72
+over SCPI: the test signal from 1 Hz to 1 MHz on CH1 with a
+10X probe, both slopes, the normal and the single sweep, auto set, V/div
+and coupling, both channels, `SYST:KEY`, seven functions of the
+multimeter with nothing at its inputs, the saved settings and zero
+calibration read at the start, the port closed in the middle of a
+capture and opened anew. 48.5 frames a second at 10 us/div and 22.2 at
+1 ms/div in the remote mode, as before; 5920 bytes of the stack never
+used. A program that opens the port at once after another left a block
+unread gets up to 128 bytes of it, two packets; 50 ms later none. The
+settings were there again after turning off and on, and `*IDN?` gave the
+model and the serial number 31 ms after the port appeared. By hand: the
+keys and their beep, the relays with V/div, the red LED of `Run/Stop`
+when stopped, and a NiMH cell on the multimeter, 1.291 V as expected.
+Not tried: a D model.
 
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`) was
 run on Linux with a 2C72 (2026-12-15), the command line and the window:
