@@ -184,6 +184,8 @@ Built for the computer (`cargo sim`, an alias in `.cargo/config.toml` for the pr
 
 Tests: `cargo test --target host-tuple` runs those of `src/sim/` and those of the modules without hardware.
 
+The job `programs` of the CI builds it for Linux, Windows and macOS, next to the flasher, and calls it `hantek2xx2-sim` in the artifacts. It is built there without debug information, and runs its tests and `tools/test-sim.py` on every system but macOS on Intel, which is cross-compiled. `src/sim/macos/Info.plist` is of `Hantek Virtual Scope.app`, which the CI puts together.
+
 ## The flasher
 
 `flasher/` is a Cargo workspace of its own, built for the computer

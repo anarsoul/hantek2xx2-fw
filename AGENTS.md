@@ -20,7 +20,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 - `cargo sim`, `cargo sim -- --headless`: the virtual device, this firmware on the computer with a model of the FPGA, with and without a window; SCPI on `127.0.0.1:5025`, `tools/scpi.py -p socket://127.0.0.1:5025`. Try a change there before asking for a device: [agents/scpi-testing.md](agents/scpi-testing.md). Lint: `cargo clippy --target host-tuple --all-targets`, also with `--no-default-features`, which leaves the window out. All of it over SCPI: `tools/test-sim.py`.
 - Host tests: `cargo test --target host-tuple`, those of `src/sim/` too. Or one module without its dependencies (`cargo test` cannot build for this `no_std` target): `rustc --edition 2024 --test src/<m>.rs -o /tmp/<m> && /tmp/<m>` for `awg`, `cursors`, `fft`, `measure`, `record`, `reduce`.
 
-CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors, the build, `tools/size.sh` and `tools/build-dfu.sh`. Keep it in step when a module gets host tests or a build step is added.
+CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors, the build, `tools/size.sh` and `tools/build-dfu.sh`; its job `programs` builds the flasher and the virtual device for Linux, Windows and macOS, to download, and runs `tools/test-sim.py` on each. Keep it in step when a module gets host tests or a build step is added.
 
 ## Things that can brick a device
 

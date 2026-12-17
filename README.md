@@ -260,14 +260,30 @@ connected to the computer's ground through the cable.
 The firmware also runs on a computer as a virtual scope: the same
 firmware, with simulated hardware. Use it to see what the firmware does
 before you flash it, to write a program for the remote control, or to test
-a change. It needs [rustup](https://rustup.rs) and no scope. In the folder
-of this repository, run:
+a change. It needs no scope.
+
+GitHub Actions builds the program for each system: open a run under
+"Actions" and download the `hantek2xx2-sim-*` artifact of your system.
+Nothing has to be installed:
+
+- Linux (x86_64, aarch64): a `.tar.gz` with `hantek2xx2-sim`.
+- Windows (x86_64): `hantek2xx2-sim.exe`. A console window with the debug
+  output of the firmware opens too. To end the program, close the window of
+  the scope and not the console: if you close the console, the settings are
+  not saved.
+- macOS (Apple silicon, Intel): a `.zip` with `Hantek Virtual Scope.app`,
+  and `hantek2xx2-sim` for the command line. The application is not signed
+  by a developer: open it the first time with right click, `Open`.
+
+Or build and start it yourself. Install [rustup](https://rustup.rs), and in
+the folder of this repository, run:
 
     cargo sim
 
-The first start takes a few minutes, because the program is built. A window
-opens with the screen and the keys of the front panel, and the virtual
-scope starts to measure: a square wave of 1 kHz on CH1.
+The first start takes a few minutes, because the program is built.
+
+A window opens with the screen and the keys of the front panel, and the
+virtual scope starts to measure: a square wave of 1 kHz on CH1.
 
 ### Keys and signals
 
@@ -295,8 +311,9 @@ click it and enter a value, for example `2.5 kHz`.
 
 ### Options
 
-Options follow `--`:
+Options follow the name of the program, or `--` after `cargo sim`:
 
+    hantek2xx2-sim --ch1 sine,1000,2 --ch2 pdm
     cargo sim -- --ch1 sine,1000,2 --ch2 pdm
 
 | Option | Function |

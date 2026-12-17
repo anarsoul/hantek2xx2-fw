@@ -28,7 +28,8 @@ use crate::{
 use files::Files;
 use signal::Signal;
 
-const USAGE: &str = "Usage: cargo sim -- [OPTIONS]
+const USAGE: &str = "Usage: hantek2xx2-sim [OPTIONS]
+       cargo sim -- [OPTIONS]
 
 The firmware as a virtual device on the computer: the screen and the keys
 in a window, and SCPI commands on a TCP port.

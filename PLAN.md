@@ -854,9 +854,16 @@ Steps, each one commit, the firmware's steps tried on a device:
 3. Done: the window (`src/sim/window.rs`). Tried under X11 only, not
    under Wayland, Windows or macOS. The same goes for the folders of the
    saved settings on Windows and macOS (`src/sim/files.rs`), which are
-   from the documentation of these systems.
+   from the documentation of these systems. The CI builds the program for
+   all of them and runs the tests and `tools/test-sim.py`, but opens no
+   window; `Hantek Virtual Scope.app` was not opened either.
 4. In hantek2xx2-gui, once the GUI was seen working with the virtual
    device: take out its own simulation, `hantek2xx2_sim`, `--virtual`
    and `hantek2xx2_lib/src/scpi/virtual_scope.rs`, and point its README
    to the virtual device here. A commit of that repository, not of
    this one.
+
+Put off: one runner for both architectures of macOS in the job `programs`
+of the CI. They have one each, and on 2026-12-17 two runs failed because
+GitHub found no macOS runner for the one of Intel within 15 minutes. One
+runner that builds both would ask for half as many, but take longer.
