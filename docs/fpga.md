@@ -302,6 +302,16 @@ was dropped in some 6000, over every index from 7 to 18. The indexes not
 in the table were set too and gave captures, but the signal did not reach
 the trigger level then, so nothing was measured.
 
+The divider leaves samples out; it does not average them. Seen on a
+device, a 2C72 with the open firmware, 2026-12-16: a PDM signal, a
+stream of bits at about 3 MHz between 0 V and 3.3 V, captured at
+1 ms/div (100 kS/s, `c8 07` 49, register 0f 99) gave 3072 samples of
+which 3010 were within 0.1 V of the two levels of the stream, 0.8 V and
+3.6 V as read, and the rest spread between them (edges). A mean of 1000
+samples of the stream would be nearly always between the two. So a
+signal above half the sample rate is folded (aliased) into a capture at
+a slow time base: there is no filter before the divider.
+
 The edge that triggered is at sample `pre` or one before at 100 kS/s and
 200 kS/s; at 20 MS/s it is at `pre` or up to two before, at 100 MS/s
 with 10 MHz one or two before.

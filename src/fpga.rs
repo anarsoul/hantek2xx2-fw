@@ -3110,8 +3110,10 @@ fn to_trace(
     });
 }
 
-/// How long the last spectrum took, in us, for the console.
+/// How long the last spectrum took, in us, for the console: all of it,
+/// and the FFT.
 static SPECTRUM_US: AtomicU32 = AtomicU32::new(0);
+static FFT_US: AtomicU32 = AtomicU32::new(0);
 
 /// The sample of a trace at the top of the grid: four divisions above
 /// the middle.
@@ -3160,9 +3162,11 @@ fn to_spectrum(samples: &mut [u8; MEMORY], capture: &Capture, corrections: [Corr
             .saturating_sub(fft::POINTS / 2)
             .clamp(valid.0, valid.1 - fft::POINTS);
         let correction = corrections[ch];
+        let begun = Instant::now();
         fft::spectrum(buf, |n| {
             counts(raw(samples, layout, correction, first + n), correction)
         });
+        FFT_US.store(begun.elapsed().as_micros() as u32, Ordering::Relaxed);
         Some((ch, &*buf))
     });
     SCREEN.lock(|screen| {
@@ -3183,29 +3187,31 @@ fn to_spectrum(samples: &mut [u8; MEMORY], capture: &Capture, corrections: [Corr
                 if level == i32::from(fft::SILENT) {
                     -1
                 } else {
-                    i64::from(up - (top - level - offset).div_euclid(40))
+                    up - (top - level - offset).div_euclid(40)
                 }
             };
-            // A column is `step` long and a bin `unit`, in the same
-            // measure.
-            let (step, unit) = (division as i64 * fft::POINTS as i64, 25 * rate as i64);
-            let between = |point: i64| {
-                let (k, part) = ((point / unit) as usize, point % unit);
+            // Bins to a column, in 1/65536: 0.68 to 1.71, as the steps of
+            // `division_mhz` are. One division of 64 bits for all, which
+            // the processor does in software.
+            let per_column = (((division * fft::POINTS as u64) << 16) / (25 * rate)) as u32;
+            // At a place in bins, in 1/65536.
+            let between = |place: u32| {
+                let (k, part) = ((place >> 16) as usize, (place & 0xffff) as i32);
                 let (before, after) = (y(k), y(k + 1));
-                before + (after - before) * part / unit
+                before + (((after - before) * part) >> 16)
             };
             for (n, column) in picture.trace_mut(ch).iter_mut().enumerate() {
-                let from = n as i64 * step;
-                let to = from + step;
+                let from = n as u32 * per_column;
+                let to = from + per_column;
                 let (first, last) = (between(from), between(to));
-                let (min, max) = ((from / unit) as usize + 1..=(to / unit) as usize)
+                let (min, max) = ((from >> 16) as usize + 1..=(to >> 16) as usize)
                     .map(y)
                     .fold((first.min(last), first.max(last)), |(lo, hi), v| {
                         (lo.min(v), hi.max(v))
                     });
                 *column = (min.clamp(0, 255) as u8, max.clamp(0, 255) as u8);
             }
-            let end = (COLUMNS as i64 * step / unit) as usize + 2;
+            let end = ((COLUMNS as u32 * per_column) >> 16) as usize + 2;
             capture.peak = fft::peak(buf, end).map(|(at, level)| Peak {
                 mhz: u64::from(at) * rate / (1000 * fft::POINTS as u64),
                 dbv: level + offset,
@@ -4324,7 +4330,11 @@ pub async fn task(pins: Pins) {
                             print!(" first edge {},", first);
                         }
                         if l.settings.fft() {
-                            print!(" spectrum {} us,", SPECTRUM_US.load(Ordering::Relaxed));
+                            print!(
+                                " spectrum {} us, FFT {} us,",
+                                SPECTRUM_US.load(Ordering::Relaxed),
+                                FFT_US.load(Ordering::Relaxed)
+                            );
                         }
                         if let Some(halves) = l.halves {
                             print!(" even less odd");

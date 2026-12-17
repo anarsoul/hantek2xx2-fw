@@ -393,20 +393,25 @@ From the review of 2026-12-15, built and not run:
 - `console::flush` giving up after about 250 ms: what was printed
   before the power off still comes out whole on the console.
 
-The spectrum (`TIM:MODE FFT`, `F1` after `Time`), built and tested on
-the computer only (2026-12-16):
+The spectrum (`TIM:MODE FFT`, `F1` after `Time`). Seen on a device
+(2026-12-16, a 2C72, CH1 with a 10X probe on a PDM signal of about
+3 MHz): it is drawn at 200 ns/div, 5 us/div, 50 us/div and 1 ms/div,
+with the peak and the status bar; at the slow time bases the stream
+is folded into a flat floor, since the FPGA leaves samples out
+("Register 0f and `c8 07`" in `docs/fpga.md`). Not seen yet:
 
 - The test signal of 1 kHz, a square wave of 0 V to 2 V, should show its
   fundamental at -0.9 dBV, the third harmonic 9.5 dB below and the fifth
   14 dB below, and the peak box 1 kHz and -0.9 dBV.
-- How long a spectrum takes: the console line of once a second says it;
-  about 6 ms by the disassembly.
+- How long a spectrum takes: the console line of once a second says it.
+  Seen on a device: 20 ms in all, where the disassembly said about 6 ms
+  for the FFT; the columns then took a division of 64 bits each, which
+  the processor does in software, and now take shifts. To see again,
+  with the FFT and the columns apart.
 - The stack: `tools/stack.py` with the spectrum on, for `least` in
   `tools/size.sh`.
 - At 100 kHz and 1 MHz with a fast time base: the image that the gain
   of the two halves of the ADC makes, which is not corrected.
-- At a slow time base: whether a signal of 1 MHz is folded into the
-  spectrum. How the FPGA lowers the sample rate is not known.
 - The noise floor of the ADC, with nothing on the input, against the
   floor of the FFT, about 90 dB below a full-scale sine.
 - Moving the spectrum with `Up` and `Down`, the level of the top grid
@@ -616,6 +621,16 @@ first review had already found is left out. In the order to be done.
 
 Planned on 2026-12-16. The spectrum of one channel is in the code, see
 "Not tried on a device". Later:
+
+- Think the keys and the screen of the spectrum through; so far it has
+  those of Y-T. The measurements of the samples (Vpp, frequency, rise
+  time) mean little next to a spectrum, nor do the cursors of the time
+  and the voltage, and the multi-function key and `F4` still go
+  through sets that the peak box hides. To decide: what the
+  multi-function key does (markers on peaks, cursors in frequency and
+  dB, the harmonics), what `F1` to `F4` do after `Channel` and `Time`
+  (dB/div, the reference level, the window, averaging, max hold), how
+  much of the trigger matters, and what the status bar shows.
 
 - Welch's method over the three blocks of 1024 of a capture, averaging
   over captures, max hold, the choice of the window (rectangular, Hann,
