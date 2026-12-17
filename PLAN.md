@@ -8,6 +8,13 @@ put what of it was not tried under "Not tried on a device".
 
 ## Not tried on a device
 
+The split of the drivers from what uses them (2026-12-17: `link`,
+`leds`, `flash`, `adc`, `matrix`, `cs7721`, `port`), made for the virtual
+device. Nothing is to be different: the scope with both channels and
+the generator, the LEDs of `Run/Stop`, the keys, the multimeter with a
+reading, the battery, the settings after turning off and on, SCPI with
+a capture and with the port opened anew in the middle of one.
+
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`) was
 run on Linux with a 2C72 (2026-12-15), the command line and the window:
 `list`; `backup`, the same file as dfu-util's upload of the whole flash;
@@ -808,42 +815,24 @@ are hardware. The model is our reading of `docs/` and has its guesses
 (G in the tables): the virtual device shows that the firmware agrees
 with the model, not with a scope.
 
-How the code is split: decided on 2026-12-17 before step 1. Two ways:
+How the code is split, decided on 2026-12-17: one crate, two targets,
+and modules that are swapped. The drivers are modules of their own,
+without the logic above them, and each has one of the same name and
+the same functions in `src/sim/`, taken by `target_os`. No traits: a
+build has one screen and one link. Everything else is built as it is.
+The computer gets none of the code for PB4 (`ufm`), the flash writes
+(`flash::address`), PE1 and the panic and fault handlers. The firmware
+must not grow: check `tools/size.sh` after each step.
 
-- One crate, two targets (proposed). The drivers get a second body for
-  the computer by `cfg(target_os = "none")`: `lcd`, the link of `fpga`,
-  `keys`, `usb`, `storage`, `battery`, `buzzer`, `power`, `console`,
-  `ufm`, `dmm`, `mcu`, `stack`, `main`. Everything else is built as it
-  is. `cargo run --target x86_64-unknown-linux-gnu --features sim`
-  overrides the target of `.cargo/config.toml`. Why: embassy tasks
-  cannot be generic, and the modules talk through `static`s (`ui::EVENTS`,
-  `fpga::COMMANDS`, `usb::RECEIVED`), so a library generic over a board
-  would need much more change. A bonus: `cargo test --target <host>`
-  could take the place of `rustc --test` for the host tests.
-- A `no_std` library crate shared by the firmware and a `sim/`
-  workspace, as `flasher/` is one. Cleaner borders, but the modules
-  have to move, and every place that reaches a driver through a
-  `static` or a task needs a trait or a hook.
-
-Either way the firmware must not grow: check `tools/size.sh` after
-each step; a trait with one implementation costs nothing. The code for
-PB4 (`ufm`), the flash writes (`storage::address`), PE1 and the panic
-and fault handlers stay in the firmware only; the computer gets none of
-them.
+On a device USB and the keys run above the main executor; on the
+computer everything is in one. So the virtual device does not show a
+race between them, nor a stack that is too small.
 
 Steps, each one commit, the firmware's steps tried on a device:
 
-1. The screen as a trait: `ui` draws on `DrawTarget<Color = Rgb565,
-   Error = Infallible>` plus `blit`, `read_row` (the screen picture of
-   SCPI) and `set_backlight`, which `lcd::Lcd` has now. No change in
-   what is drawn.
-2. The FPGA link as a trait, as the SPI with its chip select is used
-   now (`send`, `receive`, `write_table`): `select()`, `write(&[u8])`,
-   `transfer_in_place(&mut [u8])`, `deselect()`. `Fpga` takes it in
-   place of `spi` and `cs`. The UFM read (`ufm::Port`, the same SPI)
-   stays out of the trait: the computer takes a calibration record
-   from a file or a made-up one (`Calibration::new`). The LEDs of
-   `Run/Stop` are a second small trait or a callback.
+1. Done: the drivers by themselves (`link`, `leds`, `flash`, `adc`,
+   `matrix`, `cs7721`, `port`), see "Not tried on a device".
+2. The start of the firmware in a module of its own.
 3. Build for the computer: `no_std`/`no_main` and the panic handler for
    the target only; the dependencies of the target
    (`embassy-stm32`, `cortex-m`, `cortex-m-rt`) under
@@ -866,9 +855,9 @@ Steps, each one commit, the firmware's steps tried on a device:
    the four flash pages, the battery a fixed voltage, the multimeter
    frames of a fixed reading or none, the buzzer and power key no-ops,
    `print!` to stdout.
-6. The window: the same stack as `flasher/gui` (eframe) or a plain
-   frame buffer (minifb); the computer has the RAM for a frame buffer
-   of 320×240, the firmware does not. Decided at step 3.
+6. The window: eframe, as in `flasher/gui` (decided on 2026-12-17),
+   behind a feature: the screen, the keys of the front panel for the
+   mouse, and the signals at the inputs. `--headless` without it.
    SCPI on TCP: a connection is a session of `usb` (the port opened,
    `usb::session`), one connection at a time, the bytes as on the CDC
    ACM port, binary blocks included. It is what `hantek2xx2_sim` of

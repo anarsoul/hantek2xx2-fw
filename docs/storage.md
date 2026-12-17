@@ -77,7 +77,7 @@ The erase of a page that is full was not seen.
 
 The open firmware writes none of the above. It keeps its own in four
 pages of the area that the stock application leaves blank,
-`0x0805e000` to `0x08060000` (`src/storage.rs`): the first two for the
+`0x0805e000` to `0x08060000` (`src/storage.rs`, `src/flash.rs`): the first two for the
 settings, the other two for what its zero calibration found.
 
 A page in use begins with the word `0x4853` and a word that counts the

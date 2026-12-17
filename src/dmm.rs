@@ -4,10 +4,8 @@
 //! The processor chooses the function of the chip and "presses" its keys
 //! through two shift registers, which switch the input path too, and
 //! reads the segments of the LCD the chip would drive from its serial
-//! output: USART2, PA3, 2400 baud, 14 bytes a frame, about three frames
-//! a second. Nothing is sent to the chip. While the multimeter is on, a
-//! square wave of TIM1 is on PB15, which the stock firmware has there
-//! then; what it feeds is not known.
+//! output, 14 bytes a frame, about three frames a second. Nothing is sent
+//! to the chip. The pins are in `cs7721.rs`.
 //!
 //! The order of the writes and the waits between them are those of the
 //! stock firmware, function by function: what the outputs of the second
@@ -18,19 +16,13 @@ use core::fmt;
 use core::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 
 use embassy_futures::select::{Either, select};
-use embassy_stm32::Peri;
-use embassy_stm32::gpio::{AfType, Flex, Level, Output, OutputType, Speed};
-use embassy_stm32::interrupt;
-use embassy_stm32::interrupt::{InterruptExt, Priority};
-use embassy_stm32::pac;
-use embassy_stm32::peripherals::{PA3, PB0, PB15, PC4, PE0, PE6, USART2};
-use embassy_stm32::usart::{Config, UartRx};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 
+use crate::cs7721::{self, Chip};
 use crate::fpga;
 use crate::println;
 use crate::ui;
@@ -56,11 +48,6 @@ const A_SELECT: u8 = 0x40;
 const A_ENTER: u8 = 0x80;
 /// Register B: the input path. Bit 0 is never changed.
 const B_PATH: u8 = 0xfe;
-
-/// The compare value of the stock firmware for the wave, of its period
-/// of 651.
-const WAVE_HALF: u32 = 300;
-const WAVE_PERIOD: u32 = 651;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Function {
@@ -616,22 +603,16 @@ static OUT_OF_STEP: AtomicU32 = AtomicU32::new(0);
 /// A byte of the chip. It is taken into the frame if its high nibble is
 /// the number it has there, so a byte that was lost drops the frame, and
 /// the next one begins with the byte that says 1.
-#[interrupt]
-fn USART2() {
-    let usart = pac::USART2;
-    // Reading the status and then the data takes the errors away too.
-    let status = usart.sr().read();
-    let byte = usart.dr().read().dr() as u8;
+/// `None` is a byte with an error. Called by `cs7721.rs`, from its
+/// interrupt.
+pub fn received(byte: Option<u8>) {
     RECEIVER.lock(|receiver| {
         let mut receiver = receiver.borrow_mut();
-        if status.fe() || status.ne() {
+        let Some(byte) = byte else {
             OUT_OF_STEP.fetch_add(1, Ordering::Relaxed);
             receiver.len = 0;
             return;
-        }
-        if !status.rxne() {
-            return;
-        }
+        };
         if usize::from(byte >> 4) != receiver.len + 1 {
             OUT_OF_STEP.fetch_add(1, Ordering::Relaxed);
             receiver.len = 0;
@@ -649,24 +630,8 @@ fn USART2() {
     });
 }
 
-pub struct Pins {
-    pub usart: Peri<'static, USART2>,
-    pub rx: Peri<'static, PA3>,
-    /// The two shift registers: data and clock of both, and a latch
-    /// each.
-    pub data: Peri<'static, PE0>,
-    pub clock: Peri<'static, PC4>,
-    pub latch_a: Peri<'static, PE6>,
-    pub latch_b: Peri<'static, PB0>,
-    /// Channel 3N of TIM1, which `lcd` has running for the backlight.
-    pub wave: Peri<'static, PB15>,
-}
-
 struct Dmm {
-    data: Output<'static>,
-    clock: Output<'static>,
-    latch_a: Output<'static>,
-    latch_b: Output<'static>,
+    chip: Chip,
     /// What the registers hold, or will after the first write.
     a: u8,
     b: u8,
@@ -686,56 +651,10 @@ struct Dmm {
     statistics: Option<Statistics>,
 }
 
-/// Puts the wave on PB15 or holds the pin low. The timer runs for the
-/// backlight, with the period of the stock firmware.
-fn wave(on: bool) {
-    let timer = pac::TIM1;
-    let period = u32::from(timer.arr().read().arr()) + 1;
-    // A compare value of the whole period is an output that stands.
-    let compare = if on {
-        period * WAVE_HALF / WAVE_PERIOD
-    } else {
-        period
-    };
-    timer.ccr(2).write(|w| w.set_ccr(compare as u16));
-}
-
 impl Dmm {
-    fn new(pins: Pins) -> Self {
-        let mut config = Config::default();
-        config.baudrate = 2400;
-        // The only error is a baud rate that cannot be made.
-        let uart = UartRx::new_blocking(pins.usart, pins.rx, config).unwrap();
-        // Only its set-up is used: dropping it would undo that.
-        core::mem::forget(uart);
-        // Below the keys and USB, above the console: a byte takes 4 ms.
-        interrupt::USART2.set_priority(Priority::P10);
-        interrupt::USART2.unpend();
-        pac::USART2.cr1().modify(|w| w.set_rxneie(true));
-        // SAFETY: the handler above is all that runs in it.
-        unsafe { interrupt::USART2.enable() };
-
-        // Channel 3 as a PWM whose complementary output alone is on,
-        // standing until the multimeter is entered.
-        let timer = pac::TIM1;
-        wave(false);
-        timer.ccmr_output(1).modify(|w| {
-            w.set_ocm(0, pac::timer::vals::Ocm::PWM_MODE1);
-            w.set_ocpe(0, true);
-        });
-        timer.ccer().modify(|w| w.set_ccne(2, true));
-        timer.bdtr().modify(|w| w.set_moe(true));
-        let mut pin = Flex::new(pins.wave);
-        pin.set_as_af_unchecked(AfType::output(OutputType::PushPull, Speed::Medium));
-        // Dropping it would make the pin an input.
-        core::mem::forget(pin);
-
+    fn new(pins: cs7721::Pins) -> Self {
         Self {
-            // All four low, as the stock firmware has them at start.
-            data: Output::new(pins.data, Level::Low, Speed::Low),
-            clock: Output::new(pins.clock, Level::Low, Speed::Low),
-            latch_a: Output::new(pins.latch_a, Level::Low, Speed::Low),
-            latch_b: Output::new(pins.latch_b, Level::Low, Speed::Low),
+            chip: Chip::new(pins),
             a: 0xff,
             b: 0xff,
             on: false,
@@ -750,27 +669,12 @@ impl Dmm {
         }
     }
 
-    /// Eight bits into both registers, the first bit sent the highest,
-    /// with the times of the stock firmware (`0x0802a308`). Longer ones,
-    /// when another task runs in between, do no harm.
-    async fn shift(&mut self, value: u8) {
-        for n in (0..8).rev() {
-            self.data.set_level((value & 1 << n != 0).into());
-            self.clock.set_low();
-            Timer::after_micros(100).await;
-            self.clock.set_high();
-            Timer::after_micros(100).await;
-        }
-    }
-
     async fn write_a(&mut self) {
-        self.shift(self.a).await;
-        latch(&mut self.latch_a).await;
+        self.chip.write_a(self.a).await;
     }
 
     async fn write_b(&mut self) {
-        self.shift(self.b).await;
-        latch(&mut self.latch_b).await;
+        self.chip.write_b(self.b).await;
     }
 
     /// A key of the chip, low active: `high` ms up, `low` ms down.
@@ -906,7 +810,7 @@ impl Dmm {
                 self.forget();
                 ui::EVENTS.send(ui::Event::Meter).await;
                 fpga::COMMANDS.send(fpga::Command::Suspend(true)).await;
-                wave(true);
+                self.chip.wave(true);
                 Timer::after_millis(300).await;
                 self.start().await;
             }
@@ -917,7 +821,7 @@ impl Dmm {
                     self.bad
                 );
                 self.on = false;
-                wave(false);
+                self.chip.wave(false);
                 self.forget();
                 fpga::COMMANDS.send(fpga::Command::Suspend(false)).await;
                 ui::EVENTS.send(ui::Event::Meter).await;
@@ -1044,19 +948,10 @@ fn changed() {
     let _ = ui::EVENTS.try_send(ui::Event::Meter);
 }
 
-/// The pulse that has a register take what was shifted in.
-async fn latch(pin: &mut Output<'static>) {
-    pin.set_low();
-    Timer::after_micros(200).await;
-    pin.set_high();
-    Timer::after_micros(200).await;
-    pin.set_low();
-}
-
 /// Enters and leaves the multimeter, sets its function and takes the
 /// frames of the chip. Does not return.
 #[embassy_executor::task]
-pub async fn task(pins: Pins) {
+pub async fn task(pins: cs7721::Pins) {
     let mut dmm = Dmm::new(pins);
     // As it was when the device was turned off.
     if let Some(saved) = crate::storage::settings() {

@@ -39,10 +39,10 @@ use crate::fpga::{self, Command, GeneratorSet, TriggerChange};
 use crate::keys;
 use crate::lcd::{self, Lcd};
 use crate::mcu::{Kind, Mcu};
+use crate::port;
 use crate::println;
 use crate::storage;
 use crate::timebase;
-use crate::usb;
 
 #[derive(Clone, Copy)]
 pub enum Event {
@@ -97,7 +97,7 @@ pub enum Event {
     /// part, and what is kept here is to be as at the first start.
     Reset,
     /// The remote control asks for the picture on the screen. It is sent
-    /// with `usb::reply`, and `SCREEN_SENT` tells when it is.
+    /// with `port::reply`, and `SCREEN_SENT` tells when it is.
     Screen,
 }
 
@@ -1785,7 +1785,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     let bytes = unsafe { row.align_to::<u8>().1 };
                     // A host that does not take a row will not take the
                     // rest either, and the screen stands still for it.
-                    if !usb::reply(bytes).await {
+                    if !port::reply(bytes).await {
                         break;
                     }
                 }

@@ -1,4 +1,4 @@
-//! The remote control: SCPI on the serial port of `usb.rs`. See
+//! The remote control: SCPI on the serial port of `port.rs`. See
 //! `docs/scpi.md` for the commands.
 //!
 //! The commands and the form of the replies are those of OpenOSC where
@@ -24,7 +24,7 @@ use crate::fpga::{self, Coupling, GeneratorSet, RateLimit, Refused, Remote, Slop
 use crate::record::RATES;
 use crate::reduce::{Mode, Reduction};
 use crate::ui;
-use crate::{buzzer, cursors, fft, keys, lcd, measure, timebase, usb};
+use crate::{buzzer, cursors, fft, keys, lcd, measure, port, timebase};
 
 /// Bytes of a line. A longer one is not executed.
 const LINE: usize = 128;
@@ -832,7 +832,7 @@ impl<const N: usize> Out<N> {
 
     async fn flush(&mut self) {
         if self.len != 0 {
-            usb::reply(&self.bytes[..self.len]).await;
+            port::reply(&self.bytes[..self.len]).await;
             self.len = 0;
         }
     }
@@ -850,14 +850,14 @@ impl<const N: usize> Write for Out<N> {
 /// Sends what `points` gives of `samples`.
 async fn send(samples: &[u8], points: &Reduction) {
     if points.is_none() {
-        usb::reply_block(&samples[points.range.clone()]).await;
+        port::reply_block(&samples[points.range.clone()]).await;
         return;
     }
     let mut chunk = [0; CHUNK];
     let mut from = 0;
     loop {
         let n = points.fill(samples, from, &mut chunk);
-        if n == 0 || !usb::reply_block(&chunk[..n]).await {
+        if n == 0 || !port::reply_block(&chunk[..n]).await {
             return;
         }
         from += n / points.mode.bytes();
@@ -907,7 +907,7 @@ struct Scpi {
     /// A reply was written for the line that is executed.
     replied: bool,
     /// The host sent more after the line that is executed, read from
-    /// `usb::RECEIVED` with it and not executed yet.
+    /// `port::RECEIVED` with it and not executed yet.
     unread: bool,
     out: Out,
     /// What `WAV:PRE?` and `WAV:DATA?` give: the channel, and the first
@@ -983,19 +983,19 @@ impl Scpi {
     /// meanwhile, a `STOP` for one: the way out if no trigger comes.
     /// That is for `*OPC?`, whose reply the host waits for; what
     /// follows `*OPC` and `*WAI` is what they are to hold back. What was
-    /// sent counts whether it is still in `usb::RECEIVED` or was read
+    /// sent counts whether it is still in `port::RECEIVED` or was read
     /// with the line of `*OPC?` (`unread`): which of the two depends
     /// only on how the bytes came in packets.
     async fn wait(&self, heard: bool) -> bool {
-        let session = usb::session();
+        let session = port::session();
         loop {
             let status = fpga::status();
             let single = status.settings.trigger.sweep == Sweep::Single;
             if !(status.running && single) {
                 return true;
             }
-            let sent = self.unread || !usb::RECEIVED.is_empty();
-            if usb::session() != session || heard && sent {
+            let sent = self.unread || !port::RECEIVED.is_empty();
+            if port::session() != session || heard && sent {
                 return false;
             }
             Timer::after(WAIT_PERIOD).await;
@@ -1045,7 +1045,7 @@ impl Scpi {
     /// as one takes and `FRESH_PATIENCE` more. A scope that is stopped
     /// has no other: the one it holds will do.
     async fn fresh(&self, than: Option<u32>) -> Result<(), i16> {
-        let session = usb::session();
+        let session = port::session();
         let began = Instant::now();
         loop {
             let status = fpga::status();
@@ -1056,7 +1056,7 @@ impl Scpi {
                 return if status.held { Ok(()) } else { Err(NO_DATA) };
             }
             let patience = FRESH_PATIENCE + status.settings.capture_time();
-            if began.elapsed() >= patience || usb::session() != session {
+            if began.elapsed() >= patience || port::session() != session {
                 return Err(NO_DATA);
             }
             Timer::after(FRESH_PERIOD).await;
@@ -1073,7 +1073,7 @@ impl Scpi {
         let Some(snap) = snap else {
             return Ok(());
         };
-        let session = usb::session();
+        let session = port::session();
         let began = Instant::now();
         loop {
             let status = fpga::status();
@@ -1085,7 +1085,7 @@ impl Scpi {
                 return Ok(());
             }
             let patience = FRESH_PATIENCE + status.settings.capture_time();
-            if began.elapsed() >= patience || usb::session() != session {
+            if began.elapsed() >= patience || port::session() != session {
                 return Err(NO_DATA);
             }
             Timer::after(FRESH_PERIOD).await;
@@ -1258,7 +1258,7 @@ impl Scpi {
                 *bytes = bits.to_le_bytes();
             }
             let n = 4 * per_chunk.min(fft::BINS - first);
-            if !usb::reply_block(&chunk[..n]).await {
+            if !port::reply_block(&chunk[..n]).await {
                 return;
             }
         }
@@ -1398,9 +1398,9 @@ impl Scpi {
                 };
                 let _ = write!(self.answer(), "{},\"{}\"", code, message(code));
             }
-            (Cmd::Log, false) => usb::set_logging(on_off(value()?)?),
+            (Cmd::Log, false) => port::set_logging(on_off(value()?)?),
             (Cmd::Log, true) => {
-                let _ = write!(self.answer(), "{}", u8::from(usb::logging()));
+                let _ = write!(self.answer(), "{}", u8::from(port::logging()));
             }
             (Cmd::Run, false) => remote(Remote::Run(true)).await?,
             (Cmd::Stop, false) => remote(Remote::Run(false)).await?,
@@ -2089,7 +2089,7 @@ impl Scpi {
                 let pixels = 2 * usize::from(lcd::WIDTH) * usize::from(lcd::HEIGHT);
                 let _ = write!(self.answer(), "#9{:09}", header.len() + pixels);
                 self.out.flush().await;
-                usb::reply(&header).await;
+                port::reply(&header).await;
                 ui::SCREEN_SENT.reset();
                 ui::EVENTS.send(ui::Event::Screen).await;
                 ui::SCREEN_SENT.wait().await;
@@ -2340,11 +2340,11 @@ impl Scpi {
             (Cmd::Measure | Cmd::Read, true) => {
                 let mut meter = dmm::status();
                 if cmd == Cmd::Read {
-                    let (session, frames) = (usb::session(), meter.frames);
+                    let (session, frames) = (port::session(), meter.frames);
                     let until = Instant::now() + READ_WAIT;
                     while meter.frames == frames
                         && Instant::now() < until
-                        && usb::session() == session
+                        && port::session() == session
                     {
                         Timer::after(WAIT_PERIOD).await;
                         meter = dmm::status();
@@ -2470,10 +2470,10 @@ pub async fn task() {
     let mut line = [0u8; LINE];
     let mut len = 0;
     let mut too_long = false;
-    let mut session = usb::session();
+    let mut session = port::session();
     let mut bytes = [0u8; 64];
     loop {
-        let (n, now) = usb::receive(&mut bytes).await;
+        let (n, now) = port::receive(&mut bytes).await;
         // What another program left of a line is not for this one.
         if now != session {
             session = now;
@@ -2483,7 +2483,7 @@ pub async fn task() {
         }
         // Replies to these bytes go to the program that sent them, or
         // nowhere.
-        usb::begin_reply(session);
+        port::begin_reply(session);
         for (i, &b) in bytes[..n].iter().enumerate() {
             if b != b'\n' {
                 if len < LINE {

@@ -28,7 +28,7 @@ CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as 
   - `0x08000000..0x08005000`: Hantek's bootloader. Not write-protected; never in an image.
   - `0x08005000..0x0804b000`: this firmware.
   - `0x0804b000..0x0805e000`: data saved by the stock application; left alone so that going back to the stock firmware works.
-  - `0x0805e000..0x08060000`: four pages where this firmware saves its settings and its zero calibration (`src/storage.rs`), in an area the stock firmware leaves blank. They are the only flash the firmware writes. The bootloader is in the same flash without write protection: `storage::address` is the one place an address for a write is made, from a page number, and it panics on any outside the four pages. Keep it so, and give no function there an address to write to.
+  - `0x0805e000..0x08060000`: four pages where this firmware saves its settings and its zero calibration (`src/storage.rs`, `src/flash.rs`), in an area the stock firmware leaves blank. They are the only flash the firmware writes. The bootloader is in the same flash without write protection: `flash::address` is the one place an address for a write is made, from a page number, and it panics on any outside the four pages. Keep it so, and give no function there an address to write to.
   - `0x0806f000..0x0806f800`: stock copy of a part of the calibration; leave alone unless explicitly asked: the flasher's `restore` writes it only with `--calibration` or the box ticked in the window.
 - **PE1 keeps the supply of the board on.** A firmware that hangs with PE1 high cannot be turned off by the power key and drains the battery. Hence the panic handler and `HardFault` in `src/power.rs` print through `console::Emergency` and call `power::off()` (standby mode). Keep every failure path ending there.
 
@@ -54,15 +54,15 @@ CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as 
 One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 - `main.rs`: clocks (8 MHz HSE, 72 MHz), JTAG off to free PB4, starts the tasks. `build.rs`: the version from `git describe`.
-- `console.rs`: `print!` on USART1 (PA9, 115200), the main debugging tool. `power.rs`: power key, `off()`, panic and fault handlers. `battery.rs`: battery voltage, off when empty.
-- `usb.rs`: CDC ACM serial port and the cable's pins. `usb_driver.rs`: USB peripheral driver for clones. `scpi.rs`: the remote control.
-- `keys.rs`: key matrix scan. `buzzer.rs`: key beep. `lcd.rs`: the LCD on the FSMC, DMA blits.
+- `console.rs`: `print!` on USART1 (PA9, 115200), the main debugging tool. `power.rs`: power key, `off()`, panic and fault handlers. `battery.rs`: battery voltage, off when empty; `adc.rs`: its pins.
+- `port.rs`: the serial port without the wire. `usb.rs`: CDC ACM over USB and the cable's pins. `usb_driver.rs`: USB peripheral driver for clones. `scpi.rs`: the remote control.
+- `keys.rs`: the keys; `matrix.rs`: their pins. `buzzer.rs`: key beep. `lcd.rs`: the LCD on the FSMC, DMA blits.
 - `ui/`: the drawing loop (`mod.rs`), status bar and labels (`bars.rs`), traces in strips (`scope.rs`, `strip.rs`), settings list (`menu.rs`), multimeter (`meter.rs`, `functions.rs`) and generator (`generator.rs`) screens, `theme.rs`, `text.rs`.
-- `fpga.rs`: the link to the FPGA and the scope: settings, captures, auto set, zero calibration, generator. `timebase.rs`: the 34 time bases.
+- `link.rs`: the SPI to the FPGA. `leds.rs`: the LEDs of `Run/Stop`. `fpga.rs`: the registers of the FPGA and the scope: settings, captures, auto set, zero calibration, generator. `timebase.rs`: the 34 time bases.
 - `ufm.rs`: read-only UFM access on PB4. `calibration.rs`: the calibration record from the UFM.
 - `measure.rs`: measurements of a channel. `fft.rs`: the spectrum of 1024 samples, in fixed point. `reduce.rs`: fewer points for `WAV:POIN` and `WAV:ENV?`. `cursors.rs`: cursors without the hardware.
-- `dmm.rs`: the multimeter (CS7721). `awg.rs`: the generator without the hardware.
-- `storage.rs`: settings and zero calibration in flash. `record.rs`: the form of those records.
+- `dmm.rs`: the multimeter (CS7721); `cs7721.rs`: its pins. `awg.rs`: the generator without the hardware.
+- `storage.rs`: settings and zero calibration in flash; `flash.rs`: the four pages, the only writes of the flash. `record.rs`: the form of those records.
 - `mcu.rs`: which make of processor. `stack.rs`: stack use for `SYST:STAC?`.
 - `flasher/`: the flasher on the computer, `dfu` (the library), `cli` and `gui`. Never anything below `0x08005000`: `Layout::writable` in `flasher/dfu/src/layout.rs`, asked by `Dfu::erase` and `Dfu::write`, the only places an erase or a write is sent.
 

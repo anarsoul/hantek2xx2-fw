@@ -1,5 +1,5 @@
-//! The link to the FPGA: SPI1 and the chip select of its registers, PA4,
-//! and the scope that is made with it. See `docs/fpga.md`.
+//! The registers of the FPGA and the scope that is made with them, over
+//! the wires of `link.rs`. See `docs/fpga.md`.
 //!
 //! What can be set is in `Settings`: which channels are on, V/div and
 //! coupling of each, the time base, the frequency of the test signal,
@@ -11,9 +11,9 @@
 //! multimeter. Of the calibration the offset of the middle and the gain
 //! are used, see `docs/calibration.md`.
 //!
-//! The other chip select, PB4, is the configuration port, which can erase
-//! the FPGA. It is in `ufm::Port`, which reads the calibration with it
-//! and can do nothing else; this module lends it the SPI once, at start.
+//! The chip select PB4 is the configuration port, which can erase the
+//! FPGA. It is in `ufm::Port`, which reads the calibration with it and can
+//! do nothing else; `link::Link` lends it the SPI once, at start.
 //! See "Not erasing the FPGA" in `docs/fpga.md`.
 
 use core::cell::{Cell, RefCell};
@@ -21,13 +21,6 @@ use core::ops::Range;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use embassy_futures::select::select;
-use embassy_stm32::Peri;
-use embassy_stm32::gpio::Output;
-use embassy_stm32::mode::Blocking;
-use embassy_stm32::peripherals::{PA5, PA6, PA7, SPI1};
-use embassy_stm32::spi::mode::Master;
-use embassy_stm32::spi::{Config, Spi};
-use embassy_stm32::time::Hertz;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, PanicRawMutex};
 use embassy_sync::channel::Channel;
@@ -38,6 +31,8 @@ use embassy_time::{Duration, Instant, Timer};
 use crate::awg::{self, Generator, Parameter, Wave};
 use crate::calibration::{Calibration, Serial};
 use crate::fft;
+use crate::leds::Leds;
+use crate::link::{self, Link};
 use crate::measure;
 use crate::record::{Halves, RATES};
 use crate::storage::Interleave;
@@ -1545,21 +1540,6 @@ pub static WAVEFORM: AsyncMutex<CriticalSectionRawMutex, Waveform> = AsyncMutex:
     spectra: 0,
 });
 
-pub struct Pins {
-    pub spi: Peri<'static, SPI1>,
-    pub sck: Peri<'static, PA5>,
-    pub miso: Peri<'static, PA6>,
-    pub mosi: Peri<'static, PA7>,
-    /// Chip select of the registers, low active. Comes high from `main`.
-    pub cs: Output<'static>,
-    /// The configuration port, with its chip select PB4.
-    pub config: ufm::Port,
-    /// The two LEDs of the `Run/Stop` key: PE5 on while running, PE3 on
-    /// while stopped.
-    pub led_run: Output<'static>,
-    pub led_stop: Output<'static>,
-}
-
 /// What became of the reads so far. See "One transfer in two hundred is
 /// not answered" in `docs/quirks.md`.
 #[derive(Clone, Copy, Default)]
@@ -1691,8 +1671,7 @@ impl Capture {
 }
 
 struct Fpga {
-    spi: Spi<'static, Blocking, Master>,
-    cs: Output<'static>,
+    link: Link,
     counters: Counters,
     settings: Settings,
     /// The settings the acquisition that runs was started with.
@@ -1729,19 +1708,9 @@ struct Fpga {
 }
 
 impl Fpga {
-    fn new(
-        spi: Peri<'static, SPI1>,
-        sck: Peri<'static, PA5>,
-        mosi: Peri<'static, PA7>,
-        miso: Peri<'static, PA6>,
-        cs: Output<'static>,
-    ) -> Self {
-        // As the stock firmware: mode 0, MSB first, PCLK2/4.
-        let mut config = Config::default();
-        config.frequency = Hertz::mhz(18);
+    fn new(link: Link) -> Self {
         Self {
-            spi: Spi::new_blocking(spi, sck, mosi, miso, config),
-            cs,
+            link,
             counters: Counters::default(),
             settings: Settings::START,
             started: Settings::START,
@@ -1760,18 +1729,16 @@ impl Fpga {
     }
 
     /// Reads the UFM through the configuration port, again if that
-    /// fails. Between two frames of the registers, so PA4 is high.
-    /// `record` is where it is read to: memory the caller does not need
-    /// yet, so that the task's memory has no room of its own for it.
+    /// fails. `record` is where it is read to: memory the caller does
+    /// not need yet, so that the task's memory has no room of its own
+    /// for it.
     async fn read_calibration(
         &mut self,
-        config: &mut ufm::Port,
         record: &mut [u8; ufm::SIZE],
     ) -> Result<Calibration, ufm::Error> {
         let mut result = Ok(());
         for _ in 0..ATTEMPTS {
-            self.cs.set_high();
-            result = config.read(&mut self.spi, record).await;
+            result = self.link.read_ufm(record).await;
             if result.is_ok() {
                 break;
             }
@@ -2275,11 +2242,7 @@ impl Fpga {
     /// One frame that only writes. The FPGA gives no sign of having heard
     /// it.
     fn send(&mut self, frame: &[u8]) {
-        self.cs.set_low();
-        // Cannot fail in a way that matters: the only error is an overrun,
-        // and every byte is read before the next is sent.
-        let _ = self.spi.blocking_write(frame);
-        self.cs.set_high();
+        self.link.send(frame);
     }
 
     /// The same frame twice. Seen on a device: the FPGA does not hear
@@ -2311,10 +2274,7 @@ impl Fpga {
     /// not answering.
     fn receive(&mut self, head: &[u8], value: &mut [u8]) -> bool {
         value.fill(0xff);
-        self.cs.set_low();
-        let _ = self.spi.blocking_write(head);
-        let _ = self.spi.blocking_transfer_in_place(value);
-        self.cs.set_high();
+        self.link.exchange(head, value);
         self.counters.transfers += 1;
         let answered = value.iter().any(|&b| b != 0xff);
         if !answered {
@@ -2446,12 +2406,8 @@ impl Fpga {
     fn write_table(&mut self) {
         let signal = self.signal();
         for _ in 0..2 {
-            self.cs.set_low();
-            let _ = self.spi.blocking_write(&WAVE_TABLE);
-            for i in 0..awg::SAMPLES {
-                let _ = self.spi.blocking_write(&signal.table_bytes(i));
-            }
-            self.cs.set_high();
+            let pairs = (0..awg::SAMPLES).map(|i| signal.table_bytes(i));
+            self.link.send_pairs(&WAVE_TABLE, pairs);
         }
     }
 
@@ -3063,21 +3019,14 @@ fn raw(samples: &[u8], layout: Layout, correction: Correction, i: usize) -> i32 
 /// Shows on the two LEDs whether the scope runs, and sets it up and
 /// starts it if it does: the relays too, as the stock firmware does on a
 /// run.
-async fn run(
-    fpga: &mut Fpga,
-    led_run: &mut Output<'static>,
-    led_stop: &mut Output<'static>,
-    on: bool,
-) {
+async fn run(fpga: &mut Fpga, leds: &mut Leds, on: bool) {
     if on {
         fpga.set_up().await;
         fpga.start();
-        led_stop.set_low();
-        led_run.set_high();
+        leds.set(true);
         println!("scope: running");
     } else {
-        led_run.set_low();
-        led_stop.set_high();
+        leds.set(false);
         println!("scope: stopped");
     }
 }
@@ -3093,10 +3042,8 @@ struct Standby {
 /// The LEDs of `Run/Stop` with the screen of the generator on, as in the
 /// stock firmware: the one of the run while the output is on, the other
 /// while it is off.
-fn generator_leds(fpga: &Fpga, led_run: &mut Output<'static>, led_stop: &mut Output<'static>) {
-    let output = fpga.generator.output;
-    led_run.set_level(output.into());
-    led_stop.set_level((!output).into());
+fn generator_leds(fpga: &Fpga, leds: &mut Leds) {
+    leds.set(fpga.generator.output);
 }
 
 /// Does what is asked of the generator: sets it, writes what changed to
@@ -3108,8 +3055,7 @@ async fn ask_generator(
     standby: &mut Standby,
     running: &mut bool,
     state: &mut State,
-    led_run: &mut Output<'static>,
-    led_stop: &mut Output<'static>,
+    leds: &mut Leds,
 ) -> Result<(), Refused> {
     let old = fpga.signal();
     let was = fpga.present();
@@ -3197,11 +3143,11 @@ async fn ask_generator(
                 *running = true;
                 *state = State::Waiting;
             }
-            run(fpga, led_run, led_stop, *running).await;
+            run(fpga, leds, *running).await;
         }
     }
     if standby.awg {
-        generator_leds(fpga, led_run, led_stop);
+        generator_leds(fpga, leds);
     }
     fpga.publish(standby.awg).await;
     Ok(())
@@ -3234,8 +3180,7 @@ async fn zero(fpga: &mut Fpga, samples: &mut Memory, running: bool) -> bool {
 async fn auto_set(
     fpga: &mut Fpga,
     samples: &mut Memory,
-    led_run: &mut Output<'static>,
-    led_stop: &mut Output<'static>,
+    leds: &mut Leds,
     running: &mut bool,
 ) -> bool {
     EVENTS.send(Event::State(State::Searching)).await;
@@ -3247,7 +3192,7 @@ async fn auto_set(
             fpga.settings.move_spectrum(None);
         }
     }
-    run(fpga, led_run, led_stop, *running).await;
+    run(fpga, leds, *running).await;
     EVENTS.send(Event::Settings(fpga.settings)).await;
     EVENTS.send(Event::AutoSet(ok)).await;
     ok
@@ -3728,8 +3673,8 @@ pub fn model(generator: bool, serial: &str) -> (char, char) {
 /// Sets the scope up and runs it: reads every capture, sends some to the
 /// screen, starts the next. `Run/Stop` stops and starts it.
 #[embassy_executor::task]
-pub async fn task(pins: Pins) {
-    let mut fpga = Fpga::new(pins.spi, pins.sck, pins.mosi, pins.miso, pins.cs);
+pub async fn task(pins: link::Pins, mut leds: Leds) {
+    let mut fpga = Fpga::new(Link::new(pins));
     // As they were when the device was turned off.
     if let Some(saved) = crate::storage::settings() {
         fpga.settings = saved.settings;
@@ -3748,10 +3693,6 @@ pub async fn task(pins: Pins) {
     if let Some(saved) = saved {
         fpga.generator = saved.generator;
     }
-    let mut led_run = pins.led_run;
-    let mut led_stop = pins.led_stop;
-    // Held for good: dropping it would turn PB4 into an input.
-    let mut config = pins.config;
     let mut samples = Memory::new();
     // 2 KB: in the memory of the task, which is static.
     let mut average = SpectrumAverage::new();
@@ -3761,7 +3702,7 @@ pub async fn task(pins: Pins) {
     // Does not fail: the size is checked.
     const _: () = assert!(MEMORY >= ufm::SIZE);
     let record = samples.first_chunk_mut().unwrap();
-    let calibration = fpga.read_calibration(&mut config, record).await;
+    let calibration = fpga.read_calibration(record).await;
     samples.fill(0);
     let serial = match calibration {
         Ok(calibration) => {
@@ -3823,8 +3764,7 @@ pub async fn task(pins: Pins) {
     fpga.set_up().await;
     fpga.start();
     let mut running = true;
-    led_stop.set_low();
-    led_run.set_high();
+    leds.set(true);
     println!("scope: running");
     // What the scope stands still for.
     let mut standby = Standby {
@@ -3842,8 +3782,7 @@ pub async fn task(pins: Pins) {
         &mut standby,
         &mut running,
         &mut state,
-        &mut led_run,
-        &mut led_stop,
+        &mut leds,
     )
     .await;
 
@@ -3912,7 +3851,9 @@ pub async fn task(pins: Pins) {
                 Command::Vertical { up, .. } if fpga.settings.fft() => {
                     Command::MoveSpectrum(Some(up))
                 }
-                Command::VerticalMiddle { .. } if fpga.settings.fft() => Command::MoveSpectrum(None),
+                Command::VerticalMiddle { .. } if fpga.settings.fft() => {
+                    Command::MoveSpectrum(None)
+                }
                 command => command,
             };
             match command {
@@ -3923,7 +3864,7 @@ pub async fn task(pins: Pins) {
                     } else {
                         State::Stopped
                     };
-                    run(&mut fpga, &mut led_run, &mut led_stop, running).await;
+                    run(&mut fpga, &mut leds, running).await;
                 }
                 // The LEDs are as in the stock firmware: the multimeter
                 // measures, so the one of the run is on.
@@ -3939,8 +3880,7 @@ pub async fn task(pins: Pins) {
                         running = false;
                         state = State::Stopped;
                     }
-                    led_stop.set_low();
-                    led_run.set_high();
+                    leds.set(true);
                     println!("scope: stopped for the multimeter");
                 }
                 Command::Suspend(false) if standby.meter => {
@@ -3948,20 +3888,19 @@ pub async fn task(pins: Pins) {
                     if standby.awg {
                         // The screen of the generator was asked for
                         // meanwhile.
-                        generator_leds(&fpga, &mut led_run, &mut led_stop);
+                        generator_leds(&fpga, &mut leds);
                     } else {
                         if standby.resume && !running {
                             running = true;
                             state = State::Waiting;
                         }
-                        run(&mut fpga, &mut led_run, &mut led_stop, running).await;
+                        run(&mut fpga, &mut leds, running).await;
                     }
                 }
                 Command::Suspend(_) => {}
                 Command::Hold(hold) => {
                     if standby.meter {
-                        led_run.set_level((!hold).into());
-                        led_stop.set_level(hold.into());
+                        leds.set(!hold);
                     }
                 }
                 Command::Generator(set) => {
@@ -3973,8 +3912,7 @@ pub async fn task(pins: Pins) {
                         &mut standby,
                         &mut running,
                         &mut state,
-                        &mut led_run,
-                        &mut led_stop,
+                        &mut leds,
                     )
                     .await;
                 }
@@ -3986,14 +3924,7 @@ pub async fn task(pins: Pins) {
                     state_sent.0 = State::Calibrating;
                 }
                 Command::AutoSet => {
-                    auto_set(
-                        &mut fpga,
-                        &mut samples,
-                        &mut led_run,
-                        &mut led_stop,
-                        &mut running,
-                    )
-                    .await;
+                    auto_set(&mut fpga, &mut samples, &mut leds, &mut running).await;
                     stale = COMMANDS.len();
                     state = if running {
                         State::Waiting
@@ -4019,8 +3950,7 @@ pub async fn task(pins: Pins) {
                             &mut standby,
                             &mut running,
                             &mut state,
-                            &mut led_run,
-                            &mut led_stop,
+                            &mut leds,
                         )
                         .await;
                     }
@@ -4036,8 +3966,7 @@ pub async fn task(pins: Pins) {
                                 &mut standby,
                                 &mut running,
                                 &mut state,
-                                &mut led_run,
-                                &mut led_stop,
+                                &mut leds,
                             )
                             .await
                         }
@@ -4221,14 +4150,8 @@ pub async fn task(pins: Pins) {
                             if ok { Ok(()) } else { Err(Refused::Failed) }
                         }
                         Remote::AutoSet => {
-                            let ok = auto_set(
-                                &mut fpga,
-                                &mut samples,
-                                &mut led_run,
-                                &mut led_stop,
-                                &mut running,
-                            )
-                            .await;
+                            let ok =
+                                auto_set(&mut fpga, &mut samples, &mut leds, &mut running).await;
                             stale = COMMANDS.len();
                             state = if running {
                                 State::Waiting
@@ -4248,14 +4171,14 @@ pub async fn task(pins: Pins) {
                             Some(false) if running => {
                                 running = false;
                                 state = State::Stopped;
-                                run(&mut fpga, &mut led_run, &mut led_stop, false).await;
+                                run(&mut fpga, &mut leds, false).await;
                             }
                             // The run sets everything up.
                             Some(true) if !running => {
                                 fpga.settings = new;
                                 running = true;
                                 state = State::Waiting;
-                                run(&mut fpga, &mut led_run, &mut led_stop, true).await;
+                                run(&mut fpga, &mut leds, true).await;
                             }
                             _ => fpga.apply(new, running).await,
                         }
@@ -4554,8 +4477,7 @@ pub async fn task(pins: Pins) {
                         &mut standby,
                         &mut running,
                         &mut state,
-                        &mut led_run,
-                        &mut led_stop,
+                        &mut leds,
                     )
                     .await;
                 }
@@ -4850,8 +4772,7 @@ pub async fn task(pins: Pins) {
                 let done = capture.is_some_and(|c| c.settings.trigger.sweep == Sweep::Single);
                 if done {
                     running = false;
-                    led_run.set_low();
-                    led_stop.set_high();
+                    leds.set(false);
                     println!("scope: stopped after a single sweep");
                 } else {
                     // Not the whole restart of the stock firmware: no

@@ -799,7 +799,7 @@ fields of `SYST:CAP?`:
 ## How it is made
 
 `src/scpi.rs` has the parser and the commands. `src/usb.rs` puts what the
-host sends into a pipe and sends what `scpi` replies; the task of `scpi`
+host sends into a pipe of `src/port.rs` and sends what `scpi` replies; the task of `scpi`
 runs in the main executor, so a command may wait. A setting goes to
 `fpga::task` as a `fpga::Remote` in the queue the keys use, and the reply
 is sent after `fpga::task` has written it to the FPGA (`fpga::ANSWER`).

@@ -2,10 +2,8 @@
 //! "Charging" in `docs/power.md`. The driver of the peripheral is
 //! `usb_driver.rs`; the stack is embassy-usb.
 //!
-//! The port is the remote control: what comes in goes to `scpi`, and its
-//! replies go out. It carries what the console prints too, while a
-//! program has it open, if `set_logging` turned that on; lines of the
-//! console and replies are then mixed.
+//! What goes over the port is in `port.rs`; this takes it from there to
+//! the host and back.
 //!
 //! The pins, as the stock firmware drives them:
 //!
@@ -19,10 +17,7 @@
 //! - PC2: low.
 
 use core::fmt::Write as _;
-use core::future::{Future, poll_fn};
-use core::pin::pin;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use core::task::Poll;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use embassy_executor::{InterruptExecutor, SendSpawner};
 use embassy_futures::join::{join, join5};
@@ -34,13 +29,13 @@ use embassy_stm32::interrupt;
 use embassy_stm32::interrupt::{InterruptExt, Priority};
 use embassy_stm32::peripherals::{PA11, PA12, PC0, PC1, PC2, PC15, USB};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::pipe::Pipe;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Ticker, Timer, with_deadline, with_timeout};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, Sender, State};
 use embassy_usb::{Builder, Config, Handler};
 
 use crate::calibration::Serial;
+use crate::port::{self, BLOCK, BLOCK_SENT, LOG, OPENED, REPLIES, REPLY_PATIENCE, SENDING};
 use crate::println;
 use crate::usb_driver::{self, Driver};
 
@@ -63,207 +58,10 @@ const IDENTITY_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often the cable is looked at.
 const CABLE_PERIOD: Duration = Duration::from_millis(50);
 
-/// Console output on its way to the host. What does not fit is lost.
-static LOG: Pipe<CriticalSectionRawMutex, 1024> = Pipe::new();
-/// What the host sent, for `scpi`, which reads it with `receive`. The
-/// host waits while it is full.
-pub static RECEIVED: Pipe<CriticalSectionRawMutex, 128> = Pipe::new();
-/// Replies of `scpi` on their way to the host.
-static REPLIES: Pipe<CriticalSectionRawMutex, 256> = Pipe::new();
-/// How long a reply waits for the host to take it before it is dropped.
-const REPLY_PATIENCE: Duration = Duration::from_secs(2);
-/// A program has the port open: the host set DTR.
-static OPEN: AtomicBool = AtomicBool::new(false);
-/// How often the port was opened.
-static SESSION: AtomicU32 = AtomicU32::new(0);
-/// The session of the line `scpi` answers now (`begin_reply`): its
-/// replies are dropped once another program opened the port.
-static REPLY_SESSION: AtomicU32 = AtomicU32::new(0);
-/// The port was opened: the packet the task is writing is not for the
-/// program that has it now.
-static OPENED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
-/// Console output goes to the host too.
-static LOGGING: AtomicBool = AtomicBool::new(false);
 /// External power is there.
 static EXTERNAL: AtomicBool = AtomicBool::new(false);
 /// A host gave the device an address since the cable was put in.
 static HOST: AtomicBool = AtomicBool::new(false);
-
-/// Turns the copy of the console output to the host on or off. Off at
-/// start, so that a program gets nothing but replies.
-pub fn set_logging(on: bool) {
-    LOGGING.store(on, Ordering::Relaxed);
-}
-
-pub fn logging() -> bool {
-    LOGGING.load(Ordering::Relaxed)
-}
-
-/// A program has the port open, as far as DTR tells: not every program
-/// sets it.
-pub fn open() -> bool {
-    OPEN.load(Ordering::Relaxed)
-}
-
-/// Another number every time a program opens the port: what is left of
-/// the line of the one before is not for it.
-pub fn session() -> u32 {
-    SESSION.load(Ordering::Relaxed)
-}
-
-/// Reads what the host sent, and gives the session it came in: what
-/// came before a program opened the port is not for it. The bytes are
-/// taken and the session read with interrupts off, so that the port
-/// cannot be opened in between.
-pub async fn receive(bytes: &mut [u8]) -> (usize, u32) {
-    let mut read = pin!(RECEIVED.read(bytes));
-    poll_fn(|cx| {
-        cortex_m::interrupt::free(|_| {
-            read.as_mut()
-                .poll(cx)
-                .map(|n| (n, SESSION.load(Ordering::Relaxed)))
-        })
-    })
-    .await
-}
-
-/// Puts what the host sent in `session` into `RECEIVED`, unless another
-/// program opened the port first: false then, and nothing of it is put.
-/// That clears the pipe, which wakes this. Runs in the task, as the
-/// opening does, so nothing comes between the comparison and the write.
-async fn pass_on(mut bytes: &[u8], session: u32) -> bool {
-    while !bytes.is_empty() {
-        let mut write = pin!(RECEIVED.write(bytes));
-        let written = poll_fn(|cx| {
-            if SESSION.load(Ordering::Relaxed) != session {
-                Poll::Ready(None)
-            } else {
-                write.as_mut().poll(cx).map(Some)
-            }
-        });
-        match written.await {
-            Some(n) => bytes = &bytes[n..],
-            None => return false,
-        }
-    }
-    true
-}
-
-/// Tells that the replies from now on answer what came in `session`.
-/// Once another program opened the port they are not sent: what is left
-/// of a reply is not for that one.
-pub fn begin_reply(session: u32) {
-    REPLY_SESSION.store(session, Ordering::Relaxed);
-}
-
-/// Sends a reply to the host, and waits until all of it is on its way.
-/// False if the host did not take it in time; what was left of it, and
-/// of the replies before it, is dropped then. False too, and nothing
-/// sent, once another program opened the port than the one the reply is
-/// for (`begin_reply`). Not by DTR: not every program sets it.
-pub async fn reply(mut bytes: &[u8]) -> bool {
-    let session = REPLY_SESSION.load(Ordering::Relaxed);
-    while !bytes.is_empty() {
-        let mut write = pin!(REPLIES.write(bytes));
-        // The session is compared and the bytes put into the pipe with
-        // interrupts off: the task, which clears the pipe when the port
-        // is opened, is not to come in between. Its clear wakes this.
-        let written = poll_fn(|cx| {
-            cortex_m::interrupt::free(|_| {
-                if SESSION.load(Ordering::Relaxed) != session {
-                    Poll::Ready(None)
-                } else {
-                    write.as_mut().poll(cx).map(Some)
-                }
-            })
-        });
-        match with_timeout(REPLY_PATIENCE, written).await {
-            Ok(Some(n)) => bytes = &bytes[n..],
-            Ok(None) => return false,
-            Err(_) => {
-                REPLIES.clear();
-                return false;
-            }
-        }
-    }
-    true
-}
-
-/// A block that `reply_block` has the task send from where it is, the
-/// session it is for, and whether the host took it.
-struct Block {
-    start: *const u8,
-    len: usize,
-    session: u32,
-}
-// Safety: `reply_block` keeps the bytes borrowed until the task is done
-// with them: until `BLOCK_SENT`, or, dropped before, until `SENDING` is
-// false.
-unsafe impl Send for Block {}
-static BLOCK: Signal<CriticalSectionRawMutex, Block> = Signal::new();
-static BLOCK_SENT: Signal<CriticalSectionRawMutex, bool> = Signal::new();
-/// The task took a block and may read its bytes.
-static SENDING: AtomicBool = AtomicBool::new(false);
-
-/// Sends many bytes after the replies that were written before, and
-/// waits until they are on their way. As `reply`, but the task of this
-/// module takes the packets from `bytes` itself, one after the other,
-/// and not through the pipe from an executor that has the screen and
-/// the scope to wait for. Seen on a device: 3072 bytes take about 5 ms.
-/// The task gives up after `REPLY_PATIENCE` from when it took the block,
-/// at once while no host is there, and when another program opens the
-/// port, so this ends within about twice that. Only from the main
-/// executor: see `Taken`.
-pub async fn reply_block(bytes: &[u8]) -> bool {
-    let session = REPLY_SESSION.load(Ordering::Relaxed);
-    if SESSION.load(Ordering::Relaxed) != session {
-        return false;
-    }
-    BLOCK_SENT.reset();
-    BLOCK.signal(Block {
-        start: bytes.as_ptr(),
-        len: bytes.len(),
-        session,
-    });
-    let taken = Taken;
-    let sent = BLOCK_SENT.wait().await;
-    core::mem::forget(taken);
-    sent
-}
-
-/// Keeps the bytes of a block from going while the task can read them,
-/// if `reply_block` is dropped before the task said it is done: a block
-/// it did not take yet is taken back, and one it sends is waited for,
-/// which ends within `REPLY_PATIENCE`. The task runs above the main
-/// executor and goes on meanwhile; from its own executor this would
-/// never end. No caller drops `reply_block` so far.
-struct Taken;
-
-impl Drop for Taken {
-    fn drop(&mut self) {
-        // The task takes the block and sets `SENDING` in one go, which
-        // this cannot come in between.
-        BLOCK.reset();
-        while SENDING.load(Ordering::Acquire) {
-            core::hint::spin_loop();
-        }
-    }
-}
-
-/// Takes console output for the host. Does not wait: what the port has
-/// no room for is dropped, and all of it while nobody has the port open
-/// or logging is off.
-pub fn log(mut bytes: &[u8]) {
-    if !OPEN.load(Ordering::Relaxed) || !LOGGING.load(Ordering::Relaxed) {
-        return;
-    }
-    while !bytes.is_empty() {
-        match LOG.try_write(bytes) {
-            Ok(n) => bytes = &bytes[n..],
-            Err(_) => return,
-        }
-    }
-}
 
 /// Whether there is external power, as of the last look at PC1. False
 /// until the task has run once.
@@ -380,7 +178,7 @@ async fn put<'d>(
     // First, so that a packet is not written in the poll that tells that
     // the port was opened.
     let opened = async {
-        while SESSION.load(Ordering::Relaxed) == session {
+        while port::session() == session {
             OPENED.wait().await;
         }
     };
@@ -400,15 +198,6 @@ pub fn start(pins: Pins) -> SendSpawner {
     let spawner = EXECUTOR.start(interrupt::UART4);
     spawner.spawn(task(pins).unwrap());
     spawner
-}
-
-/// The program that had the port open is gone: DTR went low (also on a
-/// bus reset, which clears it in the class), or the cable was taken
-/// out. Ends the remote mode, which the program asked for. From the
-/// task of USB only: the cable and the DTR line are watched there.
-fn closed() {
-    OPEN.store(false, Ordering::Relaxed);
-    crate::ui::end_remote();
 }
 
 #[embassy_executor::task]
@@ -513,8 +302,8 @@ async fn task(pins: Pins) {
                 // DTR does not go low with the cable out, and no bus
                 // reset comes until it is put back: without this the
                 // keys would stay locked in the remote mode.
-                if OPEN.load(Ordering::Relaxed) {
-                    closed();
+                if port::open() {
+                    port::closed();
                     println!("usb: port open = false, the cable is out");
                 }
             }
@@ -528,18 +317,11 @@ async fn task(pins: Pins) {
         loop {
             control_changed.control_changed().await;
             let dtr = control_changed.dtr();
-            if dtr != OPEN.swap(dtr, Ordering::Relaxed) {
+            if dtr != port::open() {
                 if dtr {
-                    // Nothing old to a new reader: not what is in the
-                    // pipes, nor what `send` writes, nor what `scpi`
-                    // still has to answer (`reply`, `reply_block`).
-                    LOG.clear();
-                    REPLIES.clear();
-                    RECEIVED.clear();
-                    SESSION.fetch_add(1, Ordering::Relaxed);
-                    OPENED.signal(());
+                    port::opened();
                 } else {
-                    closed();
+                    port::closed();
                 }
                 println!("usb: port open = {}", dtr);
             }
@@ -576,7 +358,7 @@ async fn task(pins: Pins) {
                         // In the poll that took the block: see `Taken`.
                         SENDING.store(true, Ordering::Release);
                         let deadline = Instant::now() + REPLY_PATIENCE;
-                        let mut put_ = if block.session == SESSION.load(Ordering::Relaxed) {
+                        let mut put_ = if block.session == port::session() {
                             Put::Sent
                         } else {
                             Put::Dropped
@@ -609,7 +391,7 @@ async fn task(pins: Pins) {
                 // Read after the bytes, in the same poll: the port can
                 // have been opened only before they were, which emptied
                 // the pipes.
-                let session = SESSION.load(Ordering::Relaxed);
+                let session = port::session();
                 let deadline = Instant::now() + REPLY_PATIENCE;
                 if put(&mut sender, &packet[..n], session, deadline).await == Put::Gone {
                     break;
@@ -624,8 +406,8 @@ async fn task(pins: Pins) {
         loop {
             receiver.wait_connection().await;
             while let Ok(n) = receiver.read_packet(&mut packet).await {
-                let session = SESSION.load(Ordering::Relaxed);
-                if !pass_on(&packet[..n], session).await {
+                let session = port::session();
+                if !port::pass_on(&packet[..n], session).await {
                     // The endpoint may hold the packet after this one,
                     // which came before the port was opened too: the
                     // host sends nothing new while the endpoint is full.

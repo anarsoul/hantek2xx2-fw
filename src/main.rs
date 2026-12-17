@@ -6,20 +6,28 @@
 #![no_std]
 #![no_main]
 
+mod adc;
 mod awg;
 mod battery;
 mod buzzer;
 mod calibration;
 mod console;
+mod cs7721;
 mod cursors;
 mod dmm;
 mod fft;
+mod flash;
 mod fpga;
 mod keys;
 mod lcd;
+mod leds;
+mod link;
+mod matrix;
 mod mcu;
 mod measure;
+mod port;
 mod power;
+mod print;
 mod record;
 mod reduce;
 mod scpi;
@@ -88,7 +96,7 @@ async fn main(spawner: Spawner) {
     // erase the FPGA for good: see "Read this first" in `docs/README.md`.
     // Set high here, before anything else, and given to `ufm::Port`,
     // which can only read the calibration with it. The other chip
-    // select, PA4, is set high too until `fpga::task` takes both,
+    // select, PA4, is set high too until `link::Link` takes both,
     // further down.
     let fpga_config = ufm::Port::new(Output::new(p.PB4, Level::High, Speed::VeryHigh));
     let fpga_cs = Output::new(p.PA4, Level::High, Speed::VeryHigh);
@@ -109,7 +117,7 @@ async fn main(spawner: Spawner) {
     power::start(spawner, p.PA0);
     spawner.spawn(
         battery::task(
-            battery::Pins {
+            adc::Pins {
                 adc: p.ADC1,
                 battery: p.PC5,
                 charging: p.PB7,
@@ -132,7 +140,7 @@ async fn main(spawner: Spawner) {
     // Above the main executor, so that the screen and the scope do not
     // hold a scan up.
     above.spawn(
-        keys::task(keys::Pins {
+        keys::task(matrix::Pins {
             rows: [
                 p.PD13.into(),
                 p.PD12.into(),
@@ -176,22 +184,23 @@ async fn main(spawner: Spawner) {
     .await;
 
     spawner.spawn(
-        fpga::task(fpga::Pins {
-            spi: p.SPI1,
-            sck: p.PA5,
-            miso: p.PA6,
-            mosi: p.PA7,
-            cs: fpga_cs,
-            config: fpga_config,
-            led_run: Output::new(p.PE5, Level::Low, Speed::Low),
-            led_stop: Output::new(p.PE3, Level::High, Speed::Low),
-        })
+        fpga::task(
+            link::Pins {
+                spi: p.SPI1,
+                sck: p.PA5,
+                miso: p.PA6,
+                mosi: p.PA7,
+                cs: fpga_cs,
+                config: fpga_config,
+            },
+            leds::Leds::new(p.PE5, p.PE3),
+        )
         .unwrap(),
     );
 
     // After the LCD, whose timer has the wave of the multimeter.
     spawner.spawn(
-        dmm::task(dmm::Pins {
+        dmm::task(cs7721::Pins {
             usart: p.USART2,
             rx: p.PA3,
             data: p.PE0,

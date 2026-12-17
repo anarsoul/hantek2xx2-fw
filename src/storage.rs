@@ -5,10 +5,8 @@
 //! It is in four pages that the stock firmware leaves blank, away from
 //! what it saves, so that going back to it works. The bootloader is in
 //! the same flash and is not write-protected: a write to a wrong address
-//! can brick the device. So nothing here takes an address. A page is a
-//! number, 0 to 3, `address` makes the address of it and refuses any
-//! that is not in the four pages, and nothing but `erase` and `program`
-//! writes, both by way of `address`. Keep it so.
+//! can brick the device. So nothing here takes an address: a page is a
+//! number, 0 to 3, and `flash.rs` alone writes, to those four.
 //!
 //! Which bytes are what is in `record.rs`, with the rules for adding a
 //! setting.
@@ -16,40 +14,21 @@
 use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use embassy_stm32::pac;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
 use crate::awg::{Generator, Wave};
 use crate::cursors::{self, Cursors};
+use crate::flash::{self, PAGES};
 use crate::fpga::{self, Coupling, Input, RateLimit, Settings, Slope, Sweep, Trigger, View};
 use crate::println;
 use crate::record::{self, HEADER, Halves, LONGEST, NOT_MEASURED, PAGE, Page, RATES, SIGNATURE};
 use crate::timebase;
 use crate::{buzzer, dmm, ui};
 
-/// The first of the pages: the start of what the stock firmware leaves
-/// blank after its saved data.
-const BASE: u32 = 0x0805_e000;
-const PAGES: usize = 4;
-const END: u32 = BASE + (PAGE * PAGES) as u32;
-
-// Within the blank area of "Flash layout" in `AGENTS.md`, which ends at
-// the stock copy of the calibration, and on whole pages.
-const _: () = assert!(BASE >= 0x0805_e000 && END <= 0x0806_f000);
-const _: () = assert!(BASE.is_multiple_of(PAGE as u32));
-
 /// The pages of the settings and those of the zero calibration.
 const SETTINGS: usize = 0;
 const ZERO: usize = 1;
-
-/// After each word, with interrupts off. The stock firmware waits 1 ms,
-/// for no reason that is known ("Flash" in `docs/clones.md`); the word
-/// is read back here, which tells more.
-const WORD_WAIT_US: u32 = 50;
-/// Reads of the busy flag before a write is given up: a page erase takes
-/// 40 ms at the most.
-const PATIENCE: u32 = 2_000_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
@@ -60,86 +39,6 @@ pub enum Error {
     Flash,
     /// Another save is going on.
     Busy,
-}
-
-/// The address of a word of a page. The one place an address is made.
-fn address(page: usize, offset: usize) -> u32 {
-    assert!(page < PAGES && offset < PAGE && offset.is_multiple_of(2));
-    let address = BASE + (page * PAGE + offset) as u32;
-    assert!((BASE..END).contains(&address));
-    address
-}
-
-fn read(page: usize, offset: usize) -> u16 {
-    // SAFETY: an aligned word of the flash, which is always readable.
-    unsafe { core::ptr::read_volatile(address(page, offset) as *const u16) }
-}
-
-/// Waits for the flash to be done and tells whether it went well.
-fn done() -> bool {
-    let flash = pac::FLASH;
-    let mut left = PATIENCE;
-    while flash.sr().read().bsy() && left != 0 {
-        left -= 1;
-    }
-    let sr = flash.sr().read();
-    // Written back, the flags are cleared.
-    flash.sr().write_value(sr);
-    left != 0 && !sr.pgerr() && !sr.wrprterr()
-}
-
-/// Lets the flash be written. Programming needs the internal oscillator,
-/// which nothing else uses.
-fn unlock() {
-    pac::RCC.cr().modify(|w| w.set_hsion(true));
-    while !pac::RCC.cr().read().hsirdy() {}
-    let flash = pac::FLASH;
-    if flash.cr().read().lock() {
-        flash.keyr().write_value(0x4567_0123);
-        flash.keyr().write_value(0xcdef_89ab);
-    }
-}
-
-fn lock() {
-    pac::FLASH.cr().modify(|w| w.set_lock(true));
-}
-
-/// Erases a page. Interrupts are off meanwhile, 20 to 40 ms, as the
-/// stock firmware has it on one kind of processor; the processor cannot
-/// read its program then in any case.
-fn erase(page: usize) -> bool {
-    let at = address(page, 0);
-    let flash = pac::FLASH;
-    let ok = cortex_m::interrupt::free(|_| {
-        flash.cr().modify(|w| w.set_per(true));
-        flash.ar().write(|w| w.set_far(at));
-        flash.cr().modify(|w| w.set_strt(true));
-        let ok = done();
-        flash.cr().modify(|w| w.set_per(false));
-        ok
-    });
-    ok && blank(page, 0)
-}
-
-/// Writes a word and reads it back.
-fn program(page: usize, offset: usize, word: u16) -> bool {
-    let at = address(page, offset);
-    let flash = pac::FLASH;
-    let ok = cortex_m::interrupt::free(|_| {
-        flash.cr().modify(|w| w.set_pg(true));
-        // SAFETY: `address` gave it, so it is in the four pages.
-        unsafe { core::ptr::write_volatile(at as *mut u16, word) };
-        let ok = done();
-        flash.cr().modify(|w| w.set_pg(false));
-        cortex_m::asm::delay(72 * WORD_WAIT_US);
-        ok
-    });
-    ok && read(page, offset) == word
-}
-
-/// Whether a page is blank from `offset` on.
-fn blank(page: usize, offset: usize) -> bool {
-    (offset..PAGE).step_by(2).all(|o| read(page, o) == 0xffff)
 }
 
 /// A record in the flash: the page, and where it is there.
@@ -154,14 +53,14 @@ impl Record {
     fn copy<'a>(&self, to: &'a mut [u8; LONGEST]) -> &'a [u8] {
         let len = self.found.len;
         for (i, pair) in to[..len.next_multiple_of(2)].chunks_mut(2).enumerate() {
-            pair.copy_from_slice(&read(self.page, self.found.offset + 2 * i).to_le_bytes());
+            pair.copy_from_slice(&flash::read(self.page, self.found.offset + 2 * i).to_le_bytes());
         }
         &to[..len]
     }
 }
 
 fn look(page: usize) -> Page {
-    record::look(|offset| read(page, offset))
+    record::look(|offset| flash::read(page, offset))
 }
 
 /// The two pages of a pair, the one taken into use last first.
@@ -216,7 +115,7 @@ fn save_locked(which: usize, version: u8, bytes: &[u8]) -> Result<bool, Error> {
     }
     let size = record::size(bytes.len());
 
-    unlock();
+    flash::unlock();
     let result = (|| {
         let (page, offset) = match pages[0] {
             (page, Page::Ours { free, .. }) if free + size <= PAGE => (page, free),
@@ -226,27 +125,27 @@ fn save_locked(which: usize, version: u8, bytes: &[u8]) -> Result<bool, Error> {
                     Page::Ours { .. } => pages[1],
                     _ => pages[0],
                 };
-                if !matches!(state, Page::Blank) && !erase(page) {
+                if !matches!(state, Page::Blank) && !flash::erase(page) {
                     return Err(Error::Flash);
                 }
                 let count = match newest {
                     Page::Ours { count, .. } => count.wrapping_add(1),
                     _ => 0,
                 };
-                if !program(page, 0, SIGNATURE) || !program(page, 2, count) {
+                if !flash::program(page, 0, SIGNATURE) || !flash::program(page, 2, count) {
                     return Err(Error::Flash);
                 }
                 (page, HEADER)
             }
         };
         for (i, word) in record::words(version, bytes).enumerate() {
-            if !program(page, offset + 2 * i, word) {
+            if !flash::program(page, offset + 2 * i, word) {
                 return Err(Error::Flash);
             }
         }
         Ok(true)
     })();
-    lock();
+    flash::lock();
     result
 }
 
@@ -615,7 +514,7 @@ static FOUND: Mutex<CriticalSectionRawMutex, Cell<Found>> = Mutex::new(Cell::new
 /// Writes nothing.
 pub fn init() {
     for page in 0..PAGES {
-        let at = address(page, 0);
+        let at = flash::address(page, 0);
         match look(page) {
             Page::Blank => println!("storage: page {:#010x} blank", at),
             Page::Foreign => println!(

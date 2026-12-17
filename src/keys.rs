@@ -16,23 +16,18 @@
 //! and the press was not seen (seen on a device, with a redraw every
 //! 33 ms).
 
-use embassy_stm32::Peri;
-use embassy_stm32::gpio::{AnyPin, Input, Level, OutputOpenDrain, Pull, Speed};
-use embassy_time::{Duration, Ticker, Timer};
+use embassy_time::{Duration, Ticker};
 
 use crate::buzzer;
+use crate::matrix::{self, Matrix};
+use crate::port;
 use crate::println;
 use crate::ui::{self, EVENTS, Event};
-use crate::usb;
 
-const ROWS: usize = 5;
-const COLUMNS: usize = 4;
+pub const ROWS: usize = 5;
+pub const COLUMNS: usize = 4;
 
 const SCAN: Duration = Duration::from_millis(20);
-/// Between driving a row and reading the columns, and after letting it
-/// go: the columns rise through a pull-up of some 40 kOhm only.
-const SETTLE: Duration = Duration::from_micros(100);
-
 /// Names of the pins, for the messages.
 const ROW_PINS: [&str; ROWS] = ["PD13", "PD12", "PC3", "PB14", "PB13"];
 const COLUMN_PINS: [&str; COLUMNS] = ["PB6", "PB5", "PC6", "PB12"];
@@ -60,37 +55,10 @@ pub fn code(name: &str) -> Option<u8> {
         .map(|n| n as u8)
 }
 
-pub struct Pins {
-    /// PD13, PD12, PC3, PB14, PB13.
-    pub rows: [Peri<'static, AnyPin>; ROWS],
-    /// PB6, PB5, PC6, PB12.
-    pub columns: [Peri<'static, AnyPin>; COLUMNS],
-}
-
-/// One scan: a bit for every key that is down, bit row * 4 + column.
-async fn scan(rows: &mut [OutputOpenDrain<'static>; ROWS], columns: &[Input<'static>]) -> u32 {
-    let mut keys = 0;
-    for (r, row) in rows.iter_mut().enumerate() {
-        row.set_low();
-        Timer::after(SETTLE).await;
-        for (c, column) in columns.iter().enumerate() {
-            if column.is_low() {
-                keys |= 1 << (r * COLUMNS + c);
-            }
-        }
-        row.set_high();
-        Timer::after(SETTLE).await;
-    }
-    keys
-}
-
 /// Scans the keys and prints every one that goes down or up.
 #[embassy_executor::task]
-pub async fn task(pins: Pins) {
-    let mut rows = pins
-        .rows
-        .map(|pin| OutputOpenDrain::new(pin, Level::High, Speed::Low));
-    let columns = pins.columns.map(|pin| Input::new(pin, Pull::Up));
+pub async fn task(pins: matrix::Pins) {
+    let mut matrix = Matrix::new(pins);
 
     let mut ticker = Ticker::every(SCAN);
     let mut last = [0u32; 3];
@@ -98,7 +66,7 @@ pub async fn task(pins: Pins) {
 
     loop {
         ticker.next().await;
-        last = [last[1], last[2], scan(&mut rows, &columns).await];
+        last = [last[1], last[2], matrix.scan().await];
 
         // Down where all three scans say so, up where none does, and as
         // it was where they differ.
@@ -128,7 +96,7 @@ pub async fn task(pins: Pins) {
                 // A key that goes up is told always: one that was held
                 // when it began would go on repeating.
                 if ui::remote() && now & 1 << n != 0 {
-                    if !usb::open() {
+                    if !port::open() {
                         ui::end_remote();
                     }
                     continue;

@@ -133,7 +133,7 @@ fn USART1() {
 /// Puts bytes into the buffer, all or none at a time, so that a piece is
 /// not mixed with one from another context.
 fn queue(bytes: &[u8]) {
-    crate::usb::log(bytes);
+    crate::port::log(bytes);
     while !RING.lock(|ring| {
         let pushed = ring.borrow_mut().push(bytes);
         if pushed {
@@ -203,21 +203,4 @@ impl Write for Emergency {
         while !usart.sr().read().tc() {}
         Ok(())
     }
-}
-
-#[macro_export]
-macro_rules! print {
-    ($($arg:tt)*) => {
-        $crate::console::print(format_args!($($arg)*))
-    };
-}
-
-#[macro_export]
-macro_rules! println {
-    () => {
-        $crate::console::print(format_args!("\n"))
-    };
-    ($($arg:tt)*) => {
-        $crate::console::print(format_args!("{}\n", format_args!($($arg)*)))
-    };
 }

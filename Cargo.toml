@@ -23,6 +23,8 @@ embassy-executor = { version = "0.10.0", features = [
 embassy-time = { version = "0.5.1", features = ["tick-hz-32_768"] }
 embassy-sync = "0.9.0"
 
+# For `port.rs`, which the computer runs too.
+critical-section = "1"
 cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }
 # The bootloader leaves VTOR at 0x08000000: see docs/bootloader.md.
 cortex-m-rt = { version = "0.7.5", features = ["set-vtor"] }
