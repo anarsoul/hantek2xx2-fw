@@ -288,6 +288,9 @@ layout! {
         /// The frequency scale of the spectrum: 0 linear, 1
         /// logarithmic.
         frequency_scale: u8,
+        /// The window of the spectrum: 0 rectangular, 1 Hann, 2 flat
+        /// top.
+        fft_window: u8,
     }
 }
 
@@ -416,6 +419,7 @@ mod tests {
         symmetry: 32,
         trapezoid: [33, 34, 35],
         frequency_scale: 36,
+        fft_window: 37,
     };
     /// No field as in `SOME`.
     const OTHERS: Settings = Settings {
@@ -455,6 +459,7 @@ mod tests {
         symmetry: 100,
         trapezoid: [100; 3],
         frequency_scale: 100,
+        fft_window: 100,
     };
 
     /// A page in RAM that is written as the flash is.

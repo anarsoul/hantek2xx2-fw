@@ -826,6 +826,8 @@ pub struct Settings {
     /// The spectrum on a logarithmic frequency scale, and not on a
     /// linear one.
     pub log_frequency: bool,
+    /// The window of the spectrum.
+    pub fft_window: fft::Window,
 }
 
 impl Settings {
@@ -863,6 +865,7 @@ impl Settings {
         position: 0,
         rate_limit: RateLimit::Grade100,
         log_frequency: false,
+        fft_window: fft::Window::Hann,
     };
 
     /// The channel mode of the calibration: 0 with one channel on, 1 with
@@ -1135,6 +1138,8 @@ pub enum Command {
     Mode,
     /// The other frequency scale of the spectrum: linear or logarithmic.
     FrequencyScale,
+    /// The next window of the spectrum.
+    FftWindow,
     /// A change of the trigger.
     Trigger(TriggerChange),
     /// From the remote control. `ANSWER` tells how it went.
@@ -1301,6 +1306,8 @@ pub enum Remote {
     Fft(bool),
     /// The frequency scale of the spectrum: logarithmic or linear.
     LogFrequency(bool),
+    /// The window of the spectrum.
+    FftWindow(fft::Window),
     Sweep(Sweep),
     /// Not a channel that is off.
     Source(usize),
@@ -1540,6 +1547,16 @@ pub struct Capture {
     /// mean, and the mean of the even ones less that of the odd ones in
     /// tenths of a count. All are in the first if the signal is flat.
     pub halves: Option<[Option<(u8, i16)>; 2]>,
+}
+
+impl Capture {
+    /// Takes the settings of `settings` that are only of how a capture is
+    /// shown, the frequency scale and the window of the spectrum, so that
+    /// a capture held while stopped is shown with them.
+    fn show_as(&mut self, settings: &Settings) {
+        self.settings.log_frequency = settings.log_frequency;
+        self.settings.fft_window = settings.fft_window;
+    }
 }
 
 struct Fpga {
@@ -3269,7 +3286,7 @@ fn to_spectrum(samples: &mut [u8; MEMORY], capture: &Capture, corrections: [Corr
             .clamp(valid.0, valid.1 - fft::POINTS);
         let correction = corrections[ch];
         let begun = Instant::now();
-        fft::spectrum(buf, |n| {
+        fft::spectrum(buf, settings.fft_window, |n| {
             counts(raw(samples, layout, correction, first + n), correction)
         });
         FFT_US.store(begun.elapsed().as_micros() as u32, Ordering::Relaxed);
@@ -3340,7 +3357,7 @@ fn to_spectrum(samples: &mut [u8; MEMORY], capture: &Capture, corrections: [Corr
             }
             picture.levels = (1 - ch) as u8;
             let end = (axis.place(COLUMNS as u32) >> 16) as usize + 2;
-            capture.peak = fft::peak(buf, end).map(|(at, level)| Peak {
+            capture.peak = fft::peak(buf, end, settings.fft_window).map(|(at, level)| Peak {
                 mhz: axis.bin_mhz(at),
                 dbv: level + offset,
             });
@@ -3716,6 +3733,10 @@ pub async fn task(pins: Pins) {
                             new.log_frequency = on;
                             Ok(())
                         }
+                        Remote::FftWindow(window) => {
+                            new.fft_window = window;
+                            Ok(())
+                        }
                         // One capture without a trigger: the bit is
                         // taken back when it came.
                         Remote::Force => {
@@ -3882,7 +3903,15 @@ pub async fn task(pins: Pins) {
                         }
                         // The capture that is here is shown anew, as
                         // after the keys that move the trigger.
-                        if (new.position != old.position || new.view != old.view)
+                        let shown_as = |s: &Settings| (s.log_frequency, s.fft_window);
+                        if shown_as(&new) != shown_as(&old)
+                            && let Some(capture) = held.as_mut()
+                        {
+                            capture.show_as(&new);
+                        }
+                        if (new.position != old.position
+                            || new.view != old.view
+                            || shown_as(&new) != shown_as(&old))
                             && let Some(capture) = held
                         {
                             to_trace(
@@ -4146,13 +4175,13 @@ pub async fn task(pins: Pins) {
                         EVENTS.send(Event::Capture).await;
                     }
                 }
-                Command::Mode | Command::FrequencyScale => {
+                Command::Mode | Command::FrequencyScale | Command::FftWindow => {
                     let old = fpga.settings;
                     let mut new = old;
-                    if matches!(command, Command::FrequencyScale) {
-                        new.log_frequency = !old.log_frequency;
-                    } else {
-                        new.view = old.view.next(old.timebase >= timebase::SCAN_FROM);
+                    match command {
+                        Command::FrequencyScale => new.log_frequency = !old.log_frequency,
+                        Command::FftWindow => new.fft_window = old.fft_window.next(),
+                        _ => new.view = old.view.next(old.timebase >= timebase::SCAN_FROM),
                     }
                     if new.xy() {
                         new.channels[0].on = true;
@@ -4161,21 +4190,24 @@ pub async fn task(pins: Pins) {
                     if new.fft() && old.view != View::Fft {
                         new.show_spectrum(crate::ui::keys_channel());
                     }
-                    println!(
-                        "scope: {}{}",
-                        new.view.name(),
-                        if new.fft() && new.log_frequency {
-                            ", log"
-                        } else {
-                            ""
-                        }
-                    );
+                    if new.fft() {
+                        println!(
+                            "scope: FFT, {}, {}",
+                            if new.log_frequency { "log" } else { "linear" },
+                            new.fft_window.name()
+                        );
+                    } else {
+                        println!("scope: {}", new.view.name());
+                    }
                     // The other channel on, or the roll, where the
                     // trigger may have been moved, which writes nothing.
                     fpga.apply(new, running).await;
                     EVENTS.send(Event::Settings(new)).await;
                     // Nothing for the FPGA otherwise: the capture that
-                    // is here is shown anew.
+                    // is here is shown anew, also while stopped.
+                    if let Some(capture) = held.as_mut() {
+                        capture.show_as(&new);
+                    }
                     if let Some(capture) = held {
                         to_trace(
                             &mut samples,

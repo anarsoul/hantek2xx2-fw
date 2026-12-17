@@ -232,6 +232,7 @@ not know: later versions may add some.
 | `ACQ:MDEP?` | Memory depth: 3072 points for each channel. |
 | `ACQ:ROLL ON\|OFF` | Roll mode. Available from 100 ms/div on; `-221` at a faster time base. A faster time base turns it off. |
 | `TIM:MODE MAIN\|ROLL\|XY\|FFT` | Display mode: Y-T, roll mode, X-Y or the spectrum. X-Y shows channel 2 against channel 1 and turns both channels on; turning a channel off goes back to Y-T. `FFT` shows the spectrum of one channel and turns the other channel off: it keeps the channel that the keys act on, or the other one if that is off. Turning the other channel on goes back to Y-T. `ROLL` as `ACQ:ROLL ON`. The mode is saved when the device is turned off. The waveform data and the measurements are those of the samples in every mode. |
+| `DISP:FFT:WIND RECT\|HANN\|FLAT` | The window of the spectrum: rectangular, Hann or flat top. The long forms `RECTANGULAR`, `HANNING` and `FLATTOP` are taken too. The query answers `RECT`, `HANN` or `FLAT`. The setting is saved when the device is turned off. OpenOSC has no command for it; it names its windows `RECT` and `HANN` too. |
 | `DISP:FFT:FREQ LIN\|LOG` | The frequency scale of the spectrum: linear, from 0 Hz to half the sample rate, or logarithmic, from the first FFT bin (the sample rate / 1024) to half the sample rate. The query answers `LIN` or `LOG`. The setting is saved when the device is turned off. OpenOSC has no such command; this one is of this firmware. |
 
 After `SING` the sweep stays single: `RUN` takes one more capture. Send

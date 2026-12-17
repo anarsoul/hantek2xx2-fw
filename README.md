@@ -47,8 +47,11 @@ Oscilloscope:
   after `Time` for a logarithmic frequency scale: from the first FFT bin
   to half the sample rate, 2.7 decades, with lines at each decade and at
   2 to 9 times it, and the frequency of each decade at the top of the
-  grid. The FFT
-  has 1024 points and a Hann window. The cursors read the spectrum:
+  grid. The FFT has 1024 points. Press `F3` after `Time` to choose the
+  window: `Hann` (the default) for general use, `Flat top` for an
+  accurate amplitude of a sine wherever it falls between two FFT bins,
+  or `Rect` (rectangular) for the narrowest peak. The cursors read the
+  spectrum:
   press the multi-function key, then `F1` to turn on the frequency
   cursors, the level cursors or both. The box at the top right shows
   the frequency of each frequency cursor and the level of the spectrum

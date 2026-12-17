@@ -365,6 +365,7 @@ impl Saved {
             symmetry: generator.symmetry,
             trapezoid: generator.trapezoid,
             frequency_scale: u8::from(s.log_frequency),
+            fft_window: s.fft_window.index(),
         }
     }
 
@@ -449,6 +450,8 @@ impl Saved {
             },
             rate_limit: RateLimit::from_index(r.rate_limit).unwrap_or(start.settings.rate_limit),
             log_frequency: flag(r.frequency_scale).unwrap_or(start.settings.log_frequency),
+            fft_window: crate::fft::Window::from_index(r.fft_window)
+                .unwrap_or(start.settings.fft_window),
         };
         // The numbers of the generator go together, and so do those of
         // the cursors.

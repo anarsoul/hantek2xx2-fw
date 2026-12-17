@@ -426,7 +426,16 @@ the lines of 100 Hz, 1 kHz and 10 kHz, at 200 ns/div from 195 kHz to
 100 MHz; `F4` found 1 kHz, 3.019 kHz at -11.2 dBV and 4.972 kHz at
 -15.4 dBV. A spectrum took 13.2 to 13.7 ms on it and 12.6 to 13.2 ms
 on the linear scale. The stack after that: 6572 bytes, which is the
-`least` of `tools/size.sh` now. The scale was kept over a power off. Not seen yet:
+`least` of `tools/size.sh` now. The scale was kept over a power off.
+The window (`F3` after `Time`, `DISP:FFT:WIND`), with the test signal
+at 1 ms/div, where the fundamental is 0.24 of a bin from the middle of
+one: `F4` put cursor A on 986 Hz at -2.0 dBV with the rectangular
+window, on 1.001 kHz at -1.1 dBV with Hann and on 1.014 kHz at
+-1.2 dBV with the flat top. The FFT took 10.4 to 10.6 ms, 10.7 to
+11.0 ms and 11.9 to 12.1 ms. A change of the window while stopped drew
+the same capture anew with it, by the key and by `DISP:FFT:WIND`; the
+window was kept over a power off; 6516 bytes of stack used after that.
+Not seen yet:
 
 - How long a spectrum takes. Seen on a device: 20 ms in all at first,
   when the columns took divisions of 64 bits, which the processor does
@@ -648,15 +657,16 @@ Planned on 2026-12-16. The spectrum of one channel is in the code, see
 
 - Think the keys and the screen of the spectrum through. The
   multi-function key has cursors in frequency and level now, with `F4`
-  on the peaks, and `F2` after `Time` a logarithmic frequency scale.
+  on the peaks, `F2` after `Time` a logarithmic frequency scale and `F3`
+  the window.
   To decide:
-  what else `F1` to `F4` do after `Channel` and `Time` (dB/div, the
-  reference level, the window, averaging, max hold), how much of the
+  what else `F1` to `F4` do after `Channel` (dB/div, the
+  reference level, max hold), how much of the
   trigger matters, and what the status bar shows.
 
-- Welch's method over the three blocks of 1024 of a capture, averaging
-  over captures, max hold, the choice of the window (rectangular, Hann,
-  flat top), cursors in frequency.
+- Averaging over captures (`F4` after `Time`, in place of the sample
+  rate: off, 4, 16 or 64), then max hold. Welch's method over the three
+  blocks of 1024 of a capture, put off: three to five FFTs a capture.
 - A correction of the gain of each half of the ADC with the interleaved
   sampling, by V/div, as the zero calibration has one of the offset:
   the image it leaves is -40 dBc at 500 mV/div. It needs a signal to be

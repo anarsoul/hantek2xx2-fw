@@ -484,7 +484,17 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
                         )
                     })
                     .flatten(),
-                None,
+                settings
+                    .fft()
+                    .then(|| {
+                        cell(
+                            "Window",
+                            settings.fft_window.name(),
+                            TEXT,
+                            Some(Command::FftWindow),
+                        )
+                    })
+                    .flatten(),
                 Some((
                     Cell {
                         name: "Sample rate",

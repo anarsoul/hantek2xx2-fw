@@ -121,6 +121,7 @@ enum Cmd {
     Limit,
     RateLimit,
     FrequencyScale,
+    FftWindow,
     MaxRate,
     /// One capture without a trigger.
     TriggerForce,
@@ -216,7 +217,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 120] = [
+const COMMANDS: [(&str, Cmd); 121] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -284,6 +285,7 @@ const COMMANDS: [(&str, Cmd); 120] = [
     ("DISPlay:BRIGhtness", Cmd::Brightness),
     ("DISPlay:PERSistence", Cmd::Persistence),
     ("DISPlay:FFT:FREQuency", Cmd::FrequencyScale),
+    ("DISPlay:FFT:WINDow", Cmd::FftWindow),
     ("CURSor:MODE", Cmd::CursorMode),
     ("CURSor:XA", Cmd::CursorX(0)),
     ("CURSor:XB", Cmd::CursorX(1)),
@@ -1543,6 +1545,22 @@ impl Scpi {
                     .position(|name| keyword(name, arg).is_some())
                     .ok_or(ILLEGAL_VALUE)?;
                 remote(Remote::LogFrequency(log == 1)).await?;
+            }
+            (Cmd::FftWindow, false) => {
+                let arg = value()?;
+                let window = ["RECTangular", "HANNing", "FLATtop"]
+                    .iter()
+                    .position(|name| keyword(name, arg).is_some())
+                    .and_then(|n| crate::fft::Window::from_index(n as u8))
+                    .ok_or(ILLEGAL_VALUE)?;
+                remote(Remote::FftWindow(window)).await?;
+            }
+            (Cmd::FftWindow, true) => {
+                let _ = write!(
+                    self.answer(),
+                    "{}",
+                    ["RECT", "HANN", "FLAT"][usize::from(settings.fft_window.index())]
+                );
             }
             (Cmd::FrequencyScale, true) => {
                 let _ = write!(

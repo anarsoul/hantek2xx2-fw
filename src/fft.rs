@@ -12,7 +12,7 @@
 //!
 //! The mean is taken off first, so that the DC does not spread into the
 //! lowest bins through the window, and the samples are weighted by a
-//! Hann window. A stage of the FFT halves its values only when they
+//! window: rectangular, Hann or flat top (`Window`). A stage of the FFT halves its values only when they
 //! would otherwise overflow, and the halvings are counted and added back
 //! to the levels.
 //!
@@ -32,6 +32,69 @@ pub const BINS: usize = POINTS / 2;
 pub const BYTES: usize = 3 * POINTS;
 /// The level of a bin with nothing in it.
 pub const SILENT: i16 = i16::MIN;
+
+/// The weights of the samples before the FFT. The level of a sine is
+/// the same with each; they differ in how far a sine spreads into the
+/// bins around it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    /// No weights: the narrowest peak, but a sine between two bins is
+    /// up to 3.9 dB low and spreads far.
+    Rectangular,
+    /// The default: a peak of three bins, and a sine between two bins
+    /// is up to 1.4 dB low.
+    Hann,
+    /// A wide peak, of nine bins, but the level of a sine is right
+    /// wherever it falls, within 0.02 dB: for measuring amplitudes.
+    FlatTop,
+}
+
+impl Window {
+    /// In the order of the key.
+    pub const ALL: [Self; 3] = [Self::Rectangular, Self::Hann, Self::FlatTop];
+
+    /// As the label of the key shows it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Rectangular => "Rect",
+            Self::Hann => "Hann",
+            Self::FlatTop => "Flat top",
+        }
+    }
+
+    /// The next one, for the key.
+    pub fn next(self) -> Self {
+        Self::ALL[(usize::from(self.index()) + 1) % Self::ALL.len()]
+    }
+
+    /// Its place in `ALL`, which is what is saved.
+    pub fn index(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_index(index: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(index)).copied()
+    }
+
+    /// The weight of sample `n`, in Q15: from 0 to 32768 for the
+    /// rectangular and the Hann window, a little below 0 at the ends
+    /// for the flat top. Periodic: of 1024 points, not 1023.
+    #[inline(always)]
+    fn weight(self, n: usize) -> i32 {
+        match self {
+            Self::Rectangular => 32768,
+            Self::Hann => (32768 - cos(n)) >> 1,
+            // MATLAB's `flattopwin`: a0 - a1 cos + a2 cos 2 - a3 cos 3
+            // + a4 cos 4, with a0 to a4 times 65536 (0.21557895,
+            // 0.41663158, 0.277263158, 0.083578947, 0.006947368).
+            Self::FlatTop => {
+                let w = 14128 * 32767 - 27304 * cos(n) + 18171 * cos(2 * n) - 5477 * cos(3 * n)
+                    + 455 * cos(4 * n);
+                (w + (1 << 15)) >> 16
+            }
+        }
+    }
+}
 
 /// The complex points of the FFT.
 const HALF: usize = POINTS / 2;
@@ -130,22 +193,32 @@ fn log2(p: u64) -> i32 {
     (top << 16) + (low + between) as i32
 }
 
-/// The spectrum of `sample(0)` to `sample(POINTS - 1)`, in counts. After
-/// it, `level(buf, k)` is that of bin `k`. `buf` is overwritten.
-pub fn spectrum(buf: &mut [u8; BYTES], sample: impl Fn(usize) -> i32) {
+/// The spectrum of `sample(0)` to `sample(POINTS - 1)`, in counts,
+/// through `window`. After it, `level(buf, k)` is that of bin `k`. `buf`
+/// is overwritten.
+pub fn spectrum(buf: &mut [u8; BYTES], window: Window, sample: impl Fn(usize) -> i32) {
     let sum: i32 = (0..POINTS).map(&sample).sum();
     // The samples less their mean, times 32768 (`POINTS` times 32), so
     // that a swing of 255 counts takes the range of 24 bits.
     // The real samples are the complex points of the FFT as they are:
     // the even ones the real parts, the odd ones the imaginary parts.
+    let mut gain = 0i64;
     for n in 0..POINTS {
         let v = (i64::from(sample(n) * POINTS as i32 - sum) << 5)
             .clamp(-i64::from(TOP), i64::from(TOP));
-        let window = i64::from((32768 - cos(n)) >> 1);
-        set(buf, n, ((v * window + (1 << 14)) >> 15) as i32);
+        let weight = i64::from(window.weight(n));
+        gain += weight;
+        set(buf, n, ((v * weight + (1 << 14)) >> 15) as i32);
     }
     let halvings = transform(buf);
-    levels(buf, halvings);
+    // A sine of an amplitude of A counts gives a magnitude of A G / 2,
+    // G being the sum of the weights: A 2^15 for the scale of the
+    // samples, G / 2^15 for the window and 1/2 for the sine. `levels`
+    // takes four times its square, after the halvings, so A^2 is
+    // p * 4^halvings / G^2. G is 2^25 for the rectangular window, 2^24
+    // for Hann and about 2^22.8 for the flat top.
+    let scale = (i64::from(2 * halvings) << 16) - 2 * i64::from(log2(gain.max(1) as u64));
+    levels(buf, scale);
 }
 
 /// The FFT of the `HALF` complex points in `buf`, in place. Returns how
@@ -201,23 +274,21 @@ fn transform(buf: &mut [u8; BYTES]) -> i32 {
 }
 
 /// The level of a power, in hundredths of a dB: `p` is four times the
-/// square of the magnitude of a bin as `transform` left it, after
-/// `halvings`.
-fn centi_db(p: u64, halvings: i32) -> i16 {
+/// square of the magnitude of a bin as `transform` left it, and `scale`
+/// what is added to `log2(p)` for the square of the amplitude of the
+/// sine that gives it (see `spectrum`).
+fn centi_db(p: u64, scale: i64) -> i16 {
     if p == 0 {
         return SILENT;
     }
-    // A sine of an amplitude of A counts gives a magnitude of 2^23 A:
-    // 2^15 for the scale of the samples, 1/2 for the window and N/2 for
-    // the transform. So A^2 is p * 4^halvings / 2^48.
-    let l = i64::from(log2(p)) + (i64::from(2 * halvings - 48) << 16);
+    let l = i64::from(log2(p)) + scale;
     ((l * CENTI_DB_PER_LOG2 + (1 << 31)) >> 32) as i16
 }
 
 /// Splits the complex FFT of the `HALF` points into the spectrum of the
 /// `POINTS` real samples and puts the level of bin `k` into the place of
 /// value `k`.
-fn levels(buf: &mut [u8; BYTES], halvings: i32) {
+fn levels(buf: &mut [u8; BYTES], scale: i64) {
     // Of Z, the complex FFT, and X, that of the real samples:
     // X[k] = E[k] + W^k O[k], X[HALF - k] = conj(E[k] - W^k O[k]), with
     // E[k] = (Z[k] + conj(Z[HALF - k])) / 2,
@@ -237,13 +308,13 @@ fn levels(buf: &mut [u8; BYTES], halvings: i32) {
         set(
             buf,
             2 * k,
-            i32::from(centi_db(power(er + tr, ei + ti), halvings)),
+            i32::from(centi_db(power(er + tr, ei + ti), scale)),
         );
         if j != k && j != 0 {
             set(
                 buf,
                 2 * j,
-                i32::from(centi_db(power(er - tr, ei - ti), halvings)),
+                i32::from(centi_db(power(er - tr, ei - ti), scale)),
             );
         }
     }
@@ -498,11 +569,14 @@ impl Axis {
     }
 }
 
-/// The highest bin from 1 to `end`, less one, after `spectrum`, and
-/// where the peak is by a parabola through it and the bins either
-/// side: the bin in thousandths, within 0.03 of a bin, and the level,
-/// within 0.35 dB of that of a sine. `None` if all are `SILENT`.
-pub fn peak(buf: &[u8; BYTES], end: usize) -> Option<(u32, i32)> {
+/// The highest bin from 1 to `end`, less one, after `spectrum` with
+/// `window`, and where the peak is by a parabola through it and the
+/// bins either side: the bin in thousandths and the level. Of a sine,
+/// within 0.015 of a bin and 0.32 dB with the Hann window, 0.14 of a
+/// bin with the flat top, whose level is that of the highest bin, right
+/// already, and 0.17 of a bin and 2.7 dB with the rectangular window.
+/// `None` if all are `SILENT`.
+pub fn peak(buf: &[u8; BYTES], end: usize, window: Window) -> Option<(u32, i32)> {
     let end = end.min(BINS);
     let k = (1..end).max_by_key(|&k| level(buf, k))?;
     let b = i32::from(level(buf, k));
@@ -523,7 +597,11 @@ pub fn peak(buf: &[u8; BYTES], end: usize) -> Option<(u32, i32)> {
     // The top of the parabola: (a - c) / 2 curve bins from `k`, and
     // (a - c)^2 / 8 curve above `b`.
     let shift = 500 * (a - c) / curve;
-    let top = b - (a - c) * (a - c) / (8 * curve);
+    let top = if window == Window::FlatTop {
+        b
+    } else {
+        b - (a - c) * (a - c) / (8 * curve)
+    };
     Some(((k as i32 * 1000 + shift) as u32, top))
 }
 
@@ -554,12 +632,26 @@ mod tests {
         }
     }
 
+    /// The weight of sample `n` in f64.
+    fn weight(window: Window, n: usize) -> f64 {
+        let c = |m: usize| (2.0 * PI * (m * n) as f64 / POINTS as f64).cos();
+        match window {
+            Window::Rectangular => 1.0,
+            Window::Hann => 0.5 * (1.0 - c(1)),
+            Window::FlatTop => {
+                0.21557895 - 0.41663158 * c(1) + 0.277263158 * c(2) - 0.083578947 * c(3)
+                    + 0.006947368 * c(4)
+            }
+        }
+    }
+
     /// The levels of `x` by a plain DFT in f64, with the same window and
     /// scale.
-    fn reference(x: &[f64]) -> Vec<f64> {
+    fn reference(x: &[f64], window: Window) -> Vec<f64> {
         let mean = x.iter().sum::<f64>() / POINTS as f64;
+        let gain: f64 = (0..POINTS).map(|n| weight(window, n)).sum();
         let w: Vec<f64> = (0..POINTS)
-            .map(|n| (x[n] - mean) * 0.5 * (1.0 - (2.0 * PI * n as f64 / POINTS as f64).cos()))
+            .map(|n| (x[n] - mean) * weight(window, n))
             .collect();
         (0..BINS)
             .map(|k| {
@@ -569,17 +661,21 @@ mod tests {
                     re += v * a.cos();
                     im -= v * a.sin();
                 }
-                // A sine of amplitude A: N A / 4 through the window.
-                let amplitude = (re * re + im * im).sqrt() * 4.0 / POINTS as f64;
+                // A sine of amplitude A: A G / 2 through the window.
+                let amplitude = (re * re + im * im).sqrt() * 2.0 / gain;
                 2000.0 * amplitude.log10()
             })
             .collect()
     }
 
-    fn run(x: &[f64]) -> Vec<i16> {
+    fn run_with(x: &[f64], window: Window) -> Vec<i16> {
         let mut buf = [0u8; BYTES];
-        spectrum(&mut buf, |n| x[n].round() as i32);
+        spectrum(&mut buf, window, |n| x[n].round() as i32);
         (0..BINS).map(|k| level(&buf, k)).collect()
+    }
+
+    fn run(x: &[f64]) -> Vec<i16> {
+        run_with(x, Window::Hann)
     }
 
     fn sine(bin: f64, amplitude: f64, middle: f64) -> Vec<f64> {
@@ -588,17 +684,79 @@ mod tests {
             .collect()
     }
 
-    /// Bins within `floor` hundredths of a dB of the peak are within
-    /// `within` of the DFT.
+    /// With each window, bins within `floor` hundredths of a dB of the
+    /// peak are within `within` of the DFT.
     fn like_reference(x: &[f64], floor: f64, within: f64) {
-        let got = run(x);
-        let want = reference(&x.iter().map(|v| v.round()).collect::<Vec<_>>());
-        let peak = want.iter().cloned().fold(f64::MIN, f64::max);
-        for k in 1..BINS {
-            if want[k] > peak - floor {
-                let d = f64::from(got[k]) - want[k];
-                assert!(d.abs() <= within, "bin {k}: {} for {:.1}", got[k], want[k]);
+        let rounded: Vec<f64> = x.iter().map(|v| v.round()).collect();
+        for window in Window::ALL {
+            let got = run_with(x, window);
+            let want = reference(&rounded, window);
+            let peak = want.iter().cloned().fold(f64::MIN, f64::max);
+            for k in 1..BINS {
+                if want[k] > peak - floor {
+                    let d = f64::from(got[k]) - want[k];
+                    assert!(
+                        d.abs() <= within,
+                        "{} bin {k}: {} for {:.1}",
+                        window.name(),
+                        got[k],
+                        want[k]
+                    );
+                }
             }
+        }
+    }
+
+    #[test]
+    fn weights() {
+        for window in Window::ALL {
+            for n in 0..POINTS {
+                let want = 32768.0 * weight(window, n);
+                let got = f64::from(window.weight(n));
+                // The table is of 32767, and the coefficients of 1/65536.
+                assert!((got - want).abs() <= 2.5, "{} {n}: {got}", window.name());
+            }
+        }
+        assert!(Window::FlatTop.next() == Window::Rectangular);
+        for window in Window::ALL {
+            assert!(Window::from_index(window.index()) == Some(window));
+        }
+        assert!(Window::from_index(3).is_none());
+    }
+
+    /// The level of a sine of 100 counts, 40 dB, by where it falls
+    /// between two bins: the highest bin, and the largest error of it.
+    #[test]
+    fn scalloping() {
+        for (window, low) in [
+            (Window::Rectangular, 400),
+            (Window::Hann, 145),
+            (Window::FlatTop, 2),
+        ] {
+            let mut worst = 0;
+            for step in 0..=20 {
+                let bin = 100.0 + f64::from(step) / 20.0;
+                let got = run_with(&sine(bin, 100.0, 128.0), window);
+                let top = i32::from(*got.iter().max().unwrap());
+                assert!(top <= 4000 + 3, "{} {bin}: {top}", window.name());
+                worst = worst.max(4000 - top);
+            }
+            assert!(worst <= low, "{}: {worst}", window.name());
+        }
+    }
+
+    /// The bins about a sine on a bin that are less than 50 dB below
+    /// it; the rounding of the samples is about 60 dB below.
+    #[test]
+    fn widths() {
+        for (window, bins) in [
+            (Window::Rectangular, 1),
+            (Window::Hann, 3),
+            (Window::FlatTop, 9),
+        ] {
+            let got = run_with(&sine(100.0, 100.0, 128.0), window);
+            let wide = got[80..120].iter().filter(|&&v| v > 4000 - 5000).count();
+            assert_eq!(wide, bins, "{}", window.name());
         }
     }
 
@@ -766,8 +924,8 @@ mod tests {
         for bin in [100.0, 100.25, 100.5, 57.8] {
             let mut buf = [0u8; BYTES];
             let x = sine(bin, 100.0, 128.0);
-            spectrum(&mut buf, |n| x[n].round() as i32);
-            let (at, top) = peak(&buf, BINS).unwrap();
+            spectrum(&mut buf, Window::Hann, |n| x[n].round() as i32);
+            let (at, top) = peak(&buf, BINS, Window::Hann).unwrap();
             assert!((f64::from(at) - bin * 1000.0).abs() < 30.0, "{bin}: {at}");
             // Within 0.35 dB of the 40 dB of the sine: half way between
             // two bins the parabola is 0.32 dB high.
@@ -776,11 +934,34 @@ mod tests {
     }
 
     #[test]
+    fn peak_of_each_window() {
+        for (window, bins, cdb) in [
+            (Window::Rectangular, 170, 275),
+            (Window::Hann, 15, 32),
+            (Window::FlatTop, 140, 2),
+        ] {
+            for step in 0..=20 {
+                let bin = 100.0 + f64::from(step) / 20.0;
+                let mut buf = [0u8; BYTES];
+                let x = sine(bin, 100.0, 128.0);
+                spectrum(&mut buf, window, |n| x[n].round() as i32);
+                let (at, top) = peak(&buf, BINS, window).unwrap();
+                let name = window.name();
+                assert!(
+                    (f64::from(at) - bin * 1000.0).abs() <= f64::from(bins),
+                    "{name} {bin}: {at}"
+                );
+                assert!((top - 4000).abs() <= cdb, "{name} {bin}: {top}");
+            }
+        }
+    }
+
+    #[test]
     fn flat() {
         let got = run(&[77.0; POINTS]);
         assert!(got.iter().all(|&v| v == SILENT));
         let mut buf = [0u8; BYTES];
-        spectrum(&mut buf, |_| 77);
-        assert_eq!(peak(&buf, BINS), None);
+        spectrum(&mut buf, Window::Hann, |_| 77);
+        assert_eq!(peak(&buf, BINS, Window::Hann), None);
     }
 }
