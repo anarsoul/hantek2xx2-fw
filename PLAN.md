@@ -1,8 +1,10 @@
 # Plan
 
 What is in the code and was not run on a device, or not far enough to
-say that it works, and what was put off. Take an entry out when it was
-seen on a device, and write what was seen where it belongs in `docs/`.
+say that it works, what was put off, and what is planned. Take an entry
+out when it was seen on a device, and write what was seen where it
+belongs in `docs/`; take a planned one out when it is in the code, and
+put what of it was not tried under "Not tried on a device".
 
 ## Not tried on a device
 
@@ -586,3 +588,81 @@ first review had already found is left out. In the order to be done.
   no BOS descriptor to need 2.1; check that Windows still takes the
   CDC ACM port. Better also, a change of embassy-usb that stalls the
   request when the driver cannot do high speed.
+
+## Planned
+
+### The spectrum (FFT)
+
+Planned on 2026-12-16. A spectrum of one channel in place of the traces,
+as a fourth mode after Y-T, the roll and X-Y.
+
+- One channel only. The FFT mode turns the other channel off, and
+  turning that one on again leaves it, as turning a channel off leaves
+  X-Y. With one channel on, a capture is read into the first 3072
+  bytes of the 6144 of `samples` in `fpga::task`: the other 3072 hold
+  the FFT, so no RAM is added (about 3.2 KB are left above `least` of
+  `tools/size.sh`). The samples stay as they are, so a stopped capture
+  is shown again in Y-T.
+- `src/fft.rs`: a real FFT of 1024 points as a complex one of 512 in
+  place, radix 2, Q15 with a block exponent (a stage is halved only when
+  a value comes near the limit, and the halvings are added back as
+  6.02 dB each), from one table of a quarter of a cosine of 256 values,
+  which also gives the Hann window. The mean is taken off first. The
+  magnitude in hundredths of a dB by an integer `log2`. No floats. Host
+  tests against a plain DFT, run by CI.
+- `fpga.rs`: 1024 samples about the trigger, with the correction, once
+  the capture has them all (not while a slow capture is still read).
+  The vertical scale is 10 dB/div in dBV (the RMS of a sine), by V/div
+  and the probe attenuation; the top of the grid is the level of a
+  full-scale sine rounded up to 10 dB, and `Up` and `Down` move the
+  spectrum as they move a channel. The horizontal scale is 1-2-5 Hz/div,
+  at most Fs/2 over 12 divisions. Each column of the `Picture` is the
+  line from the column before, as a trace is drawn. The peak, its
+  frequency between bins by a parabola, is put into the `Capture`.
+- `ui`: `F1` after `Time` goes Y-T, Roll, X-Y, FFT. The status bar has
+  Hz/div in the field of the time base and the reference level in that
+  of the channel; the box of the measurements has the peak. No
+  persistence, cursors, or marks of the trigger and of 0 V.
+- SCPI: `TIM:MODE FFT`. The mode is saved as 3 in the `mode` of
+  `record::Settings`.
+- To check on a device: the test signal of 1 kHz, a square wave of 0 V
+  to 2 V, has its fundamental at -0.9 dBV, the third harmonic 9.5 dB
+  below and the fifth 14 dB below. At 100 kHz and 1 MHz with a fast
+  time base, the image that the gain of the two halves of the ADC
+  makes, which is not corrected. At a slow time base, whether a signal
+  of 1 MHz is folded into the spectrum: how the FPGA lowers the sample
+  rate is not known.
+
+Later:
+
+- Welch's method over the three blocks of 1024 of a capture, averaging
+  over captures, max hold, the choice of the window (rectangular, Hann,
+  flat top), cursors in frequency.
+- `WAV:SPEC?` in the format of OpenOSC: a header, then the magnitude of
+  every bin in ADC codes as float32. The FFT is done again from the
+  samples when it is asked for, with the integer square root of
+  re² + im². First with `m as f32` and the block exponent added to the
+  bits (`__aeabi_ui2f`, about 14 instructions with `CLZ` and no loop,
+  about 30 to 35 cycles with the call); never `f32` multiplication,
+  which is a soft-float routine of about 117 instructions. If that is
+  too slow (up to 1024 values a frame and 50 frames a second, about
+  2.4 % of the processor), this, which is exact for m < 2^24 (checked
+  on the host for every such m against `as f32`) and is 12
+  instructions a value in a loop, without a call or a branch:
+
+  ```rust
+  /// m * 2^exp as the bits of an f32; exact for m < 2^24.
+  #[inline(always)]
+  fn small_to_f32_bits(m: u32, exp: i32) -> u32 {
+      if m == 0 {
+          return 0;
+      }
+      let lz = m.leading_zeros(); // 8 or more
+      let norm = (m << lz) >> 8; // the top bit at bit 23
+      // The implicit bit 23 adds 1 to the exponent: 126, not 127.
+      norm.wrapping_add(((126 + 31 + exp) as u32).wrapping_sub(lz) << 23)
+  }
+  ```
+
+  with `debug_assert!(m < 1 << 24)` and the check of every m as a host
+  test.
