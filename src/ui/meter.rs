@@ -15,7 +15,7 @@ use embedded_graphics::primitives::Rectangle;
 use super::functions::Chooser;
 use super::large::{draw_unit, text_on};
 use super::scope::{Message, message_place};
-use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Si, draw_strokes};
+use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Si, draw_strokes, text_width};
 use super::theme::{AREA_HEIGHT, AREA_TOP, BACKGROUND, BAR, TEXT, TEXT_DIM};
 use crate::dmm::{self, Function, Unit};
 use crate::lcd::{self, Lcd};
@@ -279,7 +279,7 @@ pub(super) fn message_box(lcd: &mut Lcd, message: &Message) {
     fill(lcd, (left + 1, top + 1, width - 2, height - 2), BAR);
     let count = message.iter().filter(|line| !line.is_empty()).count() as i32;
     for (n, line) in message.iter().filter(|line| !line.is_empty()).enumerate() {
-        let x = left + (width - line.len() as i32 * CHAR_WIDTH) / 2;
+        let x = left + (width - text_width(line)) / 2;
         let y = top + (height - CHAR_HEIGHT * count) / 2 + n as i32 * CHAR_HEIGHT;
         draw_strokes(lcd, (x, y), line, TEXT);
     }
