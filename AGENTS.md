@@ -17,7 +17,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 - `tools/stack.py`: goes through the screens of a running device and prints the stack used after each step, for `least` in `tools/size.sh`; turn the device on anew first.
 - `tools/scpi.py`: SCPI commands to a running device, a capture as CSV, the screen as PNG (needs pyserial). How to try a change on a device without the keys: [agents/scpi-testing.md](agents/scpi-testing.md).
 - `flasher/`: the flasher, a workspace of its own built for the computer: `cd flasher && cargo test && cargo clippy --all-targets`. `hantek-flash` and `hantek-flash-gui` write to a device: never run `flash`, `restore` or `leave` without the user knowing; `list`, `check` and `backup` only read.
-- Host tests (`cargo test` cannot build for this `no_std` target): `rustc --edition 2024 --test src/<m>.rs -o /tmp/<m> && /tmp/<m>` for `awg`, `cursors`, `measure`, `record`, `reduce`.
+- Host tests (`cargo test` cannot build for this `no_std` target): `rustc --edition 2024 --test src/<m>.rs -o /tmp/<m> && /tmp/<m>` for `awg`, `cursors`, `fft`, `measure`, `record`, `reduce`.
 
 CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors, the build, `tools/size.sh` and `tools/build-dfu.sh`. Keep it in step when a module gets host tests or a build step is added.
 
