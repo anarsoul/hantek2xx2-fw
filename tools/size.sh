@@ -1,8 +1,8 @@
 #!/bin/sh
 # Prints the sizes of the sections of the firmware and what is left of
 # the RAM for the stack, as a table in Markdown: the workflow puts it
-# into the summary of the run. Ends with 1 if the stack is too small or
-# if one function has too large a stack frame.
+# into the summary of the run. Ends with 1 if the stack is too small,
+# if .data is too large or if one function has too large a stack frame.
 #
 # Usage: tools/size.sh [ELF]
 set -eu
@@ -21,8 +21,15 @@ flash=286720
 # after the window and the average of the spectrum, with the cursors;
 # 6716 on 2026-12-17 after the rows of the afterglow left `Scope`.
 least=7740
+# The most of .data, whose initial values are in the flash as well as
+# in the RAM. A static that starts all zero is in .bss instead; one
+# byte that is not zero puts all of it here, as `Settings::START` and
+# the `None` of an `Option` (often the niche of an enum within, not 0)
+# did with 4.5 KB of `fpga::WAVEFORM` and `fpga::SCREEN`: see
+# `fpga::ZeroOption`. 600 bytes on 2026-12-17.
+data=1024
 
-arm-none-eabi-size -A "$elf" | awk -v ram=$ram -v flash=$flash -v least=$least '
+arm-none-eabi-size -A "$elf" | awk -v ram=$ram -v flash=$flash -v least=$least -v data=$data '
     $1 ~ /^\.(vector_table|text|rodata|data|bss|uninit)$/ { size[$1] = $2 }
     END {
         if (!size[".text"] || !size[".bss"]) {
@@ -41,6 +48,10 @@ arm-none-eabi-size -A "$elf" | awk -v ram=$ram -v flash=$flash -v least=$least '
         print "| Left for the stack, of " ram " of RAM | " stack " |"
         if (stack < least) {
             print "The stack is too small: " stack " bytes, " least " are needed." > "/dev/stderr"
+            exit 1
+        }
+        if (size[".data"] > data) {
+            print ".data is too large: " size[".data"] " bytes, at most " data "." > "/dev/stderr"
             exit 1
         }
     }'

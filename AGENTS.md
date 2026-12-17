@@ -13,7 +13,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 - `cargo build --release`, `cargo clippy --release`.
 - `cargo run --release`: build and flash with `tools/flash.sh` (the flasher of `flasher/`, `hantek-flash flash`, `0483:df11`, to `0x08005000`; `HANTEK_FLASH` names a built one). The device has to be in DFU mode first: hold F1 while turning it on. Ask the user; never flash without them knowing.
 - `tools/build-dfu.sh`: pack `target/hantek2xx2-fw.dfu` (DfuSe format).
-- `tools/size.sh`: section sizes, the RAM left for the stack and the largest stack frame of a function; fails below `least` or above `frame` in it.
+- `tools/size.sh`: section sizes, the RAM left for the stack and the largest stack frame of a function; fails below `least`, or above `data` or `frame` in it.
 - `tools/stack.py`: goes through the screens of a running device and prints the stack used after each step, for `least` in `tools/size.sh`; turn the device on anew first.
 - `tools/scpi.py`: SCPI commands to a running device, a capture as CSV, the screen as PNG (needs pyserial). How to try a change on a device without the keys: [agents/scpi-testing.md](agents/scpi-testing.md).
 - `flasher/`: the flasher, a workspace of its own built for the computer: `cd flasher && cargo test && cargo clippy --all-targets`. `hantek-flash` and `hantek-flash-gui` write to a device: never run `flash`, `restore` or `leave` without the user knowing; `list`, `check` and `backup` only read.

@@ -17,6 +17,7 @@
 //! See "Not erasing the FPGA" in `docs/fpga.md`.
 
 use core::cell::{Cell, RefCell};
+use core::mem::MaybeUninit;
 use core::ops::Range;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -359,7 +360,8 @@ pub struct Picture {
     len: u16,
     /// With the spectrum, the channel whose columns have the level of
     /// each column of the spectrum in place of a trace: the one that is
-    /// off. 2 if none has.
+    /// off, counted from 1; 0 if none has, so that a new one is all
+    /// zero.
     levels: u8,
 }
 
@@ -370,7 +372,7 @@ impl Picture {
             points: [(0, 0); XY_POINTS],
             traces: false,
             len: 0,
-            levels: 2,
+            levels: 0,
         }
     }
 
@@ -379,7 +381,7 @@ impl Picture {
     pub fn clear(&mut self, xy: bool) {
         self.traces = !xy;
         self.len = 0;
-        self.levels = 2;
+        self.levels = 0;
         if !xy {
             self.points.fill(NO_COLUMN);
         }
@@ -393,7 +395,7 @@ impl Picture {
     /// The channel whose columns are the levels of the spectrum and not
     /// a trace to draw.
     pub fn levels_in(&self) -> Option<usize> {
-        (self.levels < 2).then_some(usize::from(self.levels))
+        usize::from(self.levels).checked_sub(1)
     }
 
     /// The level of a column of the spectrum, in hundredths of a dBV:
@@ -431,6 +433,37 @@ impl Picture {
     }
 }
 
+/// An `Option` whose `None` is all zero bytes, so that a static that
+/// starts with one is in `.bss`, and not copied from the flash at
+/// start. That of `Option` is often the niche of an enum within, as 2
+/// in `Settings`, which puts the whole static into `.data`.
+#[derive(Clone, Copy)]
+pub struct ZeroOption<T: Copy> {
+    some: bool,
+    value: MaybeUninit<T>,
+}
+
+impl<T: Copy> ZeroOption<T> {
+    pub const NONE: Self = Self {
+        some: false,
+        value: MaybeUninit::zeroed(),
+    };
+
+    pub fn get(&self) -> Option<T> {
+        self.as_ref().copied()
+    }
+
+    pub fn as_ref(&self) -> Option<&T> {
+        // SAFETY: `some` is set only by `set`, with the value.
+        self.some.then(|| unsafe { self.value.assume_init_ref() })
+    }
+
+    pub fn set(&mut self, value: T) {
+        self.value = MaybeUninit::new(value);
+        self.some = true;
+    }
+}
+
 /// The last capture sent to the screen: what `to_trace` made of it.
 struct Screen {
     picture: Picture,
@@ -438,7 +471,7 @@ struct Screen {
     /// another one for every capture put here. Here and not in the
     /// `Event` that tells of it: it is 156 bytes, which every place of
     /// the queue of events would have.
-    capture: Option<(u32, Capture)>,
+    capture: ZeroOption<(u32, Capture)>,
 }
 
 /// Not a critical section: `to_trace` works on it for a long time, and
@@ -448,7 +481,7 @@ struct Screen {
 /// ever did, it would panic, and the panic turns the power off.
 static SCREEN: Mutex<PanicRawMutex, RefCell<Screen>> = Mutex::new(RefCell::new(Screen {
     picture: Picture::new(),
-    capture: None,
+    capture: ZeroOption::NONE,
 }));
 
 /// The last capture sent to the screen, as it is to be drawn.
@@ -478,7 +511,7 @@ pub fn next_peak(after: Option<usize>) -> Option<(usize, usize)> {
 /// one it was taken in: `View::Fft` only if its spectrum is there.
 /// `None` before the first one.
 pub fn shown() -> Option<(u32, Capture)> {
-    SCREEN.lock(|s| s.borrow().capture)
+    SCREEN.lock(|s| s.borrow().capture.get())
 }
 
 /// The frequencies along the screen: those of the spectrum that is on
@@ -1496,8 +1529,9 @@ pub struct Waveform {
     pub samples: [u8; DEPTH],
     /// How many of `samples` there are.
     pub points: usize,
-    /// What the capture was taken with.
-    pub settings: Settings,
+    /// What the capture was taken with: see `settings`. Not a
+    /// `Settings`, so that `WAVEFORM` is in `.bss`.
+    settings: ZeroOption<Settings>,
     /// The number of the capture, as `Status::sequence` counts them.
     pub sequence: u32,
     /// Which of the samples the trigger is, were the first one 0. Past
@@ -1514,6 +1548,12 @@ pub struct Waveform {
 const _: () = assert!(DEPTH >= 2 * fft::BINS);
 
 impl Waveform {
+    /// What the capture was taken with; `Settings::START` before the
+    /// first one.
+    pub fn settings(&self) -> Settings {
+        self.settings.get().unwrap_or(Settings::START)
+    }
+
     /// After `Remote::Spectrum`, in place of the samples: the level of
     /// each bin as `fft::level` gives it, two bytes each. `points` is
     /// `fft::BINS` and `settings` those the spectrum is of.
@@ -1537,7 +1577,7 @@ impl Waveform {
 pub static WAVEFORM: AsyncMutex<CriticalSectionRawMutex, Waveform> = AsyncMutex::new(Waveform {
     samples: [0; DEPTH],
     points: 0,
-    settings: Settings::START,
+    settings: ZeroOption::NONE,
     sequence: 0,
     trigger: 0,
     spectra: 0,
@@ -2663,7 +2703,7 @@ impl Fpga {
             };
         }
         waveform.points = points;
-        waveform.settings = *settings;
+        waveform.settings.set(*settings);
         waveform.sequence = sequence;
         waveform.spectra = 0;
         waveform.trigger = if settings.roll() {
@@ -3261,10 +3301,11 @@ fn to_trace(
         let screen = &mut *screen.borrow_mut();
         let number = screen
             .capture
+            .get()
             .map_or(0, |(number, _)| number.wrapping_add(1));
         let mut capture = *capture;
         capture.settings.view = view;
-        screen.capture = Some((number, capture));
+        screen.capture.set((number, capture));
         let picture = &mut screen.picture;
         if xy {
             picture.traces = false;
@@ -3479,10 +3520,10 @@ impl SpectrumAverage {
         }
         waveform.points = fft::BINS;
         // With the probes as they are now, which the key leaves out.
-        waveform.settings = Settings {
+        waveform.settings.set(Settings {
             channels: settings.channels,
             ..self.of
-        };
+        });
         waveform.sequence = self.sequence;
         waveform.trigger = 0;
         waveform.spectra = match self.of.fft_average {
@@ -3648,7 +3689,7 @@ fn to_spectrum(
                 };
                 levels[n] = level.to_le_bytes().into();
             }
-            picture.levels = (1 - ch) as u8;
+            picture.levels = (2 - ch) as u8;
             let end = (axis.place(COLUMNS as u32) >> 16) as usize + 2;
             capture.peak = fft::peak(buf, end, settings.fft_window).map(|(at, level)| Peak {
                 mhz: axis.bin_mhz(at),
@@ -3657,8 +3698,9 @@ fn to_spectrum(
         }
         let number = screen
             .capture
+            .get()
             .map_or(0, |(number, _)| number.wrapping_add(1));
-        screen.capture = Some((number, capture));
+        screen.capture.set((number, capture));
     });
     SPECTRUM_US.store(started.elapsed().as_micros() as u32, Ordering::Relaxed);
     true
