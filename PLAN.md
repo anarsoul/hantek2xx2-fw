@@ -485,6 +485,14 @@ place of -1.1 dBV), `0 dBV DC` at 500 mV/div and 1 V/div, the same on
 three screens taken one after the other; it did not blink at the
 border. `F2` (Source) to CH2, with nothing on it, while clipped: the
 sign went and CH2 showed `0 dBV DC`; `F2` back to CH1 brought it back.
+The status bar with the spectrum (2026-12-16), with the test signal of
+1 kHz on CH1: the field of CH2 said `10 dB/div` in white, and
+`5 dB/div` after `DISP:FFT:SCAL 5`; the field of the trigger `Normal`
+and `Single` after `TRIG:SWE`, in yellow; after `Trig` the label of
+`F1` said `Level 940 mV`, and `1.14 V` after `Up` twice. `F2` (Source)
+after `Channel` to CH2: the dB/div in the field of CH1, the field of
+the trigger in blue, and `Level 200 mV`. Back in Y-T: `Off` for CH2,
+`/ 1.14 V` and `Source CH1` as before.
 Not seen yet:
 
 - How long a spectrum takes. Seen on a device: 20 ms in all at first,
@@ -712,14 +720,6 @@ first review had already found is left out. In the order to be done.
 
 Planned on 2026-12-16. The spectrum of one channel is in the code, see
 "Not tried on a device". Later:
-
-- Think the keys and the screen of the spectrum through. The
-  multi-function key has cursors in frequency and level now, with `F4`
-  on the peaks, `F2` after `Time` a logarithmic frequency scale, `F3`
-  the window and `F4` the averaging or max hold; after `Channel`, `F2`
-  the channel of the spectrum, `F4` dB/div and the arrows the top of
-  the grid in dBV. To decide: how much of the trigger matters, and what
-  the status bar shows (dB/div is only in the label of `F4`).
 
 - Welch's method
   over the three blocks of 1024 of a capture, put off: three to five

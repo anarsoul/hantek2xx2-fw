@@ -557,13 +557,21 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
             let trigger = &settings.trigger;
             let source = settings.trigger_channel();
             let change = |change| Some(Command::Trigger(change));
+            // With the spectrum, the source is its channel, the other
+            // being off, and the status bar has the sweep in place of
+            // the level: `F1` shows the level, which the arrows change.
+            let level = Label::of(format_args!("{}", Volts(settings.trigger_level_mv())));
             [
-                cell(
-                    "Source",
-                    ["CH1", "CH2"][source],
-                    CHANNEL_COLOURS[source],
-                    change(TriggerChange::Source),
-                ),
+                if settings.fft() {
+                    cell("Level", level.as_str(), TEXT_DIM, None)
+                } else {
+                    cell(
+                        "Source",
+                        ["CH1", "CH2"][source],
+                        CHANNEL_COLOURS[source],
+                        change(TriggerChange::Source),
+                    )
+                },
                 cell(
                     "Slope",
                     trigger.slope.name(),
@@ -1024,6 +1032,10 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
             } else {
                 text
             }
+        } else if settings.fft() {
+            // The other channel is off with the spectrum: its field has
+            // the dB/div of the grid.
+            Label::of(format_args!("{} dB/div", settings.fft_scale))
         } else if input.on {
             Label::of(format_args!(
                 "{} {}",
@@ -1037,6 +1049,8 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
             text,
             colour: if clipped == Some(channel) {
                 ERROR
+            } else if settings.fft() && !input.on {
+                TEXT
             } else {
                 CHANNEL_COLOURS[channel]
             },
@@ -1064,7 +1078,9 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         outlined: view.focus == Focus::Time,
     };
     bars.field(lcd, bars::TIME, time);
-    // The edge as a stroke, and the level in the colour of its channel.
+    // The edge as a stroke, and the level in the colour of its channel;
+    // with the spectrum, on which neither is drawn, the sweep, and the
+    // level in the label of `F1`.
     let slope = match settings.trigger.slope {
         fpga::Slope::Rising => '/',
         fpga::Slope::Falling => '\\',
@@ -1074,7 +1090,9 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
     // -10 kV on.
     let level = Volts(settings.trigger_level_mv());
     let mut text = Label::of(format_args!("{} {}", slope, level));
-    if text.len() > bars::TRIGGER_CHARS {
+    if settings.fft() {
+        text = Label::of(format_args!("{}", settings.trigger.sweep.name()));
+    } else if text.len() > bars::TRIGGER_CHARS {
         text = Label::of(format_args!("{}{}", slope, level));
     }
     let trigger = Field {

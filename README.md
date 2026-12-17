@@ -49,7 +49,11 @@ Oscilloscope:
   (the RMS of a sine) and starts at 0 Hz. The time base sets the
   sample rate, and a division is 1, 2 or 5 Hz times a power of ten, so
   that the screen shows up to half the sample rate. The status bar shows the
-  level of the top grid line and the frequency of a division. After
+  level of the top grid line, dB/div in the field of the other channel,
+  the frequency of a division, and the sweep of the trigger (`Auto`,
+  `Normal` or `Single`): use `Single` for the spectrum of a burst. The
+  trigger is on the channel of the spectrum; the label of `F1` after
+  `Trig` shows its level, which `Up` and `Down` change. After
   `Channel`, `Up` and `Down` move the spectrum by a fifth of a division,
   and by 1 dB at least; `Enter` puts the top grid line just above a sine
   of four divisions at the channel's V/div. V/div does not move the
