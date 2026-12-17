@@ -227,6 +227,25 @@ Seen on the same device with it, at the end of a charge: 4.128 V on USB
 in the settings list (4.13 V by the multimeter in the morning), and with
 the cable pulled 4.104 V against 4.10 V by the multimeter.
 
+Later the same day, on battery, the backlight at its brightest, the
+reading against the multimeter (the reading is printed only when it moved
+by 20 mV, so it is good to about that):
+
+| Screen | Formula | Reading | Multimeter | Reading off by |
+|---|---|---|---|---|
+| Spectrum of CH1 | 3.841..3.820 V | 3.962..3.942 V | 3.97 V | about 0.01 V |
+| Multimeter, scope stopped | 3.933 V | 4.050 V | 3.97 V | +0.08 V |
+| Scope, CH1 | 3.824 V | 3.946 V | 3.95 V | 0.004 V |
+| Scope, CH1 | 3.764 V | 3.889 V | 3.89 V | 0.001 V |
+
+The two in the middle were a minute apart: going from the multimeter to
+the scope, the formula fell by 0.109 V and the cells by 0.02 V. So the
+drop between the cells and the divider is nearly all the current of the
+scope part (G: the FPGA, the ADC and their supplies), and the line is
+right only with the scope running: with the multimeter it reads about
+0.08 V high, and turns the device off at about 3.22 V on the cells.
+Not measured: a lower backlight.
+
 The other kinds keep the stock firmware's reading (0.103 V off on battery)
 and its threshold of 3.1 V: nothing was compared on them.
 

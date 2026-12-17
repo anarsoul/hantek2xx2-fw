@@ -240,9 +240,13 @@ battery was used a little and the charger connected again. Not seen:
   3.4, 3.6, 3.75 and 3.9 V, red below 3.3 V (`STOCK_STEPS`).
 - The corrected reading of kind 3 (`battery_mv`): the line is from the
   points of one device at full backlight. Seen on full cells: 4.104 V on
-  battery against 4.10 V by a multimeter, 4.128 V on USB, four segments.
-  Not seen: lower voltages, a lower backlight, and the power off at
-  3.3 V, below the 3.36 V where the stock threshold turned it off.
+  battery against 4.10 V by a multimeter, 4.128 V on USB, four segments;
+  with the scope running within 0.01 V down to 3.89 V. With the
+  multimeter on the screen it reads 0.08 V high (`docs/power.md`): the
+  drop depends on the load. To do: measure at the lowest backlight, with
+  the scope and with the multimeter, and correct by what the device is
+  doing. Not seen: lower voltages and the power off at 3.3 V, below the
+  3.36 V where the stock threshold turned it off.
 - The first reading after a start dropped, and a reading the screen did
   not take sent again.
 - Without a battery the charger's status toggles, so the plus is
