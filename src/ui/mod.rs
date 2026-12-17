@@ -1704,8 +1704,12 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
             }
         }
-        // The remote mode may have ended without its event.
-        if !remote() && message.is_some_and(|(text, _)| text == REMOTE_CONTROL) {
+        // The remote mode may have ended without its event. While it is
+        // on, its message is back when another is gone: that of an auto
+        // set or a zero calibration the program asked for.
+        if remote() {
+            message = message.or(Some((REMOTE_CONTROL, None)));
+        } else if message.is_some_and(|(text, _)| text == REMOTE_CONTROL) {
             message = None;
         }
         // The message, if it is another one now. Under the list it is

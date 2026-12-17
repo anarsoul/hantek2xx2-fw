@@ -97,6 +97,15 @@ def help_text(program):
         check(option, (done.returncode, done.stdout.startswith(start)), (0, True))
 
 
+def middle(d):
+    """What is on the screen inside the box of the message of the remote
+    mode: 140 by 24 pixels."""
+    time.sleep(0.5)
+    picture = d.scope.block("DISP:DATA?")
+    rows = picture[-2 * 320 * 240:]
+    return [rows[2 * (320 * y + 90):2 * (320 * y + 230)] for y in range(112, 136)]
+
+
 def scope_mode(program):
     with Device(program, "--ch1", "sine,1000,2", "--ch2", "square,5000,1,0.5") as d:
         check("model", d.scope.query("*IDN?").split(",")[:2], ["hantek2xx2-fw", "2D72"])
@@ -132,6 +141,17 @@ def scope_mode(program):
         picture = d.scope.block("DISP:DATA?")
         check("picture", picture[:2], b"BM")
         check("colours in it", len(set(picture[-50000:])) > 5, True)
+
+        # The message of the remote mode, in the middle of the screen, is
+        # there again after that of an auto set.
+        d.scope.write("SYST:REM ON")
+        before = middle(d)
+        d.scope.write("AUT")
+        check("auto set in the remote mode", d.scope.query("*OPC?"), "1")
+        check("the message after it", middle(d) == before, True)
+        d.scope.write("SYST:REM OFF")
+        check("no message without it", middle(d) == before, False)
+        d.no_errors("the remote mode")
 
 
 def time_bases(program):

@@ -8,6 +8,10 @@ put what of it was not tried under "Not tried on a device".
 
 ## Not tried on a device
 
+The message of the remote mode after `AUT` and `CAL:ZERO` (2026-12-17):
+it is back when their own message is gone. Seen on the virtual device
+only.
+
 The split of the drivers from what uses them (2026-12-17: `link`,
 `leds`, `flash`, `adc`, `matrix`, `cs7721`, `port`) was run on a 2C72
 over SCPI: the test signal from 1 Hz to 1 MHz on CH1 with a
