@@ -987,7 +987,13 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         colour,
         outlined: false,
     };
-    bars.wide_state(lcd, view.meter.is_some() || view.awg.is_some());
+    // "No FPGA" takes the field of CH1 too: without an FPGA there is no
+    // capture, and the V/div of CH1 is the least of what is missing.
+    bars.wide_state(
+        lcd,
+        view.meter.is_some() || view.awg.is_some() || !view.answered,
+    );
+    bars.spectrum(lcd, settings.fft());
     // The multimeter has none of the fields of the scope.
     if let Some(meter) = view.meter {
         let state = if meter.hold {
@@ -1051,7 +1057,7 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
             // In place of the level: the user is to choose a larger
             // V/div, which the spectrum does not show otherwise.
             let text = Label::of(format_args!("Clipped {}", input.coupling.name()));
-            if !bars::fits(bars::CH1, &text) {
+            if !bars.fits(bars::CH1, &text) {
                 Label::of(format_args!("Clipped"))
             } else {
                 text
@@ -1061,8 +1067,15 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
             // where the field is too short for it.
             let top = i32::from(settings.fft_reference);
             let db = (top + 50 * top.signum()) / 100;
+            // Without the coupling if it does not fit even so, as
+            // "Clipped": "-100dBVGND".
             let text = Label::of(format_args!("{} dBV {}", db, input.coupling.name()));
-            bars::squeezed(bars::CH1, text)
+            let text = bars.squeezed(bars::CH1, text);
+            if bars.fits(bars::CH1, &text) {
+                text
+            } else {
+                Label::of(format_args!("{} dBV", db))
+            }
         } else if settings.fft() {
             // The other channel is off with the spectrum: its field has
             // the dB/div of the grid.
@@ -1073,7 +1086,7 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
                 PerDivision(input.division_mv()),
                 input.coupling.name()
             ));
-            bars::squeezed(bars::CH1, text)
+            bars.squeezed(bars::CH1, text)
         } else {
             Label::of(format_args!("Off"))
         };
@@ -1094,10 +1107,10 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         Label::of(format_args!("Log"))
     } else if settings.fft() {
         let division = HertzPerDivision(settings.axis().division_mhz());
-        bars::squeezed(bars::TIME, Label::of(format_args!("{}", division)))
+        bars.squeezed(bars::TIME, Label::of(format_args!("{}", division)))
     } else {
         let text = Label::of(format_args!("{}", timebase::name(settings.timebase)));
-        bars::squeezed(bars::TIME, text)
+        bars.squeezed(bars::TIME, text)
     };
     let time = Field {
         text,
@@ -1123,7 +1136,7 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
     let text = if settings.fft() {
         Label::of(format_args!("{}", settings.trigger.sweep.name()))
     } else {
-        bars::squeezed(
+        bars.squeezed(
             bars::TRIGGER,
             Label::of(format_args!("{} {}", slope, level)),
         )

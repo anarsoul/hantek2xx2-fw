@@ -45,13 +45,28 @@ the small text in pixels. Seen on a 2D42 over SCPI:
   14.2 and 18.4 ms with the font of 6 by 12; the spectrum 12.6 ms both
   ways; 5616 bytes of the stack never used after those screens.
 
-Not seen yet: the units with k, µ, Hz and %; a message box, over the
-traces and over the reading; "No FPGA", which is 49 pixels in a field
-of 40; the generator screen of a model without a generator (2C42 and
-2C72), with its note; and how long the generator screen takes to
-draw. The screenshots of the README were taken again with this code on
-the 2D42: the scope with Vpp and frequency, the settings list, the
-multimeter and the generator.
+Not seen yet: the units with k, µ, Hz and %; a message box over the
+traces; "No FPGA"; the generator screen of a model
+without a generator (2C42 and 2C72), with its note; and how long the
+generator screen takes to draw. The screenshots of the README were taken
+again on the 2D42: the scope with Vpp and frequency, the settings list,
+the multimeter and the generator.
+
+After a review of the widths in the small font: the lines of a message
+box over the reading are centred by their width, not by their count of
+characters; "No FPGA" takes the place of the CH1 field too, as "AWG
+Off" does; the border between the time base and the trigger moves with
+the spectrum, so that "500mHz" and "100 kHz" fit, and the trigger field
+is 52 pixels with the scope, for "X-600mV"; a level of the spectrum
+without the coupling if it does not fit ("-100 dBV" with GND); the box
+of the cursors' readout as wide as its longest line, "1/ΔT 1.234 MHz"
+(89 pixels), not 84 at the most. Seen on the 2D42: "X-600mV" and
+"/-600 mV" whole; "500mHz", "200mHz", "50 mHz", "20 kHz" and "2 MHz"
+whole, with "Normal" beside them; the fields clean after the spectrum
+and back, twice; "-100 dBV" with GND and "-60dBVGND"; "1/ΔT 1.226 MHz"
+whole in its box; "Remote control is active." in the middle of its box
+over the reading and over the generator. Not seen: "No FPGA", and "100
+kHz", which no time base that was tried gave.
 
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`) was
 run on Linux with a 2C72 (2026-12-15), the command line and the window:

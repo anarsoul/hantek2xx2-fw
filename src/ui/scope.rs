@@ -315,8 +315,6 @@ fn measurements(
 /// right of the grid, in the colour of the channel the voltages are of;
 /// up to seven with the spectrum, which has what the cursors read too.
 pub const CURSOR_LINES: usize = 7;
-const CURSOR_CHARS: usize = 14;
-const CURSOR_WIDTH: i32 = CURSOR_CHARS as i32 * CHAR_WIDTH + 4;
 /// Under the mark of the trigger.
 const CURSOR_TOP: i32 = AREA_TOP + 8;
 /// In a line of that box this is drawn as the Greek capital delta,
@@ -436,14 +434,14 @@ impl Overlay {
 
     /// The left, the width, the top and the height of the box; `None`
     /// if there is nothing to tell. The box is as wide as its longest
-    /// line, at the right of the grid: its lines are mostly narrower than
-    /// `CURSOR_CHARS` characters of 6 pixels, and a narrower box leaves the
-    /// letter of a cursor left of it whole.
+    /// line, at the right of the grid, so that it leaves as much as it
+    /// can of the letter of a cursor left of it. The widest line,
+    /// "1/ΔT 1.234 MHz", is 89 pixels.
     fn place(&self) -> Option<(i32, i32, i32, i32)> {
         let lines = self.lines.iter().filter(|line| line.len() > 0).count() as i32;
         let (left, width) = {
             let text = self.lines.iter().map(|line| text_width(line.as_str()));
-            let width = (text.max().unwrap_or(0) + 4).min(CURSOR_WIDTH);
+            let width = text.max().unwrap_or(0) + 4;
             (GRID_RIGHT - 4 - width, width)
         };
         (lines > 0).then_some((left, width, CURSOR_TOP, lines * CHAR_HEIGHT + 2))

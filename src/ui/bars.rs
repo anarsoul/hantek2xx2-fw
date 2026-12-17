@@ -22,37 +22,22 @@ pub const BATTERY: usize = 5;
 const FIELDS: usize = 6;
 
 /// Where a field begins and how wide it is, in pixels. Two pixels are
-/// left around each for its outline. In the small font they are as wide
-/// as "Search", "-60 dBV DC", "500mV GND", "500ms" and "/-600mV", and the
-/// last one as the battery icon. A longer text is `squeezed`.
+/// left around each for its outline, so that two outlines do not overlap.
+/// In the small font they are as wide as "Search", "-60 dBV DC",
+/// "500mV GND", "500ms" and "X-600mV", and the last one as the battery
+/// icon. A longer text is `squeezed`.
 const PLACES: [(i32, i32); FIELDS] = [
     (2, 40),
     (47, 69),
     (121, 69),
-    (195, 40),
-    (240, 49),
+    (195, 38),
+    (237, 52),
     (294, 25),
 ];
+/// The time base and the trigger with the spectrum, in the same place:
+/// as wide as "500mHz" (Hz/div) and "Normal" (the sweep).
+const SPECTRUM_PLACES: [(i32, i32); 2] = [(195, 46), (245, 44)];
 const FIELD_TOP: i32 = STATUS_TOP + 2;
-
-/// Whether `text` fits into the field `n`.
-pub fn fits(n: usize, text: &Label) -> bool {
-    text_width(text.as_str()) <= PLACES[n].1
-}
-
-/// `text` with as few of its spaces, the first first, left out as it
-/// takes to fit into the field `n`: "500mV GND", "/-600mV".
-pub fn squeezed(n: usize, text: Label) -> Label {
-    let mut text = text;
-    while !fits(n, &text) {
-        let Some(at) = text.as_str().find(' ') else {
-            break;
-        };
-        let (before, after) = text.as_str().split_at(at);
-        text = Label::of(format_args!("{}{}", before, &after[1..]));
-    }
-    text
-}
 
 /// The segments of the battery icon.
 pub const BATTERY_SEGMENTS: u8 = 4;
@@ -102,6 +87,8 @@ pub struct Bars {
     cells: [Option<Option<Cell>>; 4],
     /// The state may be as wide as the fields of the channels too.
     wide_state: bool,
+    /// The time base and the trigger are where the spectrum has them.
+    spectrum: bool,
 }
 
 fn fill(lcd: &mut Lcd, x: i32, y: i32, width: i32, height: i32, colour: Rgb565) {
@@ -123,13 +110,66 @@ impl Bars {
             battery: None,
             cells: [None; 4],
             wide_state: false,
+            spectrum: false,
+        }
+    }
+
+    /// Where the field `n` begins and how wide it is.
+    fn place(&self, n: usize) -> (i32, i32) {
+        match n {
+            TIME | TRIGGER if self.spectrum => SPECTRUM_PLACES[n - TIME],
+            _ => PLACES[n],
+        }
+    }
+
+    /// Whether `text` fits into the field `n`.
+    pub fn fits(&self, n: usize, text: &Label) -> bool {
+        text_width(text.as_str()) <= self.place(n).1
+    }
+
+    /// `text` with as few of its spaces, the first first, left out as it
+    /// takes to fit into the field `n`: "500mV GND", "/-600mV".
+    pub fn squeezed(&self, n: usize, text: Label) -> Label {
+        let mut text = text;
+        while !self.fits(n, &text) {
+            let Some(at) = text.as_str().find(' ') else {
+                break;
+            };
+            let (before, after) = text.as_str().split_at(at);
+            text = Label::of(format_args!("{}{}", before, &after[1..]));
+        }
+        text
+    }
+
+    /// Moves the border between the time base and the trigger to where
+    /// the spectrum has it, or back: its Hz/div is wider than a time
+    /// base, and its sweep narrower than a trigger level. Both fields
+    /// are drawn anew, over what was there.
+    pub fn spectrum(&mut self, lcd: &mut Lcd, spectrum: bool) {
+        if self.spectrum != spectrum {
+            self.spectrum = spectrum;
+            let (x, _) = PLACES[TIME];
+            let (end, width) = PLACES[TRIGGER];
+            fill(
+                lcd,
+                x - 2,
+                STATUS_TOP,
+                end + width + 2 - (x - 2),
+                STATUS_HEIGHT,
+                BAR,
+            );
+            self.fields[TIME] = None;
+            self.fields[TRIGGER] = None;
         }
     }
 
     /// Lets the state take the place of the fields of the channels too,
     /// for the screens of the multimeter and the generator, which have
-    /// none: "AWG Off" is wider than its field in the small font. The
-    /// fields are drawn anew when it changes, over what was there.
+    /// none, and without an FPGA, when there is no capture: "AWG Off" and
+    /// "No FPGA" are wider than its field in the small font. The field of
+    /// CH1 is then under it, and not outlined when the CH1 key selects
+    /// it; that of CH2 still shows its V/div. The fields are drawn anew
+    /// when it changes, over what was there.
     pub fn wide_state(&mut self, lcd: &mut Lcd, wide: bool) {
         if self.wide_state != wide {
             self.wide_state = wide;
@@ -153,9 +193,9 @@ impl Bars {
         if old == Some(field) || n == CH1 && self.wide_state {
             return;
         }
-        let (x, width) = PLACES[n];
-        // The state may take the place of the empty fields of the
-        // channels, on the screens that have none.
+        let (x, width) = self.place(n);
+        // The state may take the place of the fields of the channels,
+        // on the screens that have none and without an FPGA.
         let width = if n == STATE && self.wide_state {
             PLACES[CH2].0 - 2 - x
         } else {

@@ -12,7 +12,8 @@ and with matplotlib (mpl-data/fonts/ttf/). Its license is
 src/ui/name_font-LICENSE.txt, which has to go with the bitmaps.
 
 Each character is a box as wide as its advance and 24 rows high, with the
-foot of a capital at row 18 of the `TEXT_HEIGHT` of src/ui/meter.rs; a character whose ink goes past its advance gets a wider box.
+foot of a capital at row 18 of the `TEXT_HEIGHT` of src/ui/large.rs; a
+character whose ink goes past its advance gets a wider box.
 Of the rows only those that some character has ink in are kept. The bits of
 all boxes are one after the other, row by row, the first the highest bit.
 """
