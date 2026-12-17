@@ -198,6 +198,43 @@ const MEMORY: usize = 6144;
 const PRE: u16 = 1536;
 const POST: u16 = 1536;
 pub const DEPTH: usize = (PRE + POST) as usize;
+
+/// The sample memory as read from the FPGA. A capture of one channel
+/// fills only its first `DEPTH` bytes, and `spectrum_parts` lends the
+/// rest to the FFT.
+struct Memory([u8; MEMORY]);
+
+// The FFT works in the bytes that a capture of one channel leaves free.
+const _: () = assert!(MEMORY - DEPTH >= fft::BYTES);
+
+impl Memory {
+    const fn new() -> Self {
+        Self([0; MEMORY])
+    }
+
+    /// The samples of a capture of one channel, and the bytes after
+    /// them for the FFT to work in, which the capture does not need.
+    fn spectrum_parts(&mut self) -> (&[u8; DEPTH], &mut [u8; fft::BYTES]) {
+        // Neither fails: the sizes are checked above.
+        let (samples, free) = self.0.split_first_chunk_mut::<DEPTH>().unwrap();
+        let buf = free.first_chunk_mut::<{ fft::BYTES }>().unwrap();
+        (samples, buf)
+    }
+}
+
+impl core::ops::Deref for Memory {
+    type Target = [u8; MEMORY];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for Memory {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
 /// The fewest samples before the trigger, and after it: enough to look
 /// for the edge that triggered.
 const PRE_LEAST: usize = 40;
@@ -1697,7 +1734,7 @@ impl Fpga {
 
     /// One acquisition with what is set, and its capture. `None` if none
     /// came in a second more than its samples take.
-    async fn single(&mut self, samples: &mut [u8; MEMORY]) -> Option<Capture> {
+    async fn single(&mut self, samples: &mut Memory) -> Option<Capture> {
         self.start();
         Timer::after(START_HEARD).await;
         // A capture takes longer than that: one that is complete now is
@@ -1734,7 +1771,7 @@ impl Fpga {
     /// False, and the settings as they were, if no channel has a signal
     /// or a capture did not come. The caller sets the scope up after it
     /// in any case.
-    async fn auto_set(&mut self, samples: &mut [u8; MEMORY]) -> bool {
+    async fn auto_set(&mut self, samples: &mut Memory) -> bool {
         let keep = self.settings;
         let mode = keep.mode();
         let mut settings = keep;
@@ -1899,7 +1936,7 @@ impl Fpga {
     /// until the device is turned off; the calibration in the UFM is not
     /// touched. False if a capture did not come or an input was not at
     /// 0 V; what was found for the others is kept.
-    async fn calibrate_zero(&mut self, samples: &mut [u8; MEMORY]) -> bool {
+    async fn calibrate_zero(&mut self, samples: &mut Memory) -> bool {
         let keep = self.settings;
         let chosen = keep.channels.map(|c| c.on);
         let mut all = true;
@@ -2015,7 +2052,7 @@ impl Fpga {
     /// flat, or a half is further from the middle than `INTERLEAVE_FAR`.
     async fn measure_interleave(
         &mut self,
-        samples: &mut [u8; MEMORY],
+        samples: &mut Memory,
         ch: usize,
         found: &mut [Halves; RATES],
     ) -> bool {
@@ -2637,7 +2674,7 @@ impl Fpga {
     /// Reads the capture that the status says is complete. `None` if the
     /// FPGA gave no end address or the samples are not what one channel
     /// gives.
-    fn capture(&mut self, samples: &mut [u8; MEMORY]) -> Option<Capture> {
+    fn capture(&mut self, samples: &mut Memory) -> Option<Capture> {
         let Some(end) = self.end() else {
             self.counters.dropped += 1;
             return None;
@@ -2661,7 +2698,7 @@ impl Fpga {
     /// address at the trigger, and the capture is complete `bak` samples
     /// after it. So the capture begins `pre` samples before the trigger
     /// and what is written of it is known.
-    fn partial(&mut self, samples: &mut [u8; MEMORY]) -> Option<Option<Capture>> {
+    fn partial(&mut self, samples: &mut Memory) -> Option<Option<Capture>> {
         let pairs = MEMORY / 2;
         let valid = |address: u16| Some(usize::from(address)).filter(|&a| a <= pairs);
         let trigger = self.register16(REG_TRIGGER_ADDRESS).and_then(valid)?;
@@ -2713,7 +2750,7 @@ impl Fpga {
     /// before it are the samples just taken. How many there are since
     /// the start is counted here, from one call to the next, which have
     /// to be closer than the ring is long: 3 s at the fastest roll.
-    fn rolling(&mut self, samples: &mut [u8; MEMORY]) -> Option<Option<Capture>> {
+    fn rolling(&mut self, samples: &mut Memory) -> Option<Option<Capture>> {
         let pairs = MEMORY / 2;
         let written = self
             .register16(REG_END)
@@ -2734,7 +2771,7 @@ impl Fpga {
     /// from before the start.
     fn capture_to(
         &mut self,
-        samples: &mut [u8; MEMORY],
+        samples: &mut Memory,
         end: u16,
         valid: Range<usize>,
     ) -> Option<Capture> {
@@ -3087,7 +3124,7 @@ async fn ask_generator(
 /// Does the zero calibration and goes on as before: tells the screen
 /// that it runs and how it went. The keys pressed meanwhile are dropped
 /// by the caller, see `Command::scope_key`.
-async fn zero(fpga: &mut Fpga, samples: &mut [u8; MEMORY], running: bool) -> bool {
+async fn zero(fpga: &mut Fpga, samples: &mut Memory, running: bool) -> bool {
     EVENTS.send(Event::State(State::Calibrating)).await;
     let ok = fpga.calibrate_zero(samples).await;
     println!(
@@ -3110,7 +3147,7 @@ async fn zero(fpga: &mut Fpga, samples: &mut [u8; MEMORY], running: bool) -> boo
 /// `Command::scope_key`.
 async fn auto_set(
     fpga: &mut Fpga,
-    samples: &mut [u8; MEMORY],
+    samples: &mut Memory,
     led_run: &mut Output<'static>,
     led_stop: &mut Output<'static>,
     running: &mut bool,
@@ -3146,7 +3183,7 @@ async fn auto_set(
 /// one line and an edge is drawn however it falls; with a sample every
 /// 40 columns it is that line.
 fn to_trace(
-    samples: &mut [u8; MEMORY],
+    samples: &mut Memory,
     capture: &Capture,
     corrections: [Correction; 2],
     position: i16,
@@ -3158,7 +3195,7 @@ fn to_trace(
         to_spectrum(samples, capture, corrections, average, shown);
         return;
     }
-    let samples = &*samples;
+    let samples = samples.as_slice();
     let xy = view == View::Xy;
     let settings = &capture.settings;
     // A column is `step` long and a sample `unit`, in the same measure.
@@ -3258,9 +3295,6 @@ static FFT_US: AtomicU32 = AtomicU32::new(0);
 /// the middle.
 const GRID_TOP: i32 = MIDDLE + 100;
 
-// The FFT works in the samples that a capture of one channel leaves free.
-const _: () = assert!(MEMORY - DEPTH >= fft::BYTES);
-
 /// A sample with the gain correction, in counts from 0 V, without the
 /// limits of the screen.
 fn counts(sample: i32, correction: Correction) -> i32 {
@@ -3346,7 +3380,7 @@ fn next_average(n: u8) -> u8 {
 /// in the capture. Nothing if both channels are on, whose samples fill
 /// the memory, or if there are not enough of them yet.
 fn to_spectrum(
-    samples: &mut [u8; MEMORY],
+    samples: &mut Memory,
     capture: &Capture,
     corrections: [Correction; 2],
     average: &mut SpectrumAverage,
@@ -3365,10 +3399,9 @@ fn to_spectrum(
         (usize::from(capture.valid.0), usize::from(capture.valid.1)),
         settings.pre() as i32 + i32::from(capture.crossing),
     );
-    let (samples, free) = samples.split_at_mut(DEPTH);
+    let (samples, buf) = samples.spectrum_parts();
     let done = ch.and_then(|ch| {
         let layout = settings.layout(ch)?;
-        let buf = free.first_chunk_mut::<{ fft::BYTES }>()?;
         if valid.1 < valid.0 + fft::POINTS {
             return None;
         }
@@ -3503,7 +3536,7 @@ pub async fn task(pins: Pins) {
     let mut led_stop = pins.led_stop;
     // Held for good: dropping it would turn PB4 into an input.
     let mut config = pins.config;
-    let mut samples = [0u8; MEMORY];
+    let mut samples = Memory::new();
     // 2 KB: in the memory of the task, which is static.
     let mut average = SpectrumAverage::new();
 

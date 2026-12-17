@@ -59,11 +59,13 @@ impl Strip {
         }
     }
 
-    /// The first `len` pixels as memory for something else than a
-    /// strip. For one that the DMA is not sending; `start` begins it
-    /// anew before it is drawn.
-    fn scratch(&mut self, len: usize) -> &mut [u16] {
-        &mut self.pixels[..len]
+    /// The first `N` pixels as memory for something else than a strip.
+    /// For one that the DMA is not sending; `start` begins it anew
+    /// before it is drawn.
+    fn scratch<const N: usize>(&mut self) -> &mut [u16; N] {
+        const { assert!(N <= WIDTH as usize * HEIGHT) };
+        // Does not fail: the size is checked above.
+        self.pixels.first_chunk_mut::<N>().unwrap()
     }
 
     /// Begins the strip whose first column is `x`, all of one colour.
@@ -168,9 +170,9 @@ impl Pair {
         self.strips[self.sent].send(lcd);
     }
 
-    /// The first `len` pixels of the strip that was not sent last, as
+    /// The first `N` pixels of the strip that was not sent last, as
     /// memory for something else: nothing needs it between two redraws.
-    pub fn scratch(&mut self, len: usize) -> &mut [u16] {
-        self.strips[1 - self.sent].scratch(len)
+    pub fn scratch<const N: usize>(&mut self) -> &mut [u16; N] {
+        self.strips[1 - self.sent].scratch()
     }
 }

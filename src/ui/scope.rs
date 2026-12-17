@@ -703,8 +703,8 @@ impl Scope {
     /// Memory for a row of the screen, in the strip that was not sent
     /// last, which nothing needs between two redraws: for the picture
     /// of the screen, which the RAM has no buffer of its own for.
-    pub fn row(&mut self) -> &mut [u16] {
-        self.strips.scratch(crate::lcd::WIDTH as usize)
+    pub fn row(&mut self) -> &mut [u16; crate::lcd::WIDTH as usize] {
+        self.strips.scratch()
     }
 
     /// The measurements that are shown.
