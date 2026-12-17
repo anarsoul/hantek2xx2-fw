@@ -912,6 +912,10 @@ overwrites, see [../README.md](../README.md).)
 Four slots of one flash page: `0x0805a000`, `0x0805a800`, `0x0805b000`,
 `0x0805b800`, 1024 bytes each, the table as it goes to the FPGA. Saved by
 `0x0801c9a4(slot 1..4, length)`, loaded to `0x2000b2bc` by `0x0801c9f4`.
+On a 2D42 all four held a wave from the factory: decoded as 512 samples
+of 16 bits, the high byte first and negated, they are the shapes the
+stock firmware put out for `Arb1` to `Arb4` (seen on a device). The open
+firmware reads them, as `Arb 1` to `Arb 4` (`src/arbitrary.rs`).
 
 ### Has it a generator (`0x0801558c`, result in `0x2000cd13`) (C)
 

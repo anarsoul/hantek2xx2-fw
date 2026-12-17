@@ -7,6 +7,9 @@
 //! it and refuses any that is not in the four pages, and nothing but
 //! `erase` and `program` writes, both by way of `address`. Keep it so.
 //!
+//! `stock_wave` reads the arbitrary waves of the stock firmware in its
+//! own flash, which nothing here writes.
+//!
 //! On the computer `src/sim/flash.rs` takes the place of this file, with
 //! the pages in a file.
 
@@ -44,6 +47,26 @@ pub fn address(page: usize, offset: usize) -> u32 {
 pub fn read(page: usize, offset: usize) -> u16 {
     // SAFETY: an aligned word of the flash, which is always readable.
     unsafe { core::ptr::read_volatile(address(page, offset) as *const u16) }
+}
+
+/// The four arbitrary waves of the stock firmware, one to a page of 2 KB,
+/// as the 1024 bytes that go to the FPGA ("Arbitrary waveforms" in
+/// `docs/fpga.md`), in its saved data.
+const STOCK_WAVES: [u32; 4] = [0x0805_a000, 0x0805_a800, 0x0805_b000, 0x0805_b800];
+pub const STOCK_SAMPLES: usize = 512;
+// Exactly the area of `AGENTS.md`, `0x0805a000..0x0805bc00`.
+const _: () = assert!(
+    STOCK_WAVES[0] == 0x0805_a000 && STOCK_WAVES[3] + 2 * STOCK_SAMPLES as u32 == 0x0805_bc00
+);
+
+/// The two bytes of the sample `i` of the stock firmware's arbitrary wave
+/// `slot`, 0 to 3, as they are in its flash: 0xff, 0xff where it never
+/// wrote one. Read only.
+pub fn stock_wave(slot: usize, i: usize) -> [u8; 2] {
+    assert!(slot < STOCK_WAVES.len() && i < STOCK_SAMPLES);
+    let address = STOCK_WAVES[slot] + 2 * i as u32;
+    // SAFETY: two bytes of the flash, which is always readable.
+    unsafe { core::ptr::read_volatile(address as *const [u8; 2]) }
 }
 
 /// Waits for the flash to be done and tells whether it went well.

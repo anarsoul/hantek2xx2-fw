@@ -1315,8 +1315,12 @@ pub enum GeneratorSet {
     Reset,
     /// The output on or off; the other of the two if `None`.
     Output(Option<bool>),
-    /// A wave type; the next one if `None`.
+    /// A wave type; the next one if `None`. An arbitrary one without a
+    /// table is refused, and passed over.
     Wave(Option<Wave>),
+    /// The table of `Wave::Arbitrary` is another: it is written again if
+    /// that is the wave.
+    Table,
     /// A parameter a step up or down, with the step of the frequency
     /// that is chosen.
     Step {
@@ -2466,7 +2470,8 @@ impl Fpga {
     fn write_table(&mut self) {
         let signal = self.signal();
         for _ in 0..2 {
-            let pairs = (0..awg::SAMPLES).map(|i| signal.table_bytes(i));
+            let pairs =
+                (0..awg::SAMPLES).map(|i| awg::table_bytes(crate::arbitrary::sample(&signal, i)));
             self.link.send_pairs(&WAVE_TABLE, pairs);
         }
     }
@@ -3159,9 +3164,19 @@ async fn ask_generator(
         GeneratorSet::Output(output) => {
             fpga.generator.output = output.unwrap_or(!fpga.generator.output)
         }
+        GeneratorSet::Wave(Some(wave)) if !crate::arbitrary::there(wave) => {
+            return Err(Refused::Conflict);
+        }
         GeneratorSet::Wave(wave) => {
-            let wave = wave.unwrap_or(fpga.generator.wave.step(true));
+            let next = || fpga.generator.wave.step(true, crate::arbitrary::there);
+            let wave = wave.unwrap_or_else(next);
             fpga.generator.set_wave(wave);
+        }
+        GeneratorSet::Table => {
+            if fpga.present() && fpga.generator.wave == Wave::Arbitrary {
+                fpga.write_table();
+                fpga.write_trigger();
+            }
         }
         GeneratorSet::Step {
             parameter,

@@ -117,6 +117,19 @@ wide as its longest line, it cut the "1 kHz" of the logarithmic spectrum
 in two when a cursor was moved while stopped. Seen on the virtual device
 only, not on a device.
 
+Arbitrary waves (2026-12-17, `src/arbitrary.rs`): seen on a 2D42 with
+the output to CH1: every command and its errors; uploads of 2, 256 and
+1024 points, also while the wave plays; a byte 0x0a in a block; a form
+feed between the header and the block; `F2` through all nine types; the
+pictures; `ARB1` to `ARB4` as the stock firmware put them out; and every
+block that is refused or whose line does not run (cut short, `#0`, two
+blocks on a line, a line that is not UTF-8, the port opened anew, a
+block past the 128 bytes of a line), each of which left no table and the
+output at the offset. Not tried on a device: the start after a saved
+`ARB`, or `ARB1` to `ARB4` whose slot is blank, which is a square wave
+at 10 MHz at most with the rest kept (in a host test); and a model
+without a generator.
+
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`) was
 run on Linux with a 2C72 (2026-12-15), the command line and the window:
 `list`; `backup`, the same file as dfu-util's upload of the whole flash;
@@ -257,8 +270,7 @@ there; any wave type but the square, every amplitude and offset but
 1 V and 1 V, the factors of the calibration; the output off, which
 writes an amplitude of 0 and clears bit 6 of register `02`; the LEDs of
 `Run/Stop`; the screen of the generator being there again after the
-device was off. Put off: the arbitrary waveforms, which the stock
-firmware keeps in its own flash pages; digit entry for the frequency.
+device was off. Put off: digit entry for the frequency.
 
 The vertical position of a channel (`Up` and `Down` after `Channel`,
 `CHAN<n>:OFFS`):

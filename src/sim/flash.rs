@@ -62,6 +62,15 @@ pub fn address(page: usize, offset: usize) -> u32 {
     BASE + index(page, offset) as u32
 }
 
+pub const STOCK_SAMPLES: usize = 512;
+
+/// The virtual device never ran the stock firmware: its arbitrary waves
+/// are blank, as on a scope where it saved none.
+pub fn stock_wave(slot: usize, i: usize) -> [u8; 2] {
+    assert!(slot < 4 && i < STOCK_SAMPLES);
+    [0xff; 2]
+}
+
 pub fn read(page: usize, offset: usize) -> u16 {
     let at = index(page, offset);
     let memory = &MEMORY.lock().unwrap().bytes;

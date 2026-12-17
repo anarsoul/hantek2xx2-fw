@@ -25,7 +25,7 @@ use crate::record::RATES;
 use crate::reduce::{Mode, Reduction};
 use crate::time;
 use crate::ui;
-use crate::{buzzer, cursors, fft, keys, lcd, measure, port, timebase};
+use crate::{arbitrary, buzzer, cursors, fft, keys, lcd, measure, port, timebase};
 
 /// Bytes of a line. A longer one is not executed.
 const LINE: usize = 128;
@@ -56,6 +56,7 @@ const DATA_TYPE: i16 = -104;
 const MISSING_PARAMETER: i16 = -109;
 const UNDEFINED_HEADER: i16 = -113;
 const SUFFIX_OUT_OF_RANGE: i16 = -114;
+const INVALID_BLOCK: i16 = -161;
 const INVALID_UNIT: i16 = -131;
 const CONFLICT: i16 = -221;
 const OUT_OF_RANGE: i16 = -222;
@@ -78,6 +79,7 @@ fn message(code: i16) -> &'static str {
         UNDEFINED_HEADER => "Undefined header",
         SUFFIX_OUT_OF_RANGE => "Header suffix out of range",
         INVALID_UNIT => "Invalid suffix",
+        INVALID_BLOCK => "Invalid block data",
         CONFLICT => "Settings conflict",
         OUT_OF_RANGE => "Data out of range",
         TOO_MUCH_DATA => "Too much data",
@@ -221,11 +223,14 @@ enum Cmd {
     /// has.
     Present,
     Force,
+    /// The table of the arbitrary wave, and how many codes it has.
+    ArbData,
+    ArbPoints,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 126] = [
+const COMMANDS: [(&str, Cmd); 128] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -358,14 +363,21 @@ const COMMANDS: [(&str, Cmd); 126] = [
     ("SYSTem:AWG:FORCe", Cmd::Force),
     ("SYSTem:GENerator:PRESent", Cmd::Present),
     ("SYSTem:GENerator:FORCe", Cmd::Force),
+    ("SOURce:ARBitrary:DATA", Cmd::ArbData),
+    ("SOURce:ARBitrary:POINts", Cmd::ArbPoints),
 ];
 
 /// The wave types of the generator as `SOUR:FUNC` names them.
-const WAVES: [(&str, Wave); 4] = [
+const WAVES: [(&str, Wave); 9] = [
     ("SQUare", Wave::Square),
     ("RAMP", Wave::Ramp),
     ("SINusoid", Wave::Sine),
     ("TRAPezoid", Wave::Trapezoid),
+    ("ARBitrary", Wave::Arbitrary),
+    ("ARB1", Wave::Stock1),
+    ("ARB2", Wave::Stock2),
+    ("ARB3", Wave::Stock3),
+    ("ARB4", Wave::Stock4),
 ];
 
 /// A function of the multimeter as `FUNC?` names it: the header of its
@@ -925,6 +937,9 @@ struct Scpi {
     /// That of the capture there was at `WAV:SNAP`, until a query waited
     /// for another.
     snapped: Option<u32>,
+    /// How the block of the line that is executed went, if it has one:
+    /// it is read before the line is, see `task`.
+    block: Option<Result<usize, arbitrary::Refused>>,
 }
 
 impl Scpi {
@@ -944,6 +959,7 @@ impl Scpi {
             wave_points: 0,
             wave_points_mode: Mode::Stride,
             snapped: None,
+            block: None,
         }
     }
 
@@ -1261,6 +1277,28 @@ impl Scpi {
                 *bytes = bits.to_le_bytes();
             }
             let n = 4 * per_chunk.min(fft::BINS - first);
+            if !port::reply_block(&chunk[..n]).await {
+                return;
+            }
+        }
+    }
+
+    /// The table of the arbitrary wave as a block of codes of 16 bits,
+    /// the low byte first, as it was loaded; `#10` without one.
+    async fn send_table(&mut self) {
+        let points = arbitrary::points();
+        let length = 2 * points;
+        let digits = if length == 0 { 1 } else { length.ilog10() + 1 };
+        let _ = write!(self.answer(), "#{}{}", digits, length);
+        self.out.flush().await;
+        let mut chunk = [0u8; CHUNK];
+        let per_chunk = CHUNK / 2;
+        for first in (0..points).step_by(per_chunk) {
+            let codes = (first..points).zip(chunk.as_chunks_mut::<2>().0);
+            for (n, bytes) in codes {
+                *bytes = arbitrary::code(n).to_le_bytes();
+            }
+            let n = 2 * per_chunk.min(points - first);
             if !port::reply_block(&chunk[..n]).await {
                 return;
             }
@@ -2291,6 +2329,20 @@ impl Scpi {
                     .ok_or(ILLEGAL_VALUE)?;
                 remote(Remote::Generator(GeneratorSet::Wave(Some(wave)))).await?;
             }
+            // The table came before the line, see `task`.
+            (Cmd::ArbData, false) => {
+                let block = self.block.take().ok_or(DATA_TYPE)?;
+                remote(Remote::Generator(GeneratorSet::Table)).await?;
+                block.map_err(|refused| match refused {
+                    arbitrary::Refused::Length => TOO_MUCH_DATA,
+                    arbitrary::Refused::Code => OUT_OF_RANGE,
+                    arbitrary::Refused::Short => INVALID_BLOCK,
+                })?;
+            }
+            (Cmd::ArbData, true) => self.send_table().await,
+            (Cmd::ArbPoints, true) => {
+                let _ = write!(self.answer(), "{}", arbitrary::points());
+            }
             (Cmd::Wave, true) => {
                 let wave = fpga::generator().settings.wave;
                 let name = WAVES.iter().find(|&&(_, w)| w == wave).map_or("", |w| w.0);
@@ -2472,6 +2524,89 @@ impl Scpi {
     }
 }
 
+/// How long the bytes of a block may take to come, from one to the
+/// next. A program that sends fewer than its header says would have the
+/// lines after it taken for the table.
+const BLOCK_PATIENCE: Duration = Duration::from_secs(2);
+
+/// Where the reader of the lines is in a definite-length block of IEEE
+/// 488.2, `#<digits><length><bytes>`, as `SOUR:ARB:DATA` takes it. Its
+/// bytes do not go into the line, which is executed when its LF comes
+/// after them, with `Scpi::block` telling how the block went.
+enum Input {
+    Text,
+    /// After the `#`: the number of digits of the length.
+    Digits,
+    /// The digits of the length, so many still to come.
+    Length {
+        left: u32,
+        bytes: usize,
+    },
+    /// The bytes, into the table.
+    Data(arbitrary::Loader),
+}
+
+/// Empties the table of a block that is refused where no command of the
+/// line can tell the generator, and has it put out what that leaves: the
+/// offset, while the arbitrary wave plays. The screen is drawn anew too.
+async fn refuse_table() {
+    arbitrary::clear();
+    let _ = remote(Remote::Generator(GeneratorSet::Table)).await;
+}
+
+/// The longest header that `Header` keeps: `:SOURce:ARBitrary:DATA` is 22.
+const HEADER: usize = 32;
+
+/// The unit of the line so far, as far as it can be the header of
+/// `SOUR:ARB:DATA`: its first word and whether spaces came after it. It
+/// is fed every byte outside a block, also past the `LINE` bytes of a
+/// line that is too long, so that a block is found wherever it begins
+/// and its bytes are never taken for commands.
+struct Header {
+    word: [u8; HEADER],
+    len: usize,
+    /// Spaces came after the word.
+    ended: bool,
+    /// More came after those, or the word is too long for a header.
+    more: bool,
+}
+
+impl Header {
+    const NEW: Self = Self {
+        word: [0; HEADER],
+        len: 0,
+        ended: false,
+        more: false,
+    };
+
+    fn push(&mut self, b: u8) {
+        match b {
+            b';' | b'\n' => *self = Self::NEW,
+            // As `Scpi::unit` has spaces.
+            _ if b.is_ascii_whitespace() => self.ended |= self.len > 0,
+            _ if self.ended || self.len == HEADER => self.more = true,
+            _ => {
+                self.word[self.len] = b;
+                self.len += 1;
+            }
+        }
+    }
+
+    /// Whether a `#` now begins a block: the unit is the header of
+    /// `SOUR:ARB:DATA` and the spaces after it. SCPI has a space between
+    /// a header and its value, so `SOUR:ARB:DATA#` takes no block.
+    fn takes_block(&self) -> bool {
+        if !self.ended || self.more {
+            return false;
+        }
+        let Ok(word) = core::str::from_utf8(&self.word[..self.len]) else {
+            return false;
+        };
+        let header = word.strip_prefix(':').unwrap_or(word);
+        matches!(find(header), Some((Cmd::ArbData, _)))
+    }
+}
+
 /// Executes the lines the host sends. Does not return.
 #[embassy_executor::task]
 pub async fn task() {
@@ -2479,14 +2614,51 @@ pub async fn task() {
     let mut line = [0u8; LINE];
     let mut len = 0;
     let mut too_long = false;
+    let mut input = Input::Text;
+    // The blocks begun in the line; more than one refuses it.
+    let mut blocks = 0u8;
+    let mut header = Header::NEW;
     let mut session = port::session();
     let mut bytes = [0u8; 64];
     loop {
-        let (n, now) = port::receive(&mut bytes).await;
+        let (n, now) = if matches!(input, Input::Data(_)) {
+            let wait = time::after(BLOCK_PATIENCE);
+            match embassy_futures::select::select(port::receive(&mut bytes), wait).await {
+                embassy_futures::select::Either::First(received) => received,
+                embassy_futures::select::Either::Second(()) => {
+                    // The rest of the block did not come: the line is
+                    // dropped, and the table with it.
+                    if let Input::Data(loader) = core::mem::replace(&mut input, Input::Text) {
+                        let _ = loader.finish();
+                    }
+                    refuse_table().await;
+                    scpi.error(INVALID_BLOCK);
+                    scpi.block = None;
+                    blocks = 0;
+                    header = Header::NEW;
+                    len = 0;
+                    too_long = false;
+                    continue;
+                }
+            }
+        } else {
+            port::receive(&mut bytes).await
+        };
         // What another program left of a line is not for this one.
         if now != session {
             session = now;
             scpi.begin_session();
+            // A block of the line, whole or not, that its command will
+            // not take now.
+            if let Input::Data(loader) = core::mem::replace(&mut input, Input::Text) {
+                let _ = loader.finish();
+            }
+            if blocks > 0 {
+                refuse_table().await;
+            }
+            scpi.block = None;
+            blocks = 0;
+            header = Header::NEW;
             len = 0;
             too_long = false;
         }
@@ -2494,6 +2666,61 @@ pub async fn task() {
         // nowhere.
         port::begin_reply(session);
         for (i, &b) in bytes[..n].iter().enumerate() {
+            // The bytes of a block, and its header, which stays in the
+            // line.
+            match &mut input {
+                Input::Data(loader) => {
+                    loader.push(b);
+                    if loader.complete()
+                        && let Input::Data(loader) = core::mem::replace(&mut input, Input::Text)
+                    {
+                        scpi.block = Some(loader.finish());
+                    }
+                    continue;
+                }
+                Input::Digits => {
+                    input = match b {
+                        b'1'..=b'9' => Input::Length {
+                            left: u32::from(b - b'0'),
+                            bytes: 0,
+                        },
+                        // `#0`, a block that ends with the line, is not
+                        // taken: what is left of it is text. The table
+                        // is emptied as by any refused block.
+                        _ => {
+                            arbitrary::clear();
+                            scpi.block = Some(Err(arbitrary::Refused::Short));
+                            Input::Text
+                        }
+                    };
+                }
+                Input::Length { left, bytes } if b.is_ascii_digit() => {
+                    *bytes = bytes
+                        .saturating_mul(10)
+                        .saturating_add(usize::from(b - b'0'));
+                    *left -= 1;
+                    if *left == 0 {
+                        let loader = arbitrary::Loader::new(*bytes);
+                        input = if loader.complete() {
+                            scpi.block = Some(loader.finish());
+                            Input::Text
+                        } else {
+                            Input::Data(loader)
+                        };
+                    }
+                }
+                Input::Length { .. } => {
+                    arbitrary::clear();
+                    scpi.block = Some(Err(arbitrary::Refused::Short));
+                    input = Input::Text;
+                }
+                Input::Text if b == b'#' && header.takes_block() => {
+                    blocks = blocks.saturating_add(1);
+                    input = Input::Digits;
+                }
+                Input::Text => {}
+            }
+            header.push(b);
             if b != b'\n' {
                 if len < LINE {
                     line[len] = b;
@@ -2503,17 +2730,74 @@ pub async fn task() {
                 }
                 continue;
             }
+            input = Input::Text;
             scpi.unread = i + 1 < n;
             if too_long {
                 scpi.error(TOO_MUCH_DATA);
+            } else if blocks > 1 {
+                // `Scpi::block` has the outcome of one block.
+                scpi.error(INVALID_BLOCK);
             } else {
                 match core::str::from_utf8(&line[..len]) {
                     Ok(text) => scpi.line(text).await,
                     Err(_) => scpi.error(INVALID_CHARACTER),
                 }
             }
+            // A block that no command took, as the line was not executed:
+            // its table, loaded or refused, is not what the generator
+            // plays, so none is.
+            if scpi.block.take().is_some() {
+                refuse_table().await;
+            }
+            blocks = 0;
             len = 0;
             too_long = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Header;
+
+    /// Whether `Header` takes a block at the `#` after `before`.
+    fn takes(before: &[u8]) -> bool {
+        let mut header = Header::NEW;
+        for &b in before {
+            header.push(b);
+        }
+        header.takes_block()
+    }
+
+    #[test]
+    fn header() {
+        for before in [
+            &b"SOUR:ARB:DATA "[..],
+            b":SOUR:ARB:DATA ",
+            b"   SOUR:ARB:DATA  ",
+            b"SOURce:ARBitrary:DATA ",
+            b"sour:arb:data ",
+            b"SOUR:ARB:DATA\t",
+            b"SOUR:ARB:DATA\r",
+            b"SOUR:ARB:DATA\x0c",
+            b"*CLS;SOUR:ARB:DATA ",
+            b"OUTP ON; SOUR:ARB:DATA ",
+        ] {
+            assert!(takes(before), "{}", before.escape_ascii());
+        }
+        let long = [b'S'; 33];
+        for before in [
+            &b"SOUR:ARB:DATA"[..],
+            b":SOUR:ARB:DATA",
+            b"SOUR:ARB:DATA? ",
+            b"SOUR:ARB:DATA x ",
+            b"SOUR:ARB:POIN ",
+            b"SOUR:ARB:DATA \n",
+            b"OUTP ON ",
+            b"",
+            &long,
+        ] {
+            assert!(!takes(before), "{}", before.escape_ascii());
         }
     }
 }

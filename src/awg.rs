@@ -41,19 +41,35 @@ const SINE: [i16; SAMPLES / 4 + 1] = [
     32609, 32646, 32678, 32705, 32727, 32744, 32757, 32764, 32767,
 ];
 
-/// The wave types, in the order and with the numbers of the stock
-/// firmware. Its four arbitrary ones, which it keeps in the flash, are
-/// not here.
+/// The wave types: the first four in the order and with the numbers of
+/// the stock firmware, then the table loaded over the remote control
+/// (`SOUR:ARB:DATA`), then the four arbitrary waves of the stock
+/// firmware, which it keeps in its flash and this firmware reads.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Wave {
     Square,
     Ramp,
     Sine,
     Trapezoid,
+    Arbitrary,
+    Stock1,
+    Stock2,
+    Stock3,
+    Stock4,
 }
 
 impl Wave {
-    pub const ALL: [Self; 4] = [Self::Square, Self::Ramp, Self::Sine, Self::Trapezoid];
+    pub const ALL: [Self; 9] = [
+        Self::Square,
+        Self::Ramp,
+        Self::Sine,
+        Self::Trapezoid,
+        Self::Arbitrary,
+        Self::Stock1,
+        Self::Stock2,
+        Self::Stock3,
+        Self::Stock4,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -61,6 +77,11 @@ impl Wave {
             Self::Ramp => "Ramp",
             Self::Sine => "Sine",
             Self::Trapezoid => "Trapezoid",
+            Self::Arbitrary => "Arbitrary",
+            Self::Stock1 => "Arb 1",
+            Self::Stock2 => "Arb 2",
+            Self::Stock3 => "Arb 3",
+            Self::Stock4 => "Arb 4",
         }
     }
 
@@ -69,11 +90,32 @@ impl Wave {
         self as u8
     }
 
-    /// The one after it, or before it, round again at the ends.
-    pub fn step(self, forward: bool) -> Self {
+    /// The slot of the stock firmware, 0 to 3, of one of its arbitrary
+    /// waves.
+    pub fn stock_slot(self) -> Option<usize> {
+        match self {
+            Self::Stock1 => Some(0),
+            Self::Stock2 => Some(1),
+            Self::Stock3 => Some(2),
+            Self::Stock4 => Some(3),
+            _ => None,
+        }
+    }
+
+    /// The next one after it, or before it, round again at the ends,
+    /// that is `there`: an arbitrary wave is there only with a table.
+    /// Itself if no other one is.
+    pub fn step(self, forward: bool, there: impl Fn(Self) -> bool) -> Self {
         let count = Self::ALL.len();
         let step = if forward { 1 } else { count - 1 };
-        Self::ALL[(usize::from(self.index()) + step) % count]
+        let mut at = usize::from(self.index());
+        for _ in 1..count {
+            at = (at + step) % count;
+            if there(Self::ALL[at]) {
+                return Self::ALL[at];
+            }
+        }
+        self
     }
 
     /// The highest frequency that can be set, in Hz. The lowest is 1 Hz
@@ -84,6 +126,8 @@ impl Wave {
             Self::Ramp => 1_000_000,
             Self::Sine => 25_000_000,
             Self::Trapezoid => 5_000_000,
+            // As the stock firmware has it for its arbitrary waves.
+            _ => 25_000_000,
         }
     }
 
@@ -96,6 +140,7 @@ impl Wave {
             Self::Ramp => &[Frequency, Amplitude, Offset, Symmetry],
             Self::Sine => &[Frequency, Amplitude, Offset],
             Self::Trapezoid => &[Frequency, Amplitude, Offset, Rise, High, Fall],
+            _ => &[Frequency, Amplitude, Offset],
         }
     }
 }
@@ -287,7 +332,9 @@ impl Generator {
     /// The sample `i` of the period as the output has it: from `-32767`
     /// to `32767`. The shapes are those of the stock firmware
     /// (`0x08019ca6`), which counts in samples what the settings have
-    /// as a part of the period.
+    /// as a part of the period. An arbitrary wave is 0 here: its table is
+    /// elsewhere (`crate::arbitrary::sample`, `stock_sample` and
+    /// `table_sample`).
     pub fn sample(&self, i: usize) -> i16 {
         let i = i as i32;
         let part = |percent: u8| i32::from(percent) * SAMPLES as i32 / 100;
@@ -336,15 +383,48 @@ impl Generator {
                     -PEAK
                 }
             }
+            _ => 0,
         };
         value as i16
     }
+}
 
-    /// The two bytes of the sample `i` as the wave table of the FPGA has
-    /// them: negated, since the output stage inverts, the high byte
-    /// first.
-    pub fn table_bytes(&self, i: usize) -> [u8; 2] {
-        (-self.sample(i)).to_be_bytes()
+/// The two bytes of a sample as the wave table of the FPGA has them:
+/// negated, since the output stage inverts, the high byte first.
+pub fn table_bytes(sample: i16) -> [u8; 2] {
+    (-sample).to_be_bytes()
+}
+
+/// A sample of an arbitrary wave of the stock firmware from its two
+/// bytes in the flash, which are as the FPGA takes them (`table_bytes`).
+/// Its least, -32768, is taken for -32767.
+pub fn stock_sample(bytes: [u8; 2]) -> i16 {
+    (-i32::from(i16::from_be_bytes(bytes))).min(PEAK) as i16
+}
+
+/// The codes of a table loaded with `SOUR:ARB:DATA`, as OpenOSC has
+/// them: 0 is the least of the output and `CODE_MAX` the greatest.
+pub const CODE_MAX: u16 = 4095;
+/// How many codes a table has: at least 2, at the most as many as
+/// OpenOSC takes on the ZT703S.
+pub const POINTS: core::ops::RangeInclusive<usize> = 2..=1024;
+
+/// The sample of a code: `-32767` for 0, `32767` for `CODE_MAX`.
+pub fn code_sample(code: u16) -> i16 {
+    let code = i32::from(code.min(CODE_MAX));
+    let max = i32::from(CODE_MAX);
+    ((2 * code - max) * PEAK / max) as i16
+}
+
+/// The sample `i` of `SAMPLES` of one period made of `codes`, a table of
+/// any length from `POINTS` that is one period: the code of the point
+/// that `i` is in, each held until the next, as OpenOSC plays a table. A
+/// table of 512 codes is the samples as they are, one of 1024 every
+/// other code. 0 without codes.
+pub fn table_sample(codes: &[u16], i: usize) -> i16 {
+    match codes.len() {
+        0 => 0,
+        points => code_sample(codes[i % SAMPLES * points / SAMPLES]),
     }
 }
 
@@ -407,9 +487,59 @@ mod tests {
         let g = Generator::test_signal(1000);
         assert!(g.valid());
         // High while `i <= duty * 512`, written negated.
-        assert_eq!(g.table_bytes(0), (-32767i16).to_be_bytes());
-        assert_eq!(g.table_bytes(256), (-32767i16).to_be_bytes());
-        assert_eq!(g.table_bytes(257), 32767i16.to_be_bytes());
+        assert_eq!(table_bytes(g.sample(0)), (-32767i16).to_be_bytes());
+        assert_eq!(table_bytes(g.sample(256)), (-32767i16).to_be_bytes());
+        assert_eq!(table_bytes(g.sample(257)), 32767i16.to_be_bytes());
+    }
+
+    #[test]
+    fn arbitrary() {
+        assert_eq!(code_sample(0), -32767);
+        assert_eq!(code_sample(CODE_MAX), 32767);
+        assert_eq!(code_sample(2048), 8);
+        assert_eq!(code_sample(u16::MAX), 32767);
+        // The bytes of the stock firmware's flash, as the FPGA takes them.
+        for sample in [-32767i16, -1, 0, 1, 32767] {
+            assert_eq!(stock_sample(table_bytes(sample)), sample);
+        }
+        assert_eq!(stock_sample(i16::MIN.to_be_bytes()), 32767);
+        // Two codes: the first half of the period low, the rest high.
+        let codes = [0, CODE_MAX];
+        assert_eq!(table_sample(&codes, 0), -32767);
+        assert_eq!(table_sample(&codes, 255), -32767);
+        assert_eq!(table_sample(&codes, 256), 32767);
+        assert_eq!(table_sample(&codes, 511), 32767);
+        assert_eq!(table_sample(&[], 7), 0);
+        // 512 codes are the samples; 1024 every other one; 3 a third
+        // each, 171, 170 and 171 samples.
+        let ramp: [u16; 1024] = core::array::from_fn(|n| (n * 4) as u16);
+        for i in 0..SAMPLES {
+            assert_eq!(table_sample(&ramp[..512], i), code_sample(ramp[i]));
+            assert_eq!(table_sample(&ramp, i), code_sample(ramp[2 * i]));
+        }
+        let three = [0, 2048, CODE_MAX];
+        assert_eq!(table_sample(&three, 170), -32767);
+        assert_eq!(table_sample(&three, 171), 8);
+        assert_eq!(table_sample(&three, 341), 8);
+        assert_eq!(table_sample(&three, 342), 32767);
+    }
+
+    #[test]
+    fn wave_steps() {
+        let all = |_| true;
+        assert_eq!(Wave::Trapezoid.step(true, all), Wave::Arbitrary);
+        assert_eq!(Wave::Stock4.step(true, all), Wave::Square);
+        assert_eq!(Wave::Square.step(false, all), Wave::Stock4);
+        // Without tables the arbitrary waves are passed over.
+        let built_in = |w: Wave| w.index() < 4;
+        assert_eq!(Wave::Trapezoid.step(true, built_in), Wave::Square);
+        assert_eq!(Wave::Square.step(false, built_in), Wave::Trapezoid);
+        let stock3 = |w: Wave| w == Wave::Stock3;
+        assert_eq!(Wave::Sine.step(true, stock3), Wave::Stock3);
+        assert_eq!(Wave::Stock3.step(true, stock3), Wave::Stock3);
+        for (n, w) in Wave::ALL.iter().enumerate() {
+            assert_eq!(usize::from(w.index()), n);
+        }
     }
 
     #[test]
