@@ -12,6 +12,7 @@ use super::theme::{
     GRID_DOTS, GRID_LEFT, GRID_LINES, GRID_WIDTH, PERSISTENCE_COLOURS, TEXT, TEXT_DIM, TRIGGER,
     ZERO_Y,
 };
+use crate::fft::LogGrid;
 use crate::fpga;
 use crate::lcd::Lcd;
 
@@ -44,6 +45,9 @@ struct Marks {
     /// The X-Y mode: 0 V of channel 1 is marked above the grid, and
     /// the trigger not at all.
     xy: bool,
+    /// The logarithmic frequency scale of the spectrum, which has a grid
+    /// of its own.
+    log: Option<LogGrid>,
 }
 
 impl Marks {
@@ -56,6 +60,7 @@ impl Marks {
             trigger: (!settings.roll() && !settings.xy() && !settings.fft())
                 .then_some((settings.trigger.level, settings.position)),
             xy: settings.xy(),
+            log: settings.fft().then(|| settings.axis().grid()).flatten(),
         }
     }
 
@@ -107,21 +112,39 @@ impl Marks {
 
 /// The grid in the columns of the strip: a frame, lines through the
 /// middle, and dots along the other divisions.
-fn grid(strip: &mut Strip) {
+fn grid(strip: &mut Strip, log: Option<LogGrid>, readout: Option<(i32, i32, i32, i32)>) {
+    // On the logarithmic frequency scale: the lines of the decades, a
+    // dot every 5 pixels, and those of 2 to 9 times them, every 10, in
+    // place of those of the divisions.
     for x in strip.columns() {
         let column = x - GRID_LEFT;
         if !(0..GRID_WIDTH).contains(&column) {
             continue;
         }
-        if column == 0 || column == GRID_WIDTH - 1 || column == GRID_WIDTH / 2 {
+        let middle = column == GRID_WIDTH / 2 && log.is_none();
+        if column == 0 || column == GRID_WIDTH - 1 || middle {
             strip.line(x, AREA_TOP, AREA_BOTTOM, GRID_LINES);
             continue;
         }
-        if column % DIVISION == 0 {
-            for y in (AREA_TOP..AREA_BOTTOM).step_by(DOTS as usize) {
+        let vertical = match log {
+            None => (column % DIVISION == 0).then_some(DOTS),
+            Some(log) => {
+                if log.decade(column as usize) {
+                    Some(DOTS)
+                } else if log.mark(column as usize) {
+                    Some(2 * DOTS)
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(step) = vertical {
+            for y in (AREA_TOP..AREA_BOTTOM).step_by(step as usize) {
                 strip.pixel(x, y, GRID_DOTS);
             }
-        } else if column % DOTS == 0 {
+        }
+        // The dots of the horizontal lines.
+        if column % DOTS == 0 {
             for y in (AREA_TOP..AREA_BOTTOM).step_by(DIVISION as usize) {
                 strip.pixel(x, y, GRID_DOTS);
             }
@@ -130,6 +153,39 @@ fn grid(strip: &mut Strip) {
             strip.pixel(x, y, GRID_LINES);
         }
     }
+    // The frequency of each decade, right of its line at the top of the
+    // grid: the floor of the noise is at the bottom. Not one that does
+    // not fit in the grid, or that the box of the cursors would cover a
+    // part of.
+    if let Some(log) = log {
+        let mut mhz = log.first;
+        for &column in log.decades.iter().filter(|&&c| c != u16::MAX) {
+            let label = decade_name(mhz);
+            let (x, y) = (GRID_LEFT + i32::from(column) + 2, AREA_TOP + 1);
+            let width = label.len() as i32 * CHAR_WIDTH;
+            let covered = readout.is_some_and(|(left, w, top, h)| {
+                x < left + w && x + width > left && y < top + h && y + CHAR_HEIGHT > top
+            });
+            if !covered && x + width < GRID_LEFT + GRID_WIDTH - 1 {
+                text(strip, (x, y), label.as_str(), TEXT_DIM);
+            }
+            mhz *= 10;
+        }
+    }
+}
+
+/// A power of ten in mHz as the frequency of a decade: "100 Hz",
+/// "1 kHz".
+fn decade_name(mhz: u64) -> Label {
+    let mut digits = 0;
+    let mut n = mhz;
+    while n >= 10 {
+        n /= 10;
+        digits += 1;
+    }
+    // From 1 mHz, 10^-3 Hz, on.
+    let (prefix, zeros) = (["m", "", "k", "M", "G"][digits / 3], digits % 3);
+    Label::of(format_args!("1{} {}Hz", &"00"[..zeros], prefix))
 }
 
 /// A trace in the columns of the strip. A column is the line from its
@@ -786,7 +842,7 @@ impl Scope {
             }
             // Not the one that was sent last: the DMA may still be at it.
             let strip = self.strips.start(x, BACKGROUND);
-            grid(strip);
+            grid(strip, marks.log, overlay.place());
             if settings.xy() {
                 figure(strip, new.figure(), CHANNEL_COLOURS[marks.front]);
             } else {

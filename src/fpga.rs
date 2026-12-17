@@ -384,6 +384,12 @@ impl Picture {
         &mut self.points[ch * COLUMNS..][..COLUMNS]
     }
 
+    /// The columns of a channel, and those of the other one.
+    fn traces_mut(&mut self, ch: usize) -> [&mut [(u8, u8)]; 2] {
+        let (one, two) = self.points[..2 * COLUMNS].split_at_mut(COLUMNS);
+        if ch == 0 { [one, two] } else { [two, one] }
+    }
+
     /// The samples of the two channels that are on the screen in time,
     /// one after the other: channel 1, which goes along x, and channel
     /// 2, as they are shown. The lines between them are the figure.
@@ -424,35 +430,58 @@ pub fn spectrum_level(column: usize) -> Option<i32> {
     SCREEN.lock(|s| s.borrow().picture.level(column))
 }
 
-/// The column of the next peak of the spectrum that is on the screen,
-/// for `F4` after the multi-function key: a column higher than the one
-/// left of it and not lower than the one right of it. The highest of
-/// them, or if `after` is one, the next lower one after it, and the
-/// highest again after the lowest. Column 0, which has the DC, is not
-/// one.
-pub fn next_peak(after: usize) -> Option<usize> {
+/// The next peak of the spectrum that is on the screen, for `F4` after
+/// the multi-function key: the first and the last of a run of columns
+/// of the same level, which is higher than the columns either side of
+/// it. Columns narrower than a bin have the level of the same bin, and
+/// so make such runs. The highest peak, or if `after` is in or next to
+/// one, the next lower one after it, and the highest again after the
+/// lowest. Column 0, which has the DC, is in none.
+pub fn next_peak(after: usize) -> Option<(usize, usize)> {
     SCREEN.lock(|s| {
         let picture = &s.borrow().picture;
         let level = |c: usize| picture.level(c);
-        let peak = |c: usize| {
-            let here = level(c)?;
-            (c > 0
-                && level(c - 1).is_none_or(|l| here > l)
-                && level(c + 1).is_none_or(|l| here >= l))
-            .then_some((here, c))
-        };
         // Higher first, then to the left.
-        let order = |(l, c): (i32, usize)| (core::cmp::Reverse(l), c);
-        let peaks = || (1..COLUMNS).filter_map(peak);
-        let highest = peaks().min_by_key(|&p| order(p));
-        match peak(after) {
-            Some(now) => peaks()
-                .filter(|&p| order(p) > order(now))
-                .min_by_key(|&p| order(p))
-                .or(highest),
-            None => highest,
+        let order = |(l, first, _): (i32, usize, usize)| (core::cmp::Reverse(l), first);
+        let mut highest: Option<(i32, usize, usize)> = None;
+        let mut now: Option<(i32, usize, usize)> = None;
+        let mut next: Option<(i32, usize, usize)> = None;
+        // Twice: the peak of `after` first, then the one after it.
+        for pass in 0..2 {
+            let mut c = 1;
+            while c < COLUMNS {
+                let Some(here) = level(c) else {
+                    c += 1;
+                    continue;
+                };
+                let mut last = c;
+                while level(last + 1) == Some(here) {
+                    last += 1;
+                }
+                let peak = (here, c, last);
+                if level(c - 1).is_none_or(|l| l < here) && level(last + 1).is_none_or(|l| l < here)
+                {
+                    if pass == 0 {
+                        if highest.is_none_or(|h| order(peak) < order(h)) {
+                            highest = Some(peak);
+                        }
+                        if c <= after + 1 && after <= last + 1 {
+                            now = Some(peak);
+                        }
+                    } else if let Some(now) = now
+                        && order(peak) > order(now)
+                        && next.is_none_or(|n| order(peak) < order(n))
+                    {
+                        next = Some(peak);
+                    }
+                }
+                c = last + 1;
+            }
+            if now.is_none() {
+                break;
+            }
         }
-        .map(|(_, c)| c)
+        next.or(highest).map(|(_, first, last)| (first, last))
     })
 }
 
@@ -794,6 +823,9 @@ pub struct Settings {
     /// keeps it at 71.4 MS/s, below 2 us/div, and `Grade40` at 38.5 MS/s,
     /// from 2 us/div down.
     pub rate_limit: RateLimit,
+    /// The spectrum on a logarithmic frequency scale, and not on a
+    /// linear one.
+    pub log_frequency: bool,
 }
 
 impl Settings {
@@ -830,6 +862,7 @@ impl Settings {
         },
         position: 0,
         rate_limit: RateLimit::Grade100,
+        log_frequency: false,
     };
 
     /// The channel mode of the calibration: 0 with one channel on, 1 with
@@ -852,7 +885,10 @@ impl Settings {
     /// The frequencies along the screen with the spectrum, by the sample
     /// rate.
     pub fn axis(&self) -> fft::Axis {
-        fft::Axis::new(1_000_000_000_000_000 / self.sample_period())
+        fft::Axis::new(
+            1_000_000_000_000_000 / self.sample_period(),
+            self.log_frequency,
+        )
     }
 
     /// Leaves the X-Y mode if not both channels are on, the spectrum if
@@ -1097,6 +1133,8 @@ pub enum Command {
     /// The next mode: Y-T, the roll where there is one, X-Y and round
     /// again.
     Mode,
+    /// The other frequency scale of the spectrum: linear or logarithmic.
+    FrequencyScale,
     /// A change of the trigger.
     Trigger(TriggerChange),
     /// From the remote control. `ANSWER` tells how it went.
@@ -1261,6 +1299,8 @@ pub enum Remote {
     /// The spectrum, which turns off the channel the keys do not act on
     /// and ends the roll.
     Fft(bool),
+    /// The frequency scale of the spectrum: logarithmic or linear.
+    LogFrequency(bool),
     Sweep(Sweep),
     /// Not a channel that is off.
     Source(usize),
@@ -3254,32 +3294,38 @@ fn to_spectrum(samples: &mut [u8; MEMORY], capture: &Capture, corrections: [Corr
                 }
             };
             let axis = settings.axis();
-            let per_column = axis.per_column();
+            // The logarithmic scale ends at bin 512, which is not kept:
+            // up to bin 511.
+            let last_place = ((fft::BINS - 1) << 16) as u32;
             // At a place in bins, in 1/65536.
             let between = |place: u32| {
                 let (k, part) = ((place >> 16) as usize, (place & 0xffff) as i32);
                 let (before, after) = (y(k), y(k + 1));
                 before + (((after - before) * part) >> 16)
             };
-            for (n, column) in picture.trace_mut(ch).iter_mut().enumerate() {
-                let from = n as u32 * per_column;
-                let to = from + per_column;
+            // The trace, and the level of each column for the cursors
+            // where the trace of the channel that is off would be: that
+            // of the highest bin from the left edge of the column on, or
+            // of the bin nearest to it if the column is narrower than a
+            // bin. One loop, so that each place is had once.
+            let [trace, levels] = picture.traces_mut(ch);
+            let mut to = axis.place(0);
+            for n in 0..COLUMNS {
+                let from = to;
+                to = axis.place(n as u32 + 1);
+                if from >= last_place {
+                    levels[n] = fft::SILENT.to_le_bytes().into();
+                    continue;
+                }
+                let to = to.min(last_place);
                 let (first, last) = (between(from), between(to));
                 let (min, max) = ((from >> 16) as usize + 1..=(to >> 16) as usize)
                     .map(y)
                     .fold((first.min(last), first.max(last)), |(lo, hi), v| {
                         (lo.min(v), hi.max(v))
                     });
-                *column = (min.clamp(0, 255) as u8, max.clamp(0, 255) as u8);
-            }
-            // The level of each column, for the cursors, where the trace
-            // of the channel that is off would be: that of the highest
-            // bin from the left edge of the column on, or of the bin
-            // nearest to it if the column is narrower than a bin.
-            for (n, column) in picture.trace_mut(1 - ch).iter_mut().enumerate() {
-                let from = n as u32 * per_column;
-                let bins =
-                    ((from + 0xffff) >> 16) as usize..=((from + per_column - 1) >> 16) as usize;
+                trace[n] = (min.clamp(0, 255) as u8, max.clamp(0, 255) as u8);
+                let bins = ((from + 0xffff) >> 16) as usize..=((to - 1) >> 16) as usize;
                 let nearest = ((from + 0x8000) >> 16) as usize;
                 let level = bins
                     .map(|k| fft::level(buf, k.min(fft::BINS - 1)))
@@ -3290,11 +3336,10 @@ fn to_spectrum(samples: &mut [u8; MEMORY], capture: &Capture, corrections: [Corr
                 } else {
                     (i32::from(level) + offset).clamp(-32767, 32767) as i16
                 };
-                let [low, high] = level.to_le_bytes();
-                *column = (low, high);
+                levels[n] = level.to_le_bytes().into();
             }
             picture.levels = (1 - ch) as u8;
-            let end = ((COLUMNS as u32 * per_column) >> 16) as usize + 2;
+            let end = (axis.place(COLUMNS as u32) >> 16) as usize + 2;
             capture.peak = fft::peak(buf, end).map(|(at, level)| Peak {
                 mhz: axis.bin_mhz(at),
                 dbv: level + offset,
@@ -3665,6 +3710,10 @@ pub async fn task(pins: Pins) {
                         }
                         Remote::RateLimit(on) => {
                             new.rate_limit = on;
+                            Ok(())
+                        }
+                        Remote::LogFrequency(on) => {
+                            new.log_frequency = on;
                             Ok(())
                         }
                         // One capture without a trigger: the bit is
@@ -4097,18 +4146,30 @@ pub async fn task(pins: Pins) {
                         EVENTS.send(Event::Capture).await;
                     }
                 }
-                Command::Mode => {
+                Command::Mode | Command::FrequencyScale => {
                     let old = fpga.settings;
                     let mut new = old;
-                    new.view = old.view.next(old.timebase >= timebase::SCAN_FROM);
+                    if matches!(command, Command::FrequencyScale) {
+                        new.log_frequency = !old.log_frequency;
+                    } else {
+                        new.view = old.view.next(old.timebase >= timebase::SCAN_FROM);
+                    }
                     if new.xy() {
                         new.channels[0].on = true;
                         new.channels[1].on = true;
                     }
-                    if new.fft() {
+                    if new.fft() && old.view != View::Fft {
                         new.show_spectrum(crate::ui::keys_channel());
                     }
-                    println!("scope: {}", new.view.name());
+                    println!(
+                        "scope: {}{}",
+                        new.view.name(),
+                        if new.fft() && new.log_frequency {
+                            ", log"
+                        } else {
+                            ""
+                        }
+                    );
                     // The other channel on, or the roll, where the
                     // trigger may have been moved, which writes nothing.
                     fpga.apply(new, running).await;

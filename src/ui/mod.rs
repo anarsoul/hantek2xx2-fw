@@ -469,7 +469,21 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
             let rate = Label::of(format_args!("{}", rate));
             [
                 cell("Mode", settings.view.name(), TEXT, Some(Command::Mode)),
-                None,
+                settings
+                    .fft()
+                    .then(|| {
+                        cell(
+                            "Frequency",
+                            if settings.log_frequency {
+                                "Log"
+                            } else {
+                                "Linear"
+                            },
+                            TEXT,
+                            Some(Command::FrequencyScale),
+                        )
+                    })
+                    .flatten(),
                 None,
                 Some((
                     Cell {
@@ -944,7 +958,9 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         };
         bars.field(lcd, [bars::CH1, bars::CH2][channel], field);
     }
-    let text = if settings.fft() {
+    let text = if settings.fft() && settings.log_frequency {
+        Label::of(format_args!("Log"))
+    } else if settings.fft() {
         let division = HertzPerDivision(settings.axis().division_mhz());
         // Without the space where the field is too short for it.
         let text = Label::of(format_args!("{}", division));
@@ -2033,7 +2049,16 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     // again on the next lower one.
                     "F4" if was == Focus::Measure && settings.fft() => {
                         let a = (view.cursors.x[0] - cursors::X_MIN) as usize;
-                        if let Some(column) = fpga::next_peak(a) {
+                        if let Some((first, last)) = fpga::next_peak(a) {
+                            // The column of the peak between the bins if
+                            // it is in the run, the middle if not.
+                            let axis = settings.axis();
+                            let column = fpga::shown()
+                                .and_then(|(_, c)| c.peak)
+                                .and_then(|p| axis.column(p.mhz))
+                                .map(|c| c as usize)
+                                .filter(|c| (first..=last).contains(c))
+                                .unwrap_or((first + last) / 2);
                             let cursors = &mut view.cursors;
                             cursors.x[0] = column as i16 + cursors::X_MIN;
                             cursors.mode = match cursors.mode {

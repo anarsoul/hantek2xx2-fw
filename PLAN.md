@@ -420,7 +420,13 @@ on 800 Hz, an alias of the samples the FPGA leaves out, which comes and
 goes from one capture to the next. `CURS:XA 3kHz` put A on 2.96 kHz,
 `CURS:YB -41.3` on -41.2 dBV, values off the screen gave -222, and the
 box had both differences. The stack after that: 3800 bytes never used,
-6308 used. Not seen yet:
+6308 used. The logarithmic frequency scale (`DISP:FFT:FREQ LOG`), from
+bin 1 to half the sample rate: at 1 ms/div from 97.7 Hz to 50 kHz with
+the lines of 100 Hz, 1 kHz and 10 kHz, at 200 ns/div from 195 kHz to
+100 MHz; `F4` found 1 kHz, 3.019 kHz at -11.2 dBV and 4.972 kHz at
+-15.4 dBV. A spectrum took 13.2 to 13.7 ms on it and 12.6 to 13.2 ms
+on the linear scale. The stack after that: 6572 bytes, which is the
+`least` of `tools/size.sh` now. The scale was kept over a power off. Not seen yet:
 
 - How long a spectrum takes. Seen on a device: 20 ms in all at first,
   when the columns took divisions of 64 bits, which the processor does
@@ -642,8 +648,8 @@ Planned on 2026-12-16. The spectrum of one channel is in the code, see
 
 - Think the keys and the screen of the spectrum through. The
   multi-function key has cursors in frequency and level now, with `F4`
-  on the peaks. Next: a logarithmic frequency scale on `F2` after
-  `Time` (`DISP:FFT:FREQ LIN|LOG`, a setting of its own). To decide:
+  on the peaks, and `F2` after `Time` a logarithmic frequency scale.
+  To decide:
   what else `F1` to `F4` do after `Channel` and `Time` (dB/div, the
   reference level, the window, averaging, max hold), how much of the
   trigger matters, and what the status bar shows.

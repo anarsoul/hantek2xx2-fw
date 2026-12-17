@@ -303,46 +303,192 @@ pub fn division_mhz(rate: u64) -> u64 {
 /// Columns of the spectrum on the screen: 12 divisions of 25.
 pub const COLUMNS: u32 = 300;
 
-/// The frequencies along the screen: column 0 is 0 Hz and every column
-/// is a 25th of `division_mhz`.
+/// The frequencies along the screen. On the linear scale column 0 is
+/// 0 Hz and every column is a 25th of `division_mhz`. On the
+/// logarithmic one column 0 is bin 1 and column `COLUMNS` is bin 512,
+/// half the sample rate: 2^9 in 300 columns, so that column `c` is bin
+/// 2^(3c/100), 2.7 decades.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Axis {
     /// The sample rate, in mHz.
     rate: u64,
     /// A division, in mHz.
     division: u64,
+    /// Bins to a column on the linear scale, in 1/65536.
+    per_column: u32,
+    log: bool,
+}
+
+/// 2^(k/100) for k from 0 to 99, in 1/65536: a hundredth of the
+/// exponent, of which a column of the logarithmic scale is three. Made
+/// when building, by `exp2_table`.
+static EXP2: [u32; 100] = exp2_table();
+
+/// 2^(k/100) in 1/2^30 by squaring 2^(1/100), then in 1/65536,
+/// rounded: within one of it.
+const fn exp2_table() -> [u32; 100] {
+    // 2^(1/100) in 1/2^30.
+    const BASE: u64 = 1_081_210_289;
+    let mut table = [0; 100];
+    let mut k = 0;
+    while k < 100 {
+        // Below 2^31 all along: the products fit.
+        let (mut value, mut power, mut rest) = (1u64 << 30, BASE, k);
+        while rest > 0 {
+            if rest & 1 != 0 {
+                value = (value * power + (1 << 29)) >> 30;
+            }
+            power = (power * power + (1 << 29)) >> 30;
+            rest >>= 1;
+        }
+        table[k] = ((value + (1 << 13)) >> 14) as u32;
+        k += 1;
+    }
+    table
+}
+
+/// The lines of the logarithmic frequency scale: those of the decades,
+/// with their frequency, and those of 2 to 9 times a decade.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LogGrid {
+    /// The columns of the decades, up to three; `u16::MAX` for none.
+    pub decades: [u16; 4],
+    /// The frequency of the first decade, in mHz.
+    pub first: u64,
+    /// A bit for each column with a line of 2 to 9 times a decade.
+    marks: [u32; 10],
+}
+
+impl LogGrid {
+    /// Whether a column has a line of 2 to 9 times a decade.
+    pub fn mark(&self, column: usize) -> bool {
+        self.marks
+            .get(column / 32)
+            .is_some_and(|bits| bits & (1 << (column % 32)) != 0)
+    }
+
+    /// Whether a column has the line of a decade.
+    pub fn decade(&self, column: usize) -> bool {
+        self.decades.contains(&(column as u16))
+    }
 }
 
 impl Axis {
-    /// For a sample rate in mHz, samples per 1000 s.
-    pub fn new(rate: u64) -> Self {
+    /// For a sample rate in mHz, samples per 1000 s, on the linear scale
+    /// or on the logarithmic one. One division of 64 bits, which the
+    /// Cortex-M3 does in software.
+    pub fn new(rate: u64, log: bool) -> Self {
+        let rate = rate.max(1);
+        let division = division_mhz(rate);
         Self {
-            rate: rate.max(1),
-            division: division_mhz(rate),
+            rate,
+            division,
+            per_column: (((division * POINTS as u64) << 16) / (25 * rate)) as u32,
+            log,
         }
     }
 
-    /// A division, in mHz.
+    /// A division, in mHz, on the linear scale.
     pub fn division_mhz(&self) -> u64 {
         self.division
     }
 
-    /// Bins to a column, in 1/65536: 0.68 to 1.71, as the steps of
-    /// `division_mhz` are. One division of 64 bits, which the Cortex-M3
-    /// does in software: ask once a spectrum.
-    pub fn per_column(&self) -> u32 {
-        (((self.division * POINTS as u64) << 16) / (25 * self.rate)) as u32
+    /// The left edge of a column in bins, in 1/65536: 0.68 to 1.71 bins
+    /// a column on the linear scale, as the steps of `division_mhz` are;
+    /// 2^(3 `column` / 100) on the logarithmic one.
+    pub fn place(&self, column: u32) -> u32 {
+        if self.log {
+            let exponent = 3 * column.min(COLUMNS);
+            EXP2[(exponent % 100) as usize] << (exponent / 100)
+        } else {
+            column * self.per_column
+        }
     }
 
     /// The frequency of the left edge of a column, in mHz.
     pub fn mhz(&self, column: u32) -> u64 {
-        u64::from(column) * self.division / 25
+        if self.log {
+            let product = u128::from(self.rate) * u128::from(self.place(column));
+            (product / ((POINTS as u128) << 16)) as u64
+        } else {
+            u64::from(column) * self.division / 25
+        }
     }
 
-    /// The column that a frequency in mHz is in; `None` past the last.
+    /// The column that a frequency in mHz is in; `None` left of the
+    /// first or past the last.
     pub fn column(&self, mhz: u64) -> Option<u32> {
-        let column = mhz.checked_mul(25)? / self.division;
+        let column = if self.log {
+            if mhz < self.mhz(0) {
+                return None;
+            }
+            // The last column that begins at or below it.
+            let (mut low, mut high) = (0, COLUMNS + 1);
+            while high - low > 1 {
+                let middle = (low + high) / 2;
+                if self.mhz(middle) <= mhz {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            u64::from(low)
+        } else {
+            mhz.checked_mul(25)? / self.division
+        };
         u32::try_from(column).ok().filter(|&c| c < COLUMNS)
+    }
+
+    /// The nearest column to a frequency in mHz on the logarithmic
+    /// scale, by `log2`: 100/3 columns to an octave from bin 1. May be
+    /// off the screen.
+    fn log_column(&self, mhz: u64) -> i32 {
+        // log2 of the frequency in bins, in 1/65536.
+        let octaves = log2(mhz.max(1) << 10) - log2(self.rate);
+        (octaves * 100 + 3 * 32768).div_euclid(3 * 65536)
+    }
+
+    /// The lines of the logarithmic scale; `None` on the linear one.
+    pub fn grid(&self) -> Option<LogGrid> {
+        if !self.log {
+            return None;
+        }
+        let mut grid = LogGrid {
+            decades: [u16::MAX; 4],
+            first: 0,
+            marks: [0; 10],
+        };
+        let (low, high) = (self.mhz(0), self.mhz(COLUMNS));
+        let mut decade = 1u64;
+        while decade * 10 <= low {
+            decade *= 10;
+        }
+        let mut n = 0;
+        while decade <= high {
+            for m in 1..10 {
+                let mhz = m * decade;
+                if mhz < low || mhz > high {
+                    continue;
+                }
+                let Ok(column) = usize::try_from(self.log_column(mhz)) else {
+                    continue;
+                };
+                if column >= COLUMNS as usize {
+                    continue;
+                }
+                if m > 1 {
+                    grid.marks[column / 32] |= 1 << (column % 32);
+                } else if n < grid.decades.len() {
+                    if n == 0 {
+                        grid.first = mhz;
+                    }
+                    grid.decades[n] = column as u16;
+                    n += 1;
+                }
+            }
+            decade *= 10;
+        }
+        Some(grid)
     }
 
     /// The frequency of a place in bins, in thousandths of a bin as
@@ -557,7 +703,7 @@ mod tests {
     #[test]
     fn axis() {
         // 100 kS/s: 2 kHz/div, 80 Hz a column, 97.66 Hz a bin.
-        let axis = Axis::new(100_000_000);
+        let axis = Axis::new(100_000_000, false);
         assert_eq!(axis.division_mhz(), 2_000_000);
         assert_eq!(axis.mhz(25), 2_000_000);
         assert_eq!(axis.column(1_000_000), Some(12));
@@ -566,12 +712,53 @@ mod tests {
         assert_eq!(axis.column(24_000_000), None);
         assert_eq!(axis.column(u64::MAX), None);
         // 80 / 97.66 of a bin.
-        assert_eq!(axis.per_column(), (80 * 1024 * 65536u64 / 100_000) as u32);
+        assert_eq!(axis.place(1), (80 * 1024 * 65536u64 / 100_000) as u32);
         assert_eq!(axis.bin_mhz(10_240), 1_000_000);
         // 250 MS/s: 10 MHz/div, and 120 MHz at the right edge.
-        let axis = Axis::new(250_000_000_000);
+        let axis = Axis::new(250_000_000_000, false);
         assert_eq!(axis.mhz(COLUMNS), 120_000_000_000);
-        assert!(u64::from(COLUMNS * axis.per_column()) >> 16 <= BINS as u64);
+        assert!(axis.place(COLUMNS) >> 16 <= BINS as u32);
+    }
+
+    #[test]
+    fn log_axis() {
+        assert_eq!(EXP2[0], 65536);
+        for (k, &v) in EXP2.iter().enumerate() {
+            let exact = 65536.0 * 2f64.powf(k as f64 / 100.0);
+            assert!((f64::from(v) - exact).abs() <= 1.0, "{k}");
+        }
+        // 100 kS/s: from bin 1, 97.66 Hz, to 50 kHz, 2^(3/100) a column.
+        let axis = Axis::new(100_000_000, true);
+        assert_eq!(axis.place(0), 1 << 16);
+        assert_eq!(axis.place(100), 8 << 16);
+        assert_eq!(axis.place(COLUMNS), 512 << 16);
+        assert_eq!(axis.mhz(0), 97_656);
+        assert_eq!(axis.mhz(100), 781_250);
+        assert_eq!(axis.mhz(COLUMNS), 50_000_000);
+        for column in 0..COLUMNS {
+            let exact = 97_656.25 * 2f64.powf(3.0 * f64::from(column) / 100.0);
+            let mhz = axis.mhz(column) as f64;
+            assert!((mhz - exact).abs() <= exact * 2e-5, "{column}");
+            assert_eq!(axis.column(axis.mhz(column)), Some(column));
+            assert_eq!(axis.column(axis.mhz(column + 1) - 1), Some(column));
+        }
+        assert_eq!(axis.column(97_000), None);
+        assert_eq!(axis.column(50_000_000), None);
+        // The decades: 100 Hz, 1 kHz and 10 kHz, 100/3 log2(f / bin 1).
+        let grid = axis.grid().unwrap();
+        assert_eq!(grid.first, 100_000);
+        assert_eq!(grid.decades, [1, 112, 223, u16::MAX]);
+        // 200 Hz, 500 Hz, 2 kHz, 50 kHz no: past the last column.
+        for column in [34, 79, 145] {
+            assert!(grid.mark(column), "{column}");
+        }
+        assert!(!grid.mark(80) && !grid.mark(299));
+        assert!(Axis::new(100_000_000, false).grid().is_none());
+        // 200 MS/s: from 195 kHz to 100 MHz.
+        let axis = Axis::new(200_000_000_000, true);
+        let grid = axis.grid().unwrap();
+        assert_eq!(grid.first, 1_000_000_000);
+        assert_eq!(grid.decades[..2], [79, 189]);
     }
 
     #[test]

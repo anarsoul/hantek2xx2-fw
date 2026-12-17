@@ -120,6 +120,7 @@ enum Cmd {
     /// The bandwidth limit of a channel.
     Limit,
     RateLimit,
+    FrequencyScale,
     MaxRate,
     /// One capture without a trigger.
     TriggerForce,
@@ -215,7 +216,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 119] = [
+const COMMANDS: [(&str, Cmd); 120] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -282,6 +283,7 @@ const COMMANDS: [(&str, Cmd); 119] = [
     ("DISPlay:DATA", Cmd::Screen),
     ("DISPlay:BRIGhtness", Cmd::Brightness),
     ("DISPlay:PERSistence", Cmd::Persistence),
+    ("DISPlay:FFT:FREQuency", Cmd::FrequencyScale),
     ("CURSor:MODE", Cmd::CursorMode),
     ("CURSor:XA", Cmd::CursorX(0)),
     ("CURSor:XB", Cmd::CursorX(1)),
@@ -1533,6 +1535,21 @@ impl Scpi {
                     RateLimit::Off
                 };
                 remote(Remote::RateLimit(limit)).await?;
+            }
+            (Cmd::FrequencyScale, false) => {
+                let arg = value()?;
+                let log = ["LINear", "LOGarithmic"]
+                    .iter()
+                    .position(|name| keyword(name, arg).is_some())
+                    .ok_or(ILLEGAL_VALUE)?;
+                remote(Remote::LogFrequency(log == 1)).await?;
+            }
+            (Cmd::FrequencyScale, true) => {
+                let _ = write!(
+                    self.answer(),
+                    "{}",
+                    ["LIN", "LOG"][usize::from(settings.log_frequency)]
+                );
             }
             (Cmd::RateLimit, true) => {
                 let on = settings.rate_limit != RateLimit::Off;

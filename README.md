@@ -43,7 +43,11 @@ Oscilloscope:
   in dBV (the RMS of a sine) and starts at 0 Hz. The time base sets the
   sample rate, and a division is 1, 2 or 5 Hz times a power of ten, so
   that the screen shows up to half the sample rate. The status bar shows the
-  level of the top grid line and the frequency of a division. The FFT
+  level of the top grid line and the frequency of a division. Press `F2`
+  after `Time` for a logarithmic frequency scale: from the first FFT bin
+  to half the sample rate, 2.7 decades, with lines at each decade and at
+  2 to 9 times it, and the frequency of each decade at the top of the
+  grid. The FFT
   has 1024 points and a Hann window. The cursors read the spectrum:
   press the multi-function key, then `F1` to turn on the frequency
   cursors, the level cursors or both. The box at the top right shows

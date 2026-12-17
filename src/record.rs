@@ -285,6 +285,9 @@ layout! {
         duty: u8,
         symmetry: u8,
         trapezoid: [u8; 3],
+        /// The frequency scale of the spectrum: 0 linear, 1
+        /// logarithmic.
+        frequency_scale: u8,
     }
 }
 
@@ -412,6 +415,7 @@ mod tests {
         duty: 31,
         symmetry: 32,
         trapezoid: [33, 34, 35],
+        frequency_scale: 36,
     };
     /// No field as in `SOME`.
     const OTHERS: Settings = Settings {
@@ -450,6 +454,7 @@ mod tests {
         duty: 100,
         symmetry: 100,
         trapezoid: [100; 3],
+        frequency_scale: 100,
     };
 
     /// A page in RAM that is written as the flash is.
