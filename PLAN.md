@@ -559,6 +559,10 @@ run on a device. To be seen:
 - Max hold, then Y-T while running, another signal, and the spectrum
   again: the old peaks are gone. While stopped, Y-T and back keep the
   average.
+- At 1 s/div, just after a scan was triggered, dB/div, the top of the
+  grid and the frequency scale: the spectrum of before stays and is
+  drawn with them. Another window leaves the screen empty until the
+  samples are there.
 
 ## Before the first release
 

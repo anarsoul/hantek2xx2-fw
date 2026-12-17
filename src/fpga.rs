@@ -3499,6 +3499,17 @@ impl SpectrumAverage {
         }
     }
 
+    /// Puts into `buf` what was shown last, for a capture with
+    /// `settings` that has no spectrum of its own yet. False if there is
+    /// none, or only one of other settings.
+    fn again(&self, buf: &mut [u8; fft::BYTES], settings: &Settings) -> bool {
+        let there = self.bins.count() > 0 && Self::key(settings) == self.of;
+        if there {
+            self.bins.show(buf);
+        }
+        there
+    }
+
     /// Puts into `buf`, the spectrum of a capture with `settings`, what
     /// is to be shown of it: the spectrum averaged with those before,
     /// which start anew if the settings are others. `new` adds it to
@@ -3579,7 +3590,8 @@ fn next_average(n: u8) -> u8 {
 /// rate (`fft::division_mhz`), as the trace of a column is drawn: from
 /// where the one before ended to the highest bin in it. With the peak
 /// in the capture. Nothing if both channels are on, whose samples fill
-/// the memory, or if the samples about the trigger are not all there.
+/// the memory, or if the samples about the trigger are not all there and
+/// no spectrum of the same settings was shown before.
 ///
 /// A part of a slow acquisition is shown, and goes into the average, once
 /// it has those samples, which are then those of the complete capture:
@@ -3630,7 +3642,10 @@ fn to_spectrum(
     let done = ch.and_then(|ch| {
         let layout = settings.layout(ch)?;
         if !there {
-            return None;
+            // The part of a scan that is held: the spectrum on the
+            // screen is of the acquisition before, and is drawn as the
+            // settings are now.
+            return average.again(buf, &settings).then_some((ch, &*buf));
         }
         let correction = corrections[ch];
         let begun = Instant::now();
