@@ -711,12 +711,24 @@ impl Average {
 }
 
 /// The highest bin from 1 to `end`, less one, after `spectrum` with
-/// `window`, and where the peak is by a parabola through it and the
-/// bins either side: the bin in thousandths and the level. Of a sine,
-/// within 0.015 of a bin and 0.32 dB with the Hann window, 0.14 of a
-/// bin with the flat top, whose level is that of the highest bin, right
-/// already, and 0.17 of a bin and 2.7 dB with the rectangular window.
-/// `None` if all are `SILENT`.
+/// `window`, and where the peak is from it and the bins either side:
+/// the bin in thousandths and the level. The place is no more than half
+/// a bin from the highest bin, where a sine always is, also when a bin
+/// either side, bin 0 or the one at `end`, is higher. With the Hann
+/// window it is `2 (c - a) / (a + 2 b + c)` bins from the highest bin,
+/// of the amplitudes `a`, `b` and `c` of the three, which is exact for
+/// a sine but for the rounding of the samples: from bin 2.5 to 509.5,
+/// within 0.002 of a bin with an amplitude of 100 counts, 0.006 with
+/// 10; a parabola through their levels in dB, as with the other
+/// windows, is up to 0.016 of a bin off with it, toward the middle
+/// between two bins, which was seen on a device. Below bin 2.5 and
+/// above 509.5 neither is right, since the other half of the spectrum
+/// and the mean taken off change those bins: up to 0.47 of a bin. The
+/// level is the top of that parabola, or, if its top is more than half
+/// a bin away, the parabola at the place. Of a sine, within 0.32 dB
+/// with the Hann window, 0.14 of a bin with the flat top, whose level
+/// is that of the highest bin, right already, and 0.17 of a bin and 2.7
+/// dB with the rectangular window. `None` if all are `SILENT`.
 pub fn peak(buf: &[u8; BYTES], end: usize, window: Window) -> Option<(u32, i32)> {
     peak_of(|k| level(buf, k), end, window)
 }
@@ -744,13 +756,53 @@ pub fn peak_of(level: impl Fn(usize) -> i16, end: usize, window: Window) -> Opti
     }
     // The top of the parabola: (a - c) / 2 curve bins from `k`, and
     // (a - c)^2 / 8 curve above `b`.
-    let shift = 500 * (a - c) / curve;
+    let vertex = 500 * (a - c) / curve;
+    let shift = if window == Window::Hann {
+        // The amplitudes relative to that of `b`, in 1/65536, so that
+        // the denominator is from 2 to 4 times 65536.
+        let (a, c) = (i64::from(relative(a - b)), i64::from(relative(c - b)));
+        let (num, den) = (2000 * (c - a), a + (2 << 16) + c);
+        // To the nearest thousandth. A neighbour as high as `b` would
+        // give up to 2/3 of a bin.
+        ((num + num.signum() * den / 2) / den) as i32
+    } else {
+        vertex
+    }
+    // No more than half a bin: a sine is never farther from its highest
+    // bin. Bin 0 or the one at `end`, which are not searched, can be
+    // higher than `b`, which would put the parabola any distance off, at
+    // bin 1 below 0.
+    .clamp(-500, 500);
     let top = if window == Window::FlatTop {
         b
+    } else if vertex.abs() <= 500 {
+        // In i64: (a - c)^2 can be above i32::MAX.
+        b - (i64::from(a - c).pow(2) / i64::from(8 * curve)) as i32
     } else {
-        b - (a - c) * (a - c) / (8 * curve)
+        // The top is past half a bin, which only a bin either side that
+        // is higher than `b` gives: the parabola where the place is,
+        // b + (c - a) s / 2 + curve s^2 / 2 at `shift` thousandths of a
+        // bin, and not its top, which can be any height above it.
+        let (s, ca, curve) = (i64::from(shift), i64::from(c - a), i64::from(curve));
+        b + ((ca * s * 1000 + curve * s * s) / 2_000_000) as i32
     };
     Some(((k as i32 * 1000 + shift) as u32, top))
+}
+
+/// 10^(`level` / 2000) in 1/65536, for a level that is not above 0: the
+/// amplitude of a bin relative to one `level` hundredths of a dB higher.
+/// As `amplitude_f32_bits` makes its mantissa, within 0.003 %.
+fn relative(level: i32) -> u32 {
+    // `log2` of it, in 1/65536, not above 0.
+    let exponent = (i64::from(level.min(0)) * LOG2_PER_CENTI_DB + (1 << 15)) >> 16;
+    let (whole, rest) = (exponent >> 16, (exponent & 0xffff) as u32);
+    let hundredths = rest * 100;
+    let k = (hundredths >> 16) as usize;
+    let low = EXP2[k];
+    let high = EXP2.get(k + 1).copied().unwrap_or(2 << 16);
+    let mantissa = low + (((high - low) * (hundredths & 0xffff) + (1 << 15)) >> 16);
+    // `whole` is 0 or below; far below, nothing is left.
+    mantissa.checked_shr((-whole) as u32).unwrap_or(0)
 }
 
 /// The next peak of a spectrum on the screen, by the levels of its
@@ -1149,7 +1201,7 @@ mod tests {
             let x = sine(bin, 100.0, 128.0);
             spectrum(&mut buf, Window::Hann, |n| x[n].round() as i32);
             let (at, top) = peak(&buf, BINS, Window::Hann).unwrap();
-            assert!((f64::from(at) - bin * 1000.0).abs() < 30.0, "{bin}: {at}");
+            assert!((f64::from(at) - bin * 1000.0).abs() <= 6.0, "{bin}: {at}");
             // Within 0.35 dB of the 40 dB of the sine: half way between
             // two bins the parabola is 0.32 dB high.
             assert!((top - 4000).abs() <= 35, "{bin}: {top}");
@@ -1157,10 +1209,119 @@ mod tests {
     }
 
     #[test]
+    fn peak_of_hann_exact() {
+        // Seen on a device: a sine at bin 10.24 and 5.12 read 0.015 and
+        // 0.009 of a bin high with the parabola through the levels in dB.
+        // From bin 2.5 to 509.5; outside, the other half of the spectrum
+        // and the mean taken off move the bins.
+        let mut bins: Vec<f64> = (0..=100).map(|s| 10.0 + f64::from(s) / 100.0).collect();
+        bins.extend((0..=30).map(|s| 2.5 + f64::from(s) / 20.0));
+        bins.extend((0..=90).map(|s| 505.0 + f64::from(s) / 20.0));
+        bins.extend([5.12, 57.8, 300.4]);
+        // The amplitude in counts and the most the place may be off, in
+        // thousandths of a bin, as `peak` has them.
+        for (amplitude, most) in [(100.0, 2.0), (10.0, 6.0)] {
+            let mut worst: f64 = 0.0;
+            for &bin in &bins {
+                let mut buf = [0u8; BYTES];
+                let x = sine(bin, amplitude, 128.0);
+                spectrum(&mut buf, Window::Hann, |n| x[n].round() as i32);
+                let (at, _) = peak(&buf, BINS, Window::Hann).unwrap();
+                worst = worst.max((f64::from(at) - bin * 1000.0).abs());
+            }
+            assert!(worst <= most, "{amplitude} counts: {worst}");
+        }
+    }
+
+    #[test]
+    fn peak_of_hann_edges() {
+        // Levels from a table, `SILENT` elsewhere.
+        let hann = |levels: &[(usize, i16)]| {
+            let level = |k: usize| {
+                levels
+                    .iter()
+                    .find(|&&(at, _)| at == k)
+                    .map_or(SILENT, |&(_, v)| v)
+            };
+            peak_of(level, BINS, Window::Hann).map(|(at, _)| at)
+        };
+        // A neighbour as high as the highest bin and the other 100 dB
+        // down: half a bin, not 2/3. Of two equal bins the later is taken,
+        // so the equal one is below it in both.
+        assert_eq!(hann(&[(9, 4000), (10, 4000), (11, -6000)]), Some(9500));
+        assert_eq!(
+            hann(&[(10, -6000), (11, 4000), (12, 4000), (13, -6000)]),
+            Some(11_500)
+        );
+        // The same just above: the one below 100 dB down.
+        assert_eq!(hann(&[(9, -6000), (10, 4000), (11, 3999)]), Some(10_500));
+        // With the other 10 dB down: 0.412 of a bin, as in f64.
+        assert_eq!(hann(&[(9, 4000), (10, 4000), (11, 3000)]), Some(9588));
+        // A neighbour that is `SILENT`: the highest bin.
+        assert_eq!(hann(&[(10, 4000), (11, 3500)]), Some(10_000));
+        // At bin 1 with bin 0 higher, taken as equal: half a bin, no less.
+        assert_eq!(hann(&[(0, 4100), (1, 4000), (2, -6000)]), Some(500));
+        // The last bin: no bin after it.
+        let last = BINS - 1;
+        assert_eq!(
+            hann(&[(last - 1, 3000), (last, 4000)]),
+            Some(1000 * last as u32)
+        );
+        // A neighbour 100 dB down, the other 6 dB: as in f64.
+        let (a, c) = (10f64.powf(-10_000.0 / 2000.0), 10f64.powf(-600.0 / 2000.0));
+        let want = 10_000.0 + 2000.0 * (c - a) / (a + 2.0 + c);
+        let got = f64::from(hann(&[(9, -6000), (10, 4000), (11, 3400)]).unwrap());
+        assert!((got - want).abs() <= 1.0, "{got} {want}");
+    }
+
+    #[test]
+    fn peak_held_to_half_a_bin() {
+        // Bin 0, which is not searched, above the highest bin at 1: the
+        // parabola alone is 1.5 bins below it, under bin 0.
+        let levels = [4000, 3990, 3970];
+        let level = |k: usize| levels.get(k).copied().unwrap_or(SILENT);
+        // The level of the parabola at bin 0.5: 3990 + (15 - 2.5) / 2;
+        // the flat top keeps that of the highest bin.
+        assert_eq!(peak_of(level, BINS, Window::Rectangular), Some((500, 3996)));
+        assert_eq!(peak_of(level, BINS, Window::FlatTop), Some((500, 3990)));
+        // The bin at `end` above the highest one before it.
+        let level = |k: usize| match k {
+            8 => 3970,
+            9 => 3990,
+            10 => 4000,
+            _ => SILENT,
+        };
+        assert_eq!(peak_of(level, 10, Window::FlatTop), Some((9500, 3990)));
+        assert_eq!(peak_of(level, 10, Window::Rectangular), Some((9500, 3996)));
+        // Hann, with a curve of -1: the top of the parabola would be 201
+        // dB above bin 1. The place, by the amplitudes, is 0.109 below
+        // it, and the parabola there 4000 + 21.8.
+        let levels = [4200, 4000, 3799];
+        let level = |k: usize| levels.get(k).copied().unwrap_or(SILENT);
+        assert_eq!(peak_of(level, BINS, Window::Hann), Some((891, 4021)));
+    }
+
+    #[test]
+    fn relative_levels() {
+        for level in [0, -1, -301, -602, -2000, -4000, -6000, -12345] {
+            let want = 10f64.powf(f64::from(level) / 2000.0) * 65536.0;
+            let got = f64::from(relative(level));
+            assert!(
+                (got - want).abs() <= want * 3e-5 + 1.0,
+                "{level}: {got} {want}"
+            );
+        }
+        assert_eq!(relative(-30000), 0);
+        // The lowest that `peak_of` asks: `SILENT` + 1 against `i16::MAX`.
+        assert_eq!(relative(-65534), 0);
+        assert_eq!(relative(i32::from(i16::MIN)), 0);
+    }
+
+    #[test]
     fn peak_of_each_window() {
         for (window, bins, cdb) in [
             (Window::Rectangular, 170, 275),
-            (Window::Hann, 15, 32),
+            (Window::Hann, 6, 32),
             (Window::FlatTop, 140, 2),
         ] {
             for step in 0..=20 {

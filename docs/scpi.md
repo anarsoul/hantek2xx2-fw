@@ -513,8 +513,8 @@ shows. A bin without a level is 0. Bin 0 is near 0: the mean of the
 samples is removed before the FFT. The values come from the levels the
 screen draws, which have steps of 0.01 dB.
 
-    #9000002102
-    1,CHAN1,512,1.953125e+02,1.001757e+03,2.0e-03,HANN,16
+    #9000002097
+    1,CHAN1,512,1.953125e+02,1.0e+03,2.0e-03,HANN,16
     <2048 bytes>
 
 This is the test signal of 1 kHz at 500 us/div and 50 mV/div with a 1X
