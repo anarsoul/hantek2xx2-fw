@@ -315,6 +315,10 @@ fn measurements(
 /// right of the grid, in the colour of the channel the voltages are of;
 /// up to seven with the spectrum, which has what the cursors read too.
 pub const CURSOR_LINES: usize = 7;
+/// The widest line, "1/ΔT 1.234 MHz", is 89 pixels; two more on each
+/// side of it.
+const CURSOR_WIDTH: i32 = 89 + 4;
+const CURSOR_LEFT: i32 = GRID_RIGHT - 4 - CURSOR_WIDTH;
 /// Under the mark of the trigger.
 const CURSOR_TOP: i32 = AREA_TOP + 8;
 /// In a line of that box this is drawn as the Greek capital delta,
@@ -433,18 +437,17 @@ impl Overlay {
     }
 
     /// The left, the width, the top and the height of the box; `None`
-    /// if there is nothing to tell. The box is as wide as its longest
-    /// line, at the right of the grid, so that it leaves as much as it
-    /// can of the letter of a cursor left of it. The widest line,
-    /// "1/ΔT 1.234 MHz", is 89 pixels.
+    /// if there is nothing to tell. The width is always the same: `grid`
+    /// leaves out the frequency of a decade that the box covers a part
+    /// of, and only the strips of the box are drawn again with it.
     fn place(&self) -> Option<(i32, i32, i32, i32)> {
         let lines = self.lines.iter().filter(|line| line.len() > 0).count() as i32;
-        let (left, width) = {
-            let text = self.lines.iter().map(|line| text_width(line.as_str()));
-            let width = text.max().unwrap_or(0) + 4;
-            (GRID_RIGHT - 4 - width, width)
-        };
-        (lines > 0).then_some((left, width, CURSOR_TOP, lines * CHAR_HEIGHT + 2))
+        (lines > 0).then_some((
+            CURSOR_LEFT,
+            CURSOR_WIDTH,
+            CURSOR_TOP,
+            lines * CHAR_HEIGHT + 2,
+        ))
     }
 
     /// The box with what is between the cursors.
@@ -859,5 +862,31 @@ impl Scope {
             yield_now().await;
         }
         redraw
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The widest of each kind of line that `ui` puts into the box of
+    /// the cursors; the digits are all as wide.
+    #[test]
+    fn cursor_lines_fit() {
+        for line in [
+            "1/\x7fT 1.234 MHz",
+            "\x7fT -1.234 ms",
+            "\x7fV -12.5 kV",
+            "\x7fV -240 mV",
+            "A 1.234 MHz",
+            "B 1.234 MHz",
+            "  -123.4 dBV",
+            "\x7f -1.234 MHz",
+            "\x7f -123.4 dB",
+            "\x7fL -123.4 dB",
+        ] {
+            let width = text_width(line);
+            assert!(width + 4 <= CURSOR_WIDTH, "{line:?} is {width} pixels");
+        }
     }
 }

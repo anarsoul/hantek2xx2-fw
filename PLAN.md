@@ -59,8 +59,8 @@ Off" does; the border between the time base and the trigger moves with
 the spectrum, so that "500mHz" and "100 kHz" fit, and the trigger field
 is 52 pixels with the scope, for "X-600mV"; a level of the spectrum
 without the coupling if it does not fit ("-100 dBV" with GND); the box
-of the cursors' readout as wide as its longest line, "1/ΔT 1.234 MHz"
-(89 pixels), not 84 at the most. Seen on the 2D42: "X-600mV" and
+of the cursors' readout wide enough for its widest line, "1/ΔT 1.234
+MHz" (89 pixels), not 84 at the most. Seen on the 2D42: "X-600mV" and
 "/-600 mV" whole; "500mHz", "200mHz", "50 mHz", "20 kHz" and "2 MHz"
 whole, with "Normal" beside them; the fields clean after the spectrum
 and back, twice; "-100 dBV" with GND and "-60dBVGND"; "1/ΔT 1.226 MHz"
@@ -76,6 +76,11 @@ are all on one side are shared as those bearings are (F, b, p and w in
 the large font), so that "AWG" no longer reads "AW G". Seen on the
 2D42: "AWG On", "Test signal AWG" and "Waveform" without a gap at the
 W; "Amplitude", "1.0 V (2.0 Vpp)" and "Freq. step" evenly spaced.
+
+The box of the cursors' readout always 93 pixels wide (2026-12-17): as
+wide as its longest line, it cut the "1 kHz" of the logarithmic spectrum
+in two when a cursor was moved while stopped. Seen on the virtual device
+only, not on a device.
 
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`) was
 run on Linux with a 2C72 (2026-12-15), the command line and the window:
