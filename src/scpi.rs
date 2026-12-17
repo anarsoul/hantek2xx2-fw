@@ -2410,7 +2410,13 @@ impl Scpi {
                     let _ = write!(out, "{:02X}", byte);
                 }
             }
-            (Cmd::RemoteMode, false) => ui::set_remote(on_off(value()?)?).await,
+            (Cmd::RemoteMode, false) => {
+                let on = on_off(value()?)?;
+                ui::set_remote(on).await;
+                if !on {
+                    remote(Remote::Redraw).await?;
+                }
+            }
             (Cmd::RemoteMode, true) => {
                 let _ = write!(self.answer(), "{}", u8::from(ui::remote()));
             }

@@ -12,6 +12,12 @@ The message of the remote mode after `AUT` and `CAL:ZERO` (2026-12-17):
 it is back when their own message is gone. Seen on the virtual device
 only.
 
+The held capture drawn when the remote mode ends while the scope is
+stopped (2026-12-17), in place of the traces of before the remote mode,
+before the next command after `SYST:REM OFF`, and with its measurements.
+Seen on the virtual device only, with the trace; not tried with the
+spectrum, the scan of the slow time bases or the roll.
+
 The split of the drivers from what uses them (2026-12-17: `link`,
 `leds`, `flash`, `adc`, `matrix`, `cs7721`, `port`) was run on a 2C72
 over SCPI: the test signal from 1 Hz to 1 MHz on CH1 with a

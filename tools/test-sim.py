@@ -5,7 +5,7 @@ measures against the signals at its inputs.
     cargo build --profile sim --target host-tuple
     tools/test-sim.py [PROGRAM]
 
-PROGRAM is the one cargo built, if it is not given. Takes about 20 s.
+PROGRAM is the one cargo built, if it is not given. Takes about 25 s.
 Needs pyserial. The exit status is 1 if a check failed.
 """
 
@@ -155,6 +155,79 @@ def scope_mode(program):
         d.scope.write("SYST:REM OFF")
         check("no message without it", middle(d) == before, False)
         d.no_errors("the remote mode")
+
+
+def crossings(d):
+    """How often the trace of CH1, yellow, crosses the middle of its
+    height on the screen: the mean row of its pixels in each column,
+    with a band in the middle that is not counted."""
+    picture = d.scope.block("DISP:DATA?")[-2 * 320 * 240:]
+    rows = []
+    for x in range(320):
+        ys = [y for y in range(20, 220)
+              if picture[2 * (320 * y + x):2 * (320 * y + x) + 2] == b"\xe0\xff"]
+        if ys:
+            rows.append(sum(ys) / len(ys))
+    middle, band = (max(rows) + min(rows)) / 2, (max(rows) - min(rows)) / 4
+    count, side = 0, None
+    for row in rows:
+        now = 1 if row > middle + band else -1 if row < middle - band else None
+        if now and side and now != side:
+            count += 1
+        side = now or side
+    return count
+
+
+def remote_stopped(program):
+    """When the remote mode ends while the scope is stopped, the capture
+    it holds is drawn, not the traces of before the remote mode."""
+    with Device(program, "--ch1", "sine,1000,2") as d:
+        d.settle("*RST", "TRIG:EDGE:LEV 0", "TIM:SCAL 1e-4")
+        d.scope.write("SYST:REM ON")
+        d.scope.write("TIM:SCAL 1e-3")
+        time.sleep(1)
+        d.scope.write("STOP")
+        time.sleep(0.5)
+        d.scope.write("SYST:REM OFF")
+        # At once: the traces are drawn before the next command.
+        after = crossings(d)
+        d.settle("RUN")
+        d.scope.write("STOP")
+        time.sleep(0.6)
+        check("the held capture after the remote mode", after, crossings(d))
+        d.no_errors("the remote mode while stopped")
+
+
+def measurements(d):
+    """The pixels inside the box of the two lines of measurements, at
+    the bottom left of the screen: 96 by 22."""
+    rows = d.scope.block("DISP:DATA?")[-2 * 320 * 240:]
+    return [rows[2 * (320 * y + 16):2 * (320 * y + 112)] for y in range(28, 50)]
+
+
+def remote_measurements(program):
+    """The measurements on the screen are those of the capture that is
+    drawn when the remote mode ends, not of those of before it, also if
+    the scope was stopped just before."""
+    with Device(program, "--ch1", "square,1000,2") as d:
+        d.settle("*RST", "TRIG:EDGE:LEV 0", "CHAN1:SCAL 1", "SYST:KEY Multi",
+                 "SYST:KEY Multi")
+        time.sleep(1.3)
+        before = measurements(d)
+        d.scope.write("SYST:REM ON")
+        # The signal is over the range of the ADC: Vpp is another.
+        d.scope.write("CHAN1:SCAL 0.1")
+        time.sleep(1)
+        d.scope.write("STOP")
+        time.sleep(0.1)
+        d.scope.write("SYST:REM OFF")
+        after = measurements(d)
+        check("other measurements after the remote mode", after != before, True)
+        # A stopped scope measures what it holds anew for this.
+        time.sleep(0.6)
+        d.scope.write("TIM:OFFS 1e-4")
+        check("they are of the held capture", measurements(d) == after, True)
+        d.no_errors("the measurements after the remote mode")
 
 
 def time_bases(program):
@@ -323,6 +396,8 @@ def main():
     program = sys.argv[1] if len(sys.argv) > 1 else find_program()
     help_text(program)
     scope_mode(program)
+    remote_stopped(program)
+    remote_measurements(program)
     time_bases(program)
     generator(program)
     spectrum(program)

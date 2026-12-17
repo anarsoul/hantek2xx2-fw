@@ -1425,6 +1425,9 @@ pub enum Remote {
     /// taken with `Waveform`, one after the other: no other is read
     /// until this is taken back, or for `LEASE` at the most.
     Lease(bool),
+    /// The remote mode was turned off: the capture that is held is drawn
+    /// before the answer, so that `DISP:DATA?` after it has its traces.
+    Redraw,
     Generator(GeneratorSet),
 }
 
@@ -3816,6 +3819,8 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
     // Where the edge was in the captures since the last report: the
     // earliest, the latest, and how many had none.
     let mut edges = (i8::MAX, i8::MIN, 0u32);
+    // `ui::remote` in the pass before.
+    let mut was_remote = false;
     loop {
         // A wait, not a tick: a tick that is late already does not let
         // the other tasks run, and with a capture to read in every pass,
@@ -3966,6 +3971,9 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                     let mut new = old;
                     // Whether it is to run after this, if that is asked.
                     let mut run_to = None;
+                    // Whether what is held is drawn though nothing of it
+                    // changed.
+                    let mut redraw = false;
                     let result = match remote {
                         Remote::Generator(set) => {
                             ask_generator(
@@ -4140,6 +4148,12 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                             leased = on.then(Instant::now);
                             Ok(())
                         }
+                        // Not if the pass before saw the end of the
+                        // remote mode and drew it.
+                        Remote::Redraw => {
+                            redraw = core::mem::take(&mut was_remote);
+                            Ok(())
+                        }
                         Remote::ZeroClear => {
                             fpga.zero_trim = [[[0; SCALES]; 2]; 2];
                             fpga.interleave_trim = [None; 2];
@@ -4226,7 +4240,8 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                         {
                             capture.show_as(&new);
                         }
-                        if (new.position != old.position
+                        if (redraw
+                            || new.position != old.position
                             || new.view != old.view
                             || shown_as(&new) != shown_as(&old))
                             && let Some(capture) = held
@@ -4667,6 +4682,27 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
         // read as soon as it is complete, for `WAV:FRAM?`, and none
         // goes to the screen.
         let remote = crate::ui::remote();
+        // When it ends the screen has the traces of before it began,
+        // drawn with the settings of then. The capture that is held is
+        // drawn in their place: while stopped no other comes. After
+        // `SYST:REM OFF` `Remote::Redraw` did it, if it came first; this
+        // is for the ends of the mode that nobody waits for.
+        if was_remote
+            && !remote
+            && let Some(capture) = held
+        {
+            to_trace(
+                &mut samples,
+                &capture,
+                [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
+                fpga.settings.position,
+                fpga.settings.view,
+                &mut average,
+                Shown::Again(sequence),
+            );
+            EVENTS.send(Event::Capture).await;
+        }
+        was_remote = remote;
         // A capture cannot be complete before its samples were taken.
         // Seen on a device: 25 ms after a start of a normal sweep at
         // 100 ms/div the status still said so, the capture of before was

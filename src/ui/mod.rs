@@ -1891,6 +1891,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     message = Some((BATTERY_EMPTY, None));
                 } else if remote() {
                     message = Some((REMOTE_CONTROL, None));
+                    // No capture comes to the screen until the mode
+                    // ends: those of before it are not to be in the
+                    // measurements of then.
+                    average = Average::new();
                 } else {
                     if message.is_some_and(|(text, _)| text == REMOTE_CONTROL) {
                         message = None;
@@ -1981,8 +1985,12 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 if menu.is_none() && meter.is_none() && awg.is_none() {
                     // Numbers that change ten times a second cannot be
                     // read, and take time to draw: the mean of the
-                    // captures of half a second is shown.
-                    let measured = if measured_at.elapsed() >= MEASURE_PERIOD {
+                    // captures of half a second is shown. While stopped
+                    // each is measured, since no other may come; not if
+                    // the event before was of the same capture.
+                    let measured = if measured_at.elapsed() >= MEASURE_PERIOD
+                        || stopped && average.last.is_some()
+                    {
                         measured_at = Instant::now();
                         measured_of = average.take();
                         if settings.fft() {
