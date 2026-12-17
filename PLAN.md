@@ -784,3 +784,99 @@ Planned on 2026-12-16. The spectrum of one channel is in the code, see
   `Interleaved sampling` (`ACQ:INT OFF`) leaves the image out at half
   the rate. A correction that follows the frequency, a short filter on
   one half, would need a measurement over the band.
+
+### A virtual device on the computer
+
+Planned on 2026-12-16, to start on 2026-12-17. The firmware running on
+the computer: the screen in a window, the keys from the keyboard, SCPI
+on a pseudo-terminal, and a model of the FPGA in place of the scope.
+For trying the UI and SCPI without flashing, pictures for the README,
+and SCPI tests in CI.
+
+Where the cut is: the SPI frames of the FPGA link, not the captures.
+Most of `src/fpga.rs` is logic (`impl Fpga`: registers, start and
+status, roll, auto set, zero calibration, `to_trace`, `to_spectrum`),
+and a model below it runs all of that. Only the frames and the pins
+are hardware. The model is our reading of `docs/` and has its guesses
+(G in the tables): the virtual device shows that the firmware agrees
+with the model, not with a scope.
+
+How the code is split: decided on 2026-12-17 before step 1. Two ways:
+
+- One crate, two targets (proposed). The drivers get a second body for
+  the computer by `cfg(target_os = "none")`: `lcd`, the link of `fpga`,
+  `keys`, `usb`, `storage`, `battery`, `buzzer`, `power`, `console`,
+  `ufm`, `dmm`, `mcu`, `stack`, `main`. Everything else is built as it
+  is. `cargo run --target x86_64-unknown-linux-gnu --features sim`
+  overrides the target of `.cargo/config.toml`. Why: embassy tasks
+  cannot be generic, and the modules talk through `static`s (`ui::EVENTS`,
+  `fpga::COMMANDS`, `usb::RECEIVED`), so a library generic over a board
+  would need much more change. A bonus: `cargo test --target <host>`
+  could take the place of `rustc --test` for the host tests.
+- A `no_std` library crate shared by the firmware and a `sim/`
+  workspace, as `flasher/` is one. Cleaner borders, but the modules
+  have to move, and every place that reaches a driver through a
+  `static` or a task needs a trait or a hook.
+
+Either way the firmware must not grow: check `tools/size.sh` after
+each step; a trait with one implementation costs nothing. The code for
+PB4 (`ufm`), the flash writes (`storage::address`), PE1 and the panic
+and fault handlers stay in the firmware only; the computer gets none of
+them.
+
+Steps, each one commit, the firmware's steps tried on a device:
+
+1. The screen as a trait: `ui` draws on `DrawTarget<Color = Rgb565,
+   Error = Infallible>` plus `blit`, `read_row` (the screen picture of
+   SCPI) and `set_backlight`, which `lcd::Lcd` has now. No change in
+   what is drawn.
+2. The FPGA link as a trait, as the SPI with its chip select is used
+   now (`send`, `receive`, `write_table`): `select()`, `write(&[u8])`,
+   `transfer_in_place(&mut [u8])`, `deselect()`. `Fpga` takes it in
+   place of `spi` and `cs`. The UFM read (`ufm::Port`, the same SPI)
+   stays out of the trait: the computer takes a calibration record
+   from a file or a made-up one (`Calibration::new`). The LEDs of
+   `Run/Stop` are a second small trait or a callback.
+3. Build for the computer: `no_std`/`no_main` and the panic handler for
+   the target only; the dependencies of the target
+   (`embassy-stm32`, `cortex-m`, `cortex-m-rt`) under
+   `[target.'cfg(target_os = "none")'.dependencies]`; `build.rs`
+   passes `memory.x` and `-Tlink.x` for the target only; on the
+   computer embassy-executor `arch-std`, embassy-time `std`,
+   critical-section `std`. Stubs first: the window shows the screen,
+   the scope says that the FPGA does not answer.
+4. The model of the FPGA (`sim/fpga.rs` or so): registers by the
+   frames (`docs/fpga.md` and `docs/quirks.md`), the status bits
+   (complete, triggered, the acquisition state, the generator), the
+   sample memory filled at the rate and gain written, with a signal per
+   channel (the 1 kHz test signal, sine, square, noise), a trigger at
+   the level and slope written, the roll. The model of the generator
+   reads the wave table. Later, as asked: a write that is not heard
+   (1 in 214), an FPGA that does not answer.
+5. The rest on the computer: keys from the keyboard (names as on the
+   front panel, `keys::code`), SCPI on a TCP port, 5025 by default
+   (see below), settings and zero calibration in a file in place of
+   the four flash pages, the battery a fixed voltage, the multimeter
+   frames of a fixed reading or none, the buzzer and power key no-ops,
+   `print!` to stdout.
+6. The window: the same stack as `flasher/gui` (eframe) or a plain
+   frame buffer (minifb); the computer has the RAM for a frame buffer
+   of 320×240, the firmware does not. Decided at step 3.
+   SCPI on TCP: a connection is a session of `usb` (the port opened,
+   `usb::session`), one connection at a time, the bytes as on the CDC
+   ACM port, binary blocks included. It is what `hantek2xx2_sim` of
+   hantek2xx2-gui listens on, so `hantek2xx2-gui --connect
+   127.0.0.1:5025` (`Network` in its menu) talks to the virtual device
+   as it does to a scope. `tools/scpi.py` opens `socket://host:port`
+   with pyserial's `serial_for_url` in place of `serial.Serial`.
+7. CI: build the virtual device; a few SCPI runs against it
+   (`*IDN?`, a capture as CSV, the screen as PNG); `agents/scpi-testing.md`
+   and the README ("Building") tell how to run it.
+8. `ARCHITECTURE.md` and `AGENTS.md`: the split and the rules
+   (nothing for the computer in the firmware's image, the model of the
+   FPGA kept in step with `docs/`).
+9. In hantek2xx2-gui, once the GUI was seen working with the virtual
+   device: take out its own simulation, `hantek2xx2_sim`, `--virtual`
+   and `hantek2xx2_lib/src/scpi/virtual_scope.rs`, and point its README
+   to the virtual device here. A commit of that repository, not of
+   this one.
