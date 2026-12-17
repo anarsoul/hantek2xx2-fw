@@ -5,7 +5,7 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
-use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, draw_label};
+use super::text::{CHAR_HEIGHT, Label, draw_label_in, text_width};
 use super::theme::{
     BAR, CELL, CELL_WIDTH, CHANNEL_COLOURS, ERROR, LABELS_HEIGHT, LABELS_TOP, STATUS_HEIGHT,
     STATUS_TOP, TEXT, TEXT_DIM,
@@ -21,17 +21,38 @@ pub const TRIGGER: usize = 4;
 pub const BATTERY: usize = 5;
 const FIELDS: usize = 6;
 
-/// Where a field begins and how many characters it has. Two pixels are
-/// left around each for its outline.
-const PLACES: [(i32, usize); FIELDS] = [(2, 7), (49, 10), (114, 10), (179, 6), (220, 9), (279, 6)];
+/// Where a field begins and how wide it is, in pixels. Two pixels are
+/// left around each for its outline. In the small font they are as wide
+/// as "Search", "-60 dBV DC", "500mV GND", "500ms" and "/-600mV", and the
+/// last one as the battery icon. A longer text is `squeezed`.
+const PLACES: [(i32, i32); FIELDS] = [
+    (2, 40),
+    (47, 69),
+    (121, 69),
+    (195, 40),
+    (240, 49),
+    (294, 25),
+];
 const FIELD_TOP: i32 = STATUS_TOP + 2;
-/// Characters of the field of the trigger, and of the time base.
-pub const TRIGGER_CHARS: usize = PLACES[TRIGGER].1;
-pub const TIME_CHARS: usize = PLACES[TIME].1;
-/// Characters of the field of a channel.
-pub const CHANNEL_CHARS: usize = PLACES[CH1].1;
-/// Characters that fit in the label of a function key.
-const CELL_CHARS: usize = 13;
+
+/// Whether `text` fits into the field `n`.
+pub fn fits(n: usize, text: &Label) -> bool {
+    text_width(text.as_str()) <= PLACES[n].1
+}
+
+/// `text` with as few of its spaces, the first first, left out as it
+/// takes to fit into the field `n`: "500mV GND", "/-600mV".
+pub fn squeezed(n: usize, text: Label) -> Label {
+    let mut text = text;
+    while !fits(n, &text) {
+        let Some(at) = text.as_str().find(' ') else {
+            break;
+        };
+        let (before, after) = text.as_str().split_at(at);
+        text = Label::of(format_args!("{}{}", before, &after[1..]));
+    }
+    text
+}
 
 /// The segments of the battery icon.
 pub const BATTERY_SEGMENTS: u8 = 4;
@@ -79,6 +100,8 @@ pub struct Bars {
     battery: Option<Battery>,
     /// The outer `None` is a cell that was not drawn yet.
     cells: [Option<Option<Cell>>; 4],
+    /// The state may be as wide as the fields of the channels too.
+    wide_state: bool,
 }
 
 fn fill(lcd: &mut Lcd, x: i32, y: i32, width: i32, height: i32, colour: Rgb565) {
@@ -99,29 +122,57 @@ impl Bars {
             fields: [None; FIELDS],
             battery: None,
             cells: [None; 4],
+            wide_state: false,
+        }
+    }
+
+    /// Lets the state take the place of the fields of the channels too,
+    /// for the screens of the multimeter and the generator, which have
+    /// none: "AWG Off" is wider than its field in the small font. The
+    /// fields are drawn anew when it changes, over what was there.
+    pub fn wide_state(&mut self, lcd: &mut Lcd, wide: bool) {
+        if self.wide_state != wide {
+            self.wide_state = wide;
+            let x = PLACES[STATE].0;
+            fill(
+                lcd,
+                x - 2,
+                STATUS_TOP,
+                PLACES[CH2].0 - x,
+                STATUS_HEIGHT,
+                BAR,
+            );
+            self.fields = [None; FIELDS];
         }
     }
 
     /// Makes a field of the status bar show `field`.
     pub fn field(&mut self, lcd: &mut Lcd, n: usize, field: Field) {
         let old = self.fields[n].replace(field);
-        if old == Some(field) {
+        // The place of CH1 is the state's while that is wide.
+        if old == Some(field) || n == CH1 && self.wide_state {
             return;
         }
-        let (x, chars) = PLACES[n];
-        draw_label(
+        let (x, width) = PLACES[n];
+        // The state may take the place of the empty fields of the
+        // channels, on the screens that have none.
+        let width = if n == STATE && self.wide_state {
+            PLACES[CH2].0 - 2 - x
+        } else {
+            width
+        };
+        draw_label_in(
             lcd,
             (x, FIELD_TOP),
-            chars,
+            width,
             &field.text,
             false,
-            field.colour,
-            BAR,
+            (field.colour, BAR),
         );
         if old.map(|f| f.outlined) != Some(field.outlined) {
             let colour = if field.outlined { TEXT } else { BAR };
             let (left, top) = (x - 2, FIELD_TOP - 1);
-            let (width, height) = (chars as i32 * CHAR_WIDTH + 4, CHAR_HEIGHT + 2);
+            let (width, height) = (width + 4, CHAR_HEIGHT + 2);
             fill(lcd, left, top, width, 1, colour);
             fill(lcd, left, top + height - 1, width, 1, colour);
             fill(lcd, left, top, 1, height, colour);
@@ -136,8 +187,7 @@ impl Bars {
         if self.battery.replace(battery) == Some(battery) {
             return;
         }
-        let (x, chars) = PLACES[BATTERY];
-        let width = chars as i32 * CHAR_WIDTH;
+        let (x, width) = PLACES[BATTERY];
         fill(lcd, x, FIELD_TOP, width, CHAR_HEIGHT, BAR);
 
         let colour = if battery.low { ERROR } else { TEXT };
@@ -177,25 +227,17 @@ impl Bars {
         };
         if old.flatten().map(|c| c.name) != Some(cell.name) {
             let name = Label::of(format_args!("{}", cell.name));
-            draw_label(
+            draw_label_in(
                 lcd,
                 (x, LABELS_TOP),
-                CELL_CHARS,
+                CELL_WIDTH - 2,
                 &name,
                 true,
-                TEXT_DIM,
-                CELL,
+                (TEXT_DIM, CELL),
             );
         }
         let top = LABELS_TOP + CHAR_HEIGHT;
-        draw_label(
-            lcd,
-            (x, top),
-            CELL_CHARS,
-            &cell.value,
-            true,
-            cell.colour,
-            CELL,
-        );
+        let colours = (cell.colour, CELL);
+        draw_label_in(lcd, (x, top), CELL_WIDTH - 2, &cell.value, true, colours);
     }
 }

@@ -6,7 +6,8 @@ use embassy_time::{Duration, Instant};
 use embedded_graphics::pixelcolor::Rgb565;
 
 use super::strip::{self, Strip};
-use super::text::{CHAR_HEIGHT, CHAR_WIDTH, LABEL, Label, draw_strokes};
+use super::text::draw_strokes_within;
+use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, text_width};
 use super::theme::{
     AREA_HEIGHT, AREA_TOP, BACKGROUND, BAR, CHANNEL_COLOURS, CURSOR, CURSOR_DIM, DIVISION, DOTS,
     GRID_DOTS, GRID_LEFT, GRID_LINES, GRID_WIDTH, PERSISTENCE_COLOURS, TEXT, TEXT_DIM, TRIGGER,
@@ -165,7 +166,7 @@ fn grid(strip: &mut Strip, log: Option<LogGrid>, readout: Option<(i32, i32, i32,
         for &column in log.decades.iter().filter(|&&c| c != u16::MAX) {
             let label = decade_name(mhz);
             let (x, y) = (GRID_LEFT + i32::from(column) + 2, AREA_TOP + 1);
-            let width = label.len() as i32 * CHAR_WIDTH;
+            let width = text_width(label.as_str());
             let covered = readout.is_some_and(|(left, w, top, h)| {
                 x < left + w && x + width > left && y < top + h && y + CHAR_HEIGHT > top
             });
@@ -257,13 +258,9 @@ fn figure(strip: &mut Strip, points: &[(u8, u8)], colour: Rgb565) {
 /// strokes. Seen on a device: with every character of the measurements
 /// drawn into each of their six strips, pixel by pixel with the
 /// background, a redraw of all strips took 28 ms and not 14 ms.
-fn text(strip: &mut Strip, (x, y): (i32, i32), text: &str, colour: Rgb565) {
+fn text(strip: &mut Strip, place: (i32, i32), text: &str, colour: Rgb565) {
     let columns = strip.columns();
-    let first = (columns.start - x).max(0) / CHAR_WIDTH;
-    let end = ((columns.end - x + CHAR_WIDTH - 1).max(0) / CHAR_WIDTH).min(text.len() as i32);
-    if let Some(part) = text.get(first as usize..end.max(first) as usize) {
-        draw_strokes(strip, (x + first * CHAR_WIDTH, y), part, colour);
-    }
+    draw_strokes_within(strip, place, text, colour, columns);
 }
 
 /// The measurements: two lines in a box at the bottom left of the grid,
@@ -320,7 +317,6 @@ fn measurements(
 pub const CURSOR_LINES: usize = 7;
 const CURSOR_CHARS: usize = 14;
 const CURSOR_WIDTH: i32 = CURSOR_CHARS as i32 * CHAR_WIDTH + 4;
-const CURSOR_LEFT: i32 = GRID_RIGHT - 4 - CURSOR_WIDTH;
 /// Under the mark of the trigger.
 const CURSOR_TOP: i32 = AREA_TOP + 8;
 /// In a line of that box this is drawn as the Greek capital delta,
@@ -330,8 +326,8 @@ pub const DELTA: char = '\x7f';
 /// and of how many.
 const DASHES: [(i32, i32); 2] = [(6, 8), (2, 4)];
 /// The box of the letter of a cursor: a character and a column before
-/// it.
-const LETTER_WIDTH: i32 = CHAR_WIDTH + 1;
+/// it. A and B are 8 pixels wide in the small font.
+const LETTER_WIDTH: i32 = 9;
 
 /// The cursors and what else the multi-function key brought: see
 /// `crate::cursors`, where the places are counted as they are here.
@@ -366,32 +362,14 @@ fn cursor_y(y: i16) -> i32 {
 /// The letter of a cursor at `x`, `y`, the top left, in a box of its
 /// own so that it is read over a trace.
 fn letter(strip: &mut Strip, (x, y): (i32, i32), n: usize, colour: Rgb565) {
-    if !strip.has(x - 1, x + CHAR_WIDTH) {
+    if !strip.has(x - 1, x + LETTER_WIDTH - 1) {
         return;
     }
-    for column in x - 1..x + CHAR_WIDTH {
+    for column in x - 1..x + LETTER_WIDTH - 1 {
         strip.line(column, y, y + CHAR_HEIGHT, BAR);
     }
     text(strip, (x, y), ["A", "B"][n], colour);
 }
-
-/// The Greek capital delta in the place of a character at `x`, `y`: as
-/// high as the capitals of the font.
-fn delta(strip: &mut Strip, (x, y): (i32, i32), colour: Rgb565) {
-    const ROWS: [u8; 7] = [
-        0b00100, 0b00100, 0b01010, 0b01010, 0b10001, 0b10001, 0b11111,
-    ];
-    for (row, bits) in ROWS.iter().enumerate() {
-        for column in 0..5 {
-            if bits & (0b10000 >> column) != 0 {
-                strip.pixel(x + column, y + DELTA_TOP + row as i32, colour);
-            }
-        }
-    }
-}
-
-/// The row of a character where its capitals begin.
-const DELTA_TOP: i32 = 3;
 
 impl Overlay {
     pub const NONE: Self = Self {
@@ -457,15 +435,18 @@ impl Overlay {
     }
 
     /// The left, the width, the top and the height of the box; `None`
-    /// if there is nothing to tell.
+    /// if there is nothing to tell. The box is as wide as its longest
+    /// line, at the right of the grid: its lines are mostly narrower than
+    /// `CURSOR_CHARS` characters of 6 pixels, and a narrower box leaves the
+    /// letter of a cursor left of it whole.
     fn place(&self) -> Option<(i32, i32, i32, i32)> {
         let lines = self.lines.iter().filter(|line| line.len() > 0).count() as i32;
-        (lines > 0).then_some((
-            CURSOR_LEFT,
-            CURSOR_WIDTH,
-            CURSOR_TOP,
-            lines * CHAR_HEIGHT + 2,
-        ))
+        let (left, width) = {
+            let text = self.lines.iter().map(|line| text_width(line.as_str()));
+            let width = (text.max().unwrap_or(0) + 4).min(CURSOR_WIDTH);
+            (GRID_RIGHT - 4 - width, width)
+        };
+        (lines > 0).then_some((left, width, CURSOR_TOP, lines * CHAR_HEIGHT + 2))
     }
 
     /// The box with what is between the cursors.
@@ -486,19 +467,9 @@ impl Overlay {
         let lines = self.lines.iter().filter(|line| line.len() > 0);
         for (n, line) in lines.enumerate() {
             let (x, y) = (left + 2, top + 1 + n as i32 * CHAR_HEIGHT);
-            // The line without the deltas, and then those.
-            let mut plain = [b' '; LABEL];
-            let line = line.as_str().as_bytes();
-            let line = &line[..line.len().min(CURSOR_CHARS)];
-            for (to, &from) in plain.iter_mut().zip(line) {
-                *to = if from == DELTA as u8 { b' ' } else { from };
-            }
             let colour = CHANNEL_COLOURS[self.channel.min(1)];
-            let plain = core::str::from_utf8(&plain[..line.len()]).unwrap_or("");
-            text(strip, (x, y), plain, colour);
-            for (at, _) in line.iter().enumerate().filter(|&(_, &b)| b == DELTA as u8) {
-                delta(strip, (x + at as i32 * CHAR_WIDTH, y), colour);
-            }
+            // The small font has Δ for `DELTA`.
+            text(strip, (x, y), line.as_str(), colour);
         }
     }
 }
@@ -514,9 +485,13 @@ const MESSAGE_PAD: (i32, i32) = (8, 6);
 
 /// The left, the width, the top and the height of the box of a message.
 pub fn message_place(message: &Message) -> (i32, i32, i32, i32) {
-    let chars = message.iter().map(|line| line.len()).max().unwrap_or(0) as i32;
+    let text = message
+        .iter()
+        .map(|line| text_width(line))
+        .max()
+        .unwrap_or(0);
     let lines = message.iter().filter(|line| !line.is_empty()).count() as i32;
-    let width = chars * CHAR_WIDTH + 2 * MESSAGE_PAD.0;
+    let width = text + 2 * MESSAGE_PAD.0;
     let height = lines * CHAR_HEIGHT + 2 * MESSAGE_PAD.1;
     (
         (crate::lcd::WIDTH as i32 - width) / 2,
@@ -539,7 +514,7 @@ fn message_box(strip: &mut Strip, message: &Message) {
         strip.pixel(x, bottom - 1, TEXT_DIM);
     }
     for (n, line) in message.iter().enumerate() {
-        let x = left + (width - line.len() as i32 * CHAR_WIDTH) / 2;
+        let x = left + (width - text_width(line)) / 2;
         let y = top + MESSAGE_PAD.1 + n as i32 * CHAR_HEIGHT;
         text(strip, (x, y), line, TEXT);
     }

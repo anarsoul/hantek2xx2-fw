@@ -12,7 +12,8 @@ use core::fmt;
 
 use embedded_graphics::pixelcolor::Rgb565;
 
-use super::meter::{Chars, fill, large_on, message_box};
+use super::large::text_on;
+use super::meter::{Chars, fill, message_box};
 use super::scope::Message;
 use super::text::{CHAR_HEIGHT, CHAR_WIDTH, draw_strokes};
 use super::theme::{
@@ -21,7 +22,8 @@ use super::theme::{
 use crate::awg::{self, Generator, Parameter, Wave};
 use crate::lcd::{self, Lcd};
 
-/// The text is twice the size of the font.
+/// The fields of the text are as wide as the font of 6 by 12 twice its
+/// size was; the text is drawn by `text_on`.
 const SCALE: i32 = 2;
 const LEFT: i32 = 4;
 /// The wave type, left of the picture.
@@ -45,9 +47,13 @@ const NO_GENERATOR: [&str; 2] = [
     "The output is a square wave from 0 V to 2 V.",
 ];
 const NOTE_TOP: i32 = ROWS_TOP + 3 * ROW_HEIGHT;
-/// Characters of a name and of a value.
+/// Characters of a name, and the cells of a value: their fields are as
+/// wide as the font of 6 by 12 twice its size had them. A value has up to
+/// `VALUE_CHARS` characters, "1.234 V (2.468 Vpp)", which DejaVu Sans
+/// fits into its field (178 of 180 pixels).
 const NAME_CHARS: usize = 11;
-const VALUE_CHARS: usize = 15;
+const VALUE_CELLS: usize = 15;
+const VALUE_CHARS: usize = 19;
 
 /// What the screen shows: the generator, and what the keys act on.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -198,11 +204,11 @@ fn text(
     lcd: &mut Lcd,
     place: (i32, i32),
     chars: usize,
-    text: impl Iterator<Item = char>,
+    text: impl Iterator<Item = char> + Clone,
     colours: (Rgb565, Rgb565),
 ) {
-    let text = text.chain(core::iter::repeat(' ')).take(chars);
-    large_on(lcd, place, SCALE, text, colours.0, colours.1);
+    let width = chars as i32 * CHAR_WIDTH * SCALE;
+    text_on(lcd, place, width, text, false, colours.0, colours.1);
 }
 
 pub struct Screen {
@@ -270,8 +276,16 @@ impl Screen {
             } else {
                 new.wave.name()
             };
-            let name = name.chars();
-            text(lcd, (LEFT, WAVE_TOP), WAVE_CHARS, name, (TEXT, BACKGROUND));
+            let width = WAVE_CHARS as i32 * CHAR_WIDTH * SCALE;
+            text_on(
+                lcd,
+                (LEFT, WAVE_TOP),
+                width,
+                name.chars(),
+                false,
+                TEXT,
+                BACKGROUND,
+            );
         }
         if old.map(|old| old.shape) != Some(new.shape) {
             picture(lcd, &new.shape);
@@ -298,16 +312,25 @@ impl Screen {
             // the row is another one or chosen now.
             if before.map(|(parameter, _, chosen)| (parameter, chosen)) != Some((parameter, chosen))
             {
-                let right = LEFT + (NAME_CHARS + VALUE_CHARS) as i32 * CHAR_WIDTH * SCALE;
+                let right = LEFT + (NAME_CHARS + VALUE_CELLS) as i32 * CHAR_WIDTH * SCALE;
                 fill(lcd, (0, top, LEFT, ROW_HEIGHT), background);
                 let rest = i32::from(lcd::WIDTH) - right;
                 fill(lcd, (right, top, rest, ROW_HEIGHT), background);
-                let name = parameter.name().chars();
-                text(lcd, (LEFT, top), NAME_CHARS, name, (colour, background));
+                let width = NAME_CHARS as i32 * CHAR_WIDTH * SCALE;
+                let name = parameter.name();
+                text_on(
+                    lcd,
+                    (LEFT, top),
+                    width,
+                    name.chars(),
+                    false,
+                    colour,
+                    background,
+                );
             }
             let left = LEFT + NAME_CHARS as i32 * CHAR_WIDTH * SCALE;
             let colours = (TEXT, background);
-            text(lcd, (left, top), VALUE_CHARS, value.into_iter(), colours);
+            text(lcd, (left, top), VALUE_CELLS, value.into_iter(), colours);
         }
         // Over what was drawn.
         if let Some(message) = &self.message {

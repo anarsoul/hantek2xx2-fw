@@ -25,6 +25,34 @@ keys and their beep, the relays with V/div, the red LED of `Run/Stop`
 when stopped, and a NiMH cell on the multimeter, 1.291 V as expected.
 Not tried: a D model.
 
+The text in DejaVu Sans (2026-12-17): the large text of the generator
+and the multimeter (`text_on` and `draw_unit` in `src/ui/large.rs`) and
+all small text (`draw_small` in `src/ui/text.rs`), with the places of
+the small text in pixels. Seen on a 2D42 over SCPI:
+
+- the multimeter in all functions but AC and the `A` input, with `REL`
+  and `AUTO`, the units V, mV, MΩ, Ω, nF, mA and A, and the window of
+  the functions;
+- the generator on all wave types, values of up to 19 characters
+  ("1.234 V (2.468 Vpp)"), and a shorter name or value after a longer
+  one, which left nothing behind;
+- the status bar with 500 mV DC and GND, 500 us and 500 ms, the trigger
+  at -600 mV, "AWG On" and "AWG Off"; the spectrum, linear and
+  logarithmic; the cursors' letters and readout; the settings list with
+  the whole serial number;
+- a redraw of all strips, timed with a temporary query: 12.8 ms with the
+  box of rise and fall and 15.3 ms with the cursors' readout, against
+  14.2 and 18.4 ms with the font of 6 by 12; the spectrum 12.6 ms both
+  ways; 5616 bytes of the stack never used after those screens.
+
+Not seen yet: the units with k, µ, Hz and %; a message box, over the
+traces and over the reading; "No FPGA", which is 49 pixels in a field
+of 40; the generator screen of a model without a generator (2C42 and
+2C72), with its note; and how long the generator screen takes to
+draw. The screenshots of the README were taken again with this code on
+the 2D42: the scope with Vpp and frequency, the settings list, the
+multimeter and the generator.
+
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`) was
 run on Linux with a 2C72 (2026-12-15), the command line and the window:
 `list`; `backup`, the same file as dfu-util's upload of the whole flash;
