@@ -832,7 +832,8 @@ pub struct Settings {
     pub log_frequency: bool,
     /// The window of the spectrum.
     pub fft_window: fft::Window,
-    /// How many spectra are averaged, of `fft::AVERAGES`; 1 is none.
+    /// How many spectra are averaged, of `fft::AVERAGES`; 1 is none,
+    /// `fft::MAX_HOLD` max hold.
     pub fft_average: u8,
 }
 
@@ -3320,7 +3321,10 @@ impl SpectrumAverage {
             self.bins.clear();
         }
         if shown == Shown::New || self.bins.count() == 0 {
-            self.bins.add(buf, settings.fft_average);
+            match settings.fft_average {
+                fft::MAX_HOLD => self.bins.hold(buf),
+                n => self.bins.add(buf, n),
+            }
         } else {
             self.bins.show(buf);
         }
@@ -4295,10 +4299,15 @@ pub async fn task(pins: Pins) {
                     }
                     if new.fft() {
                         println!(
-                            "scope: FFT, {}, {}, average of {}",
+                            "scope: FFT, {}, {}, average of {}{}",
                             if new.log_frequency { "log" } else { "linear" },
                             new.fft_window.name(),
-                            new.fft_average
+                            new.fft_average,
+                            if new.fft_average == fft::MAX_HOLD {
+                                " (max hold)"
+                            } else {
+                                ""
+                            }
                         );
                     } else {
                         println!("scope: {}", new.view.name());

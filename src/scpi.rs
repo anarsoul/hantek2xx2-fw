@@ -1568,8 +1568,13 @@ impl Scpi {
                 let arg = value()?;
                 let n = if keyword("OFF", arg).is_some() {
                     1
+                } else if keyword("MAXimum", arg).is_some() {
+                    crate::fft::MAX_HOLD
                 } else {
-                    arg.parse::<u8>().map_err(|_| ILLEGAL_VALUE)?
+                    match arg.parse::<u8>() {
+                        Ok(n) if n != crate::fft::MAX_HOLD => n,
+                        _ => return Err(ILLEGAL_VALUE),
+                    }
                 };
                 if !crate::fft::AVERAGES.contains(&n) {
                     return Err(ILLEGAL_VALUE);
@@ -1579,6 +1584,7 @@ impl Scpi {
             (Cmd::FftAverage, true) => {
                 let _ = match settings.fft_average {
                     1 => write!(self.answer(), "OFF"),
+                    crate::fft::MAX_HOLD => write!(self.answer(), "MAX"),
                     n => write!(self.answer(), "{}", n),
                 };
             }

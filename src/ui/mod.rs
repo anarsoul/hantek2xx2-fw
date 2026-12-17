@@ -500,7 +500,11 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
                     let value = Label::of(format_args!("{}", n));
                     cell(
                         "Average",
-                        if n > 1 { value.as_str() } else { "Off" },
+                        match n {
+                            crate::fft::MAX_HOLD => "Max hold",
+                            1 => "Off",
+                            _ => value.as_str(),
+                        },
                         TEXT,
                         Some(Command::FftAverage),
                     )

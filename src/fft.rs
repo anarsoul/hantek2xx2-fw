@@ -569,8 +569,13 @@ impl Axis {
     }
 }
 
-/// The choices of how many spectra are averaged; 1 is no averaging.
-pub const AVERAGES: [u8; 4] = [1, 4, 16, 64];
+/// The `AVERAGES` value for max hold: the highest level of each bin
+/// since the settings changed, in place of an average.
+pub const MAX_HOLD: u8 = 0;
+
+/// The choices of how many spectra are averaged, in the order of the
+/// key; 1 is no averaging, `MAX_HOLD` max hold.
+pub const AVERAGES: [u8; 5] = [1, 4, 16, 64, MAX_HOLD];
 
 /// The level that a `SILENT` bin counts as in an average: 150 dB below
 /// one count, far below anything an 8-bit ADC gives.
@@ -620,6 +625,24 @@ impl Average {
                 v => i32::from(v),
             } << 8;
             *sum += (level - *sum) / k;
+        }
+        self.show(buf);
+    }
+
+    /// Keeps the highest level of each bin, of those in it and in
+    /// `buf`, after `spectrum`, and puts them into `buf`: max hold, in
+    /// the same memory as the average.
+    pub fn hold(&mut self, buf: &mut [u8; BYTES]) {
+        let first = self.count == 0;
+        self.count = 1;
+        for (bin, held) in self.levels.iter_mut().enumerate() {
+            let level = match level(buf, bin) {
+                SILENT => AVERAGE_FLOOR,
+                v => i32::from(v),
+            } << 8;
+            if first || level > *held {
+                *held = level;
+            }
         }
         self.show(buf);
     }
@@ -1068,6 +1091,37 @@ mod tests {
         average.add(&mut buf, 1);
         assert_eq!(levels(&buf), before);
         average.add(&mut buf, 1);
+        assert_eq!(levels(&buf), before);
+    }
+
+    #[test]
+    fn max_hold() {
+        let mut held = Average::new();
+        let levels = |buf: &[u8; BYTES]| (0..BINS).map(|k| level(buf, k)).collect::<Vec<_>>();
+        // The first spectrum as it is, silent bins too.
+        let mut buf = spectrum_of(&sine(100.0, 25.0, 128.0));
+        let first = levels(&buf);
+        held.hold(&mut buf);
+        assert_eq!(levels(&buf), first);
+        // A louder sine elsewhere: each bin the higher of the two.
+        let mut buf = spectrum_of(&sine(200.0, 100.0, 128.0));
+        let second = levels(&buf);
+        held.hold(&mut buf);
+        let want: Vec<_> = first.iter().zip(&second).map(|(&a, &b)| a.max(b)).collect();
+        assert_eq!(levels(&buf), want);
+        // A quieter one leaves the sine as it was; only bins of the
+        // noise of the rounding that are higher in it change.
+        let mut buf = spectrum_of(&sine(100.0, 10.0, 128.0));
+        let third = levels(&buf);
+        held.hold(&mut buf);
+        assert_eq!(level(&buf, 100), want[100]);
+        let want: Vec<_> = want.iter().zip(&third).map(|(&a, &b)| a.max(b)).collect();
+        assert_eq!(levels(&buf), want);
+        // After clear, it starts again from the next one.
+        held.clear();
+        let mut buf = spectrum_of(&sine(37.3, 60.0, 128.0));
+        let before = levels(&buf);
+        held.hold(&mut buf);
         assert_eq!(levels(&buf), before);
     }
 

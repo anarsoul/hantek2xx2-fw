@@ -54,8 +54,11 @@ Oscilloscope:
   `Time` to average 4, 16 or 64 spectra, which makes the noise smoother
   and shows small signals in it. The average is of the levels in dB,
   so the noise floor is about 2.5 dB lower than without averaging; the
-  level of a sine stays the same. A change of a setting that changes
-  the signal, such as V/div or the time base, starts the average again.
+  level of a sine stays the same. Press `F4` once more for `Max hold`:
+  each frequency shows the highest level since max hold began, which
+  catches signals that come and go, such as a frequency sweep. A change
+  of a setting that changes the signal, such as V/div or the time base,
+  starts the average or max hold again.
   The cursors read the spectrum:
   press the multi-function key, then `F1` to turn on the frequency
   cursors, the level cursors or both. The box at the top right shows

@@ -291,7 +291,8 @@ layout! {
         /// The window of the spectrum: 0 rectangular, 1 Hann, 2 flat
         /// top.
         fft_window: u8,
-        /// How many spectra are averaged: 1 (none), 4, 16 or 64.
+        /// How many spectra are averaged: 1 (none), 4, 16 or 64; 0 is max
+        /// hold.
         fft_average: u8,
     }
 }

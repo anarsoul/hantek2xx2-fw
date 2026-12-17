@@ -453,6 +453,16 @@ next to cursor A in column 0 and taken for the one it was on; since
 `F4` goes on from a peak only where it put A itself, 12 times in 12
 on 1 kHz. Pressed again it went to 3, 5, 7, 9, 11 and 13 kHz, stopped
 and running, and after `Right` moved A it went to 1 kHz again.
+Max hold (`F4` after `Time` after `64`, `DISP:FFT:AVER MAX`), with the
+test signal stepped from 1 kHz to 1.5, 2.3 and 3.7 kHz and the Hann
+window: the four fundamentals stayed on the screen at the same level,
+that of one alone; from 3.7 kHz to 1 kHz the held peak at 3.7 kHz
+stayed to the pixel; at one frequency the peaks were those without it
+and the noise floor higher. While stopped, 10 moves of the trigger drew
+the held capture anew without adding it, the same to the pixel. A
+change of V/div started it again. The label `Max hold` and the cycle of
+`F4`, `MAX` and `maximum` by SCPI, `0` and `5` -224, `MAX` kept over a
+power off. 6524 bytes of stack used.
 Not seen yet:
 
 - How long a spectrum takes. Seen on a device: 20 ms in all at first,
@@ -676,13 +686,13 @@ Planned on 2026-12-16. The spectrum of one channel is in the code, see
 - Think the keys and the screen of the spectrum through. The
   multi-function key has cursors in frequency and level now, with `F4`
   on the peaks, `F2` after `Time` a logarithmic frequency scale, `F3`
-  the window and `F4` the averaging.
+  the window and `F4` the averaging or max hold.
   To decide:
   what else `F1` to `F4` do after `Channel` (dB/div, the
-  reference level, max hold), how much of the
+  reference level), how much of the
   trigger matters, and what the status bar shows.
 
-- Max hold, which can share the 2 KB of the average. Welch's method
+- Welch's method
   over the three blocks of 1024 of a capture, put off: three to five
   FFTs a capture. The average in power and not in dB, if the level of
   noise matters: the scale of each spectrum (its halvings) would have
