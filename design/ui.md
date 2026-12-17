@@ -50,7 +50,8 @@ count y from the bottom.
   `#4090FF`, trigger orange `#EF9F27`, grid `#3a3a3a` dotted and
   `#5e5e5e` solid, text `#D1D1D1`, bars `#1c1c1c`, cells `#2c2c2c`,
   background black. Keep them in one module of constants.
-- Font: DejaVu Sans, each character as wide as the font has it: 11 px
+- Font: DejaVu Sans, each character as wide as the font has it, less a
+  column where one bit a pixel leaves one too many, as for W: 11 px
   for bars and labels, 18 px for the names and values of the DMM and
   AWG screens, and the font of 10 × 20 of embedded-graphics, doubled,
   for the unit of the DMM reading. Every text has a field of fixed

@@ -68,6 +68,15 @@ whole in its box; "Remote control is active." in the middle of its box
 over the reading and over the generator. Not seen: "No FPGA", and "100
 kHz", which no time base that was tried gave.
 
+The glyphs as tools/name-font.py places them: a box that one bit a
+pixel leaves a whole column or more wider than the outline's side
+bearings is that much narrower (W and w, the comma and the backtick in
+the small font, the asterisk in the large one), and blank columns that
+are all on one side are shared as those bearings are (F, b, p and w in
+the large font), so that "AWG" no longer reads "AW G". Seen on the
+2D42: "AWG On", "Test signal AWG" and "Waveform" without a gap at the
+W; "Amplitude", "1.0 V (2.0 Vpp)" and "Freq. step" evenly spaced.
+
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`) was
 run on Linux with a 2C72 (2026-12-15), the command line and the window:
 `list`; `backup`, the same file as dfu-util's upload of the whole flash;
