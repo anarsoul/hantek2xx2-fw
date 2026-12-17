@@ -287,6 +287,98 @@ def spectrum(program):
         d.no_errors("the spectrum")
 
 
+def arbitrary(program):
+    """A table loaded over SCPI, put out at CH1; the stock firmware's
+    waves, which the virtual device does not have, refused."""
+    def load(raw):
+        d.scope.port.write(b"SOUR:ARB:DATA " + raw + b"\n")
+        return [e.split(",")[0] for e in d.scope.errors()]
+
+    with Device(program, "--ch1", "out") as d:
+        d.scope.write("*RST")
+        check("points, none", d.scope.query("SOUR:ARB:POIN?"), "0")
+        for wave in ("ARB", "ARB1"):
+            d.scope.write("SOUR:FUNC " + wave)
+            check("%s without a table" % wave, [e.split(",")[0] for e in d.scope.errors()],
+                  ["-221"])
+        check("block of no length", load(b"#0\x01\x02"), ["-161"])
+        # The low byte of the first code is an LF, which ends no line in
+        # a block.
+        codes = struct.pack("<2H", 10, 4095)
+        codes_block = b"#14" + codes
+        check("table of 2 codes", load(b"#14" + codes), [])
+        check("points", d.scope.query("SOUR:ARB:POIN?"), "2")
+        check("table read back", d.scope.block("SOUR:ARB:DATA?"), codes)
+        d.settle("SOUR:FUNC ARB", "SOUR:FREQ 10000", "SOUR:VOLT 1", "OUTP ON",
+                 "TRIG:EDGE:LEV 0", "TIM:SCAL 2e-5")
+        check("arbitrary, frequency", d.measure("FREQ"), 10000, 50)
+        check("arbitrary, Vpp", d.measure("VPP"), 2, 0.1)
+        d.no_errors("the arbitrary wave")
+
+        # A table loaded while it plays is put out at once.
+        check("table of 4 codes", load(b"#18" + struct.pack("<4H", 0, 4095, 2048, 2048)), [])
+        d.settle()
+        check("new table, Vpp", d.measure("VPP"), 2, 0.1)
+        check("new table, mean", d.measure("VAVG"), 0, 0.1)
+
+        # Every refused block empties the table, and the output goes to
+        # the offset, 0 V, with the arbitrary wave selected.
+        refused = (
+            ("odd length", b"#13abc", "-223"),
+            ("one code", b"#12\x05\x00", "-223"),
+            ("code 4096", b"#14\x00\x00\x00\x10", "-222"),
+            ("block of no length", b"#0\x01\x02", "-161"),
+            ("length digit not a digit", b"#2x", "-161"),
+            ("two blocks", codes_block + b";SOUR:ARB:DATA " + codes_block, "-161"),
+        )
+        for what, raw, error in refused:
+            check("table again before " + what, load(codes_block), [])
+            check(what, load(raw), [error])
+            check(what + ", points", d.scope.query("SOUR:ARB:POIN?"), "0")
+            d.settle()
+            check(what + ", Vpp", d.measure("VPP"), 0, 0.1)
+
+        # A block whose bytes stop: after 2 s the line is dropped.
+        check("table again before a block cut short", load(codes_block), [])
+        d.scope.port.write(b"SOUR:ARB:DATA #42048" + bytes(100))
+        time.sleep(2.5)
+        check("block cut short", [e.split(",")[0] for e in d.scope.errors()], ["-161"])
+        check("block cut short, points", d.scope.query("SOUR:ARB:POIN?"), "0")
+        d.settle()
+        check("block cut short, Vpp", d.measure("VPP"), 0, 0.1)
+        d.no_errors("the refused blocks")
+
+        # A block whose line does not run: the table is not what the
+        # generator plays, so there is none, and the output is at the
+        # offset. A block, taken or refused, before a program that opens
+        # the port anew; and a line with a byte that is not UTF-8.
+        for what, raw in (("a block", codes_block), ("a refused block", b"#12\x05\x00")):
+            check("table again before %s, then another program" % what, load(codes_block), [])
+            d.scope.port.write(b"SOUR:ARB:DATA " + raw)
+            time.sleep(0.3)
+            d.scope.port.close()
+            d.scope = scpi.Scope("socket://" + ADDRESS, 60)
+            check("%s, then another program, points" % what,
+                  d.scope.query("SOUR:ARB:POIN?"), "0")
+            d.settle()
+            check("%s, then another program, Vpp" % what, d.measure("VPP"), 0, 0.1)
+        check("table again before a byte not UTF-8", load(codes_block), [])
+        check("a byte not UTF-8", load(codes_block + b" \xff"), ["-101"])
+        check("a byte not UTF-8, points", d.scope.query("SOUR:ARB:POIN?"), "0")
+        d.settle()
+        check("a byte not UTF-8, Vpp", d.measure("VPP"), 0, 0.1)
+
+        # A block past the 128 bytes of a line: still a block, and none
+        # of its bytes are commands.
+        check("table again before a long line", load(codes_block), [])
+        data = b"\nOUTP OFF\n\x00\x00"
+        d.scope.port.write(b"*OPC;" * 30 + b"SOUR:ARB:DATA #212" + data + b"\n")
+        check("block past 128 bytes", [e.split(",")[0] for e in d.scope.errors()], ["-223"])
+        check("block past 128 bytes, output", d.scope.query("OUTP?"), "1")
+        check("block past 128 bytes, points", d.scope.query("SOUR:ARB:POIN?"), "0")
+        d.no_errors("the lines that do not run")
+
+
 def connections(program):
     """A program that goes away while SCPI waits for a capture that does
     not come, with input left, does not keep the next one out."""
@@ -417,6 +509,7 @@ def main():
     generator(program)
     auto_set(program)
     spectrum(program)
+    arbitrary(program)
     connections(program)
     web_pages(program)
     print("%d failed" % failed)
