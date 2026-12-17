@@ -408,8 +408,11 @@ capture in f64 on the computer gave -1.64, -11.27 and -15.47 dBV in
 the bins nearest to them: within a pixel, 0.4 dB. The stack: 6412 bytes
 at the most since power-on after a session of spectra at many time
 bases and `tools/stack.py`, which now has a step for the spectrum;
-below the 6500 that `least` in `tools/size.sh` is made of. Not seen
-yet:
+below the 6500 that `least` in `tools/size.sh` is made of. The image
+that the gains of the two halves of the ADC make with the interleaved
+sampling, seen with the test signal at 7.3 MHz: -40 dBc at 200 MS/s and
+500 mV/div, -54 dBc at 1 V/div, -30.5 dBc at 250 MS/s ("7. The
+interleaved samples do not match" in `docs/quirks.md`). Not seen yet:
 
 - How long a spectrum takes. Seen on a device: 20 ms in all at first,
   when the columns took divisions of 64 bits, which the processor does
@@ -419,8 +422,6 @@ yet:
   make it faster if needed: the largest value of a stage found in the
   butterflies of the stage before and not in a pass of its own, loads of
   the 24-bit values by halfword and byte, radix 4.
-- At 100 kHz and 1 MHz with a fast time base: the image that the gain
-  of the two halves of the ADC makes, which is not corrected.
 - The noise floor of the ADC, with nothing on the input, against the
   floor of the FFT, about 90 dB below a full-scale sine.
 - Moving the spectrum with `Up` and `Down`, the level of the top grid
@@ -644,6 +645,11 @@ Planned on 2026-12-16. The spectrum of one channel is in the code, see
 - Welch's method over the three blocks of 1024 of a capture, averaging
   over captures, max hold, the choice of the window (rectangular, Hann,
   flat top), cursors in frequency.
+- A correction of the gain of each half of the ADC with the interleaved
+  sampling, by V/div, as the zero calibration has one of the offset:
+  the image it leaves is -40 dBc at 500 mV/div. It needs a signal to be
+  measured with, such as the test signal, and a place in the record of
+  the zero calibration.
 - `WAV:SPEC?` in the format of OpenOSC: a header, then the magnitude of
   every bin in ADC codes as float32. The FFT is done again from the
   samples when it is asked for, with the integer square root of

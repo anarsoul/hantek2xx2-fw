@@ -270,6 +270,26 @@ firmware measures the difference in its self-calibration and adds it to
 every second sample. Without it the trace has a sawtooth of that size on
 it. See [calibration.md](calibration.md).
 
+The gains of the two halves differ too, and nothing corrects that. Seen
+on a device, a 2C72 with the open firmware, 2026-12-16: the test signal
+at 7.3 MHz through a 10X probe, at 200 ns/div, one channel, a capture
+from `WAV:DATA` (with the offsets of the zero calibration applied), the
+amplitude at 7.3 MHz of the even samples over that of the odd ones:
+
+| Sample rate | V/div at the tip | Even over odd | Image at Fs/2 - f |
+| --- | --- | --- | --- |
+| 200 MS/s | 500 mV | 0.980 | -39.9 dBc |
+| 200 MS/s | 1 V | 1.003 | -53.9 dBc |
+| 250 MS/s (no limit) | 500 mV | 0.942 to 0.945 | -30.4 to -30.9 dBc |
+
+The image is what a difference of gain makes, (1 - g) / (1 + g) of the
+signal: 0.942 gives -30.5 dBc. It is not on the trace to the eye, but it
+is in a spectrum, as a mirror of the signal about a quarter of the
+sample rate of the pair. The ratio changes with V/div, so a correction
+would be one more value for each V/div, measured with a signal. The
+offsets of the halves differed by 8 mV, about a fifth of a count at
+that V/div.
+
 ### 7a. At 125 MS/s a half of the ADC leaves codes out
 
 Seen on a device, a 2C72, with the open firmware and `WAV:RAW?`, a
