@@ -266,7 +266,7 @@ impl Screen {
             if new.limited {
                 for (n, line) in NO_GENERATOR.iter().enumerate() {
                     let y = NOTE_TOP + n as i32 * (CHAR_HEIGHT + 2);
-                    draw_strokes(lcd, (LEFT, y), line, TEXT_DIM);
+                    draw_strokes(lcd, (LEFT, y), line, TEXT_DIM, BACKGROUND);
                 }
             }
         }

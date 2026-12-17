@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes src/ui/name_font.rs: DejaVu Sans at 18 pixels, one bit a pixel,
+"""Writes src/ui/name_font.rs: DejaVu Sans at 18 pixels, two bits a pixel,
 for the large text of the generator and the multimeter (`text_on` in
 src/ui/large.rs); with `small`, src/ui/small_font.rs: the same at 11
 pixels, ASCII only, for the small text (`draw_small` in src/ui/text.rs).
@@ -17,13 +17,30 @@ character whose ink goes past its advance gets a wider box. Where one bit a
 pixel leaves a whole column or more without ink than the outline's side
 bearings (`side_bearings`), the box is that much narrower; where it leaves
 the columns without ink on one side, they are shared as those bearings are.
-Of the rows only those that some character has ink in are kept. The bits of
-all boxes are one after the other, row by row, the first the highest bit.
+Of the rows only those that some character has ink in are kept.
+
+The box is found with one bit a pixel, which is where the strokes are, and
+filled with the same character drawn smooth: each pixel is how much of it
+the outline covers, in the 4 steps of `LEVELS`, 0 none and 3 all of it. One
+bit a pixel made every stroke of 18 pixels 2 wide, so that "0" was heavy,
+and steps of the curves of "S" and "e". The smooth outline is hinted in
+full, as that of one bit a pixel is, so that the upright and the level
+strokes are whole pixels and only the curves and the slopes have steps
+between. A box gets wider where the smooth ink goes past it. The pixels of all boxes are one after the other, row by
+row, two bits each, the first the highest two.
 """
 import math
+import os
 import sys
 
-from PIL import Image, ImageDraw, ImageFont
+# Full hinting: the instructions of the font move the outline to whole
+# pixels across as well as down, as they do for one bit a pixel. FreeType
+# leaves the moves across out of smooth text unless it runs them as
+# version 35 does, and reads this when Pillow loads it. Without them the
+# upright strokes are soft: half a pixel either side of a whole one.
+os.environ["FREETYPE_PROPERTIES"] = "truetype:interpreter-version=35"
+
+from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 SMALL = sys.argv[2:] == ["small"]
 ASCII = [chr(c) for c in range(32, 127)]
@@ -36,6 +53,10 @@ else:
     SIZE, HEIGHT, FOOT, CHARS = 18, 24, 18, ASCII + ["Ω", "µ"]
 
 
+# The steps of a pixel, 2 bits.
+LEVELS = 4
+
+
 def render(font, ch):
     image = Image.new("1", (48, 48), 0)
     draw = ImageDraw.Draw(image)
@@ -43,6 +64,17 @@ def render(font, ch):
     draw.text((8, 36), ch, font=font, fill=1, anchor="ls")
     pixels = image.load()
     return [[pixels[x, y] for x in range(48)] for y in range(48)], round(font.getlength(ch))
+
+
+def smooth(font, ch):
+    """`ch` where `render` has it, each pixel one of the `LEVELS`."""
+    image = Image.new("L", (48, 48), 0)
+    draw = ImageDraw.Draw(image)
+    draw.fontmode = "L"
+    draw.text((8, 36), ch, font=font, fill=255, anchor="ls")
+    pixels = image.load()
+    step = lambda v: (v * (LEVELS - 1) + 127) // 255
+    return [[step(pixels[x, y]) for x in range(48)] for y in range(48)]
 
 
 def side_bearings(path, ch):
@@ -93,16 +125,22 @@ def main():
                 share = bearings[0] / sum(bearings) if sum(bearings) > 0 else 0.5
                 lead = min(slack, max(0, math.floor(slack * share + 0.5 - 1e-9)))
                 left = ink[0] - lead
+        rows = smooth(font, ch)
+        ink = [x for x in range(48) if any(rows[y][x] for y in range(48))]
+        if ink:
+            # The smooth ink can be a column wider than that of one bit.
+            first = min(left, ink[0])
+            width = max(left + width, ink[-1] + 1) - first
+            left = first
         box = [[0] * width for _ in range(HEIGHT)]
         for y in range(48):
             for x in range(width):
                 if rows[y][left + x]:
                     if not 0 <= y + shift < HEIGHT:
                         sys.exit("%r does not fit into %d rows" % (ch, HEIGHT))
-                    box[y + shift][x] = 1
-        # All of the ink is in the box.
-        if sum(map(sum, box)) != sum(map(sum, rows)):
-            sys.exit("%r does not fit into its box of %d columns" % (ch, width))
+                    box[y + shift][x] = rows[y][left + x]
+        if "0" <= ch <= "9" and width != round(font.getlength("0")):
+            sys.exit("%r is not as wide as the other digits" % ch)
         boxes.append((ch, width, box))
     used = [y for y in range(HEIGHT) if any(any(box[y]) for _, _, box in boxes)]
     first, last = used[0], used[-1]
@@ -111,25 +149,24 @@ def main():
         table.append((len(bits), width, ch))
         for y in range(first, last + 1):
             bits.extend(box[y])
-    data = bytearray((len(bits) + 7) // 8)
-    for n, bit in enumerate(bits):
-        if bit:
-            data[n // 8] |= 0x80 >> n % 8
+    data = bytearray((len(bits) + 3) // 4)
+    for n, level in enumerate(bits):
+        data[n // 4] |= level << 6 - 2 * (n % 4)
     out = sys.stdout
     if SMALL:
-        out.write("//! DejaVu Sans at %d pixels, one bit a pixel: the small text, in\n" % SIZE)
+        out.write("//! DejaVu Sans at %d pixels, two bits a pixel: the small text, in\n" % SIZE)
         out.write("//! rows of 12. Made by `tools/name-font.py ... small`; do not edit.\n")
         out.write("//! The license of DejaVu Sans, which goes with it, is\n")
         out.write("//! `name_font-LICENSE.txt`.\n\n")
         out.write("/// The first of the 12 rows that a box has, and how many.\n")
     else:
-        out.write("//! DejaVu Sans at %d pixels, one bit a pixel: the large text of\n" % SIZE)
+        out.write("//! DejaVu Sans at %d pixels, two bits a pixel: the large text of\n" % SIZE)
         out.write("//! the generator and the multimeter. Made by `tools/name-font.py`;\n")
         out.write("//! do not edit. The license of DejaVu Sans, which goes with it, is\n")
         out.write("//! `name_font-LICENSE.txt`.\n\n")
         out.write("/// The first row of the `TEXT_HEIGHT` rows that a box has, and how many.\n")
     out.write("pub const FIRST_ROW: i32 = %d;\npub const ROWS: i32 = %d;\n\n" % (first, last - first + 1))
-    out.write("/// Where the bits of each character's box begin in `BITS` and its width,\n")
+    out.write("/// Which pixel of `BITS` each character's box begins with and its width,\n")
     out.write("/// for ' ' to '~'%s.\n" % (" and then Δ" if SMALL else " and then Ω and µ"))
     out.write("pub static GLYPHS: [(u16, u8); %d] = [\n" % len(table))
     # Padded as rustfmt lines the comments up.
@@ -138,7 +175,8 @@ def main():
     for entry, (_, _, ch) in zip(entries, table):
         out.write("    %s // %s\n" % (entry.ljust(pad), ch if ch != " " else "space"))
     out.write("];\n\n")
-    out.write("/// The boxes, row by row, the first bit the highest.\n")
+    out.write("/// The boxes, row by row, two bits a pixel, the first the highest two:\n")
+    out.write("/// how much of the pixel is ink, 0 none and 3 all of it.\n")
     out.write("pub static BITS: [u8; %d] = [\n" % len(data))
     for n in range(0, len(data), 16):
         out.write("    " + " ".join("0x%02x," % b for b in data[n:n + 16]) + "\n")

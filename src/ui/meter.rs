@@ -281,7 +281,7 @@ pub(super) fn message_box(lcd: &mut Lcd, message: &Message) {
     for (n, line) in message.iter().filter(|line| !line.is_empty()).enumerate() {
         let x = left + (width - text_width(line)) / 2;
         let y = top + (height - CHAR_HEIGHT * count) / 2 + n as i32 * CHAR_HEIGHT;
-        draw_strokes(lcd, (x, y), line, TEXT);
+        draw_strokes(lcd, (x, y), line, TEXT, BAR);
     }
 }
 

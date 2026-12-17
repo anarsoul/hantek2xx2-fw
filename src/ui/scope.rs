@@ -171,7 +171,7 @@ fn grid(strip: &mut Strip, log: Option<LogGrid>, readout: Option<(i32, i32, i32,
                 x < left + w && x + width > left && y < top + h && y + CHAR_HEIGHT > top
             });
             if !covered && x + width < GRID_LEFT + GRID_WIDTH - 1 {
-                text(strip, (x, y), label.as_str(), TEXT_DIM);
+                text(strip, (x, y), label.as_str(), TEXT_DIM, BACKGROUND);
             }
             mhz *= 10;
         }
@@ -254,13 +254,13 @@ fn figure(strip: &mut Strip, points: &[(u8, u8)], colour: Rgb565) {
 }
 
 /// A text of ASCII at `x`, `y`, the top left, in a box that was filled
-/// before: the characters that are in the strip, and of them the
-/// strokes. Seen on a device: with every character of the measurements
+/// `under` before: the characters that are in the strip, and of them
+/// the strokes. Seen on a device: with every character of the measurements
 /// drawn into each of their six strips, pixel by pixel with the
 /// background, a redraw of all strips took 28 ms and not 14 ms.
-fn text(strip: &mut Strip, place: (i32, i32), text: &str, colour: Rgb565) {
+fn text(strip: &mut Strip, place: (i32, i32), text: &str, colour: Rgb565, under: Rgb565) {
     let columns = strip.columns();
-    draw_strokes_within(strip, place, text, colour, columns);
+    draw_strokes_within(strip, place, text, (colour, under), columns);
 }
 
 /// The measurements: two lines in a box at the bottom left of the grid,
@@ -307,7 +307,7 @@ fn measurements(
         let place = (MEASURE_LEFT + 2, MEASURE_TOP + 1 + n as i32 * CHAR_HEIGHT);
         let line = line.as_str();
         let line = line.get(..MEASURE_CHARS).unwrap_or(line);
-        text(strip, place, line, CHANNEL_COLOURS[*channel]);
+        text(strip, place, line, CHANNEL_COLOURS[*channel], BAR);
     }
 }
 
@@ -370,7 +370,7 @@ fn letter(strip: &mut Strip, (x, y): (i32, i32), n: usize, colour: Rgb565) {
     for column in x - 1..x + LETTER_WIDTH - 1 {
         strip.line(column, y, y + CHAR_HEIGHT, BAR);
     }
-    text(strip, (x, y), ["A", "B"][n], colour);
+    text(strip, (x, y), ["A", "B"][n], colour, BAR);
 }
 
 impl Overlay {
@@ -470,7 +470,7 @@ impl Overlay {
             let (x, y) = (left + 2, top + 1 + n as i32 * CHAR_HEIGHT);
             let colour = CHANNEL_COLOURS[self.channel.min(1)];
             // The small font has Δ for `DELTA`.
-            text(strip, (x, y), line.as_str(), colour);
+            text(strip, (x, y), line.as_str(), colour, BAR);
         }
     }
 }
@@ -517,7 +517,7 @@ fn message_box(strip: &mut Strip, message: &Message) {
     for (n, line) in message.iter().enumerate() {
         let x = left + (width - text_width(line)) / 2;
         let y = top + MESSAGE_PAD.1 + n as i32 * CHAR_HEIGHT;
-        text(strip, (x, y), line, TEXT);
+        text(strip, (x, y), line, TEXT, BAR);
     }
 }
 

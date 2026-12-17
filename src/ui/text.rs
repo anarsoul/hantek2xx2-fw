@@ -79,20 +79,42 @@ pub fn draw_label<D: DrawTarget<Color = Rgb565>>(
 }
 
 /// Draws a text at `x`, `y`, the top left, and leaves what is between
-/// the strokes as it was: for a place that was filled before, where the
-/// strokes are a fifth of the pixels.
+/// the strokes as it was: for a place that was filled `under` before,
+/// where the strokes are a fifth of the pixels.
 pub fn draw_strokes<D: DrawTarget<Color = Rgb565>>(
     lcd: &mut D,
     (x, y): (i32, i32),
     text: &str,
     colour: Rgb565,
+    under: Rgb565,
 ) {
     let width = i32::from(crate::lcd::WIDTH) - x;
-    draw_small(lcd, (x, y), width, text, false, colour, None);
+    let all = i32::MIN..i32::MAX;
+    small_in(lcd, (x, y), width, text, false, (colour, under, false), all);
 }
 
-/// The box of `character` in the small font: where its bits begin in
-/// `small_font::BITS` and its width. `'\x7f'` is Δ, as in the readout of
+/// The colours of a pixel of a font by how much of it is ink, which the
+/// fonts have in 2 bits: `background` for 0, `colour` for 3 and the two
+/// between them, so that the edge of a curve is not a step.
+pub fn shades(colour: Rgb565, background: Rgb565) -> [Rgb565; 4] {
+    let mix = |level: u8| {
+        let part = |ink: u8, paper: u8| (ink * level + paper * (3 - level) + 1) / 3;
+        Rgb565::new(
+            part(colour.r(), background.r()),
+            part(colour.g(), background.g()),
+            part(colour.b(), background.b()),
+        )
+    };
+    [background, mix(1), mix(2), colour]
+}
+
+/// How much of the pixel `n` of `bits`, a font's `BITS`, is ink: 0 to 3.
+pub fn level(bits: &[u8], n: usize) -> u8 {
+    bits[n / 4] >> (6 - 2 * (n % 4)) & 3
+}
+
+/// The box of `character` in the small font: which pixel of
+/// `small_font::BITS` it begins with and its width. `'\x7f'` is Δ, as in the readout of
 /// the cursors; another character that is not of ASCII is `?`.
 fn small_glyph(character: char) -> (usize, i32) {
     let index = match character {
@@ -113,7 +135,7 @@ pub fn draw_label_in<D: DrawTarget<Color = Rgb565>>(
     (colour, background): (Rgb565, Rgb565),
 ) {
     let text = label.as_str();
-    draw_small(lcd, place, width, text, middle, colour, Some(background));
+    draw_small(lcd, place, width, text, middle, colour, background);
 }
 
 /// How many pixels `text` takes.
@@ -124,9 +146,9 @@ pub fn text_width(text: &str) -> i32 {
 /// Draws `text` in the small font, DejaVu Sans at 11 pixels with each
 /// character as wide as the font has it, in a place of `width` pixels at
 /// `x`, `y`, the top left, `CHAR_HEIGHT` high: from its left or in its
-/// `middle`. With a `background` the whole place is drawn, so that a
-/// text drawn over another leaves nothing of it; without one only the
-/// strokes are. What does not fit into the place is left out.
+/// `middle`. The whole place is drawn with its `background`, so that a
+/// text drawn over another leaves nothing of it. What does not fit into
+/// the place is left out.
 pub fn draw_small<D: DrawTarget<Color = Rgb565>>(
     target: &mut D,
     place: (i32, i32),
@@ -134,47 +156,45 @@ pub fn draw_small<D: DrawTarget<Color = Rgb565>>(
     text: &str,
     middle: bool,
     colour: Rgb565,
-    background: Option<Rgb565>,
+    background: Rgb565,
 ) {
     let all = i32::MIN..i32::MAX;
-    small_in(
-        target,
-        place,
-        width,
-        text,
-        middle,
-        (colour, background),
-        all,
-    );
+    let colours = (colour, background, true);
+    small_in(target, place, width, text, middle, colours, all);
 }
 
 /// The strokes of `text` in the small font from `x`, `y`, of only the
 /// characters that are in `columns`: for a strip, which is 16 columns of
-/// a text that may be as wide as the screen.
+/// a text that may be as wide as the screen. The place was filled
+/// `under` before; the edges of the strokes are between it and `colour`.
 pub fn draw_strokes_within<D: DrawTarget<Color = Rgb565>>(
     target: &mut D,
     (x, y): (i32, i32),
     text: &str,
-    colour: Rgb565,
+    (colour, under): (Rgb565, Rgb565),
     columns: core::ops::Range<i32>,
 ) {
     let width = i32::from(crate::lcd::WIDTH) - x;
-    small_in(target, (x, y), width, text, false, (colour, None), columns);
+    let colours = (colour, under, false);
+    small_in(target, (x, y), width, text, false, colours, columns);
 }
 
-/// `draw_small` and `draw_strokes_within`: the characters of `text` that
-/// are in the place and in `columns`.
+/// `draw_small`, `draw_strokes` and `draw_strokes_within`: the characters
+/// of `text` that are in the place and in `columns`, in `colour` on
+/// `background`; with `whole` the place and all of it, without it only
+/// the pixels that have ink.
 fn small_in<D: DrawTarget<Color = Rgb565>>(
     target: &mut D,
     (x, y): (i32, i32),
     width: i32,
     text: &str,
     middle: bool,
-    (colour, background): (Rgb565, Option<Rgb565>),
+    (colour, background, whole): (Rgb565, Rgb565, bool),
     columns: core::ops::Range<i32>,
 ) {
     use super::small_font::{BITS, FIRST_ROW, ROWS};
     use embedded_graphics::primitives::Rectangle;
+    let shades = shades(colour, background);
     let end = x + width;
     let mut left = if middle {
         x + ((width - text_width(text)) / 2).max(0)
@@ -183,9 +203,7 @@ fn small_in<D: DrawTarget<Color = Rgb565>>(
     };
     // Neither the LCD nor a strip can fail.
     let blank = |target: &mut D, from: i32, to: i32| {
-        if let Some(background) = background
-            && to > from
-        {
+        if whole && to > from {
             let area = Rectangle::new(
                 Point::new(from, y),
                 Size::new((to - from) as u32, CHAR_HEIGHT as u32),
@@ -204,37 +222,31 @@ fn small_in<D: DrawTarget<Color = Rgb565>>(
             left += shown;
             continue;
         }
-        let on = |row: i32, column: i32| {
+        let ink = |row: i32, column: i32| {
             let r = row - FIRST_ROW;
             if !(0..ROWS).contains(&r) {
-                return false;
+                return 0;
             }
-            let bit = start + (r * glyph_width + column) as usize;
-            BITS[bit / 8] & 0x80 >> (bit % 8) != 0
+            level(&BITS, start + (r * glyph_width + column) as usize)
         };
-        match background {
-            Some(background) => {
-                let area = Rectangle::new(
-                    Point::new(left, y),
-                    Size::new(shown as u32, CHAR_HEIGHT as u32),
-                );
-                let colours = (0..CHAR_HEIGHT).flat_map(|row| {
-                    (0..shown).map(
-                        move |column| {
-                            if on(row, column) { colour } else { background }
-                        },
-                    )
-                });
-                let _ = target.fill_contiguous(&area, colours);
-            }
-            None => {
-                let pixels = (0..CHAR_HEIGHT).flat_map(|row| {
-                    (0..shown)
-                        .filter(move |&column| on(row, column))
-                        .map(move |column| Pixel(Point::new(left + column, y + row), colour))
-                });
-                let _ = target.draw_iter(pixels);
-            }
+        if whole {
+            let area = Rectangle::new(
+                Point::new(left, y),
+                Size::new(shown as u32, CHAR_HEIGHT as u32),
+            );
+            let colours = (0..CHAR_HEIGHT).flat_map(|row| {
+                (0..shown).map(move |column| shades[usize::from(ink(row, column))])
+            });
+            let _ = target.fill_contiguous(&area, colours);
+        } else {
+            let pixels = (0..CHAR_HEIGHT).flat_map(|row| {
+                (0..shown).filter_map(move |column| {
+                    let ink = ink(row, column);
+                    let point = Point::new(left + column, y + row);
+                    (ink != 0).then(|| Pixel(point, shades[usize::from(ink)]))
+                })
+            });
+            let _ = target.draw_iter(pixels);
         }
         left += shown;
     }

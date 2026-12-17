@@ -8,7 +8,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
 use super::meter::fill;
-use super::text::CHAR_HEIGHT;
+use super::text::{CHAR_HEIGHT, level, shades};
 use super::theme::{BACKGROUND, TEXT};
 use crate::lcd::Lcd;
 
@@ -86,21 +86,29 @@ pub fn draw_unit(lcd: &mut Lcd, (x, y): (i32, i32), text: impl Iterator<Item = c
     for (n, character) in text.enumerate() {
         let left = x + n as i32 * width;
         let rows = glyph(character);
-        let on = |row, column| doubled(&rows, row, column + 1);
-        paint(lcd, (left, y - 2, width, height), on, TEXT, BACKGROUND);
+        let ink = |row, column| {
+            if doubled(&rows, row, column + 1) {
+                3
+            } else {
+                0
+            }
+        };
+        paint(lcd, (left, y - 2, width, height), ink, TEXT, BACKGROUND);
     }
 }
 
-/// Sends the area `left`, `top`, `width`, `height` to the LCD whole, `on`
-/// telling of each pixel whether it is `colour` or `background`: in bands
-/// of at most the 256 pixels the LCD takes at once.
+/// Sends the area `left`, `top`, `width`, `height` to the LCD whole, `ink`
+/// telling of each pixel how much of it is `colour` and not `background`,
+/// 0 to 3 (`shades`): in bands of at most the 256 pixels the LCD takes at
+/// once.
 fn paint(
     lcd: &mut Lcd,
     (left, top, width, height): (i32, i32, i32, i32),
-    on: impl Fn(i32, i32) -> bool,
+    ink: impl Fn(i32, i32) -> u8,
     colour: Rgb565,
     background: Rgb565,
 ) {
+    let shades = shades(colour, background);
     let band = 256 / width.max(1);
     let mut first = 0;
     while first < height {
@@ -109,18 +117,17 @@ fn paint(
             Point::new(left, top + first),
             Size::new(width as u32, count as u32),
         );
-        let on = &on;
-        let colours = (first..first + count).flat_map(|row| {
-            (0..width).map(move |column| if on(row, column) { colour } else { background })
-        });
+        let ink = &ink;
+        let colours = (first..first + count)
+            .flat_map(|row| (0..width).map(move |column| shades[usize::from(ink(row, column))]));
         // The LCD cannot fail.
         let _ = lcd.fill_contiguous(&area, colours);
         first += count;
     }
 }
 
-/// The box of `character` in DejaVu Sans: where its bits
-/// begin in `crate::ui::name_font::BITS` and its width. A character that is not in
+/// The box of `character` in DejaVu Sans: which pixel of
+/// `crate::ui::name_font::BITS` it begins with and its width. A character that is not in
 /// it is `?`.
 fn text_glyph(character: char) -> (usize, i32) {
     let index = match character {
@@ -161,15 +168,15 @@ pub fn text_on(
         if shown <= 0 {
             break;
         }
-        let on = |row: i32, column: i32| {
+        let ink = |row: i32, column: i32| {
             let r = row - crate::ui::name_font::FIRST_ROW;
             if !(0..crate::ui::name_font::ROWS).contains(&r) {
-                return false;
+                return 0;
             }
-            let bit = start + (r * glyph_width + column) as usize;
-            crate::ui::name_font::BITS[bit / 8] & 0x80 >> (bit % 8) != 0
+            let pixel = start + (r * glyph_width + column) as usize;
+            level(&crate::ui::name_font::BITS, pixel)
         };
-        paint(lcd, (left, y, shown, height), on, colour, background);
+        paint(lcd, (left, y, shown, height), ink, colour, background);
         left += shown;
     }
     fill(lcd, (left, y, x + width - left, height), background);

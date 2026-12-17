@@ -87,6 +87,15 @@ the large font), so that "AWG" no longer reads "AW G". Seen on the
 2D42: "AWG On", "Test signal AWG" and "Waveform" without a gap at the
 W; "Amplitude", "1.0 V (2.0 Vpp)" and "Freq. step" evenly spaced.
 
+Smooth text (2026-12-17): both fonts have two bits a pixel, made with
+full hinting, and are drawn in 4 colours from the background to that
+of the text (`shades` in `src/ui/text.rs`); the strokes over a box are
+given the colour of the box. "*", "K" and "k" of the large font and
+"w" and "y" of the small one are a pixel wider than before. Seen on
+the virtual device: the scope, the settings, the generator and the
+multimeter. Not seen on a device: how the two colours between look on
+the panel, and whether a redraw of all strips still takes 14 ms.
+
 The box of the cursors' readout always 93 pixels wide (2026-12-17): as
 wide as its longest line, it cut the "1 kHz" of the logarithmic spectrum
 in two when a cursor was moved while stopped. Seen on the virtual device
