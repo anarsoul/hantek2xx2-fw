@@ -199,7 +199,7 @@ between its items:
 | `MODEL`, `FW` | The model and the version, as in `*IDN?`. |
 | `CHAN` | The number of oscilloscope channels. |
 | `GEN` | `AWG` if the scope has a signal generator, and after `SYST:AWG:FORC ON`. `PIN` if it has the test signal only: a square wave of which the frequency and the duty cycle can be set. |
-| `DATA` | What the scope sends: `WAVE` is `WAV:FRAM?` with `WAV:POIN` and its three modes, `ENV` is `WAV:ENV?`, `MEAS` is `WAV:MEAS?`. `FRAM` is `WAV:FRAM?` of this firmware. |
+| `DATA` | What the scope sends: `WAVE` is `WAV:FRAM?` with `WAV:POIN` and its three modes, `ENV` is `WAV:ENV?`, `MEAS` is `WAV:MEAS?`, `SPEC` is `WAV:SPEC?`. `FRAM` is `WAV:FRAM?` of this firmware. |
 | `CODES` | ADC codes in a vertical division. |
 | `TIMEBASE` | The fastest and the slowest time base in s/div. The steps between them are 1, 2, 5. |
 | `VDIV` | The values of V/div with a 1X probe. |
@@ -212,7 +212,7 @@ between its items:
 | `TRIGREC` | `FIXED`: the trigger is not at `TRIG:POS` percent of the capture. See `TRIG:POS`. |
 
 The command, `MODEL`, `FW`, `CHAN`, `GEN` and `DATA` follow OpenOSC, and
-so do `WAVE`, `ENV` and `MEAS`. OpenOSC's values for `GEN` are `DAC` and
+so do `WAVE`, `ENV`, `MEAS` and `SPEC`. OpenOSC's values for `GEN` are `DAC` and
 `SERIAL`; `PIN` is the value that zoyi_gui, a program for OpenOSC, knows
 for such an output. `AWG`, `FRAM` and the fields after `DATA` are this
 firmware's own. Ignore the fields and the values that your program does
@@ -323,8 +323,9 @@ to the nearest 1/25 of a division.
 | `WAV:RAW?` | The points as `WAV:DATA?` gives them, but as the ADC gave them: without the gain correction and without the correction of the interleaved sampling. `WAV:PRE?` does not describe these bytes. `WAV:POIN` has no effect on it. For examining the ADC. |
 | `WAV:FRAM?` | All channels that are on, of one capture, as one block. See "Frames" below. |
 | `WAV:ENV? [<buckets>]` | The minimum and the maximum of every part of the whole capture, for an overview. See "Fewer points" below. |
+| `WAV:SPEC?` | The spectrum that the screen shows (`TIM:MODE FFT`), as a block. See "Spectrum" below. |
 | `WAV:SEQ?` | The number of the capture that the scope holds. It counts up with every capture that is read. |
-| `WAV:SNAP` | Have the next query use a capture that is newer than this command. `WAV:SNAP` itself does not wait. The next `WAV:PRE?`, `WAV:DATA?`, `WAV:RAW?`, `WAV:FRAM?`, `WAV:ENV?`, `WAV:SEQ?`, `WAV:MEAS?` or `MEAS:ITEM?` waits for that capture as `WAV:FRAM?` does, see "Frames". While the scope is stopped there is no wait. |
+| `WAV:SNAP` | Have the next query use a capture that is newer than this command. `WAV:SNAP` itself does not wait. The next `WAV:PRE?`, `WAV:DATA?`, `WAV:RAW?`, `WAV:FRAM?`, `WAV:ENV?`, `WAV:SPEC?`, `WAV:SEQ?`, `WAV:MEAS?` or `MEAS:ITEM?` waits for that capture as `WAV:FRAM?` does, see "Frames". While the scope is stopped there is no wait. |
 
 In the preamble, format is always 0, count is 1, and type is 0 if every
 point is one byte. The other types are in "Fewer points". These types are
@@ -468,6 +469,52 @@ The scope knows that a program has the port open by the DTR line, which
 most programs and libraries set when they open the port. With a program
 that does not set it, the keys are not locked, and the first key ends
 the remote mode.
+
+### Spectrum
+
+`WAV:SPEC?` sends the spectrum that the screen shows, with its window
+and with the averaging or max hold, in the format of OpenOSC. The reply
+is a block: `#9`, the number of bytes as 9 digits, the bytes, LF. The
+bytes are a line of text and then 512 numbers:
+
+    <revision>,CHAN<n>,<bins>,<bin width>,<peak>,<volts per count>,<window>,<averaged> LF
+    <512 float32 values>
+
+- `<revision>`: 1, the format of this firmware.
+- `CHAN<n>`: the channel of the spectrum.
+- `<bins>`: 512, the number of values that follow.
+- `<bin width>`: the frequency from one bin to the next in Hz, the
+  sample rate / 1024. Bin `k` is at `k` times it.
+- `<peak>`: the frequency of the highest bin, without bin 0, in Hz,
+  placed between the bins as for `F4` with the cursors; `NAN` if no bin
+  has a level.
+- `<volts per count>`: the voltage of one count at the probe tip, V/div
+  / 25.
+- `<window>`: `RECT`, `HANN` or `FLAT`, as `DISP:FFT:WIND?` answers.
+- `<averaged>`: how many spectra are in the average now, up to the
+  number of `DISP:FFT:AVER`; 1 without averaging; `MAX` for max hold.
+
+The values are float32, little-endian, from bin 0 (0 Hz) up: the
+amplitude, in counts, of the sine at the frequency of the bin that
+gives the level of the bin. This is the peak amplitude and not the RMS.
+Multiply by `<volts per count>` for volts, and divide by the square root
+of 2 for the RMS: 20 log10 of that is the level in dBV that the screen
+shows. A bin without a level is 0. Bin 0 is near 0: the mean of the
+samples is removed before the FFT. The values come from the levels the
+screen draws, which have steps of 0.01 dB.
+
+    #9000002102
+    1,CHAN1,512,1.953125e+02,1.001757e+03,2.0e-03,HANN,16
+    <2048 bytes>
+
+This is the test signal of 1 kHz at 500 us/div and 50 mV/div with a 1X
+probe: 200 kSa/s, so a bin is 195.3 Hz. Seen on a device: bin 5 was
+60.33 counts, -21.38 dBV, and cursor A on the same column of the screen
+showed -21.4 dBV. The reply took 6 ms.
+
+Without the spectrum on the screen the reply is `NAN` and the error is
+`-221`; before the first spectrum, `NAN` and `-230`. While the scope is
+stopped it is the spectrum of the capture that is held.
 
 ## Measurements
 
@@ -728,6 +775,10 @@ fields of `SYST:CAP?`:
   origin. The firmware does not align them, because every capture would
   lose points at its ends: with both channels on it fills the memory.
 - `WAV:SEQ?` does not wait for a capture, except after `WAV:SNAP`.
+- `WAV:SPEC?` averages the levels in dB, as the screen does; OpenOSC
+  averages the power. The noise floor is about 2.5 dB lower than with
+  OpenOSC; the level of a sine is the same. `<averaged>` is `MAX` with
+  max hold, and `<window>` may be `FLAT`, which OpenOSC does not have.
 - `WAV:SOUR`, `WAV:STAR`, `WAV:STOP` and `*ESE` keep their values when a
   program opens the port. OpenOSC sets them anew. Set them at the start, or
   send `WAV:STAR 1` and `WAV:STOP 3072`.
@@ -750,7 +801,10 @@ the channels one after the other through `fpga::WAVEFORM` and gives the
 capture back. The lease ends by itself after 500 ms; the second channel
 is sent only if its `Waveform::sequence` is that of the first. `src/reduce.rs` makes the buckets of `WAV:POIN` and
 `WAV:ENV?` while they are sent, 256 bytes at a time, so these take no RAM
-for the points either. `WAV:MEAS?` and `MEAS:ITEM?` run `measure::measure` over
+for the points either. `WAV:SPEC?` has the task copy the levels of the
+spectrum that is shown into `fpga::WAVEFORM` (`fpga::Remote::Spectrum`),
+and makes each float32 from a level while it is sent, with whole numbers
+only (`fft::amplitude_f32_bits`). `WAV:MEAS?` and `MEAS:ITEM?` run `measure::measure` over
 the points in `fpga::WAVEFORM`, which have the correction; the screen
 has the same function measure every capture as the FPGA gave it.
 

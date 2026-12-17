@@ -478,7 +478,14 @@ Not seen yet:
 - Moving the spectrum with `Up` and `Down`, the level of the top grid
   line in the status bar, and the scan at 100 ms/div and slower.
 - A capture of both channels held while stopped, then `FFT`: nothing is
-  shown until the next run.
+  shown until the next run, and `WAV:SPEC?` answers `-230`.
+- `WAV:SPEC?` (2026-12-16), seen on a 2C72 with the test signal of
+  1 kHz: the header (bin width 195.3 Hz at 200 kSa/s, peak 1001.8 Hz,
+  2 mV a count at 50 mV/div), a level the same as cursor A on the
+  screen (-21.38 dBV against -21.4 dBV), `averaged` 1, counting up to
+  64, and `MAX`, `FLAT`, `-221` in Y-T, and 6 ms a reply; zoyi_gui
+  shows it. Not seen: `-230` after a capture of both channels held
+  while stopped, and `WAV:SNAP` before it.
 
 ## Before the first release
 
@@ -702,33 +709,3 @@ Planned on 2026-12-16. The spectrum of one channel is in the code, see
   the image it leaves is -40 dBc at 500 mV/div. It needs a signal to be
   measured with, such as the test signal, and a place in the record of
   the zero calibration.
-- `WAV:SPEC?` in the format of OpenOSC: a header, then the magnitude of
-  every bin in ADC codes as float32. The FFT is done again from the
-  samples when it is asked for, with the integer square root of
-  re² + im². First with `m as f32` and the block exponent added to the
-  bits (`__aeabi_ui2f`, about 14 instructions with `CLZ` and no loop,
-  about 30 to 35 cycles with the call); never `f32` multiplication,
-  which is a soft-float routine of about 117 instructions. If that is
-  too slow (up to 1024 values a frame and 50 frames a second, about
-  2.4 % of the processor), this, which is exact for m < 2^24 (checked
-  on the host for every such m against `as f32`) and is 12
-  instructions a value in a loop, without a call or a branch:
-
-  ```rust
-  /// m * 2^exp as the bits of an f32; exact for m < 2^24.
-  #[inline(always)]
-  fn small_to_f32_bits(m: u32, exp: i32) -> u32 {
-      if m == 0 {
-          return 0;
-      }
-      let lz = m.leading_zeros(); // 8 or more
-      let norm = (m << lz) >> 8; // the top bit at bit 23
-      // The implicit bit 23 adds 1 to the exponent: 126, not 127.
-      norm.wrapping_add(((126 + 31 + exp) as u32).wrapping_sub(lz) << 23)
-  }
-  ```
-
-  with `debug_assert!(m < 1 << 24)` and the check of every m as a host
-  test. The FFT is of 24 bits, so a magnitude may reach 2^25: shift it
-  below 2^24 first and add the shift to `exp`, or use `as f32`, which
-  rounds.

@@ -24,7 +24,7 @@ use crate::fpga::{self, Coupling, GeneratorSet, RateLimit, Refused, Remote, Slop
 use crate::record::RATES;
 use crate::reduce::{Mode, Reduction};
 use crate::ui;
-use crate::{buzzer, cursors, keys, lcd, measure, timebase, usb};
+use crate::{buzzer, cursors, fft, keys, lcd, measure, timebase, usb};
 
 /// Bytes of a line. A longer one is not executed.
 const LINE: usize = 128;
@@ -161,6 +161,8 @@ enum Cmd {
     Frame,
     /// The least and the greatest samples of a whole capture.
     Envelope,
+    /// The spectrum that is shown.
+    Spectrum,
     Sequence,
     /// Has the next query wait for another capture.
     Snap,
@@ -218,7 +220,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 122] = [
+const COMMANDS: [(&str, Cmd); 123] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -272,6 +274,7 @@ const COMMANDS: [(&str, Cmd); 122] = [
     ("WAVeform:RAW", Cmd::RawData),
     ("WAVeform:FRAMe", Cmd::Frame),
     ("WAVeform:ENVelope", Cmd::Envelope),
+    ("WAVeform:SPECtrum", Cmd::Spectrum),
     ("WAVeform:SEQuence", Cmd::Sequence),
     ("WAVeform:SNAPshot", Cmd::Snap),
     ("WAVeform:MEASure", Cmd::WaveMeasure),
@@ -484,7 +487,7 @@ fn cursor_frequencies(settings: &fpga::Settings) -> [i64; 2] {
 /// top of the grid with it at its place, in hundredths of a dBV.
 fn spectrum_input(settings: &fpga::Settings) -> (fpga::Input, i32) {
     let input = settings.channels[usize::from(!settings.channels[0].on)];
-    (input, crate::fft::top_dbv(input.division_mv()))
+    (input, fft::top_dbv(input.division_mv()))
 }
 
 /// The level of the cursors A and B in the spectrum, in hundredths of a
@@ -1163,6 +1166,63 @@ impl Scpi {
         frame.sequence
     }
 
+    /// Sends the spectrum that `Remote::Spectrum` put into `spectrum`, as
+    /// OpenOSC does: a block with a line of the revision of the format,
+    /// the channel, the number of bins, the frequency of a bin, that of
+    /// the peak or `NAN`, volts to a count, the window and the number of
+    /// spectra averaged (`MAX` for max hold), then the amplitude of each
+    /// bin in counts from 0 Hz on, as float32.
+    async fn send_spectrum(&mut self, spectrum: &fpga::Waveform) {
+        let settings = &spectrum.settings;
+        let channel = usize::from(!settings.channels[0].on);
+        let input = settings.channels[channel];
+        // A frequency of `milli` thousandths of a bin, in nHz: the
+        // sample rate is 10^12 / the period in ps.
+        let per_bin = u128::from(settings.sample_period()) * fft::POINTS as u128;
+        let nano_hz = |milli: u32| (u128::from(milli) * 10u128.pow(18) / per_bin.max(1)) as i64;
+        let mut head: Out<96> = Out::new();
+        let _ = write!(
+            head,
+            "1,CHAN{},{},{},",
+            channel + 1,
+            fft::BINS,
+            Sci(nano_hz(1000), -9)
+        );
+        match fft::peak_of(|k| spectrum.level(k), fft::BINS, settings.fft_window) {
+            Some((milli, _)) => write!(head, "{},", Sci(nano_hz(milli), -9)),
+            None => head.write_str("NAN,"),
+        }
+        .ok();
+        // A count is a 25th of a division.
+        let _ = write!(
+            head,
+            "{},{},",
+            Sci(i64::from(input.division_mv()) * 40, -6),
+            ["RECT", "HANN", "FLAT"][usize::from(settings.fft_window.index())]
+        );
+        let _ = match spectrum.spectra {
+            fft::MAX_HOLD => writeln!(head, "MAX"),
+            n => writeln!(head, "{}", n),
+        };
+        let length = head.len + 4 * fft::BINS;
+        let _ = write!(self.answer(), "#9{:09}", length);
+        self.out.flush().await;
+        head.flush().await;
+        // Made a chunk at a time, while the one before is sent.
+        let mut chunk = [0u8; CHUNK];
+        let per_chunk = CHUNK / 4;
+        for first in (0..fft::BINS).step_by(per_chunk) {
+            for (k, bytes) in (first..fft::BINS).zip(chunk.as_chunks_mut::<4>().0) {
+                let bits = fft::amplitude_f32_bits(spectrum.level(k));
+                *bytes = bits.to_le_bytes();
+            }
+            let n = 4 * per_chunk.min(fft::BINS - first);
+            if !usb::reply_block(&chunk[..n]).await {
+                return;
+            }
+        }
+    }
+
     /// Measures the points of a channel of the capture that is held:
     /// all of them, or those that `WAV:STAR` and `WAV:STOP` choose.
     async fn measure(&self, channel: usize, record: bool) -> Result<Measurement, i16> {
@@ -1217,7 +1277,7 @@ impl Scpi {
                 let (letter, digit) = model(status.serial.as_ref().map_or("0", |s| s.as_str()));
                 let _ = write!(
                     self.answer(),
-                    "MODEL=2{}{}2,FW={},CHAN=2,GEN={},DATA=WAVE;ENV;FRAM;MEAS",
+                    "MODEL=2{}{}2,FW={},CHAN=2,GEN={},DATA=WAVE;ENV;FRAM;MEAS;SPEC",
                     letter,
                     digit,
                     crate::VERSION,
@@ -1553,7 +1613,7 @@ impl Scpi {
                 let window = ["RECTangular", "HANNing", "FLATtop"]
                     .iter()
                     .position(|name| keyword(name, arg).is_some())
-                    .and_then(|n| crate::fft::Window::from_index(n as u8))
+                    .and_then(|n| fft::Window::from_index(n as u8))
                     .ok_or(ILLEGAL_VALUE)?;
                 remote(Remote::FftWindow(window)).await?;
             }
@@ -1569,14 +1629,14 @@ impl Scpi {
                 let n = if keyword("OFF", arg).is_some() {
                     1
                 } else if keyword("MAXimum", arg).is_some() {
-                    crate::fft::MAX_HOLD
+                    fft::MAX_HOLD
                 } else {
                     match arg.parse::<u8>() {
-                        Ok(n) if n != crate::fft::MAX_HOLD => n,
+                        Ok(n) if n != fft::MAX_HOLD => n,
                         _ => return Err(ILLEGAL_VALUE),
                     }
                 };
-                if !crate::fft::AVERAGES.contains(&n) {
+                if !fft::AVERAGES.contains(&n) {
                     return Err(ILLEGAL_VALUE);
                 }
                 remote(Remote::FftAverage(n)).await?;
@@ -1584,7 +1644,7 @@ impl Scpi {
             (Cmd::FftAverage, true) => {
                 let _ = match settings.fft_average {
                     1 => write!(self.answer(), "OFF"),
-                    crate::fft::MAX_HOLD => write!(self.answer(), "MAX"),
+                    fft::MAX_HOLD => write!(self.answer(), "MAX"),
                     n => write!(self.answer(), "{}", n),
                 };
             }
@@ -1827,6 +1887,12 @@ impl Scpi {
                     buckets as usize
                 };
                 self.next_frame(Some(buckets)).await?;
+            }
+            (Cmd::Spectrum, true) => {
+                self.snapped().await?;
+                remote(Remote::Spectrum).await?;
+                let spectrum = fpga::WAVEFORM.lock().await;
+                self.send_spectrum(&spectrum).await;
             }
             (Cmd::Sequence, true) => {
                 self.snapped().await?;

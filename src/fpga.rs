@@ -1385,6 +1385,10 @@ pub enum Remote {
     /// Has the FPGA take one capture without a trigger. Not while
     /// stopped.
     Force,
+    /// Puts the levels of the spectrum that is shown into `WAVEFORM`,
+    /// see `Waveform::spectrum`. Refused if the spectrum is not shown,
+    /// and with `NoData` if there is none yet.
+    Spectrum,
     /// Keeps the capture that is held, so that both its channels can be
     /// taken with `Waveform`, one after the other: no other is read
     /// until this is taken back, or for `LEASE` at the most.
@@ -1461,6 +1465,33 @@ pub struct Waveform {
     /// the last one in the roll, which has no trigger; negative if the
     /// samples before the trigger are not there.
     pub trigger: i32,
+    /// After `Remote::Spectrum`: how many spectra the levels are the
+    /// average of, or `fft::MAX_HOLD` for max hold. 0 after
+    /// `Remote::Waveform` too.
+    pub spectra: u8,
+}
+
+// The levels of a spectrum take the place of the samples.
+const _: () = assert!(DEPTH >= 2 * fft::BINS);
+
+impl Waveform {
+    /// After `Remote::Spectrum`, in place of the samples: the level of
+    /// each bin as `fft::level` gives it, two bytes each. `points` is
+    /// `fft::BINS` and `settings` those the spectrum is of.
+    pub fn spectrum(&self) -> &[u8; 2 * fft::BINS] {
+        // Does not fail: the size is checked above.
+        self.samples.first_chunk().unwrap()
+    }
+
+    fn spectrum_mut(&mut self) -> &mut [u8; 2 * fft::BINS] {
+        self.samples.first_chunk_mut().unwrap()
+    }
+
+    /// The level of bin `k` of `spectrum`.
+    pub fn level(&self, k: usize) -> i16 {
+        let bytes = self.spectrum();
+        i16::from_le_bytes([bytes[2 * k], bytes[2 * k + 1]])
+    }
 }
 
 /// Filled by `Remote::Waveform`, which is refused while it is locked.
@@ -1470,6 +1501,7 @@ pub static WAVEFORM: AsyncMutex<CriticalSectionRawMutex, Waveform> = AsyncMutex:
     settings: Settings::START,
     sequence: 0,
     trigger: 0,
+    spectra: 0,
 });
 
 pub struct Pins {
@@ -2619,6 +2651,7 @@ impl Fpga {
         waveform.points = points;
         waveform.settings = *settings;
         waveform.sequence = sequence;
+        waveform.spectra = 0;
         waveform.trigger = if settings.roll() {
             points as i32
         } else {
@@ -3365,6 +3398,42 @@ impl SpectrumAverage {
     }
 }
 
+impl SpectrumAverage {
+    /// Copies the levels of the spectrum that is shown into `WAVEFORM`
+    /// for the remote control, with the settings they are of; `sequence`
+    /// is that of the capture held. Refused if `settings`, those of now,
+    /// do not show the spectrum, and with `NoData` before the first of
+    /// them: one of other settings is not shown any more.
+    fn to_waveform(&self, settings: &Settings, sequence: u32) -> Result<(), Refused> {
+        if !settings.fft() {
+            return Err(Refused::Conflict);
+        }
+        let count = self.bins.count();
+        if count == 0 || Self::key(settings) != self.of {
+            return Err(Refused::NoData);
+        }
+        let mut waveform = WAVEFORM.try_lock().map_err(|_| Refused::Conflict)?;
+        for (k, bytes) in waveform
+            .spectrum_mut()
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            *bytes = self.bins.level(k).to_le_bytes();
+        }
+        waveform.points = fft::BINS;
+        waveform.settings = self.of;
+        waveform.sequence = sequence;
+        waveform.trigger = 0;
+        waveform.spectra = match self.of.fft_average {
+            fft::MAX_HOLD => fft::MAX_HOLD,
+            _ => count,
+        };
+        Ok(())
+    }
+}
+
 /// The number of spectra averaged after `n`, for the key.
 fn next_average(n: u8) -> u8 {
     let at = fft::AVERAGES.iter().position(|&a| a == n).unwrap_or(0);
@@ -3953,6 +4022,7 @@ pub async fn task(pins: Pins) {
                         Remote::Waveform { channel, raw } => {
                             fpga.waveform(&samples, held.as_ref(), sequence, channel, raw)
                         }
+                        Remote::Spectrum => average.to_waveform(&old, sequence),
                         Remote::Lease(on) => {
                             leased = on.then(Instant::now);
                             Ok(())

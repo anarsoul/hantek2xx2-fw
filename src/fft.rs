@@ -332,6 +332,34 @@ pub fn level(buf: &[u8; BYTES], k: usize) -> i16 {
     get(buf, k) as i16
 }
 
+/// `log2(10) / 2000`, a hundredth of a dB of amplitude in steps of
+/// `log2`, times 2^32: `round(log2(10) / 2000 * 2^32)`.
+const LOG2_PER_CENTI_DB: i64 = 7_133_786;
+
+/// The amplitude in counts that a level after `spectrum` is of,
+/// 10^(level / 2000), as the bits of an f32; those of 0.0 for `SILENT`.
+/// With whole numbers: the exponent is the whole part of the `log2` of
+/// it, and the mantissa 2 to the power of the rest, between two values
+/// of `EXP2`; within 0.003 % of it. A level of 16 bits is never so high
+/// or low that the f32 would not be a normal one: up to 2^55 and down to
+/// 2^-55.
+pub fn amplitude_f32_bits(level: i16) -> u32 {
+    if level == SILENT {
+        return 0;
+    }
+    // `log2` of the amplitude, in 1/65536.
+    let exponent = (i64::from(level) * LOG2_PER_CENTI_DB + (1 << 15)) >> 16;
+    let (whole, rest) = ((exponent >> 16) as i32, (exponent & 0xffff) as u32);
+    // 2^rest in 1/65536, from the hundredths of the exponent in `EXP2`.
+    let hundredths = rest * 100;
+    let k = (hundredths >> 16) as usize;
+    let low = EXP2[k];
+    let high = EXP2.get(k + 1).copied().unwrap_or(2 << 16);
+    let mantissa = low + (((high - low) * (hundredths & 0xffff) + (1 << 15)) >> 16);
+    // A mantissa of 2 carries into the exponent, as it should.
+    (((whole + 127) as u32) << 23) + ((mantissa - (1 << 16)) << 7)
+}
+
 /// 20 log10 of `n`, in hundredths of a dB; `n` is not 0.
 pub fn amplitude_db(n: u64) -> i32 {
     ((i64::from(log2(n)) * 2 * CENTI_DB_PER_LOG2 + (1 << 31)) >> 32) as i32
@@ -649,11 +677,15 @@ impl Average {
 
     /// Puts the average into `buf`, in place of the levels there.
     pub fn show(&self, buf: &mut [u8; BYTES]) {
-        for (bin, &sum) in self.levels.iter().enumerate() {
-            let v = (sum + 128) >> 8;
-            let v = if v <= AVERAGE_FLOOR { SILENT } else { v as i16 };
-            set(buf, bin, i32::from(v));
+        for bin in 0..BINS {
+            set(buf, bin, i32::from(self.level(bin)));
         }
+    }
+
+    /// The level of a bin in the average, as `level` gives it.
+    pub fn level(&self, bin: usize) -> i16 {
+        let v = (self.levels[bin] + 128) >> 8;
+        if v <= AVERAGE_FLOOR { SILENT } else { v as i16 }
     }
 }
 
@@ -665,17 +697,24 @@ impl Average {
 /// already, and 0.17 of a bin and 2.7 dB with the rectangular window.
 /// `None` if all are `SILENT`.
 pub fn peak(buf: &[u8; BYTES], end: usize, window: Window) -> Option<(u32, i32)> {
+    peak_of(|k| level(buf, k), end, window)
+}
+
+/// `peak` of the levels that `level` gives of the bins.
+pub fn peak_of(level: impl Fn(usize) -> i16, end: usize, window: Window) -> Option<(u32, i32)> {
     let end = end.min(BINS);
-    let k = (1..end).max_by_key(|&k| level(buf, k))?;
-    let b = i32::from(level(buf, k));
+    let k = (1..end).max_by_key(|&k| level(k))?;
+    let b = i32::from(level(k));
     if b == i32::from(SILENT) {
         return None;
     }
     let around = |k: usize| {
-        let v = i32::from(level(buf, k));
+        let v = i32::from(level(k));
         (v != i32::from(SILENT)).then_some(v)
     };
-    let (Some(a), Some(c)) = (around(k - 1), around(k + 1).filter(|_| k + 1 < BINS)) else {
+    // `level` is not asked of a bin past the last.
+    let after = if k + 1 < BINS { around(k + 1) } else { None };
+    let (Some(a), Some(c)) = (around(k - 1), after) else {
         return Some((k as u32 * 1000, b));
     };
     let curve = a - 2 * b + c;
@@ -964,6 +1003,17 @@ mod tests {
         let axis = Axis::new(250_000_000_000, false);
         assert_eq!(axis.mhz(COLUMNS), 120_000_000_000);
         assert!(axis.place(COLUMNS) >> 16 <= BINS as u32);
+    }
+
+    #[test]
+    fn amplitudes() {
+        assert_eq!(amplitude_f32_bits(SILENT), 0);
+        assert_eq!(f32::from_bits(amplitude_f32_bits(0)), 1.0);
+        for level in i16::MIN + 1..=i16::MAX {
+            let got = f64::from(f32::from_bits(amplitude_f32_bits(level)));
+            let want = 10f64.powf(f64::from(level) / 2000.0);
+            assert!((got / want - 1.0).abs() < 3e-5, "{level}: {got} {want}");
+        }
     }
 
     #[test]
