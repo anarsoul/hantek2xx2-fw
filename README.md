@@ -284,7 +284,9 @@ repeat it, as on the scope.
 | `Channel`, `Time` | C, T |
 | `Run/Stop` | Space |
 
-The red power key closes the program. So does closing the window.
+The red power key closes the program. So does closing the window. Both save
+the settings, the zero calibration and the signals at the inputs for the
+next start.
 
 Choose the signals at the inputs above the screen: a sine, square or
 triangle wave, noise, a DC voltage, ground, the output of the generator, or
@@ -301,11 +303,23 @@ Options follow `--`:
 | --- | --- |
 | `--ch1 SIGNAL`, `--ch2 SIGNAL` | Set the signal at an input. |
 | `--no-generator` | Simulate a 2C72, which has no signal generator. Without this option it is a 2D72. |
-| `--flash FILE` | Keep the settings and the zero calibration in a file. Without this option every start has the default settings. The settings are saved when the window is closed. |
-| `--headless` | Run without a window. Press Ctrl-C to end the program. The settings are not saved then. |
+| `--flash FILE` | Keep the settings and the zero calibration in this file and not in the usual folder. The signals at the inputs are not saved then. |
+| `--no-flash` | Start with the default settings and signals, and do not save them. |
+| `--headless` | Run without a window. Press Ctrl-C to end the program. Without `--flash`, the program starts with the default settings and saves nothing. With `--flash`, it reads the settings from the file, but saves only the zero calibration. |
 | `--listen ADDRESS` | Set the address and port for the remote control. The default is `127.0.0.1:5025`. |
 | `--quiet` | Do not print the debug output of the firmware. |
 | `--help` | List all options. |
+
+Without `--flash`, the files are in the folder `hantek2xx2-fw` in
+`~/.local/state` on Linux (or in `$XDG_STATE_HOME`), in
+`~/Library/Application Support` on macOS and in `%LOCALAPPDATA%` on
+Windows. The 2D72 and the 2C72 have separate settings. `--ch1` and `--ch2`
+replace the saved signals. To go back to the defaults, delete the folder.
+
+Two windows of the same model use the same files, and the one closed last
+overwrites what the other one saved. Start the second one with `--no-flash`,
+or with `--flash` and a file of its own. It also needs another port: set it
+with `--listen`.
 
 `SIGNAL` is one of these. Frequencies are in Hz and voltages in V:
 

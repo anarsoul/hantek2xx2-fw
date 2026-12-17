@@ -7,13 +7,14 @@
 //! Every task is in one executor here. On the scope USB, the keys and the
 //! power key run above the main one.
 
+pub mod files;
 pub mod fpga;
 pub mod signal;
 #[cfg(feature = "window")]
 mod window;
 
+use std::ffi::OsString;
 use std::net::TcpListener;
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -24,6 +25,7 @@ use crate::{
     VERSION, adc, battery, buzzer, cs7721, dmm, keys, lcd, leds, link, matrix, mcu, power, println,
     scpi, storage, ui, usb,
 };
+use files::Files;
 use signal::Signal;
 
 const USAGE: &str = "Usage: cargo sim -- [OPTIONS]
@@ -48,9 +50,13 @@ Options:
                                          frequency in Hz, peak-to-peak
                                          voltage and offset in V
   --no-generator      a 2C72, which has no signal generator. Default: a 2D72
-  --flash FILE        keep the settings and the zero calibration in FILE.
-                      Default: start with the default settings.
-                      The settings are saved when the window is closed
+  --flash FILE        keep the settings and the zero calibration in FILE,
+                      and do not keep the signals.
+                      Default: all of them are kept in a folder of the
+                      user, and saved when the window is closed. With
+                      --headless nothing is kept
+  --no-flash          start with the default settings and signals, and do
+                      not save them
   --headless          no window
   --quiet             do not print the console output of the firmware
   -h, --help          print this help
@@ -61,7 +67,9 @@ Try it with: tools/scpi.py -p socket://127.0.0.1:5025 '*IDN?'";
 pub struct Options {
     pub listen: String,
     pub generator: bool,
-    pub flash: Option<PathBuf>,
+    pub files: Files,
+    /// The signals of `--ch1` and `--ch2`.
+    signals: [Option<Signal>; 2],
     pub headless: bool,
     pub quiet: bool,
 }
@@ -96,19 +104,49 @@ pub fn set_signal(ch: usize, signal: Signal) {
     CHANGED.store(true, Ordering::Release);
 }
 
+/// Takes the signals of the last run, and over them those of the options.
+fn load_signals(options: &Options) {
+    let mut signals = *SIGNALS.lock().unwrap();
+    if let Some(path) = &options.files.signals {
+        match files::read_signals(path) {
+            Ok(Some(saved)) => signals = saved,
+            Ok(None) => {}
+            Err(e) => eprintln!("{}: {e}. The default signals are used.", path.display()),
+        }
+    }
+    for (ch, signal) in signals.into_iter().enumerate() {
+        set_signal(ch, options.signals[ch].unwrap_or(signal));
+    }
+}
+
+/// Keeps the signals for the next run.
+pub fn save_signals() {
+    if let Some(path) = &options().files.signals
+        && let Err(e) = files::write_signals(path, [signal(0), signal(1)])
+    {
+        eprintln!("{}: {e}", path.display());
+    }
+}
+
 fn take_changed() -> bool {
     CHANGED.swap(false, Ordering::Acquire)
 }
 
-/// The options, or what to print in place of running.
-fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Options, Result<String, String>> {
+/// The options, or what to print in place of running. `variable` is an
+/// environment variable.
+fn parse(
+    mut arguments: impl Iterator<Item = String>,
+    variable: impl Fn(&str) -> Option<OsString>,
+) -> Result<Options, Result<String, String>> {
     let mut options = Options {
         listen: "127.0.0.1:5025".into(),
         generator: true,
-        flash: None,
+        files: Files::default(),
+        signals: [None; 2],
         headless: !cfg!(feature = "window"),
         quiet: false,
     };
+    let mut keep = true;
     while let Some(argument) = arguments.next() {
         let mut value = || {
             arguments
@@ -117,10 +155,11 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Options, Result<
         };
         match argument.as_str() {
             "--listen" => options.listen = value()?,
-            "--ch1" => set_signal(0, value()?.parse().map_err(Err)?),
-            "--ch2" => set_signal(1, value()?.parse().map_err(Err)?),
+            "--ch1" => options.signals[0] = Some(value()?.parse().map_err(Err)?),
+            "--ch2" => options.signals[1] = Some(value()?.parse().map_err(Err)?),
             "--no-generator" => options.generator = false,
-            "--flash" => options.flash = Some(value()?.into()),
+            "--flash" => options.files.flash = Some(value()?.into()),
+            "--no-flash" => keep = false,
             "--headless" => options.headless = true,
             "--quiet" => options.quiet = true,
             "-h" | "--help" => return Err(Ok(USAGE.into())),
@@ -128,11 +167,20 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Options, Result<
             _ => return Err(Err(format!("{argument}: not an option, see --help"))),
         }
     }
+    if !keep && options.files.flash.is_some() {
+        return Err(Err("--flash and --no-flash do not go together".into()));
+    }
+    if keep && options.files.flash.is_none() && !options.headless {
+        match Files::own(options.generator, variable) {
+            Some(files) => options.files = files,
+            None => eprintln!("No folder of the user is known. The settings will not be saved."),
+        }
+    }
     Ok(options)
 }
 
 pub fn main() -> ExitCode {
-    let options = match parse(std::env::args().skip(1)) {
+    let options = match parse(std::env::args().skip(1), |name| std::env::var_os(name)) {
         Ok(options) => options,
         Err(Ok(text)) => {
             // Not the one of the firmware, which looks at the options.
@@ -145,6 +193,7 @@ pub fn main() -> ExitCode {
         }
     };
     let options = OPTIONS.get_or_init(|| options);
+    load_signals(options);
     let listener = match TcpListener::bind(&options.listen) {
         Ok(listener) => listener,
         Err(e) => {
@@ -205,4 +254,40 @@ async fn start(spawner: Spawner) {
     spawner.spawn(crate::fpga::task(link::Pins, leds::Leds).unwrap());
     spawner.spawn(dmm::task(cs7721::Pins).unwrap());
     ui::run(lcd, mcu).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(arguments: &[&str]) -> Result<Files, String> {
+        let home = std::env::temp_dir().into_os_string();
+        parse(arguments.iter().map(|a| a.to_string()), |_| {
+            Some(home.clone())
+        })
+        .map(|options| options.files)
+        .map_err(|e| e.unwrap_err())
+    }
+
+    #[test]
+    fn what_is_kept() {
+        let given = Files {
+            flash: Some("a.bin".into()),
+            signals: None,
+        };
+        assert_eq!(files(&["--flash", "a.bin"]).unwrap(), given);
+        assert_eq!(files(&["--headless", "--flash", "a.bin"]).unwrap(), given);
+        assert_eq!(files(&["--headless"]).unwrap(), Files::default());
+        assert_eq!(files(&["--no-flash"]).unwrap(), Files::default());
+        assert!(files(&["--no-flash", "--flash", "a.bin"]).is_err());
+    }
+
+    #[test]
+    #[cfg(feature = "window")]
+    fn each_model_has_its_files() {
+        let own = files(&[]).unwrap();
+        assert!(own.flash.is_some() && own.signals.is_some());
+        let other = files(&["--no-generator"]).unwrap();
+        assert!(own.flash != other.flash && own.signals != other.signals);
+    }
 }

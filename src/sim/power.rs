@@ -35,11 +35,13 @@ pub fn off() -> ! {
     }
 }
 
-/// As on the scope: the settings are saved first.
+/// As on the scope: the settings are saved first. Here the signals at the
+/// inputs too.
 #[embassy_executor::task]
 pub async fn off_task() {
     PRESSED.wait().await;
     println!("power key, power off");
     storage::save_settings();
+    crate::sim::save_signals();
     off();
 }

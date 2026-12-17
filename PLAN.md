@@ -848,7 +848,9 @@ Steps, each one commit, the firmware's steps tried on a device:
    in it: a frame the FPGA does not hear (1 in 214), an FPGA that does
    not answer.
 3. Done: the window (`src/sim/window.rs`). Tried under X11 only, not
-   under Wayland, Windows or macOS.
+   under Wayland, Windows or macOS. The same goes for the folders of the
+   saved settings on Windows and macOS (`src/sim/files.rs`), which are
+   from the documentation of these systems.
 4. In hantek2xx2-gui, once the GUI was seen working with the virtual
    device: take out its own simulation, `hantek2xx2_sim`, `--virtual`
    and `hantek2xx2_lib/src/scpi/virtual_scope.rs`, and point its README
