@@ -306,14 +306,13 @@ battery was used a little and the charger connected again. Not seen:
 - The icon on processors other than kind 3, which has steps of its own:
   3.4, 3.6, 3.75 and 3.9 V, red below 3.3 V (`STOCK_STEPS`).
 - The corrected reading of kind 3 (`battery_mv`): the line is from the
-  points of one device at full backlight. Seen on full cells: 4.104 V on
-  battery against 4.10 V by a multimeter, 4.128 V on USB, four segments;
-  with the scope running within 0.01 V down to 3.89 V. With the
-  multimeter on the screen it reads 0.08 V high (`docs/power.md`): the
-  drop depends on the load. To do: measure at the lowest backlight, with
-  the scope and with the multimeter, and correct by what the device is
-  doing. Not seen: lower voltages and the power off at 3.3 V, below the
-  3.36 V where the stock threshold turned it off.
+  points of one device. Seen on that device with the scope running:
+  within 0.01 V of a multimeter from 4.10 V down to 3.36 V, and the power
+  off at 3.3 V; with the multimeter on the screen 0.08 V high at six
+  voltages (`docs/power.md`). Not seen: the 0.08 V taken off with the
+  multimeter (`METER_LESS_DROP_MV`), the power off at 3.35 V, and the
+  scope stopped by `Run/Stop` or the generator's screen, taken as the
+  scope running and not measured.
 - The first reading after a start dropped, and a reading the screen did
   not take sent again.
 - Without a battery the charger's status toggles, so the plus is
@@ -696,8 +695,8 @@ before its samples are there, which is to leave the screen empty.
   (`71428571.43`) instead is not decided.
 - Worth doing, not needed: the auto power off and the backlight timer
   of the stock firmware; an empty battery seen once at the stock
-  threshold of 3.1 V (`docs/power.md`); kind 3 now turns off at 3.3 V
-  on the corrected reading, not seen.
+  threshold of 3.1 V (`docs/power.md`); kind 3 turned off at 3.3 V on the
+  corrected reading, seen; now 3.35 V, not seen.
 
 ## Found in the review of 2026-12-15
 

@@ -243,8 +243,49 @@ the scope, the formula fell by 0.109 V and the cells by 0.02 V. So the
 drop between the cells and the divider is nearly all the current of the
 scope part (G: the FPGA, the ADC and their supplies), and the line is
 right only with the scope running: with the multimeter it reads about
-0.08 V high, and turns the device off at about 3.22 V on the cells.
-Not measured: a lower backlight.
+0.08 V high.
+
+The same device on the same afternoon, down to the power off, the
+reading by the line read in the settings list and the multimeter on the
+cells at the same time, the scope and the multimeter a minute apart:
+
+| Screen | Backlight | Formula | Reading | Multimeter | Reading off by |
+|---|---|---|---|---|---|
+| Scope, CH1 | brightest | 3.545 V | 3.680 V | 3.69 V | -0.01 V |
+| Scope, CH1 | lowest | 3.524 V | 3.660 V (no change printed) | 3.68 V | 0.02 V at most |
+| Multimeter | lowest | 3.604 V | 3.737 V | 3.66 V | +0.077 V |
+| Scope, CH1 | brightest | 3.426 V | 3.567 V | 3.57 V | -0.003 V |
+| Multimeter | brightest | 3.521 V | 3.657 V | 3.58 V | +0.077 V |
+| Scope, CH1 | brightest | 3.300 V | 3.447 V | 3.43 V | +0.005 V (G: the cells fell 7 minutes after the reading) |
+| Multimeter | brightest | 3.372 V | 3.516 V | 3.44 V | +0.076 V |
+| Scope, CH1 | brightest | 3.253 V | 3.402 V | 3.40 V | +0.002 V |
+| Multimeter | brightest | 3.346 V | 3.491 V | 3.41 V | +0.081 V |
+| Scope, CH1 | brightest | 3.225 V | 3.376 V | 3.36 V | about +0.01 V |
+| Multimeter | brightest | 3.303 V | 3.450 V | 3.37 V | +0.080 V |
+
+So the backlight hardly changes the drop (less than the 20 mV a reading
+has to move to be printed), and with the multimeter on the screen it is
+0.08 V less at every voltage, within 4 mV of the six points. This
+firmware takes the 0.08 V off with the multimeter on the screen
+(`METER_LESS_DROP_MV` in `src/battery.rs`). Not measured: the scope
+stopped by `Run/Stop`, and the screen of the generator; they are taken
+as the scope running. With the multimeter `ref` went back to about 1055
+at every voltage, while with the scope it rose from 1061 at 3.68 V to
+1168 at 3.38 V: the 3.3 V supply is out of regulation with the scope's
+current only (G). Taking it as 3.3 V at `ref = 1059`, the supply was
+about 3.17 V at 3.57 V on the cells, 3.06 V at 3.45 V and 2.93 V at the
+power off; the backlight was seen to dim at the end. The offset of CH1
+in the captures (75..79) did not move with it.
+
+The end of that discharge, the scope running at the brightest backlight
+(minutes in the multimeter left out): 3.402 V at 15:04, 3.376 V at
+15:17, then 3.355, 3.334 and 3.312 V two minutes apart, and the power
+off at 15:26 below 3.3 V. Below about 3.38 V the cells fall fast, so a
+lower threshold gains little: 3.35 V would have come about 4 minutes
+before 3.3 V, 3.40 V about 12. This firmware turns kind 3 off below
+3.35 V (`CORRECTED_EMPTY_MV`). The battery icon was red from 3.42 V,
+about 29 minutes before the power off at 3.3 V, and lost its last
+segment at 3.45 V, about 40 minutes before.
 
 The other kinds keep the stock firmware's reading (0.103 V off on battery)
 and its threshold of 3.1 V: nothing was compared on them.
@@ -266,8 +307,8 @@ The steps of the battery icon on kind 3 (`CORRECTED_STEPS` in
 time, the last one out at 3.45 V, red below 3.42 V. With the steps the icon had before (3.4,
 3.6, 3.75, 3.9 V on the stock reading) it never had four segments on
 battery, had none from half the time on, and was red with a third of it
-left. A device of kind 3 turns off below 3.3 V by the line, later than at
-the 3.36 V of the stock threshold: how much later was not measured.
+left. A device of kind 3 turns off below 3.35 V by the line, about the
+3.36 V of the stock threshold; see the end of the discharge above.
 The other kinds keep those earlier steps (`STOCK_STEPS`), red below
 3.3 V, as their reading is still the stock one: the steps of kind 3 on
 it would make the icon red 0.3 V above their power off.

@@ -3894,10 +3894,12 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                         state = State::Stopped;
                     }
                     leds.set(true);
+                    crate::battery::set_meter(true);
                     println!("scope: stopped for the multimeter");
                 }
                 Command::Suspend(false) if standby.meter => {
                     standby.meter = false;
+                    crate::battery::set_meter(false);
                     if standby.awg {
                         // The screen of the generator was asked for
                         // meanwhile.

@@ -4,6 +4,8 @@
 //! the internal reference, so that the supply of the processor drops out
 //! of the result.
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use embassy_time::{Duration, Ticker, Timer};
 
 use crate::adc::{self, AVERAGE, Adc};
@@ -28,8 +30,26 @@ const PRINT_STEP_MV: u32 = 20;
 /// on the cells of a device of kind 3.
 const STOCK_EMPTY_MV: u32 = 3100;
 /// Where a device of kind 3 turns off, by the corrected voltage of its
-/// cells. Below the 3.36 V where the stock threshold was seen.
-const CORRECTED_EMPTY_MV: u32 = 3300;
+/// cells. Seen on a device: below about 3.38 V the cells fall some 20 mV
+/// in 2 minutes with the scope running, and the supply of the board with
+/// them (the backlight dims); 3.3 V came 4 minutes after 3.35 V.
+const CORRECTED_EMPTY_MV: u32 = 3350;
+
+/// How much less the drop between the cells and the divider is while the
+/// scope stands still for the multimeter, on kind 3. Seen on a device at
+/// six voltages from 3.97 V to 3.37 V, within 4 mV, and the same at the
+/// brightest and the lowest backlight ("Charging" in `docs/power.md`).
+const METER_LESS_DROP_MV: u32 = 80;
+
+/// Set while the scope stands still for the multimeter: `fpga::task`.
+static METER: AtomicBool = AtomicBool::new(false);
+
+/// Tells the battery whether the scope stands still for the multimeter,
+/// which draws less current through what lies between the cells and
+/// the divider.
+pub fn set_meter(on: bool) {
+    METER.store(on, Ordering::Relaxed);
+}
 /// Readings below `empty_mv` in a row before the device turns off. The
 /// stock firmware counts 5 as well, but passes of its main loop, and
 /// not in a row: its count is cleared only by external power.
@@ -62,13 +82,23 @@ fn formula_mv(battery: u32, reference: u32, kind: Kind) -> u32 {
 /// `docs/power.md`). On battery the formula reads 0.11..0.15 V low, less
 /// so at a higher voltage; a line through the seven points is within
 /// 7 mV of each, from 3.38 V to 4.11 V, with the backlight at its
-/// brightest and the scope capturing. While charging it reads 0.05..0.06 V
-/// high, at the end of a charge 0.03 V high.
+/// brightest and the scope capturing; seen within 0.01 V of a multimeter
+/// down to 3.40 V later, and some 0.015 V high at 3.36 V. The backlight
+/// hardly matters; the scope does: with the multimeter on the screen
+/// `METER_LESS_DROP_MV` less. While charging it reads 0.05..0.06 V high,
+/// at the end of a charge 0.03 V high.
 ///
 /// Other kinds: as the stock firmware, 0.103 V off on battery power.
-fn battery_mv(formula: u32, external: bool, charging: bool, kind: Kind) -> u32 {
+fn battery_mv(formula: u32, external: bool, charging: bool, meter: bool, kind: Kind) -> u32 {
     match (kind, external) {
-        (Kind::NoJep106, false) => formula * 952 / 1000 + 306,
+        (Kind::NoJep106, false) => {
+            let mv = formula * 952 / 1000 + 306;
+            if meter {
+                mv.saturating_sub(METER_LESS_DROP_MV)
+            } else {
+                mv
+            }
+        }
         (Kind::NoJep106, true) if charging => formula.saturating_sub(50),
         (Kind::NoJep106, true) => formula.saturating_sub(30),
         (_, false) => formula.saturating_sub(STOCK_DROP_MV),
@@ -117,7 +147,8 @@ pub async fn task(pins: adc::Pins, kind: Kind) {
         let on_external = usb::external_power();
         let is_charging = adc.charging();
         let formula = formula_mv(raw_battery, raw_reference, kind);
-        let mv = battery_mv(formula, on_external, is_charging, kind);
+        let meter = METER.load(Ordering::Relaxed);
+        let mv = battery_mv(formula, on_external, is_charging, meter, kind);
 
         // Printed when it changes: a reading is a few mV off the one
         // before it with nothing going on.
@@ -133,8 +164,8 @@ pub async fn task(pins: adc::Pins, kind: Kind) {
         if changed {
             printed = Some(state);
             println!(
-                "battery = {} mV, formula = {} mV, adc = {}, ref = {}, external = {}, charging = {}",
-                mv, formula, raw_battery, raw_reference, state.1 as u8, state.2 as u8,
+                "battery = {} mV, formula = {} mV, adc = {}, ref = {}, external = {}, charging = {}, meter = {}",
+                mv, formula, raw_battery, raw_reference, state.1 as u8, state.2 as u8, meter as u8,
             );
         }
         // The screen can do without a reading if it is busy; it gets the
