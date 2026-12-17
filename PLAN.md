@@ -398,16 +398,23 @@ The spectrum (`TIM:MODE FFT`, `F1` after `Time`). Seen on a device
 3 MHz): it is drawn at 200 ns/div, 5 us/div, 50 us/div and 1 ms/div,
 with the peak and the status bar; at the slow time bases the stream
 is folded into a flat floor, since the FPGA leaves samples out
-("Register 0f and `c8 07`" in `docs/fpga.md`). Not seen yet:
+("Register 0f and `c8 07`" in `docs/fpga.md`). With the test signal
+of 1 kHz (10X probe, 500 mV/div, 1 ms/div; the capture had 0 V to
+1.94 V and a duty cycle of 50.0 %, so -1.18 dBV for the fundamental of
+a perfect square wave): the peak box said 1.002 kHz and -1.3 dBV, and
+the tops of the columns at 1, 3 and 5 kHz on the screen were at
+-1.6, -11.2 and -15.2 dBV, where a DFT of 1024 samples of the same
+capture in f64 on the computer gave -1.64, -11.27 and -15.47 dBV in
+the bins nearest to them: within a pixel, 0.4 dB. Not seen yet:
 
-- The test signal of 1 kHz, a square wave of 0 V to 2 V, should show its
-  fundamental at -0.9 dBV, the third harmonic 9.5 dB below and the fifth
-  14 dB below, and the peak box 1 kHz and -0.9 dBV.
-- How long a spectrum takes: the console line of once a second says it.
-  Seen on a device: 20 ms in all, where the disassembly said about 6 ms
-  for the FFT; the columns then took a division of 64 bits each, which
-  the processor does in software, and now take shifts. To see again,
-  with the FFT and the columns apart.
+- How long a spectrum takes. Seen on a device: 20 ms in all at first,
+  when the columns took divisions of 64 bits, which the processor does
+  in software; with shifts in their place 12.2 to 12.9 ms, of which the
+  FFT is 10.6 to 11.2 ms (at 200 ns/div and at 1 ms/div), against about
+  6 ms by the disassembly. Ten a second are 12 % of the processor. To
+  make it faster if needed: the largest value of a stage found in the
+  butterflies of the stage before and not in a pass of its own, loads of
+  the 24-bit values by halfword and byte, radix 4.
 - The stack: `tools/stack.py` with the spectrum on, for `least` in
   `tools/size.sh`.
 - At 100 kHz and 1 MHz with a fast time base: the image that the gain
