@@ -126,12 +126,24 @@ made for the stock firmware.
 
 Taken on a 2D42 with `tools/scpi.py --screen`, the generator's output connected to CH1.
 
-| | |
-|---|---|
-| ![The oscilloscope](screenshots/scope.png) | ![The settings list](screenshots/settings.png) |
-| The oscilloscope: a 1 MHz square wave from the generator on CH1, the 20 MHz bandwidth limit, persistence of 1 s, Vpp and frequency | The settings list (`Menu`) |
-| ![The multimeter](screenshots/multimeter.png) | ![The generator screen](screenshots/generator.png) |
-| The multimeter (`DMM`): DC voltage | The generator screen (`AWG`): a 1 kHz sine |
+<table>
+  <tr>
+    <td width="50%"><img src="screenshots/scope.png" alt="The oscilloscope" width="320"></td>
+    <td width="50%"><img src="screenshots/settings.png" alt="The settings list" width="320"></td>
+  </tr>
+  <tr>
+    <td width="50%">The oscilloscope: a 1 MHz square wave from the generator on CH1, the 20 MHz bandwidth limit, persistence of 1 s, Vpp and frequency</td>
+    <td width="50%">The settings list (<code>Menu</code>)</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="screenshots/multimeter.png" alt="The multimeter" width="320"></td>
+    <td width="50%"><img src="screenshots/generator.png" alt="The generator screen" width="320"></td>
+  </tr>
+  <tr>
+    <td width="50%">The multimeter (<code>DMM</code>): DC voltage</td>
+    <td width="50%">The generator screen (<code>AWG</code>): a 1 kHz sine</td>
+  </tr>
+</table>
 
 ## Building
 
