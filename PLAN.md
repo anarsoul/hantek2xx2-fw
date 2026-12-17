@@ -446,7 +446,13 @@ pixel. `OFF`, `4`, `16` and `64` by the key and by SCPI, others -224,
 and the setting kept over a power off. A spectrum took 13.4 to 13.6 ms
 in all, 0.5 ms more than without the average. The stack: 6652 bytes,
 for which `least` in `tools/size.sh` is raised; `tools/stack.py`
-after a power on, 6392.
+after a power on, 6392. `F4` of the cursors after `CURS:XA 0`, on a
+stopped capture: before, 5 times in 12 on another peak than the
+highest (4.64 to 19.2 kHz), where a peak of the noise in column 1 was
+next to cursor A in column 0 and taken for the one it was on; since
+`F4` goes on from a peak only where it put A itself, 12 times in 12
+on 1 kHz. Pressed again it went to 3, 5, 7, 9, 11 and 13 kHz, stopped
+and running, and after `Right` moved A it went to 1 kHz again.
 Not seen yet:
 
 - How long a spectrum takes. Seen on a device: 20 ms in all at first,
@@ -463,11 +469,6 @@ Not seen yet:
   line in the status bar, and the scan at 100 ms/div and slower.
 - A capture of both channels held while stopped, then `FFT`: nothing is
   shown until the next run.
-- `F4` of the cursors after `CURS:XA 0`, sent over SCPI, once in
-  about four put A on the second highest peak (2.960 kHz) or on a low
-  one (17.60 kHz at -66.9 dBV) and not on the highest, with and without
-  the average, a pause of 0.3 s between them or not. Not looked into:
-  where `next_peak` starts from then.
 
 ## Before the first release
 

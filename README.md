@@ -61,7 +61,8 @@ Oscilloscope:
   cursors, the level cursors or both. The box at the top right shows
   the frequency of each frequency cursor and the level of the spectrum
   there, and the difference between them. `F4` moves cursor A to the
-  highest peak, and pressed again, to the next lower peak.
+  highest peak, and pressed again, to the next lower peak. After cursor
+  A was moved in another way, `F4` starts again at the highest peak.
 - Edge trigger on either channel, rising or falling, with auto, normal
   and single sweep. `F4` forces a capture.
 - `Auto` finds V/div, the vertical position, the time base and the

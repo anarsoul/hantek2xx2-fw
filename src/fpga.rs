@@ -436,8 +436,12 @@ pub fn spectrum_level(column: usize) -> Option<i32> {
 /// it. Columns narrower than a bin have the level of the same bin, and
 /// so make such runs. The highest peak, or if `after` is in or next to
 /// one, the next lower one after it, and the highest again after the
-/// lowest. Column 0, which has the DC, is in none.
-pub fn next_peak(after: usize) -> Option<(usize, usize)> {
+/// lowest; next to, since the peak of the last capture may be a column
+/// off. `after` is only the column of a peak that this found before:
+/// any other column may be next to a peak of the noise, whose next
+/// lower one is a peak of the noise too. Column 0, which has the DC, is
+/// in none.
+pub fn next_peak(after: Option<usize>) -> Option<(usize, usize)> {
     SCREEN.lock(|s| {
         let picture = &s.borrow().picture;
         let level = |c: usize| picture.level(c);
@@ -465,7 +469,7 @@ pub fn next_peak(after: usize) -> Option<(usize, usize)> {
                         if highest.is_none_or(|h| order(peak) < order(h)) {
                             highest = Some(peak);
                         }
-                        if c <= after + 1 && after <= last + 1 {
+                        if after.is_some_and(|a| c <= a + 1 && a <= last + 1) {
                             now = Some(peak);
                         }
                     } else if let Some(now) = now

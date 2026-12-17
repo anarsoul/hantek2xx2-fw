@@ -867,6 +867,10 @@ struct View {
     channel: usize,
     /// What the cursors of the frequency read in the spectrum.
     markers: Markers,
+    /// Where `F4` put cursor A on a peak of the spectrum. While it is
+    /// still there, `F4` goes on to the next lower peak; once it was
+    /// moved otherwise, to the highest.
+    peak_cursor: Option<i16>,
 }
 
 impl View {
@@ -1488,6 +1492,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         measure_set: saved.map_or(0, |s| s.measure),
         channel,
         markers: Markers::NONE,
+        peak_cursor: None,
     };
     CURSORS.lock(|c| c.set(view.cursors));
     let mut bars = Bars::new(&mut lcd);
@@ -2069,8 +2074,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     // With the spectrum, cursor A on the highest peak, and
                     // again on the next lower one.
                     "F4" if was == Focus::Measure && settings.fft() => {
-                        let a = (view.cursors.x[0] - cursors::X_MIN) as usize;
-                        if let Some((first, last)) = fpga::next_peak(a) {
+                        let a = view.cursors.x[0];
+                        let after =
+                            (view.peak_cursor == Some(a)).then_some((a - cursors::X_MIN) as usize);
+                        if let Some((first, last)) = fpga::next_peak(after) {
                             // The column of the peak between the bins if
                             // it is in the run, the middle if not.
                             let axis = settings.axis();
@@ -2082,6 +2089,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                                 .unwrap_or((first + last) / 2);
                             let cursors = &mut view.cursors;
                             cursors.x[0] = column as i16 + cursors::X_MIN;
+                            view.peak_cursor = Some(cursors.x[0]);
                             cursors.mode = match cursors.mode {
                                 cursors::Mode::Off | cursors::Mode::Time => cursors::Mode::Time,
                                 _ => cursors::Mode::Both,
