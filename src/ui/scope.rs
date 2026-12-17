@@ -1,6 +1,9 @@
 //! The picture of the scope: the grid, the traces and the marks around
 //! them, drawn strip by strip.
 
+use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use embassy_futures::yield_now;
 use embassy_time::{Duration, Instant};
 use embedded_graphics::pixelcolor::Rgb565;
@@ -535,6 +538,37 @@ pub const PERSISTENCE: [(&str, Option<Option<Duration>>); 4] = [
 /// byte for the top row.
 const ROW_BYTES: usize = AREA_HEIGHT as usize / 8;
 
+type Rows = [[u8; ROW_BYTES]; fpga::COLUMNS];
+
+/// The rows of `Afterglow`, here and not in it: the value of `Scope::new`
+/// is moved into the future of `ui::run`, and at `opt-level = "z"` the
+/// compiler made it on the stack first, 7.5 KB more of the stack than
+/// there is. All zero, so in `.bss`; given out once.
+struct AfterglowRows {
+    taken: AtomicBool,
+    rows: UnsafeCell<Rows>,
+}
+
+// The rows are given out only once, by `take_afterglow_rows`.
+unsafe impl Sync for AfterglowRows {}
+
+static AFTERGLOW_ROWS: AfterglowRows = AfterglowRows {
+    taken: AtomicBool::new(false),
+    rows: UnsafeCell::new([[0; ROW_BYTES]; fpga::COLUMNS]),
+};
+
+/// `AFTERGLOW_ROWS`; panics the second time: there is one `Scope`.
+fn take_afterglow_rows() -> &'static mut Rows {
+    let rows = &AFTERGLOW_ROWS;
+    assert!(
+        !rows.taken.swap(true, Ordering::Relaxed),
+        "the afterglow rows were taken"
+    );
+    // SAFETY: only once, by the check above, so the reference is the
+    // only one.
+    unsafe { &mut *rows.rows.get() }
+}
+
 /// The points where a trace was, of the channel the keys act on: one
 /// channel only, 7500 bytes, since the RAM has 17 KB left for this and
 /// for the stack. A bit and not a count: every point that was hit is as
@@ -543,7 +577,7 @@ const ROW_BYTES: usize = AREA_HEIGHT as usize / 8;
 struct Afterglow {
     /// Which of `PERSISTENCE`.
     mode: u8,
-    rows: [[u8; ROW_BYTES]; fpga::COLUMNS],
+    rows: &'static mut Rows,
     /// When the first trace got in, if one did.
     since: Option<Instant>,
     /// What the traces in it were taken with.
@@ -551,10 +585,11 @@ struct Afterglow {
 }
 
 impl Afterglow {
-    const fn new() -> Self {
+    /// Once only: it takes `AFTERGLOW_ROWS`.
+    fn new() -> Self {
         Self {
             mode: 0,
-            rows: [[0; ROW_BYTES]; fpga::COLUMNS],
+            rows: take_afterglow_rows(),
             since: None,
             of: None,
         }
@@ -648,7 +683,8 @@ pub struct Scope {
 }
 
 impl Scope {
-    pub const fn new() -> Self {
+    /// Once only: there is one screen, and the afterglow is taken.
+    pub fn new() -> Self {
         Self {
             strips: strip::Pair::new(),
             shown: fpga::Picture::new(),

@@ -1,7 +1,8 @@
 #!/bin/sh
 # Prints the sizes of the sections of the firmware and what is left of
 # the RAM for the stack, as a table in Markdown: the workflow puts it
-# into the summary of the run. Ends with 1 if the stack is too small.
+# into the summary of the run. Ends with 1 if the stack is too small or
+# if one function has too large a stack frame.
 #
 # Usage: tools/size.sh [ELF]
 set -eu
@@ -17,8 +18,9 @@ flash=286720
 # zero calibration (tools/stack.py): 6500 bytes, on 2026-12-15, with
 # the interrupts on while `to_trace` runs; 6572 on 2026-12-16 after the
 # cursors and the logarithmic scale of the spectrum; 6652 on 2026-12-16
-# after the window and the average of the spectrum, with the cursors.
-least=7676
+# after the window and the average of the spectrum, with the cursors;
+# 6716 on 2026-12-17 after the rows of the afterglow left `Scope`.
+least=7740
 
 arm-none-eabi-size -A "$elf" | awk -v ram=$ram -v flash=$flash -v least=$least '
     $1 ~ /^\.(vector_table|text|rodata|data|bss|uninit)$/ { size[$1] = $2 }
@@ -39,6 +41,52 @@ arm-none-eabi-size -A "$elf" | awk -v ram=$ram -v flash=$flash -v least=$least '
         print "| Left for the stack, of " ram " of RAM | " stack " |"
         if (stack < least) {
             print "The stack is too small: " stack " bytes, " least " are needed." > "/dev/stderr"
+            exit 1
+        }
+    }'
+
+# The largest stack frame of one function, which the prologue makes
+# room for with `sub sp`. The deepest use above is of the build that ran
+# on the device; a frame that grows that much with another compiler or
+# opt-level is not seen there. With `opt-level = "z"` the frame of
+# `ui::run` was 17 KB, as `Scope::new` was made on the stack before it
+# was moved into the future: more than there is, and it overwrote the
+# tasks in .bss. The largest are about 3 KB.
+frame=4096
+
+arm-none-eabi-objdump -d -C --no-show-raw-insn "$elf" | awk -F '\t' -v frame=$frame '
+    function number(s) {
+        sub(/^#/, "", s)
+        return s + 0
+    }
+    /^[0-9a-f]+ <.*>:$/ {
+        name = substr($0, index($0, "<") + 1)
+        sub(/>:$/, "", name)
+        n = 0
+        size = 0
+        delete reg
+        next
+    }
+    # The prologue: the first instructions of a function.
+    ++n > 16 { next }
+    $2 ~ /^(movw|mov\.w|mov)$/ && $3 ~ /^[a-z0-9]+, #[0-9]+/ {
+        split($3, op, ", ")
+        reg[op[1]] = number(op[2])
+    }
+    $2 ~ /^(sub|subw|sub\.w)$/ && $3 ~ /^sp, / {
+        k = split($3, op, ", ")
+        last = op[k]
+        sub(/[ \t].*/, "", last)
+        size += last ~ /^#/ ? number(last) : reg[last]
+        if (size > largest) {
+            largest = size
+            largest_name = name
+        }
+    }
+    END {
+        print "| Largest stack frame, of at most " frame " | " largest " |"
+        if (largest > frame) {
+            print "A stack frame is too large: " largest " bytes, in " largest_name "." > "/dev/stderr"
             exit 1
         }
     }'
