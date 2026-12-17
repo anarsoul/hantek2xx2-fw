@@ -468,16 +468,7 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
             let rate = timebase::rate(settings.sample_period());
             let rate = Label::of(format_args!("{}", rate));
             [
-                cell(
-                    "Mode",
-                    match (settings.roll, settings.xy) {
-                        (_, true) => "X-Y",
-                        (true, _) => "Roll",
-                        _ => "Y-T",
-                    },
-                    TEXT,
-                    Some(Command::Mode),
-                ),
+                cell("Mode", settings.view.name(), TEXT, Some(Command::Mode)),
                 None,
                 None,
                 Some((
@@ -543,8 +534,8 @@ const MEASURE_NAMES: [&str; MEASURE_SETS as usize] = [
 /// a time from.
 fn cursors_shown(cursors: &Cursors, settings: &fpga::Settings) -> (bool, bool) {
     (
-        cursors.mode.time() && !settings.roll && !settings.xy,
-        cursors.mode.voltage() && !settings.xy,
+        cursors.mode.time() && !settings.roll() && !settings.xy(),
+        cursors.mode.voltage() && !settings.xy(),
     )
 }
 

@@ -50,9 +50,9 @@ impl Marks {
         Self {
             zero: settings.channels.map(|c| c.on.then_some(c.position)),
             front,
-            trigger: (!settings.roll && !settings.xy)
+            trigger: (!settings.roll() && !settings.xy())
                 .then_some((settings.trigger.level, settings.position)),
-            xy: settings.xy,
+            xy: settings.xy(),
         }
     }
 
@@ -533,8 +533,8 @@ impl Afterglow {
         PERSISTENCE[usize::from(self.mode) % PERSISTENCE.len()]
             .1
             .is_some()
-            && !settings.xy
-            && !settings.roll
+            && !settings.xy()
+            && !settings.roll()
     }
 
     /// Before a redraw: empties it if its time is over or if the traces
@@ -698,15 +698,15 @@ impl Scope {
         // Traces where a figure is to be drawn, or the other way round,
         // after the mode was changed and before a capture came: nothing
         // of it can be drawn.
-        if new.is_figure() != settings.xy {
-            new.clear(settings.xy);
+        if new.is_figure() != settings.xy() {
+            new.clear(settings.xy());
         }
         let marks = Marks::of(settings, front);
         // The figure is in any strip: all of them if it is another, and
         // so if the traces come after a figure.
         let figure_changed =
-            new.is_figure() != self.shown.is_figure() || (settings.xy && new != self.shown);
-        if settings.xy {
+            new.is_figure() != self.shown.is_figure() || (settings.xy() && new != self.shown);
+        if settings.xy() {
             self.shown = new;
         } else if self.shown.is_figure() {
             // All strips are drawn then, and have its columns anew.
@@ -759,12 +759,17 @@ impl Scope {
                 .iter()
                 .flatten()
                 .any(|&(left, width, ..)| x < left + width && x + strip::WIDTH > left);
-            if (same || settings.xy) && !all && !of_box && !of_message && !of_cursor && !of_readout
+            if (same || settings.xy())
+                && !all
+                && !of_box
+                && !of_message
+                && !of_cursor
+                && !of_readout
             {
                 continue;
             }
             let start = Instant::now();
-            if !settings.xy {
+            if !settings.xy() {
                 for ch in 0..2 {
                     self.shown.trace_mut(ch)[columns.clone()]
                         .copy_from_slice(&new.trace(ch)[columns.clone()]);
@@ -773,7 +778,7 @@ impl Scope {
             // Not the one that was sent last: the DMA may still be at it.
             let strip = self.strips.start(x, BACKGROUND);
             grid(strip);
-            if settings.xy {
+            if settings.xy() {
                 figure(strip, new.figure(), CHANNEL_COLOURS[marks.front]);
             } else {
                 if glow {

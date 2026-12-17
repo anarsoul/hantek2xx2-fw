@@ -1540,14 +1540,14 @@ impl Scpi {
                 }
             }
             (Cmd::TimeMode, true) => {
-                let _ = self.answer().write_str(match (settings.roll, settings.xy) {
-                    (_, true) => "XY",
-                    (true, _) => "ROLL",
-                    _ => "MAIN",
+                let _ = self.answer().write_str(match settings.view {
+                    fpga::View::Yt => "MAIN",
+                    fpga::View::Roll => "ROLL",
+                    fpga::View::Xy => "XY",
                 });
             }
             (Cmd::Roll, true) => {
-                let _ = write!(self.answer(), "{}", u8::from(settings.roll));
+                let _ = write!(self.answer(), "{}", u8::from(settings.roll()));
             }
             (Cmd::Sweep, false) => {
                 let arg = value()?;

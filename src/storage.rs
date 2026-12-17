@@ -22,7 +22,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
 use crate::awg::{Generator, Wave};
 use crate::cursors::{self, Cursors};
-use crate::fpga::{self, Coupling, Input, RateLimit, Settings, Slope, Sweep, Trigger};
+use crate::fpga::{self, Coupling, Input, RateLimit, Settings, Slope, Sweep, Trigger, View};
 use crate::println;
 use crate::record::{self, HEADER, Halves, LONGEST, NOT_MEASURED, PAGE, Page, RATES, SIGNATURE};
 use crate::timebase;
@@ -325,7 +325,11 @@ impl Saved {
                 limit: u8::from(input.limit),
             }),
             timebase: s.timebase,
-            mode: if s.xy { 2 } else { u8::from(s.roll) },
+            mode: match s.view {
+                View::Yt => 0,
+                View::Roll => 1,
+                View::Xy => 2,
+            },
             source: s.trigger.source,
             slope: match s.trigger.slope {
                 Slope::Rising => 0,
@@ -406,8 +410,11 @@ impl Saved {
         let settings = Settings {
             channels,
             timebase,
-            roll: r.mode == 1 && timebase >= timebase::SCAN_FROM,
-            xy: r.mode == 2 && channels[0].on && channels[1].on,
+            view: match r.mode {
+                1 if timebase >= timebase::SCAN_FROM => View::Roll,
+                2 if channels[0].on && channels[1].on => View::Xy,
+                _ => View::Yt,
+            },
             trigger: Trigger {
                 source: if r.source < 2 {
                     r.source

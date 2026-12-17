@@ -672,19 +672,48 @@ impl RateLimit {
     }
 }
 
+/// What the area of the traces shows, and how the captures are taken
+/// for it: `F1` after `Time`, `TIM:MODE`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    /// The traces over the time.
+    Yt,
+    /// Bit 1 of the start register is set, which is the roll mode of the
+    /// stock firmware. Only from `timebase::SCAN_FROM` on.
+    Roll,
+    /// Channel 2 over channel 1 in place of both over the time. Only
+    /// with both channels on. Nothing of the acquisition is other for it.
+    Xy,
+}
+
+impl View {
+    /// The next one of `F1` after `Time`: the roll only where there is
+    /// one.
+    fn next(self, can_roll: bool) -> Self {
+        match self {
+            Self::Yt if can_roll => Self::Roll,
+            Self::Yt | Self::Roll => Self::Xy,
+            Self::Xy => Self::Yt,
+        }
+    }
+
+    /// As the label of `F1` after `Time` says it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Yt => "Y-T",
+            Self::Roll => "Roll",
+            Self::Xy => "X-Y",
+        }
+    }
+}
+
 /// What can be set of the scope.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
     pub channels: [Input; 2],
     /// Time base, as `timebase` counts them: 16 is 1 ms/div.
     pub timebase: u8,
-    /// Bit 1 of the start register is set, which is the roll mode of the
-    /// stock firmware. Only from `timebase::SCAN_FROM` on.
-    pub roll: bool,
-    /// The X-Y mode: channel 2 over channel 1 in place of both over the
-    /// time. Only with both channels on and not in the roll. Nothing of
-    /// the acquisition is other for it.
-    pub xy: bool,
+    pub view: View,
     pub trigger: Trigger,
     /// Where the trigger is on the screen, in columns right of the
     /// middle: `-POSITION_LIMIT` to `POSITION_LIMIT`.
@@ -722,8 +751,7 @@ impl Settings {
             },
         ],
         timebase: timebase::START,
-        roll: false,
-        xy: false,
+        view: View::Yt,
         trigger: Trigger {
             source: 0,
             slope: Slope::Rising,
@@ -737,6 +765,27 @@ impl Settings {
 
     /// The channel mode of the calibration: 0 with one channel on, 1 with
     /// both.
+    /// The roll mode: bit 1 of the start register.
+    pub fn roll(&self) -> bool {
+        self.view == View::Roll
+    }
+
+    /// The X-Y mode.
+    pub fn xy(&self) -> bool {
+        self.view == View::Xy
+    }
+
+    /// Leaves the X-Y mode if not both channels are on, and the roll
+    /// if the time base has none.
+    fn keep_view(&mut self) {
+        let both = self.channels.iter().all(|c| c.on);
+        if (self.view == View::Xy && !both)
+            || (self.view == View::Roll && self.timebase < timebase::SCAN_FROM)
+        {
+            self.view = View::Yt;
+        }
+    }
+
     fn mode(&self) -> usize {
         usize::from(self.channels.iter().all(|c| c.on))
     }
@@ -1512,7 +1561,9 @@ impl Fpga {
         let mode = keep.mode();
         let mut settings = keep;
         settings.timebase = AUTO_LEVELS_AT;
-        settings.roll = false;
+        if settings.roll() {
+            settings.view = View::Yt;
+        }
         settings.position = 0;
         settings.trigger.sweep = Sweep::Auto;
         // No trigger is needed for the levels, and none comes while the
@@ -2299,9 +2350,9 @@ impl Fpga {
                 }
             }
             let trigger = new.trigger != old.trigger;
-            let roll = new.roll != old.roll;
+            let roll = new.roll() != old.roll();
             // In the roll a move of the trigger writes nothing.
-            let pre = !new.roll && new.pre_post() != old.pre_post();
+            let pre = !new.roll() && new.pre_post() != old.pre_post();
             let rate = new.rate_limit != old.rate_limit;
             if new.timebase != old.timebase || rate {
                 self.set_timebase().await;
@@ -2353,7 +2404,7 @@ impl Fpga {
         waveform.points = points;
         waveform.settings = *settings;
         waveform.sequence = sequence;
-        waveform.trigger = if settings.roll {
+        waveform.trigger = if settings.roll() {
             points as i32
         } else {
             settings.pre() as i32 + i32::from(capture.crossing) - first as i32
@@ -2371,7 +2422,7 @@ impl Fpga {
         self.roll_at = 0;
         self.rolled = 0;
         let auto = self.settings.trigger.sweep == Sweep::Auto;
-        let roll = if self.settings.roll { START_ROLL } else { 0 };
+        let roll = if self.settings.roll() { START_ROLL } else { 0 };
         // Seen on a device: a start that comes after other writes is
         // not always heard, and the acquisition of before goes on, with
         // what was set before. One that has nothing written before it
@@ -2626,7 +2677,7 @@ impl Fpga {
         };
         // None in the roll, which has no trigger.
         let window = pre - EDGE_WINDOW..pre + EDGE_WINDOW;
-        let seen = valid.start < window.start && window.end <= valid.end && !settings.roll;
+        let seen = valid.start < window.start && window.end <= valid.end && !settings.roll();
         let edge = window
             .filter(|&i| seen && crosses(i))
             .min_by_key(|&i| i.abs_diff(pre));
@@ -2930,7 +2981,7 @@ fn to_trace(
     // The sample that is the first of the column `middle`: the trigger,
     // or in the roll, which has none, the one after the newest, right of
     // the last column.
-    let (trigger, middle) = if settings.roll {
+    let (trigger, middle) = if settings.roll() {
         (DEPTH as i32, COLUMNS as i32)
     } else {
         (
@@ -3355,7 +3406,7 @@ pub async fn task(pins: Pins) {
                                 Err(Refused::Conflict)
                             } else {
                                 new.channels[channel].on = on;
-                                new.xy &= on;
+                                new.keep_view();
                                 Ok(())
                             }
                         }
@@ -3396,9 +3447,7 @@ pub async fn task(pins: Pins) {
                         }
                         Remote::Timebase(timebase) => {
                             new.timebase = timebase.min(timebase::SLOWEST);
-                            if new.timebase < timebase::SCAN_FROM {
-                                new.roll = false;
-                            }
+                            new.keep_view();
                             Ok(())
                         }
                         Remote::Position(position) => {
@@ -3409,17 +3458,21 @@ pub async fn task(pins: Pins) {
                             if on && new.timebase < timebase::SCAN_FROM {
                                 Err(Refused::Conflict)
                             } else {
-                                new.roll = on;
-                                new.xy &= !on;
+                                if on {
+                                    new.view = View::Roll;
+                                } else if new.roll() {
+                                    new.view = View::Yt;
+                                }
                                 Ok(())
                             }
                         }
                         Remote::Xy(on) => {
-                            new.xy = on;
                             if on {
-                                new.roll = false;
+                                new.view = View::Xy;
                                 new.channels[0].on = true;
                                 new.channels[1].on = true;
+                            } else if new.xy() {
+                                new.view = View::Yt;
                             }
                             Ok(())
                         }
@@ -3508,7 +3561,7 @@ pub async fn task(pins: Pins) {
                         }
                         if new != old {
                             println!(
-                                "scope: set by remote: CH1 {} {} {}, CH2 {} {} {}, {}/div, trigger on CH{}, {}, {}, level {}, position {}, roll {}",
+                                "scope: set by remote: CH1 {} {} {}, CH2 {} {} {}, {}/div, trigger on CH{}, {}, {}, level {}, position {}, {}",
                                 if new.channels[0].on { "on" } else { "off" },
                                 new.channels[0].scale_name(),
                                 new.channels[0].coupling.name(),
@@ -3521,13 +3574,13 @@ pub async fn task(pins: Pins) {
                                 new.trigger.sweep.name(),
                                 new.trigger.level,
                                 new.position,
-                                new.roll
+                                new.view.name()
                             );
                             EVENTS.send(Event::Settings(new)).await;
                         }
                         // The capture that is here is shown anew, as
                         // after the keys that move the trigger.
-                        if (new.position != old.position || new.xy != old.xy)
+                        if (new.position != old.position || new.view != old.view)
                             && let Some(capture) = held
                         {
                             to_trace(
@@ -3535,7 +3588,7 @@ pub async fn task(pins: Pins) {
                                 &capture,
                                 [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                                 new.position,
-                                new.xy,
+                                new.xy(),
                             );
                             EVENTS.send(Event::Capture).await;
                         }
@@ -3678,7 +3731,7 @@ pub async fn task(pins: Pins) {
                         continue;
                     }
                     fpga.settings.channels[channel].on = on;
-                    fpga.settings.xy &= on;
+                    fpga.settings.keep_view();
                     println!(
                         "scope: CH{} {}, mode register {:02x}, trigger on CH{}, offsets {} {}",
                         channel + 1,
@@ -3707,9 +3760,7 @@ pub async fn task(pins: Pins) {
                         continue;
                     }
                     fpga.settings.timebase = new;
-                    if new < timebase::SCAN_FROM {
-                        fpga.settings.roll = false;
-                    }
+                    fpga.settings.keep_view();
                     println!(
                         "scope: {}/div, {}, clock divider {}, sample divider {}, mode register {:02x}, pre {}",
                         timebase::name(new),
@@ -3775,7 +3826,7 @@ pub async fn task(pins: Pins) {
                     EVENTS.send(Event::Settings(fpga.settings)).await;
                     // At the slow time bases the samples before the
                     // trigger go by the position: a new acquisition.
-                    if running && !fpga.settings.roll && fpga.settings.pre() != pre {
+                    if running && !fpga.settings.roll() && fpga.settings.pre() != pre {
                         fpga.write_pre_post();
                         fpga.start();
                     }
@@ -3788,7 +3839,7 @@ pub async fn task(pins: Pins) {
                             &capture,
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             new,
-                            fpga.settings.xy,
+                            fpga.settings.xy(),
                         );
                         EVENTS.send(Event::Capture).await;
                     }
@@ -3796,17 +3847,12 @@ pub async fn task(pins: Pins) {
                 Command::Mode => {
                     let old = fpga.settings;
                     let mut new = old;
-                    let can_roll = old.timebase >= timebase::SCAN_FROM;
-                    (new.roll, new.xy) = match (old.roll, old.xy) {
-                        (false, false) if can_roll => (true, false),
-                        (_, false) => (false, true),
-                        _ => (false, false),
-                    };
-                    if new.xy {
+                    new.view = old.view.next(old.timebase >= timebase::SCAN_FROM);
+                    if new.xy() {
                         new.channels[0].on = true;
                         new.channels[1].on = true;
                     }
-                    println!("scope: roll {}, X-Y {}", new.roll, new.xy);
+                    println!("scope: {}", new.view.name());
                     // The other channel on, or the roll, where the
                     // trigger may have been moved, which writes nothing.
                     fpga.apply(new, running).await;
@@ -3819,7 +3865,7 @@ pub async fn task(pins: Pins) {
                             &capture,
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             new.position,
-                            new.xy,
+                            new.xy(),
                         );
                         EVENTS.send(Event::Capture).await;
                     }
@@ -3899,7 +3945,7 @@ pub async fn task(pins: Pins) {
         if leased.is_some_and(|since| since.elapsed() < LEASE) {
             // What is held is being sent: a capture that is complete
             // waits in the FPGA.
-        } else if running && fpga.started.roll {
+        } else if running && fpga.started.roll() {
             if shown.elapsed() >= SCAN_PERIOD {
                 shown = Instant::now();
                 status = fpga.status();
@@ -3919,7 +3965,7 @@ pub async fn task(pins: Pins) {
                             &capture,
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             fpga.settings.position,
-                            fpga.settings.xy,
+                            fpga.settings.xy(),
                         );
                         let _ = EVENTS.try_send(Event::Capture);
                     }
@@ -4009,7 +4055,7 @@ pub async fn task(pins: Pins) {
                             &capture,
                             [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                             fpga.settings.position,
-                            fpga.settings.xy,
+                            fpga.settings.xy(),
                         );
                         if done {
                             EVENTS.send(Event::Capture).await;
@@ -4045,7 +4091,7 @@ pub async fn task(pins: Pins) {
                                 &capture,
                                 [0, 1].map(|ch| fpga.correction(&capture.settings, ch)),
                                 fpga.settings.position,
-                                fpga.settings.xy,
+                                fpga.settings.xy(),
                             );
                             let _ = EVENTS.try_send(Event::Capture);
                         }
