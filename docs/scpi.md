@@ -524,7 +524,10 @@ showed -21.4 dBV. The reply took 6 ms.
 
 Without the spectrum on the screen the reply is `NAN` and the error is
 `-221`; before the first spectrum, `NAN` and `-230`. While the scope is
-stopped it is the spectrum of the capture that is held.
+stopped it is the spectrum of the capture that is held. After a change
+of a setting that changes the signal, such as the time base or V/div, it
+is `NAN` and `-230` until the next spectrum, also while stopped, though
+the screen still shows the one before.
 
 ## Measurements
 

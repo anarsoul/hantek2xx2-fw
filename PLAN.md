@@ -543,35 +543,36 @@ Not seen yet:
   newer capture (its number is not sent), and the scan and the roll in
   the remote mode.
 
-The fixes after the review of the spectrum (2026-12-16), none of them
-run on a device. To be seen:
+The fixes after the review of the spectrum, run on a 2C72 (2026-12-16,
+`9a8bbba`) with the test signal on CH1, over SCPI and with pictures of
+the screen:
 
-- A single sweep that waits for its trigger in the spectrum, then the
-  other frequency scale, then the trigger: the trace, the grid and the
-  cursors have the same scale. At 1 s/div the same while a scan runs.
-- The spectrum while stopped, then another probe attenuation: the
-  trace and the levels at the cursors move by 20 dB for a factor of
-  10, and `WAV:SPEC?` gives the new volts per count. In Y-T,
-  `WAV:PRE?` and `MEAS:...` give the voltages that the screen shows.
-- `STOP` in Y-T with one channel, then `TIM:MODE FFT`: `WAV:SPEC?`
-  sends the spectrum, `Clipped` is there for a clipped capture, and a
-  cursor on the peak reads the peak between the bins.
-- Max hold, then Y-T while running, another signal, and the spectrum
-  again: the old peaks are gone. While stopped, Y-T and back keep the
-  average.
-- At 1 s/div, just after a scan was triggered, dB/div, the top of the
-  grid and the frequency scale: the spectrum of before stays and is
-  drawn with them. Another window leaves the screen empty until the
-  samples are there.
-- The spectrum while stopped, then another time base: the grid, the
-  cursors and `CURS:XA?` stay those of the spectrum on the screen,
-  Hz/div is the new one, dim, and after `RUN` all are of the new one.
-- `STOP` in the spectrum with a signal that changes: the cursors read
-  the spectrum that stays (`WAV:SPEC?` has its levels). While stopped,
-  `F2` after `Time` twice in a row gives the first readings again.
-- `F4` with a square wave of 10 kHz at 10 us/div, whose fundamental is
-  in bin 1: cursor A is on it and not on the third harmonic, on both
-  frequency scales.
+- The other frequency scale while a single sweep waited for its trigger
+  (1 Hz), both ways, and during a scan at 1 s/div to its end: the trace,
+  the grid and the cursors had the same scale.
+- Another probe attenuation while stopped: 1X for 10X took the trace,
+  the cursors and `WAV:SPEC?` down by 20.00 dB; in Y-T `WAV:PRE?` and
+  `MEAS:ITEM?` followed it.
+- `STOP` in Y-T, then `TIM:MODE FFT`: `WAV:SPEC?` sent the spectrum, the
+  cursor on the peak read 1.001 kHz, and `Clipped` was there at
+  200 mV/div.
+- Max hold at 3.7 kHz, Y-T, 1 kHz, the spectrum: the bin of 3.7 kHz was
+  at -55.6 dBV after -1.4. The average of 16 was the same after `STOP`,
+  Y-T and back.
+- 1 s/div with 658 to 708 samples of a scan in: dB/div and the top of
+  the grid were changed and the spectrum stayed. In the remote mode
+  `WAV:SPEC?` went on with the scan at 100 ms/div.
+- 1 ms/div, `STOP`, 500 us/div: the cursors stayed at 1.002 and
+  2.960 kHz, Hz/div was `5 kHz`, dim, and after `RUN` all were of the new
+  time base.
+- `STOP` 0.12 s after another test signal, three times: the levels at
+  the cursors were those of `WAV:SPEC?`.
+- `F4` with a square wave of 10 kHz at 10 us/div went to the column of
+  bin 1 on both scales, and with 200 Hz at 500 us/div to column 0.
+- `SYST:STAC?` said 5912 after these runs, of 12276.
+
+Not tried: the roll with the spectrum, and another window during a scan
+before its samples are there, which is to leave the screen empty.
 
 ## Before the first release
 
