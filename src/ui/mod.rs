@@ -28,7 +28,7 @@ use generator::Grouped;
 use menu::Menu;
 use meter::Meter;
 use scope::Scope;
-use text::{Dbv, HertzPerDivision, Label, PerDivision, Si, Time, Volts};
+use text::{Decibels, HertzPerDivision, Label, PerDivision, Si, Time, Volts};
 use theme::{CHANNEL_COLOURS, ERROR, GOOD, TEXT, TEXT_DIM, TRIGGER};
 
 use crate::buzzer;
@@ -531,12 +531,80 @@ const MEASURE_NAMES: [&str; MEASURE_SETS as usize] = [
 /// Which of the cursors there are with these settings: those of the
 /// time and those of the voltage. The X-Y mode has no time and its
 /// voltages are along both ways, and the roll has no trigger to count
-/// a time from.
+/// a time from. With the spectrum they are of the frequency and of the
+/// level.
 fn cursors_shown(cursors: &Cursors, settings: &fpga::Settings) -> (bool, bool) {
     (
-        cursors.mode.time() && !settings.roll() && !settings.xy() && !settings.fft(),
-        cursors.mode.voltage() && !settings.xy() && !settings.fft(),
+        cursors.mode.time() && !settings.roll() && !settings.xy(),
+        cursors.mode.voltage() && !settings.xy(),
     )
+}
+
+/// What the cursors of the frequency read in the spectrum, A and B:
+/// their frequency in mHz and the level of the spectrum there, in
+/// hundredths of a dBV, if it has one. Taken when a cursor moves and
+/// twice a second, as the measurements are: numbers that change with
+/// every capture cannot be read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Markers {
+    /// The places of the cursors they were taken at.
+    at: [i16; 2],
+    read: [(u64, Option<i32>); 2],
+}
+
+impl Markers {
+    const NONE: Self = Self {
+        at: [i16::MIN; 2],
+        read: [(0, None); 2],
+    };
+
+    /// Of the spectrum that is on the screen. The frequency of a column
+    /// is that of its left edge, and its level that of its highest bin;
+    /// on the column of the peak, the peak between the bins.
+    fn take(cursors: &Cursors, settings: &fpga::Settings) -> Self {
+        let axis = settings.axis();
+        let peak = fpga::shown()
+            .filter(|(_, c)| c.settings.fft())
+            .and_then(|(_, c)| c.peak);
+        Self {
+            at: cursors.x,
+            read: cursors.x.map(|x| {
+                let column = (x - cursors::X_MIN) as u32;
+                match peak.filter(|p| axis.column(p.mhz) == Some(column)) {
+                    Some(p) => (p.mhz, Some(p.dbv)),
+                    None => (axis.mhz(column), fpga::spectrum_level(column as usize)),
+                }
+            }),
+        }
+    }
+}
+
+/// The channel of the spectrum: the one that is on.
+fn spectrum_channel(settings: &fpga::Settings) -> usize {
+    usize::from(!settings.channels[0].on)
+}
+
+/// The level of the cursors A and B of the level in the spectrum, in
+/// hundredths of a dBV.
+fn cursor_levels(cursors: &Cursors, settings: &fpga::Settings) -> [i32; 2] {
+    let input = &settings.channels[spectrum_channel(settings)];
+    let top = crate::fft::top_dbv(input.division_mv());
+    cursors
+        .y
+        .map(|y| cursors::level_cdb(y, input.position, top))
+}
+
+/// A difference of frequencies in mHz: "-2.000 kHz".
+fn signed_hz(mhz: i64) -> Label {
+    Label::of(format_args!(
+        "{}{}",
+        if mhz < 0 { "-" } else { "" },
+        Si {
+            value: mhz.unsigned_abs(),
+            exponent: -3,
+            unit: "Hz"
+        }
+    ))
 }
 
 /// The time of the cursors A and B after the trigger, in ps.
@@ -570,6 +638,37 @@ fn measure_keys(view: &View, settings: &fpga::Settings) -> [Option<Cell>; 4] {
     let cursors = &view.cursors;
     let (time, voltage) = cursors_shown(cursors, settings);
     let n = cursors.moved.first();
+    let plain = |text: &str| Label::of(format_args!("{}", text));
+    // The spectrum: the frequency and the level, and `F4` puts cursor A
+    // on a peak.
+    if settings.fft() {
+        let place = if voltage && (view.vertical || !time) {
+            Label::of(format_args!(
+                "{}",
+                Decibels(cursor_levels(cursors, settings)[n], "dBV")
+            ))
+        } else if time {
+            let mhz = settings.axis().mhz((cursors.x[n] - cursors::X_MIN) as u32);
+            Label::of(format_args!(
+                "{}",
+                Si {
+                    value: mhz,
+                    exponent: -3,
+                    unit: "Hz"
+                }
+            ))
+        } else {
+            Label::of(format_args!("--"))
+        };
+        return [
+            cell("Cursors", plain(cursors.mode.name()), TEXT),
+            (cursors.mode != cursors::Mode::Off)
+                .then(|| cell(cursors.moved.name(), place, TEXT))
+                .flatten(),
+            None,
+            cell("Peak", plain("A to peak"), TEXT),
+        ];
+    }
     // With both, the place along the way the last arrow moved it.
     let place = if voltage && (view.vertical || !time) {
         let input = &settings.channels[view.channel];
@@ -582,7 +681,6 @@ fn measure_keys(view: &View, settings: &fpga::Settings) -> [Option<Cell>; 4] {
     } else {
         Label::of(format_args!("--"))
     };
-    let plain = |text: &str| Label::of(format_args!("{}", text));
     [
         cell("Cursors", plain(cursors.mode.name()), TEXT),
         (cursors.mode != cursors::Mode::Off)
@@ -608,6 +706,49 @@ fn overlay(view: &View, settings: &fpga::Settings) -> scope::Overlay {
     let cursors = &view.cursors;
     let (time, voltage) = cursors_shown(cursors, settings);
     let mut lines = [Label::new(); scope::CURSOR_LINES];
+    if settings.fft() {
+        // Each cursor of the frequency with the level there, and what
+        // is between them; then what is between those of the level.
+        let level = |level: Option<i32>| match level {
+            Some(cdb) => Label::of(format_args!("  {}", Decibels(cdb, "dBV"))),
+            None => Label::of(format_args!("  --")),
+        };
+        if time {
+            let [(fa, la), (fb, lb)] = view.markers.read;
+            let hz = |f: u64| Si {
+                value: f,
+                exponent: -3,
+                unit: "Hz",
+            };
+            lines[0] = Label::of(format_args!("A {}", hz(fa)));
+            lines[1] = level(la);
+            lines[2] = Label::of(format_args!("B {}", hz(fb)));
+            lines[3] = level(lb);
+            lines[4] = Label::of(format_args!(
+                "{} {}",
+                scope::DELTA,
+                signed_hz(fb as i64 - fa as i64).as_str()
+            ));
+            lines[5] = match (la, lb) {
+                (Some(a), Some(b)) => {
+                    Label::of(format_args!("{} {}", scope::DELTA, Decibels(b - a, "dB")))
+                }
+                _ => Label::of(format_args!("{} --", scope::DELTA)),
+            };
+        }
+        if voltage {
+            let [a, b] = cursor_levels(cursors, settings);
+            lines[6] = Label::of(format_args!("{}L {}", scope::DELTA, Decibels(b - a, "dB")));
+        }
+        return scope::Overlay {
+            x: time.then_some(cursors.x),
+            y: voltage.then_some(cursors.y),
+            moved: cursors.moved.each(),
+            lines,
+            channel: spectrum_channel(settings),
+            outlined: view.focus == Focus::Measure,
+        };
+    }
     if time {
         let [a, b] = cursor_times(cursors, settings);
         lines[0] = Label::of(format_args!("{}T {}", scope::DELTA, Time(b - a)));
@@ -689,6 +830,8 @@ struct View {
     /// act on: what the loop has of them.
     measure_set: u8,
     channel: usize,
+    /// What the cursors of the frequency read in the spectrum.
+    markers: Markers,
 }
 
 impl View {
@@ -802,8 +945,7 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         bars.field(lcd, [bars::CH1, bars::CH2][channel], field);
     }
     let text = if settings.fft() {
-        let rate = 1_000_000_000_000_000 / settings.sample_period();
-        let division = HertzPerDivision(crate::fft::division_mhz(rate));
+        let division = HertzPerDivision(settings.axis().division_mhz());
         // Without the space where the field is too short for it.
         let text = Label::of(format_args!("{}", division));
         if text.len() > bars::TIME_CHARS {
@@ -1148,30 +1290,9 @@ fn measure(
     capture: Option<&fpga::Capture>,
     settings: &fpga::Settings,
 ) -> scope::Measurements {
-    // The spectrum has its peak, whatever the set, in the colour of the
-    // channel that is on.
-    if settings.fft() {
-        let shown = capture.map_or(channel, |c| usize::from(!c.settings.channels[0].on));
-        let lines = match capture.and_then(|c| c.peak) {
-            Some(peak) => [
-                Label::of(format_args!(
-                    "Peak {}",
-                    Si {
-                        value: peak.mhz,
-                        exponent: -3,
-                        unit: "Hz"
-                    }
-                )),
-                Label::of(format_args!("Level {}", Dbv(peak.dbv))),
-            ],
-            None => [
-                Label::of(format_args!("Peak --")),
-                Label::of(format_args!("Level --")),
-            ],
-        };
-        return Some((lines, shown));
-    }
-    if set == 0 {
+    // The measurements of the samples mean little next to a spectrum:
+    // the cursors read it.
+    if set == 0 || settings.fft() {
         return None;
     }
     // The V/div the capture was taken with, and the probe as it is set
@@ -1329,6 +1450,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         vertical: false,
         measure_set: saved.map_or(0, |s| s.measure),
         channel,
+        markers: Markers::NONE,
     };
     CURSORS.lock(|c| c.set(view.cursors));
     let mut bars = Bars::new(&mut lcd);
@@ -1389,6 +1511,11 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 let measured = scope.measured();
                 redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
             }
+        }
+        // What the cursors of the frequency read, at once when they
+        // moved.
+        if settings.fft() && view.markers.at != view.cursors.x {
+            view.markers = Markers::take(&view.cursors, &settings);
         }
         // The cursors, if a key, a setting or the remote control made
         // them others.
@@ -1659,6 +1786,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     let measured = if measured_at.elapsed() >= MEASURE_PERIOD {
                         measured_at = Instant::now();
                         measured_of = average.take();
+                        if settings.fft() {
+                            view.markers = Markers::take(&view.cursors, &settings);
+                            scope.set_overlay(overlay(&view, &settings));
+                        }
                         measure(measure_set, channel, measured_of.as_ref(), &settings)
                     } else {
                         scope.measured()
@@ -1898,6 +2029,22 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     // The traces are not shown with the list open.
                     "Auto" if menu.is_none() => Some(Command::AutoSet),
                     // The next set of measurements, as `F4` says.
+                    // With the spectrum, cursor A on the highest peak, and
+                    // again on the next lower one.
+                    "F4" if was == Focus::Measure && settings.fft() => {
+                        let a = (view.cursors.x[0] - cursors::X_MIN) as usize;
+                        if let Some(column) = fpga::next_peak(a) {
+                            let cursors = &mut view.cursors;
+                            cursors.x[0] = column as i16 + cursors::X_MIN;
+                            cursors.mode = match cursors.mode {
+                                cursors::Mode::Off | cursors::Mode::Time => cursors::Mode::Time,
+                                _ => cursors::Mode::Both,
+                            };
+                            view.vertical = false;
+                        }
+                        None
+                    }
+                    "Multi" if was == Focus::Measure && settings.fft() => None,
                     "Multi" | "F4" if was == Focus::Measure => {
                         measure_set = (measure_set + 1) % MEASURE_SETS;
                         MEASURE_SET.store(measure_set, Ordering::Relaxed);
@@ -1920,6 +2067,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     }
                     // The other channel, as `Channel` chooses it: it is
                     // drawn over the first, and measured.
+                    "F3" if was == Focus::Measure && settings.fft() => None,
                     "F3" if was == Focus::Measure => {
                         channel = 1 - channel;
                         KEYS_CHANNEL.store(channel as u8, Ordering::Relaxed);

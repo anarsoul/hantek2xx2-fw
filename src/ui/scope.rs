@@ -256,8 +256,9 @@ fn measurements(
 }
 
 /// What is between the cursors: up to three lines in a box at the top
-/// right of the grid, in the colour of the channel the voltages are of.
-pub const CURSOR_LINES: usize = 3;
+/// right of the grid, in the colour of the channel the voltages are of;
+/// up to seven with the spectrum, which has what the cursors read too.
+pub const CURSOR_LINES: usize = 7;
 const CURSOR_CHARS: usize = 14;
 const CURSOR_WIDTH: i32 = CURSOR_CHARS as i32 * CHAR_WIDTH + 4;
 const CURSOR_LEFT: i32 = GRID_RIGHT - 4 - CURSOR_WIDTH;
@@ -750,7 +751,10 @@ impl Scope {
             // The columns of the traces that are in this strip.
             let column = |x: i32| (x - GRID_LEFT).clamp(0, GRID_WIDTH) as usize;
             let columns = column(x)..column(x + strip::WIDTH);
+            // The levels of a spectrum are not drawn: they change with
+            // every capture and do not need a strip drawn.
             let same = (0..2)
+                .filter(|&ch| new.levels_in() != Some(ch))
                 .all(|ch| new.trace(ch)[columns.clone()] == self.shown.trace(ch)[columns.clone()]);
             let of_box =
                 box_changed && x < MEASURE_LEFT + MEASURE_WIDTH && x + strip::WIDTH > MEASURE_LEFT;
@@ -802,7 +806,10 @@ impl Scope {
                     }
                 }
                 for ch in [1 - marks.front, marks.front] {
-                    trace(strip, new.trace(ch), CHANNEL_COLOURS[ch]);
+                    // Not the levels of the columns of a spectrum.
+                    if new.levels_in() != Some(ch) {
+                        trace(strip, new.trace(ch), CHANNEL_COLOURS[ch]);
+                    }
                 }
             }
             marks.draw(strip);

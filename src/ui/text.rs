@@ -228,14 +228,15 @@ impl fmt::Display for HertzPerDivision {
     }
 }
 
-/// A level in hundredths of a dBV, to a tenth: "-0.9 dBV".
-pub struct Dbv(pub i32);
+/// A level or a difference of levels in hundredths of a dB, to a tenth,
+/// with its unit: "-0.9 dBV", "12.5 dB".
+pub struct Decibels(pub i32, pub &'static str);
 
-impl fmt::Display for Dbv {
+impl fmt::Display for Decibels {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let tenths = (self.0 + 5 * self.0.signum()) / 10;
         let sign = if tenths < 0 { "-" } else { "" };
         let tenths = tenths.unsigned_abs();
-        write!(f, "{}{}.{} dBV", sign, tenths / 10, tenths % 10)
+        write!(f, "{}{}.{} {}", sign, tenths / 10, tenths % 10, self.1)
     }
 }

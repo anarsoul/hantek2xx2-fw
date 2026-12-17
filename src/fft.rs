@@ -300,6 +300,58 @@ pub fn division_mhz(rate: u64) -> u64 {
     }
 }
 
+/// Columns of the spectrum on the screen: 12 divisions of 25.
+pub const COLUMNS: u32 = 300;
+
+/// The frequencies along the screen: column 0 is 0 Hz and every column
+/// is a 25th of `division_mhz`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Axis {
+    /// The sample rate, in mHz.
+    rate: u64,
+    /// A division, in mHz.
+    division: u64,
+}
+
+impl Axis {
+    /// For a sample rate in mHz, samples per 1000 s.
+    pub fn new(rate: u64) -> Self {
+        Self {
+            rate: rate.max(1),
+            division: division_mhz(rate),
+        }
+    }
+
+    /// A division, in mHz.
+    pub fn division_mhz(&self) -> u64 {
+        self.division
+    }
+
+    /// Bins to a column, in 1/65536: 0.68 to 1.71, as the steps of
+    /// `division_mhz` are. One division of 64 bits, which the Cortex-M3
+    /// does in software: ask once a spectrum.
+    pub fn per_column(&self) -> u32 {
+        (((self.division * POINTS as u64) << 16) / (25 * self.rate)) as u32
+    }
+
+    /// The frequency of the left edge of a column, in mHz.
+    pub fn mhz(&self, column: u32) -> u64 {
+        u64::from(column) * self.division / 25
+    }
+
+    /// The column that a frequency in mHz is in; `None` past the last.
+    pub fn column(&self, mhz: u64) -> Option<u32> {
+        let column = mhz.checked_mul(25)? / self.division;
+        u32::try_from(column).ok().filter(|&c| c < COLUMNS)
+    }
+
+    /// The frequency of a place in bins, in thousandths of a bin as
+    /// `peak` gives it, in mHz.
+    pub fn bin_mhz(&self, milli: u32) -> u64 {
+        u64::from(milli) * self.rate / (1000 * POINTS as u64)
+    }
+}
+
 /// The highest bin from 1 to `end`, less one, after `spectrum`, and
 /// where the peak is by a parabola through it and the bins either
 /// side: the bin in thousandths, within 0.03 of a bin, and the level,
@@ -500,6 +552,26 @@ mod tests {
         assert_eq!(division_mhz(240_000_000_000), 10_000_000_000);
         assert_eq!(division_mhz(239_999_999_999), 5_000_000_000);
         assert_eq!(division_mhz(0), 1);
+    }
+
+    #[test]
+    fn axis() {
+        // 100 kS/s: 2 kHz/div, 80 Hz a column, 97.66 Hz a bin.
+        let axis = Axis::new(100_000_000);
+        assert_eq!(axis.division_mhz(), 2_000_000);
+        assert_eq!(axis.mhz(25), 2_000_000);
+        assert_eq!(axis.column(1_000_000), Some(12));
+        assert_eq!(axis.column(1_039_999), Some(12));
+        assert_eq!(axis.column(1_040_000), Some(13));
+        assert_eq!(axis.column(24_000_000), None);
+        assert_eq!(axis.column(u64::MAX), None);
+        // 80 / 97.66 of a bin.
+        assert_eq!(axis.per_column(), (80 * 1024 * 65536u64 / 100_000) as u32);
+        assert_eq!(axis.bin_mhz(10_240), 1_000_000);
+        // 250 MS/s: 10 MHz/div, and 120 MHz at the right edge.
+        let axis = Axis::new(250_000_000_000);
+        assert_eq!(axis.mhz(COLUMNS), 120_000_000_000);
+        assert!(u64::from(COLUMNS * axis.per_column()) >> 16 <= BINS as u64);
     }
 
     #[test]

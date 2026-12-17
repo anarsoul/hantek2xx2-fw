@@ -185,6 +185,23 @@ pub fn voltage_y(uv: i64, position: i8, division_mv: i32) -> Option<i16> {
         .filter(|y| (Y_MIN..=Y_MAX).contains(y))
 }
 
+/// The level of a cursor in the spectrum, in hundredths of a dBV: `y`
+/// in counts above the middle, `position` of the channel, and `top`,
+/// the level of the top of the grid with the channel at its place
+/// (`fft::top_dbv`). A count is 0.4 dB: 10 dB/div.
+pub fn level_cdb(y: i16, position: i8, top: i32) -> i32 {
+    top - 40 * (Y_MAX as i32 + i32::from(position) - i32::from(y))
+}
+
+/// The count for a level in hundredths of a dBV, the nearest one; `None`
+/// if it is not on the screen.
+pub fn level_y(cdb: i64, position: i8, top: i32) -> Option<i16> {
+    let below = div_round(i64::from(top) - cdb, 40);
+    i16::try_from(i64::from(Y_MAX) + i64::from(position) - below)
+        .ok()
+        .filter(|y| (Y_MIN..=Y_MAX).contains(y))
+}
+
 /// `a / b`, rounded to the nearest; `b` is more than 0.
 fn div_round(a: i64, b: i64) -> i64 {
     if a >= 0 {
@@ -297,5 +314,24 @@ mod tests {
         assert_eq!(frequency_mhz(1_000_000_000), Some(1_000_000));
         assert_eq!(frequency_mhz(-1_000_000_000), Some(1_000_000));
         assert_eq!(frequency_mhz(0), None);
+    }
+
+    #[test]
+    fn levels() {
+        // The top of the grid at 10 dBV, the channel at its place.
+        assert_eq!(level_cdb(Y_MAX, 0, 1000), 1000);
+        assert_eq!(level_cdb(Y_MAX - 25, 0, 1000), 0);
+        assert_eq!(level_cdb(0, 0, 1000), -3000);
+        // The spectrum moved up a division: the top is 10 dB lower.
+        assert_eq!(level_cdb(Y_MAX, 25, 1000), 0);
+        for position in [-20i8, 0, 35] {
+            for y in Y_MIN..=Y_MAX {
+                let cdb = level_cdb(y, position, -3000);
+                assert_eq!(level_y(i64::from(cdb), position, -3000), Some(y));
+                assert_eq!(level_y(i64::from(cdb) + 19, position, -3000), Some(y));
+            }
+        }
+        assert_eq!(level_y(1100, 0, 1000), None);
+        assert_eq!(level_y(-9000, 0, 1000), None);
     }
 }

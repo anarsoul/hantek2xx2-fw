@@ -325,6 +325,10 @@ pub struct Picture {
     traces: bool,
     /// Of a figure, how many of `points` it has.
     len: u16,
+    /// With the spectrum, the channel whose columns have the level of
+    /// each column of the spectrum in place of a trace: the one that is
+    /// off. 2 if none has.
+    levels: u8,
 }
 
 impl Picture {
@@ -334,6 +338,7 @@ impl Picture {
             points: [(0, 0); XY_POINTS],
             traces: false,
             len: 0,
+            levels: 2,
         }
     }
 
@@ -342,6 +347,7 @@ impl Picture {
     pub fn clear(&mut self, xy: bool) {
         self.traces = !xy;
         self.len = 0;
+        self.levels = 2;
         if !xy {
             self.points.fill(NO_COLUMN);
         }
@@ -350,6 +356,22 @@ impl Picture {
     /// Whether it is the figure of the X-Y mode, and not the traces.
     pub fn is_figure(&self) -> bool {
         !self.traces
+    }
+
+    /// The channel whose columns are the levels of the spectrum and not
+    /// a trace to draw.
+    pub fn levels_in(&self) -> Option<usize> {
+        (self.levels < 2).then_some(usize::from(self.levels))
+    }
+
+    /// The level of a column of the spectrum, in hundredths of a dBV:
+    /// that of the highest bin in it. `None` without a spectrum, past the
+    /// last column, or with nothing in its bins.
+    pub fn level(&self, column: usize) -> Option<i32> {
+        let ch = self.levels_in()?;
+        let (low, high) = *self.trace(ch).get(column)?;
+        let level = i16::from_le_bytes([low, high]);
+        (level != fft::SILENT).then_some(i32::from(level))
     }
 
     /// The columns of a channel: `NO_COLUMN` all over if it was off.
@@ -394,6 +416,44 @@ static SCREEN: Mutex<PanicRawMutex, RefCell<Screen>> = Mutex::new(RefCell::new(S
 /// The last capture sent to the screen, as it is to be drawn.
 pub fn picture() -> Picture {
     SCREEN.lock(|s| s.borrow().picture)
+}
+
+/// The level of a column of the spectrum that is on the screen, in
+/// hundredths of a dBV; see `Picture::level`.
+pub fn spectrum_level(column: usize) -> Option<i32> {
+    SCREEN.lock(|s| s.borrow().picture.level(column))
+}
+
+/// The column of the next peak of the spectrum that is on the screen,
+/// for `F4` after the multi-function key: a column higher than the one
+/// left of it and not lower than the one right of it. The highest of
+/// them, or if `after` is one, the next lower one after it, and the
+/// highest again after the lowest. Column 0, which has the DC, is not
+/// one.
+pub fn next_peak(after: usize) -> Option<usize> {
+    SCREEN.lock(|s| {
+        let picture = &s.borrow().picture;
+        let level = |c: usize| picture.level(c);
+        let peak = |c: usize| {
+            let here = level(c)?;
+            (c > 0
+                && level(c - 1).is_none_or(|l| here > l)
+                && level(c + 1).is_none_or(|l| here >= l))
+            .then_some((here, c))
+        };
+        // Higher first, then to the left.
+        let order = |(l, c): (i32, usize)| (core::cmp::Reverse(l), c);
+        let peaks = || (1..COLUMNS).filter_map(peak);
+        let highest = peaks().min_by_key(|&p| order(p));
+        match peak(after) {
+            Some(now) => peaks()
+                .filter(|&p| order(p) > order(now))
+                .min_by_key(|&p| order(p))
+                .or(highest),
+            None => highest,
+        }
+        .map(|(_, c)| c)
+    })
 }
 
 /// The capture that `picture()` is of, with its number: what `ui`
@@ -787,6 +847,12 @@ impl Settings {
     /// The spectrum.
     pub fn fft(&self) -> bool {
         self.view == View::Fft
+    }
+
+    /// The frequencies along the screen with the spectrum, by the sample
+    /// rate.
+    pub fn axis(&self) -> fft::Axis {
+        fft::Axis::new(1_000_000_000_000_000 / self.sample_period())
     }
 
     /// Leaves the X-Y mode if not both channels are on, the spectrum if
@@ -3175,9 +3241,6 @@ fn to_spectrum(samples: &mut [u8; MEMORY], capture: &Capture, corrections: [Corr
         picture.clear(false);
         if let Some((ch, buf)) = done {
             let input = &settings.channels[ch];
-            // In mHz, the measure of `fft::division_mhz`.
-            let rate = 1_000_000_000_000_000 / settings.sample_period();
-            let division = fft::division_mhz(rate);
             let offset = fft::dbv_offset(input.division_mv());
             let top = fft::top_dbv(input.division_mv());
             let up = GRID_TOP + i32::from(input.position);
@@ -3190,10 +3253,8 @@ fn to_spectrum(samples: &mut [u8; MEMORY], capture: &Capture, corrections: [Corr
                     up - (top - level - offset).div_euclid(40)
                 }
             };
-            // Bins to a column, in 1/65536: 0.68 to 1.71, as the steps of
-            // `division_mhz` are. One division of 64 bits for all, which
-            // the processor does in software.
-            let per_column = (((division * fft::POINTS as u64) << 16) / (25 * rate)) as u32;
+            let axis = settings.axis();
+            let per_column = axis.per_column();
             // At a place in bins, in 1/65536.
             let between = |place: u32| {
                 let (k, part) = ((place >> 16) as usize, (place & 0xffff) as i32);
@@ -3211,9 +3272,31 @@ fn to_spectrum(samples: &mut [u8; MEMORY], capture: &Capture, corrections: [Corr
                     });
                 *column = (min.clamp(0, 255) as u8, max.clamp(0, 255) as u8);
             }
+            // The level of each column, for the cursors, where the trace
+            // of the channel that is off would be: that of the highest
+            // bin from the left edge of the column on, or of the bin
+            // nearest to it if the column is narrower than a bin.
+            for (n, column) in picture.trace_mut(1 - ch).iter_mut().enumerate() {
+                let from = n as u32 * per_column;
+                let bins =
+                    ((from + 0xffff) >> 16) as usize..=((from + per_column - 1) >> 16) as usize;
+                let nearest = ((from + 0x8000) >> 16) as usize;
+                let level = bins
+                    .map(|k| fft::level(buf, k.min(fft::BINS - 1)))
+                    .max()
+                    .unwrap_or_else(|| fft::level(buf, nearest.min(fft::BINS - 1)));
+                let level = if level == fft::SILENT {
+                    level
+                } else {
+                    (i32::from(level) + offset).clamp(-32767, 32767) as i16
+                };
+                let [low, high] = level.to_le_bytes();
+                *column = (low, high);
+            }
+            picture.levels = (1 - ch) as u8;
             let end = ((COLUMNS as u32 * per_column) >> 16) as usize + 2;
             capture.peak = fft::peak(buf, end).map(|(at, level)| Peak {
-                mhz: u64::from(at) * rate / (1000 * fft::POINTS as u64),
+                mhz: axis.bin_mhz(at),
                 dbv: level + offset,
             });
         }

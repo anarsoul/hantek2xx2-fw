@@ -404,6 +404,7 @@ const OVERLOAD: &str = "9.9e+37";
 const TIME: [(&str, i32); 5] = [("S", 0), ("MS", -3), ("US", -6), ("NS", -9), ("PS", -12)];
 const VOLTS: [(&str, i32); 3] = [("V", 0), ("MV", -3), ("UV", -6)];
 const FREQUENCY: [(&str, i32); 3] = [("HZ", 0), ("KHZ", 3), ("MHZ", 6)];
+const DECIBELS: [(&str, i32); 2] = [("DBV", 0), ("DB", 0)];
 const PERCENT: [(&str, i32); 1] = [("%", 0)];
 
 /// Whether `word` is the keyword `pattern`, in its short form (the
@@ -462,6 +463,31 @@ fn cursor_voltages(settings: &fpga::Settings) -> [i64; 2] {
     ui::cursors()
         .y
         .map(|y| cursors::voltage_uv(y, input.position, input.division_mv()))
+}
+
+/// The frequency of the cursors A and B in the spectrum, in mHz: that
+/// of the left edge of their column.
+fn cursor_frequencies(settings: &fpga::Settings) -> [i64; 2] {
+    let axis = settings.axis();
+    ui::cursors()
+        .x
+        .map(|x| axis.mhz((x - cursors::X_MIN) as u32) as i64)
+}
+
+/// The channel of the spectrum, the one that is on, and the level of the
+/// top of the grid with it at its place, in hundredths of a dBV.
+fn spectrum_input(settings: &fpga::Settings) -> (fpga::Input, i32) {
+    let input = settings.channels[usize::from(!settings.channels[0].on)];
+    (input, crate::fft::top_dbv(input.division_mv()))
+}
+
+/// The level of the cursors A and B in the spectrum, in hundredths of a
+/// dBV.
+fn cursor_levels(settings: &fpga::Settings) -> [i64; 2] {
+    let (input, top) = spectrum_input(settings);
+    ui::cursors()
+        .y
+        .map(|y| i64::from(cursors::level_cdb(y, input.position, top)))
 }
 
 /// A decimal number, with an exponent or one of `units` or neither, as a
@@ -1062,7 +1088,8 @@ impl Scpi {
         };
         let reduction = points(&waveform)?;
         let channels = waveform.settings.channels.map(|c| c.on);
-        let (settings, trigger, sequence) = (waveform.settings, waveform.trigger, waveform.sequence);
+        let (settings, trigger, sequence) =
+            (waveform.settings, waveform.trigger, waveform.sequence);
         if !channels[channel] {
             return Err(Unread::Error(NO_DATA));
         }
@@ -1110,7 +1137,13 @@ impl Scpi {
         let _ = writeln!(head, "{},{}", frame.sequence, count);
         for channel in (0..2).filter(|&ch| frame.channels[ch]) {
             let _ = write!(head, "CHAN{},", channel + 1);
-            preamble(&mut head, &frame.settings, frame.trigger, &frame.points, channel);
+            preamble(
+                &mut head,
+                &frame.settings,
+                frame.trigger,
+                &frame.points,
+                channel,
+            );
             let _ = head.write_char('\n');
         }
         let length = head.len + count * frame.points.bytes();
@@ -1912,6 +1945,48 @@ impl Scpi {
                 let _ = write!(self.answer(), "{}", name);
             }
             // A cursor is on a column of the screen: the nearest one.
+            // With the spectrum: Hz, the left edge of the column.
+            (Cmd::CursorX(which), false) if settings.fft() => {
+                let mhz = number(value()?, &FREQUENCY, -3)?;
+                let column = u64::try_from(mhz)
+                    .ok()
+                    .and_then(|mhz| settings.axis().column(mhz))
+                    .ok_or(OUT_OF_RANGE)?;
+                let mut cursors = ui::cursors();
+                cursors.x[which] = column as i16 + cursors::X_MIN;
+                ui::request_cursors(cursors).await;
+            }
+            (Cmd::CursorX(which), true) if settings.fft() => {
+                let _ = write!(
+                    self.answer(),
+                    "{}",
+                    Sci(cursor_frequencies(&settings)[which], -3)
+                );
+            }
+            (Cmd::CursorDeltaX, true) if settings.fft() => {
+                let [a, b] = cursor_frequencies(&settings);
+                let _ = write!(self.answer(), "{}", Sci(b - a, -3));
+            }
+            // And dBV, a count being 0.4 dB.
+            (Cmd::CursorY(which), false) if settings.fft() => {
+                let cdb = number(value()?, &DECIBELS, -2)?;
+                let (input, top) = spectrum_input(&settings);
+                let mut cursors = ui::cursors();
+                cursors.y[which] =
+                    cursors::level_y(cdb, input.position, top).ok_or(OUT_OF_RANGE)?;
+                ui::request_cursors(cursors).await;
+            }
+            (Cmd::CursorY(which), true) if settings.fft() => {
+                let _ = write!(
+                    self.answer(),
+                    "{}",
+                    Sci(cursor_levels(&settings)[which], -2)
+                );
+            }
+            (Cmd::CursorDeltaY, true) if settings.fft() => {
+                let [a, b] = cursor_levels(&settings);
+                let _ = write!(self.answer(), "{}", Sci(b - a, -2));
+            }
             (Cmd::CursorX(which), false) => {
                 let ps = number(value()?, &TIME, -12)?;
                 let division = timebase::per_division(settings.timebase);

@@ -412,7 +412,15 @@ below the 6500 that `least` in `tools/size.sh` is made of. The image
 that the gains of the two halves of the ADC make with the interleaved
 sampling, seen with the test signal at 7.3 MHz: -40 dBc at 200 MS/s and
 500 mV/div, -54 dBc at 1 V/div, -30.5 dBc at 250 MS/s ("7. The
-interleaved samples do not match" in `docs/quirks.md`). Not seen yet:
+interleaved samples do not match" in `docs/quirks.md`). The cursors
+in the spectrum, with the test signal at 1 ms/div: `F4` put cursor A
+on 1.002 kHz at -1.3 dBV, then on 2.960 kHz at -11.4 dBV and 4.960 kHz
+at -15.5 dBV, as the peak box and the columns had them before; once
+on 800 Hz, an alias of the samples the FPGA leaves out, which comes and
+goes from one capture to the next. `CURS:XA 3kHz` put A on 2.96 kHz,
+`CURS:YB -41.3` on -41.2 dBV, values off the screen gave -222, and the
+box had both differences. The stack after that: 3800 bytes never used,
+6308 used. Not seen yet:
 
 - How long a spectrum takes. Seen on a device: 20 ms in all at first,
   when the columns took divisions of 64 bits, which the processor does
@@ -632,15 +640,13 @@ first review had already found is left out. In the order to be done.
 Planned on 2026-12-16. The spectrum of one channel is in the code, see
 "Not tried on a device". Later:
 
-- Think the keys and the screen of the spectrum through; so far it has
-  those of Y-T. The measurements of the samples (Vpp, frequency, rise
-  time) mean little next to a spectrum, nor do the cursors of the time
-  and the voltage, and the multi-function key and `F4` still go
-  through sets that the peak box hides. To decide: what the
-  multi-function key does (markers on peaks, cursors in frequency and
-  dB, the harmonics), what `F1` to `F4` do after `Channel` and `Time`
-  (dB/div, the reference level, the window, averaging, max hold), how
-  much of the trigger matters, and what the status bar shows.
+- Think the keys and the screen of the spectrum through. The
+  multi-function key has cursors in frequency and level now, with `F4`
+  on the peaks. Next: a logarithmic frequency scale on `F2` after
+  `Time` (`DISP:FFT:FREQ LIN|LOG`, a setting of its own). To decide:
+  what else `F1` to `F4` do after `Channel` and `Time` (dB/div, the
+  reference level, the window, averaging, max hold), how much of the
+  trigger matters, and what the status bar shows.
 
 - Welch's method over the three blocks of 1024 of a capture, averaging
   over captures, max hold, the choice of the window (rectangular, Hann,

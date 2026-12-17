@@ -43,9 +43,13 @@ Oscilloscope:
   in dBV (the RMS of a sine) and starts at 0 Hz. The time base sets the
   sample rate, and a division is 1, 2 or 5 Hz times a power of ten, so
   that the screen shows up to half the sample rate. The status bar shows the
-  level of the top grid line and the frequency of a division, and the
-  box at the bottom left shows the frequency and the level of the
-  highest peak. The FFT has 1024 points and a Hann window.
+  level of the top grid line and the frequency of a division. The FFT
+  has 1024 points and a Hann window. The cursors read the spectrum:
+  press the multi-function key, then `F1` to turn on the frequency
+  cursors, the level cursors or both. The box at the top right shows
+  the frequency of each frequency cursor and the level of the spectrum
+  there, and the difference between them. `F4` moves cursor A to the
+  highest peak, and pressed again, to the next lower peak.
 - Edge trigger on either channel, rising or falling, with auto, normal
   and single sweep. `F4` forces a capture.
 - `Auto` finds V/div, the vertical position, the time base and the
@@ -53,7 +57,8 @@ Oscilloscope:
 - Measurements: Vpp, maximum, minimum, mean, RMS, frequency, period, duty
   cycle, rise time and fall time (10 % to 90 %).
 - Cursors: two for the time and two for the voltage, with the time, the
-  frequency and the voltage between them.
+  frequency and the voltage between them. With the spectrum: two for
+  the frequency and two for the level.
 - Persistence of 1 s, 5 s or infinite.
 - Zero calibration, started from the settings list. The factory
   calibration is read and never written.
