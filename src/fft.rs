@@ -519,6 +519,12 @@ impl Axis {
         }
     }
 
+    /// The column that bin 1, the first after the DC, is in: the second
+    /// on the linear scale if the columns are not wider than a bin.
+    pub fn first_column(&self) -> usize {
+        usize::from(!self.log && self.per_column <= 1 << 16)
+    }
+
     /// The frequency of the left edge of a column, in mHz.
     pub fn mhz(&self, column: u32) -> u64 {
         if self.log {
@@ -745,6 +751,66 @@ pub fn peak_of(level: impl Fn(usize) -> i16, end: usize, window: Window) -> Opti
         b - (a - c) * (a - c) / (8 * curve)
     };
     Some(((k as i32 * 1000 + shift) as u32, top))
+}
+
+/// The next peak of a spectrum on the screen, by the levels of its
+/// columns: the first and the last of a run of columns of the same
+/// level, which is higher than the columns either side of it. Columns
+/// narrower than a bin have the level of the same bin, and so make such
+/// runs. The highest peak, or if `after` is in or next to one, the next
+/// lower one after it, and the highest again after the lowest; next to,
+/// since the peak of the last capture may be a column off. `after` is
+/// only the column of a peak that this found before: any other column
+/// may be next to a peak of the noise, whose next lower one is a peak of
+/// the noise too. The columns begin at `first`, `Axis::first_column`:
+/// one before it has the DC only, and neither is a peak nor hides one.
+pub fn next_peak(
+    level: impl Fn(usize) -> Option<i32>,
+    first: usize,
+    after: Option<usize>,
+) -> Option<(usize, usize)> {
+    // Higher first, then to the left.
+    let order = |(l, start, _): (i32, usize, usize)| (core::cmp::Reverse(l), start);
+    let mut highest: Option<(i32, usize, usize)> = None;
+    let mut now: Option<(i32, usize, usize)> = None;
+    let mut next: Option<(i32, usize, usize)> = None;
+    // Twice: the peak of `after` first, then the one after it.
+    for pass in 0..2 {
+        let mut c = first;
+        while c < COLUMNS as usize {
+            let Some(here) = level(c) else {
+                c += 1;
+                continue;
+            };
+            let mut last = c;
+            while level(last + 1) == Some(here) {
+                last += 1;
+            }
+            let peak = (here, c, last);
+            if (c == first || level(c - 1).is_none_or(|l| l < here))
+                && level(last + 1).is_none_or(|l| l < here)
+            {
+                if pass == 0 {
+                    if highest.is_none_or(|h| order(peak) < order(h)) {
+                        highest = Some(peak);
+                    }
+                    if after.is_some_and(|a| c <= a + 1 && a <= last + 1) {
+                        now = Some(peak);
+                    }
+                } else if let Some(now) = now
+                    && order(peak) > order(now)
+                    && next.is_none_or(|n| order(peak) < order(n))
+                {
+                    next = Some(peak);
+                }
+            }
+            c = last + 1;
+        }
+        if now.is_none() {
+            break;
+        }
+    }
+    next.or(highest).map(|(_, start, last)| (start, last))
 }
 
 #[cfg(test)]
@@ -1214,5 +1280,53 @@ mod tests {
         let mut buf = [0u8; BYTES];
         spectrum(&mut buf, Window::Hann, |_| 77);
         assert_eq!(peak(&buf, BINS, Window::Hann), None);
+    }
+
+    /// Levels of the first columns, with nothing after them.
+    fn columns(levels: &[i32]) -> impl Fn(usize) -> Option<i32> + '_ {
+        |c| levels.get(c).copied()
+    }
+
+    #[test]
+    fn peaks_in_turn() {
+        // A run of two, a single one and a peak at the end.
+        let level = columns(&[-90, -50, -50, -80, -20, -70, -60]);
+        assert_eq!(next_peak(&level, 1, None), Some((4, 4)));
+        assert_eq!(next_peak(&level, 1, Some(4)), Some((1, 2)));
+        assert_eq!(next_peak(&level, 1, Some(1)), Some((6, 6)));
+        // The highest again after the lowest, and from no peak.
+        let level = columns(&[-90, -80, -20, -70, -75, -78, -60, -70]);
+        assert_eq!(next_peak(&level, 1, Some(6)), Some((2, 2)));
+        assert_eq!(next_peak(&level, 1, Some(4)), Some((2, 2)));
+        assert_eq!(next_peak(|_| None, 0, None), None);
+    }
+
+    /// Bin 1 fills the first columns of the logarithmic scale.
+    #[test]
+    fn peak_in_the_first_column() {
+        let level = columns(&[-10, -10, -10, -60, -30, -70]);
+        assert_eq!(next_peak(&level, 0, None), Some((0, 2)));
+        assert_eq!(next_peak(&level, 0, Some(1)), Some((4, 4)));
+    }
+
+    /// The DC before the first column is no peak and hides none.
+    #[test]
+    fn peak_next_to_the_dc() {
+        let level = columns(&[-5, -10, -60, -30, -70]);
+        assert_eq!(next_peak(&level, 1, None), Some((1, 1)));
+        assert_eq!(next_peak(&level, 1, Some(1)), Some((3, 3)));
+    }
+
+    /// `first_column` has bin 1 in it, at every step of Hz/div.
+    #[test]
+    fn column_of_bin_1() {
+        for rate in (1..=1000).map(|n| n * 1_000_000u64) {
+            for log in [false, true] {
+                let axis = Axis::new(rate, log);
+                let c = axis.first_column() as u32;
+                assert!(axis.place(c) <= 1 << 16, "{rate} {log}");
+                assert!(axis.place(c + 1) > 1 << 16, "{rate} {log}");
+            }
+        }
     }
 }

@@ -569,6 +569,9 @@ run on a device. To be seen:
 - `STOP` in the spectrum with a signal that changes: the cursors read
   the spectrum that stays (`WAV:SPEC?` has its levels). While stopped,
   `F2` after `Time` twice in a row gives the first readings again.
+- `F4` with a square wave of 10 kHz at 10 us/div, whose fundamental is
+  in bin 1: cursor A is on it and not on the third harmonic, on both
+  frequency scales.
 
 ## Before the first release
 

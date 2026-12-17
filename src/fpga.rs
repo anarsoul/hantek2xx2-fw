@@ -468,61 +468,13 @@ pub fn spectrum_level(column: usize) -> Option<i32> {
 }
 
 /// The next peak of the spectrum that is on the screen, for `F4` after
-/// the multi-function key: the first and the last of a run of columns
-/// of the same level, which is higher than the columns either side of
-/// it. Columns narrower than a bin have the level of the same bin, and
-/// so make such runs. The highest peak, or if `after` is in or next to
-/// one, the next lower one after it, and the highest again after the
-/// lowest; next to, since the peak of the last capture may be a column
-/// off. `after` is only the column of a peak that this found before:
-/// any other column may be next to a peak of the noise, whose next
-/// lower one is a peak of the noise too. Column 0, which has the DC, is
-/// in none.
+/// the multi-function key: `fft::next_peak` of its columns.
 pub fn next_peak(after: Option<usize>) -> Option<(usize, usize)> {
     SCREEN.lock(|s| {
-        let picture = &s.borrow().picture;
-        let level = |c: usize| picture.level(c);
-        // Higher first, then to the left.
-        let order = |(l, first, _): (i32, usize, usize)| (core::cmp::Reverse(l), first);
-        let mut highest: Option<(i32, usize, usize)> = None;
-        let mut now: Option<(i32, usize, usize)> = None;
-        let mut next: Option<(i32, usize, usize)> = None;
-        // Twice: the peak of `after` first, then the one after it.
-        for pass in 0..2 {
-            let mut c = 1;
-            while c < COLUMNS {
-                let Some(here) = level(c) else {
-                    c += 1;
-                    continue;
-                };
-                let mut last = c;
-                while level(last + 1) == Some(here) {
-                    last += 1;
-                }
-                let peak = (here, c, last);
-                if level(c - 1).is_none_or(|l| l < here) && level(last + 1).is_none_or(|l| l < here)
-                {
-                    if pass == 0 {
-                        if highest.is_none_or(|h| order(peak) < order(h)) {
-                            highest = Some(peak);
-                        }
-                        if after.is_some_and(|a| c <= a + 1 && a <= last + 1) {
-                            now = Some(peak);
-                        }
-                    } else if let Some(now) = now
-                        && order(peak) > order(now)
-                        && next.is_none_or(|n| order(peak) < order(n))
-                    {
-                        next = Some(peak);
-                    }
-                }
-                c = last + 1;
-            }
-            if now.is_none() {
-                break;
-            }
-        }
-        next.or(highest).map(|(_, first, last)| (first, last))
+        let screen = s.borrow();
+        let (_, capture) = screen.capture.as_ref()?;
+        let first = capture.settings.axis().first_column();
+        fft::next_peak(|c| screen.picture.level(c), first, after)
     })
 }
 
@@ -3710,7 +3662,8 @@ fn to_spectrum(
             // where the trace of the channel that is off would be: that
             // of the highest bin from the left edge of the column on, or
             // of the bin nearest to it if the column is narrower than a
-            // bin. One loop, so that each place is had once.
+            // bin. Without the DC, bin 0, if the column has bin 1 too.
+            // One loop, so that each place is had once.
             let [trace, levels] = picture.traces_mut(ch);
             let mut to = axis.place(0);
             for n in 0..COLUMNS {
@@ -3728,7 +3681,8 @@ fn to_spectrum(
                         (lo.min(v), hi.max(v))
                     });
                 trace[n] = (min.clamp(0, 255) as u8, max.clamp(0, 255) as u8);
-                let bins = ((from + 0xffff) >> 16) as usize..=((to - 1) >> 16) as usize;
+                let last_bin = ((to - 1) >> 16) as usize;
+                let bins = (((from + 0xffff) >> 16) as usize).max(last_bin.min(1))..=last_bin;
                 let nearest = ((from + 0x8000) >> 16) as usize;
                 let level = bins
                     .map(|k| fft::level(buf, k.min(fft::BINS - 1)))
