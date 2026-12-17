@@ -527,7 +527,9 @@ pub fn next_peak(after: Option<usize>) -> Option<(usize, usize)> {
 }
 
 /// The capture that `picture()` is of, with its number: what `ui`
-/// measures. `None` before the first one.
+/// measures. Its view is the one it is drawn in, which need not be the
+/// one it was taken in: `View::Fft` only if its spectrum is there.
+/// `None` before the first one.
 pub fn shown() -> Option<(u32, Capture)> {
     SCREEN.lock(|s| s.borrow().capture)
 }
@@ -3339,7 +3341,9 @@ fn to_trace(
         let number = screen
             .capture
             .map_or(0, |(number, _)| number.wrapping_add(1));
-        screen.capture = Some((number, *capture));
+        let mut capture = *capture;
+        capture.settings.view = view;
+        screen.capture = Some((number, capture));
         let picture = &mut screen.picture;
         if xy {
             picture.traces = false;
@@ -3477,12 +3481,15 @@ impl SpectrumAverage {
     }
 
     /// Of the settings, those that change the levels of a spectrum: not
-    /// the position of the trigger, nor the trigger, nor the frequency
-    /// scale, nor where the spectrum is on the screen, nor the probes:
-    /// the levels are in counts, and become dBV when they are drawn.
+    /// the view, since a capture held while stopped may be of another
+    /// one, nor the position of the trigger, nor the trigger, nor the
+    /// frequency scale, nor where the spectrum is on the screen, nor the
+    /// probes: the levels are in counts, and become dBV when they are
+    /// drawn.
     fn key(settings: &Settings) -> Settings {
         Settings {
             channels: settings.channels.map(|c| Input { probe: 0, ..c }),
+            view: View::Fft,
             position: 0,
             trigger: Settings::START.trigger,
             log_frequency: false,
@@ -3638,6 +3645,8 @@ fn to_spectrum(
         SPECTRUM_US.store(started.elapsed().as_micros() as u32, Ordering::Relaxed);
         return false;
     }
+    // For `ui`: that its spectrum is on the screen, or nothing.
+    capture.settings.view = if done.is_some() { View::Fft } else { View::Yt };
     SCREEN.lock(|screen| {
         let screen = &mut *screen.borrow_mut();
         let picture = &mut screen.picture;
@@ -4729,6 +4738,13 @@ pub async fn task(pins: Pins) {
                     EVENTS.send(Event::Settings(fpga.settings)).await;
                 }
             }
+        }
+
+        // The scope runs without the spectrum: the max hold is not to
+        // have the peaks of before when the spectrum is there again.
+        // Not while stopped: the average stays for a look at the trace.
+        if running && !fpga.settings.fft() {
+            average.bins.clear();
         }
 
         let slow = fpga.started.timebase >= timebase::SCAN_FROM;

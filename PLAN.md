@@ -553,6 +553,12 @@ run on a device. To be seen:
   trace and the levels at the cursors move by 20 dB for a factor of
   10, and `WAV:SPEC?` gives the new volts per count. In Y-T,
   `WAV:PRE?` and `MEAS:...` give the voltages that the screen shows.
+- `STOP` in Y-T with one channel, then `TIM:MODE FFT`: `WAV:SPEC?`
+  sends the spectrum, `Clipped` is there for a clipped capture, and a
+  cursor on the peak reads the peak between the bins.
+- Max hold, then Y-T while running, another signal, and the spectrum
+  again: the old peaks are gone. While stopped, Y-T and back keep the
+  average.
 
 ## Before the first release
 

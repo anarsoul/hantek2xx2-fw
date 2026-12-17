@@ -77,7 +77,8 @@ Oscilloscope:
   each frequency shows the highest level since max hold began, which
   catches signals that come and go, such as a frequency sweep. A change
   of a setting that changes the signal, such as V/div or the time base,
-  starts the average or max hold again.
+  starts the average or max hold again. Running the scope in another
+  mode does so too.
   The cursors read the spectrum:
   press the multi-function key, then `F1` to turn on the frequency
   cursors, the level cursors or both. The box at the top right shows
