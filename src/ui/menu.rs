@@ -5,7 +5,7 @@
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
-use super::text::{CHAR_WIDTH, LABEL, Label, draw_label};
+use super::text::{CHAR_WIDTH, LABEL, Label, draw_label, draw_label_in};
 use super::theme::{AREA_HEIGHT, AREA_TOP, BACKGROUND, CELL, TEXT, TEXT_DIM};
 use crate::lcd::{self, Lcd};
 
@@ -51,6 +51,9 @@ const LEFT: i32 = 10;
 /// Characters of a name; the value begins after them.
 const NAME: usize = 21;
 const VALUE_LEFT: i32 = LEFT + NAME as i32 * CHAR_WIDTH;
+/// The place of a value, to 4 pixels before the right edge: the serial
+/// number is wider than `LABEL` characters of `CHAR_WIDTH`.
+const VALUE_WIDTH: i32 = lcd::WIDTH as i32 - VALUE_LEFT - 4;
 const TITLE_TOP: i32 = AREA_TOP + 2;
 /// The font is as high: fourteen rows and the hint fit so, and no
 /// more.
@@ -161,7 +164,8 @@ impl Menu {
                 let name = Label::of(format_args!("{}", NAMES[row]));
                 draw_label(lcd, (LEFT, y), NAME, &name, false, name_colour, background);
             }
-            draw_label(lcd, (VALUE_LEFT, y), LABEL, value, false, TEXT, background);
+            let colours = (TEXT, background);
+            draw_label_in(lcd, (VALUE_LEFT, y), VALUE_WIDTH, value, false, colours);
         }
     }
 }

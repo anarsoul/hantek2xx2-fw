@@ -59,7 +59,7 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
 - `console.rs`: `print!` on USART1 (PA9, 115200), the main debugging tool. `power.rs`: power key, `off()`, panic and fault handlers. `battery.rs`: battery voltage, off when empty; `adc.rs`: its pins.
 - `port.rs`: the serial port without the wire. `usb.rs`: CDC ACM over USB and the cable's pins. `usb_driver.rs`: USB peripheral driver for clones. `scpi.rs`: the remote control.
 - `keys.rs`: the keys; `matrix.rs`: their pins. `buzzer.rs`: key beep. `lcd.rs`: the LCD on the FSMC, DMA blits.
-- `ui/`: the drawing loop (`mod.rs`), status bar and labels (`bars.rs`), traces in strips (`scope.rs`, `strip.rs`), settings list (`menu.rs`), multimeter (`meter.rs`, `functions.rs`) and generator (`generator.rs`) screens, `theme.rs`, `text.rs`.
+- `ui/`: the drawing loop (`mod.rs`), status bar and labels (`bars.rs`), traces in strips (`scope.rs`, `strip.rs`), settings list (`menu.rs`), multimeter (`meter.rs`, `functions.rs`) and generator (`generator.rs`) screens, their large text (`large.rs`), `theme.rs`, the small text (`text.rs`).
 - `link.rs`: the SPI to the FPGA. `leds.rs`: the LEDs of `Run/Stop`. `fpga.rs`: the registers of the FPGA and the scope: settings, captures, auto set, zero calibration, generator. `timebase.rs`: the 34 time bases.
 - `ufm.rs`: read-only UFM access on PB4. `calibration.rs`: the calibration record from the UFM.
 - `measure.rs`: measurements of a channel. `fft.rs`: the spectrum of 1024 samples, in fixed point. `reduce.rs`: fewer points for `WAV:POIN` and `WAV:ENV?`. `cursors.rs`: cursors without the hardware.

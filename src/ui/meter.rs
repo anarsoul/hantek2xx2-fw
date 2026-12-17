@@ -8,14 +8,14 @@
 //! filled rectangle, which the LCD is fast at, and only the segments
 //! that changed are drawn.
 
-use embedded_graphics::Pixel;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
 use super::functions::Chooser;
+use super::large::{draw_unit, text_on};
 use super::scope::{Message, message_place};
-use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Label, Si, draw_label, draw_strokes};
+use super::text::{CHAR_HEIGHT, CHAR_WIDTH, Si, draw_strokes};
 use super::theme::{AREA_HEIGHT, AREA_TOP, BACKGROUND, BAR, TEXT, TEXT_DIM};
 use crate::dmm::{self, Function, Unit};
 use crate::lcd::{self, Lcd};
@@ -34,20 +34,36 @@ const DIGITS_TOP: i32 = AREA_TOP + 70;
 const MINUS_WIDTH: i32 = 22;
 const MINUS_GAP: i32 = 8;
 
-/// The unit: characters of the font three times their size, with their
-/// base line at the foot of the digits.
+/// The unit: characters of `UNIT_CELL`, with their base line at the foot
+/// of the digits; `UNIT_SCALE` is where the font of 6 by 12 three times
+/// its size had it, which `draw_unit` keeps.
 const UNIT_SCALE: i32 = 3;
 const UNIT_CHARS: usize = 3;
 const UNIT_LEFT: i32 = DIGITS_LEFT + 3 * PITCH + WIDTH + 8;
 const UNIT_TOP: i32 = DIGITS_TOP + HEIGHT - 9 * UNIT_SCALE;
 
-/// The function and `AUTO`, twice the size of the font.
+/// The function and `AUTO`, in fields as wide as the font of 6 by 12
+/// twice its size was.
 const NAME_SCALE: i32 = 2;
 const NAME_CHARS: usize = 11;
 const NAME_LEFT: i32 = 10;
 const NAME_TOP: i32 = AREA_TOP + 10;
 const AUTO_CHARS: usize = 4;
 const AUTO_LEFT: i32 = lcd::WIDTH as i32 - NAME_LEFT - AUTO_CHARS as i32 * CHAR_WIDTH * NAME_SCALE;
+
+/// The fields of `AUTO` and `REL` for `text_on`, `x` and the width, the
+/// names at their right: that of `AUTO` a cell wider to the left than
+/// its cells were, since it is 49 pixels in DejaVu Sans, and that of
+/// `REL` up to `REL_GAP` pixels before it.
+const AUTO_FIELD: (i32, i32) = (
+    AUTO_LEFT - CHAR_WIDTH * NAME_SCALE,
+    (AUTO_CHARS as i32 + 1) * CHAR_WIDTH * NAME_SCALE,
+);
+const REL_GAP: i32 = 8;
+const REL_FIELD: (i32, i32) = (
+    REL_LEFT - CHAR_WIDTH * NAME_SCALE,
+    AUTO_FIELD.0 - REL_GAP - (REL_LEFT - CHAR_WIDTH * NAME_SCALE),
+);
 
 /// `REL`, left of `AUTO`.
 const REL_LEFT: i32 = AUTO_LEFT - 4 * CHAR_WIDTH * NAME_SCALE;
@@ -62,15 +78,6 @@ const EXTREMES_TOP: i32 = DIGITS_TOP + HEIGHT + 14;
 const WAITING: u8 = 0x20;
 /// The bit of the minus sign and of the decimal point.
 const POINT: u8 = 0x08;
-
-/// Two characters the font does not have, as its characters are: six
-/// columns, the highest bit of the six the left one, twelve rows.
-const OMEGA: [u8; CHAR_HEIGHT as usize] = [
-    0, 0, 0, 0b011100, 0b100010, 0b100010, 0b100010, 0b100010, 0b010100, 0b110110, 0, 0,
-];
-const MICRO: [u8; CHAR_HEIGHT as usize] = [
-    0, 0, 0, 0, 0, 0b100100, 0b100100, 0b100100, 0b100100, 0b111010, 0b100000, 0b100000,
-];
 
 /// Where a segment of the digit `n` is: left, top, width, height. The
 /// bits are those of the frame, see "Serial data" in `docs/dmm.md`: 0
@@ -110,93 +117,6 @@ pub(super) fn fill(lcd: &mut Lcd, (x, y, width, height): (i32, i32, i32, i32), c
         &Rectangle::new(Point::new(x, y), Size::new(width as u32, height as u32)),
         colour,
     );
-}
-
-/// Draws every pixel as a square of `scale` pixels, from `x`, `y` on:
-/// the font in a larger size.
-struct Scaled<'a> {
-    lcd: &'a mut Lcd,
-    x: i32,
-    y: i32,
-    scale: i32,
-}
-
-impl OriginDimensions for Scaled<'_> {
-    fn size(&self) -> Size {
-        Size::new(u32::from(lcd::WIDTH), u32::from(lcd::HEIGHT))
-    }
-}
-
-impl DrawTarget for Scaled<'_> {
-    type Color = Rgb565;
-    type Error = core::convert::Infallible;
-
-    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
-    where
-        I: IntoIterator<Item = Pixel<Self::Color>>,
-    {
-        for Pixel(point, colour) in pixels {
-            let square = (
-                self.x + point.x * self.scale,
-                self.y + point.y * self.scale,
-                self.scale,
-                self.scale,
-            );
-            fill(self.lcd, square, colour);
-        }
-        Ok(())
-    }
-}
-
-/// Draws characters `scale` times the size of the font at `x`, `y`,
-/// the top left, over what was there.
-fn large(
-    lcd: &mut Lcd,
-    place: (i32, i32),
-    scale: i32,
-    text: impl Iterator<Item = char>,
-    colour: Rgb565,
-) {
-    large_on(lcd, place, scale, text, colour, BACKGROUND);
-}
-
-/// The same on a background of another colour.
-pub(super) fn large_on(
-    lcd: &mut Lcd,
-    (x, y): (i32, i32),
-    scale: i32,
-    text: impl Iterator<Item = char>,
-    colour: Rgb565,
-    background: Rgb565,
-) {
-    for (n, character) in text.enumerate() {
-        let mut target = Scaled {
-            lcd: &mut *lcd,
-            x: x + n as i32 * CHAR_WIDTH * scale,
-            y,
-            scale,
-        };
-        let rows = match character {
-            'Ω' => &OMEGA,
-            'µ' => &MICRO,
-            _ => {
-                let label = Label::of(format_args!("{}", character));
-                draw_label(&mut target, (0, 0), 1, &label, false, colour, background);
-                continue;
-            }
-        };
-        let pixels = rows.iter().enumerate().flat_map(|(row, bits)| {
-            (0..CHAR_WIDTH).map(move |column| {
-                let on = bits & 0x20 >> column != 0;
-                Pixel(
-                    Point::new(column, row as i32),
-                    if on { colour } else { background },
-                )
-            })
-        });
-        // The target cannot fail.
-        let _ = target.draw_iter(pixels);
-    }
 }
 
 /// The unit of a reading with its prefix.
@@ -446,22 +366,42 @@ impl Meter {
             fill(lcd, area, BACKGROUND);
         }
         if old.map(|old| old.function) != Some(new.function) {
-            let name = new.function.name().chars();
-            let name = name.chain(core::iter::repeat(' ')).take(NAME_CHARS);
-            large(lcd, (NAME_LEFT, NAME_TOP), NAME_SCALE, name, TEXT);
+            let width = NAME_CHARS as i32 * CHAR_WIDTH * NAME_SCALE;
+            let name = new.function.name();
+            text_on(
+                lcd,
+                (NAME_LEFT, NAME_TOP),
+                width,
+                name.chars(),
+                false,
+                TEXT,
+                BACKGROUND,
+            );
         }
         if old.map(|old| old.relative) != Some(new.relative) {
-            let text = if new.relative { "REL" } else { "   " };
-            large(lcd, (REL_LEFT, NAME_TOP), NAME_SCALE, text.chars(), TEXT);
+            let text = if new.relative { "REL" } else { "" };
+            let (x, width) = REL_FIELD;
+            text_on(
+                lcd,
+                (x, NAME_TOP),
+                width,
+                text.chars(),
+                true,
+                TEXT,
+                BACKGROUND,
+            );
         }
         if old.map(|old| old.auto) != Some(new.auto) {
-            let text = if new.auto { "AUTO" } else { "    " };
-            large(
+            let text = if new.auto { "AUTO" } else { "" };
+            let (x, width) = AUTO_FIELD;
+            text_on(
                 lcd,
-                (AUTO_LEFT, NAME_TOP),
-                NAME_SCALE,
+                (x, NAME_TOP),
+                width,
                 text.chars(),
+                true,
                 TEXT_DIM,
+                BACKGROUND,
             );
         }
         for (n, &digit) in new.digits.iter().enumerate() {
@@ -477,23 +417,20 @@ impl Meter {
             }
         }
         if old.map(|old| old.unit) != Some(new.unit) {
-            large(
-                lcd,
-                (UNIT_LEFT, UNIT_TOP),
-                UNIT_SCALE,
-                new.unit.into_iter(),
-                TEXT,
-            );
+            draw_unit(lcd, (UNIT_LEFT, UNIT_TOP), new.unit.into_iter());
         }
         for (n, text) in new.extremes.into_iter().enumerate() {
             if old.map(|old| old.extremes[n]) != Some(text) {
                 let x = EXTREMES_LEFT + n as i32 * EXTREME_PITCH;
-                large(
+                let width = EXTREME_CHARS as i32 * CHAR_WIDTH * NAME_SCALE;
+                text_on(
                     lcd,
                     (x, EXTREMES_TOP),
-                    NAME_SCALE,
+                    width,
                     text.into_iter(),
+                    false,
                     TEXT_DIM,
+                    BACKGROUND,
                 );
             }
         }

@@ -50,10 +50,13 @@ count y from the bottom.
   `#4090FF`, trigger orange `#EF9F27`, grid `#3a3a3a` dotted and
   `#5e5e5e` solid, text `#D1D1D1`, bars `#1c1c1c`, cells `#2c2c2c`,
   background black. Keep them in one module of constants.
-- Font: one monospace font for everything, about 6 × 11 px for bars and
-  labels (embedded-graphics mono fonts or a u8g2 font through a crate),
-  a large one only for the DMM reading. Monospace keeps fields at fixed
-  places, so a value that changes redraws only its own cell.
+- Font: DejaVu Sans, each character as wide as the font has it: 11 px
+  for bars and labels, 18 px for the names and values of the DMM and
+  AWG screens, and the font of 10 × 20 of embedded-graphics, doubled,
+  for the unit of the DMM reading. Every text has a field of fixed
+  place and width, drawn whole with its background, so a value that
+  changes redraws only its own field; the digits of the 18 px font are
+  all as wide, so those of a value stay where they are.
 
 ## Interaction: focus, not nested menus
 

@@ -5,7 +5,7 @@
 //! switches the input path and takes from 150 ms to 750 ms.
 
 use super::meter::fill;
-use super::text::{CHAR_HEIGHT, Label, draw_label};
+use super::text::{CHAR_HEIGHT, Label, draw_label_in};
 use super::theme::{AREA_HEIGHT, AREA_TOP, BACKGROUND, CELL, GOOD, TEXT, TEXT_DIM};
 use crate::dmm::Function;
 use crate::lcd::{self, Lcd};
@@ -39,9 +39,6 @@ const ROW_TOPS: [i32; 4] = [AREA_TOP + 32, AREA_TOP + 56, AREA_TOP + 98, AREA_TO
 const CELL_PITCH: i32 = 76;
 const CELL_WIDTH: i32 = 72;
 const CELL_HEIGHT: i32 = 22;
-/// The characters of a name in its cell: `Capacitance` is the longest.
-const NAME_CHARS: usize = 11;
-const NAME_INSET: i32 = 4;
 const HINT_TOP: i32 = AREA_TOP + AREA_HEIGHT - 14;
 
 /// How a cell is drawn: whether the frame is on it, and whether it is
@@ -114,16 +111,10 @@ impl Chooser {
             let area = (0, AREA_TOP, i32::from(lcd::WIDTH), AREA_HEIGHT);
             fill(lcd, area, BACKGROUND);
             let text = |lcd: &mut Lcd, (x, y), text: &str| {
+                // On the background, which was cleared, to the right edge.
                 let label = Label::of(format_args!("{}", text));
-                draw_label(
-                    lcd,
-                    (x, y),
-                    label.len(),
-                    &label,
-                    false,
-                    TEXT_DIM,
-                    BACKGROUND,
-                );
+                let width = i32::from(lcd::WIDTH) - x;
+                draw_label_in(lcd, (x, y), width, &label, false, (TEXT_DIM, BACKGROUND));
             };
             text(lcd, (LEFT, TITLE_TOP), "Choose a function");
             for (name, top) in INPUTS {
@@ -156,15 +147,11 @@ impl Chooser {
                 let colour = if look.current { GOOD } else { TEXT };
                 let name = Label::of(format_args!("{}", function.name()));
                 let top = y + (CELL_HEIGHT - CHAR_HEIGHT) / 2;
-                draw_label(
-                    lcd,
-                    (x + NAME_INSET, top),
-                    NAME_CHARS.min(name.len()),
-                    &name,
-                    false,
-                    colour,
-                    background,
-                );
+                // In the middle of the cell inside its frame, as
+                // "Capacitance" is 69 pixels in the small font.
+                let place = (x + 1, top);
+                let width = CELL_WIDTH - 2;
+                draw_label_in(lcd, place, width, &name, true, (colour, background));
             }
         }
         drew
