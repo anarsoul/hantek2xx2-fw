@@ -7,16 +7,23 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    // Not for the virtual device on the computer.
+    if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "none") {
+        link();
+    }
+
+    version();
+}
+
+fn link() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::copy("memory.x", out.join("memory.x")).unwrap();
     println!("cargo:rustc-link-search={}", out.display());
     println!("cargo:rerun-if-changed=memory.x");
-    println!("cargo:rerun-if-changed=build.rs");
 
     println!("cargo:rustc-link-arg-bins=--nmagic");
     println!("cargo:rustc-link-arg-bins=-Tlink.x");
-
-    version();
 }
 
 /// What git prints, trimmed, or nothing if it fails or is not there.

@@ -6,3 +6,7 @@ target = "thumbv7m-none-eabi"
 # the flasher of flasher/:
 # hold F1 while turning the device on to enter DFU mode.
 runner = "tools/flash.sh"
+
+[alias]
+# The virtual device on the computer: `cargo sim`, `cargo sim -- --help`.
+sim = "run --profile sim --target host-tuple"

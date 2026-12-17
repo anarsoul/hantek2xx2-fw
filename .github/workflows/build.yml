@@ -95,6 +95,39 @@ jobs:
           path: out/
           if-no-files-found: error
 
+  # The virtual device: the firmware as a program, with a model of the
+  # FPGA. See "The virtual device" in ARCHITECTURE.md.
+  sim:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install the Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup component add clippy
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Lint
+        run: |
+          cargo clippy --target host-tuple --all-targets --locked -- -D warnings
+          cargo clippy --target host-tuple --all-targets --locked --no-default-features -- -D warnings
+
+      - name: Test
+        run: cargo test --target host-tuple --locked
+
+      - name: Build
+        run: cargo build --profile sim --target host-tuple --locked
+
+      - name: SCPI commands to the virtual device
+        run: |
+          python3 -m pip install --break-system-packages pyserial
+          tools/test-sim.py
+
   # The flasher, a workspace of its own for the computer: see flasher/.
   flasher-check:
     runs-on: ubuntu-24.04

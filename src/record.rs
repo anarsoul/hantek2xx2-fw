@@ -569,10 +569,10 @@ mod tests {
         let found = Halves::of_pair([-24, 43]).unwrap();
         assert_eq!(found.difference, 67);
         assert_eq!(found.mean, [9; SCALES]);
-        for scale in 0..SCALES {
+        for (scale, &mean) in HALVES.mean.iter().enumerate() {
             let [even, odd] = HALVES.counts(scale);
             assert!((10 * (odd - even) - 82).abs() <= 5);
-            assert!((5 * (odd + even) - i32::from(HALVES.mean[scale])).abs() <= 5);
+            assert!((5 * (odd + even) - i32::from(mean)).abs() <= 5);
         }
         assert_eq!(Halves::of_pair([NOT_MEASURED, 43]), None);
         assert_eq!(Halves::of_pair([300, 300]), None);

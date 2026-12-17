@@ -2,11 +2,6 @@
 //! and they differ: see `docs/clones.md`. The test is the one of the stock
 //! firmware, on the identification registers of the CoreSight ROM table.
 
-const PIDR4: *const u32 = 0xe00f_ffd0 as *const u32;
-const PIDR0: *const u32 = 0xe00f_ffe0 as *const u32;
-const PIDR1: *const u32 = 0xe00f_ffe4 as *const u32;
-const PIDR2: *const u32 = 0xe00f_ffe8 as *const u32;
-
 /// The four kinds the stock firmware tells apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -28,15 +23,7 @@ pub struct Mcu {
 }
 
 pub fn detect() -> Mcu {
-    // SAFETY: read-only registers every Cortex-M3 has.
-    let (pidr0, pidr1, pidr2, pidr4) = unsafe {
-        (
-            PIDR0.read_volatile(),
-            PIDR1.read_volatile(),
-            PIDR2.read_volatile(),
-            PIDR4.read_volatile(),
-        )
-    };
+    let [pidr0, pidr1, pidr2, pidr4] = registers();
 
     let j_id = if pidr2 & 0x08 != 0 {
         (pidr4 & 0x0f) << 8 | (pidr2 & 0x07) << 5 | (pidr1 & 0xff) >> 3 | 1
@@ -52,4 +39,19 @@ pub fn detect() -> Mcu {
     };
 
     Mcu { j_id, kind }
+}
+
+/// PIDR0, 1, 2 and 4 of the ROM table.
+#[cfg(target_os = "none")]
+fn registers() -> [u32; 4] {
+    [0xe00f_ffe0, 0xe00f_ffe4, 0xe00f_ffe8, 0xe00f_ffd0].map(|address: usize| {
+        // SAFETY: read-only registers every Cortex-M3 has.
+        unsafe { (address as *const u32).read_volatile() }
+    })
+}
+
+/// Those of an STM32F103VE from ST, for the virtual device.
+#[cfg(not(target_os = "none"))]
+fn registers() -> [u32; 4] {
+    [0x14, 0x04, 0x0a, 0x00]
 }

@@ -17,7 +17,8 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 - `tools/stack.py`: goes through the screens of a running device and prints the stack used after each step, for `least` in `tools/size.sh`; turn the device on anew first.
 - `tools/scpi.py`: SCPI commands to a running device, a capture as CSV, the screen as PNG (needs pyserial). How to try a change on a device without the keys: [agents/scpi-testing.md](agents/scpi-testing.md).
 - `flasher/`: the flasher, a workspace of its own built for the computer: `cd flasher && cargo test && cargo clippy --all-targets`. `hantek-flash` and `hantek-flash-gui` write to a device: never run `flash`, `restore` or `leave` without the user knowing; `list`, `check` and `backup` only read.
-- Host tests (`cargo test` cannot build for this `no_std` target): `rustc --edition 2024 --test src/<m>.rs -o /tmp/<m> && /tmp/<m>` for `awg`, `cursors`, `fft`, `measure`, `record`, `reduce`.
+- `cargo sim`, `cargo sim -- --headless`: the virtual device, this firmware on the computer with a model of the FPGA, with and without a window; SCPI on `127.0.0.1:5025`, `tools/scpi.py -p socket://127.0.0.1:5025`. Try a change there before asking for a device: [agents/scpi-testing.md](agents/scpi-testing.md). Lint: `cargo clippy --target host-tuple --all-targets`, also with `--no-default-features`, which leaves the window out. All of it over SCPI: `tools/test-sim.py`.
+- Host tests: `cargo test --target host-tuple`, those of `src/sim/` too. Or one module without its dependencies (`cargo test` cannot build for this `no_std` target): `rustc --edition 2024 --test src/<m>.rs -o /tmp/<m> && /tmp/<m>` for `awg`, `cursors`, `fft`, `measure`, `record`, `reduce`.
 
 CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors, the build, `tools/size.sh` and `tools/build-dfu.sh`. Keep it in step when a module gets host tests or a build step is added.
 
@@ -44,6 +45,7 @@ CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as 
 - The version string (`FW_VERSION`, from `build.rs`) has to fit into a `Label`, 20 characters.
 - Timers: TIM1 (backlight, multimeter wave), TIM4 and TIM8 (buzzer) are taken; embassy's time driver is on TIM2.
 - `src/usb_driver.rs` replaces embassy-stm32's USB driver, which does not work on some clones (`docs/clones.md`). Keep the counters it prints after a bus reset.
+- A driver and the module of the same name in `src/sim/` have the same functions: change both. Nothing for the computer gets into the image of the firmware, and `src/sim/fpga.rs` is kept in step with `docs/fpga.md` and `docs/quirks.md`.
 - Keep the documents in step with the code, in the same commit as the change:
   - [README.md](README.md) when a feature is added, removed or changes what the user sees ("Features", "Remote control", "Building", "Flashing").
   - [ARCHITECTURE.md](ARCHITECTURE.md) when a module is added or changes what it does.
@@ -53,7 +55,7 @@ CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as 
 
 One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-- `main.rs`: clocks (8 MHz HSE, 72 MHz), JTAG off to free PB4, starts the tasks. `build.rs`: the version from `git describe`.
+- `main.rs`: the list of the modules. `board.rs`: clocks (8 MHz HSE, 72 MHz), JTAG off to free PB4, starts the tasks. `build.rs`: the version from `git describe`.
 - `console.rs`: `print!` on USART1 (PA9, 115200), the main debugging tool. `power.rs`: power key, `off()`, panic and fault handlers. `battery.rs`: battery voltage, off when empty; `adc.rs`: its pins.
 - `port.rs`: the serial port without the wire. `usb.rs`: CDC ACM over USB and the cable's pins. `usb_driver.rs`: USB peripheral driver for clones. `scpi.rs`: the remote control.
 - `keys.rs`: the keys; `matrix.rs`: their pins. `buzzer.rs`: key beep. `lcd.rs`: the LCD on the FSMC, DMA blits.
@@ -64,6 +66,7 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
 - `dmm.rs`: the multimeter (CS7721); `cs7721.rs`: its pins. `awg.rs`: the generator without the hardware.
 - `storage.rs`: settings and zero calibration in flash; `flash.rs`: the four pages, the only writes of the flash. `record.rs`: the form of those records.
 - `mcu.rs`: which make of processor. `stack.rs`: stack use for `SYST:STAC?`.
+- `sim/`: the virtual device: the drivers of the computer, `sim/fpga.rs` the model of the FPGA, `sim/signal.rs` the inputs, `sim/window.rs` the window. `print.rs`: the macros `print!` and `println!`.
 - `flasher/`: the flasher on the computer, `dfu` (the library), `cli` and `gui`. Never anything below `0x08005000`: `Layout::writable` in `flasher/dfu/src/layout.rs`, asked by `Dfu::erase` and `Dfu::write`, the only places an erase or a write is sent.
 
 ## Remote control: SCPI

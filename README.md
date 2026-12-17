@@ -145,6 +145,9 @@ named in `rust-toolchain.toml` on the first build.
 
     cargo build --release
 
+To try the firmware on the computer first, see
+[Running without a scope](#running-without-a-scope).
+
 ## Flashing
 
 The firmware is written through Hantek's bootloader, which stays on the
@@ -251,6 +254,90 @@ saves the screen as a PNG file:
 
 The USB port is not isolated from the inputs: the probe ground is
 connected to the computer's ground through the cable.
+
+## Running without a scope
+
+The firmware also runs on a computer as a virtual scope: the same
+firmware, with simulated hardware. Use it to see what the firmware does
+before you flash it, to write a program for the remote control, or to test
+a change. It needs [rustup](https://rustup.rs) and no scope. In the folder
+of this repository, run:
+
+    cargo sim
+
+The first start takes a few minutes, because the program is built. A window
+opens with the screen and the keys of the front panel, and the virtual
+scope starts to measure: a square wave of 1 kHz on CH1.
+
+### Keys and signals
+
+Click the keys with the mouse, or use the keyboard. Hold a key down to
+repeat it, as on the scope.
+
+| Front panel | Keyboard |
+| --- | --- |
+| `F1` to `F4` | F1 to F4 |
+| `Scope`, `DMM`, `AWG`, `Menu` | S, D, G, M |
+| Multi-function key | X |
+| Arrows, `Enter` | Arrow keys, Enter |
+| `Trig`, `Auto` | R, A |
+| `Channel`, `Time` | C, T |
+| `Run/Stop` | Space |
+
+The red power key closes the program. So does closing the window.
+
+Choose the signals at the inputs above the screen: a sine, square or
+triangle wave, noise, a DC voltage, ground, the output of the generator, or
+a recorded sound as a 4 Mbit/s PDM stream. To change a number, drag it, or
+click it and enter a value, for example `2.5 kHz`.
+
+### Options
+
+Options follow `--`:
+
+    cargo sim -- --ch1 sine,1000,2 --ch2 pdm
+
+| Option | Function |
+| --- | --- |
+| `--ch1 SIGNAL`, `--ch2 SIGNAL` | Set the signal at an input. |
+| `--no-generator` | Simulate a 2C72, which has no signal generator. Without this option it is a 2D72. |
+| `--flash FILE` | Keep the settings and the zero calibration in a file. Without this option every start has the default settings. The settings are saved when the window is closed. |
+| `--headless` | Run without a window. Press Ctrl-C to end the program. The settings are not saved then. |
+| `--listen ADDRESS` | Set the address and port for the remote control. The default is `127.0.0.1:5025`. |
+| `--quiet` | Do not print the debug output of the firmware. |
+| `--help` | List all options. |
+
+`SIGNAL` is one of these. Frequencies are in Hz and voltages in V:
+
+| Signal | Meaning |
+| --- | --- |
+| `sine,1000,2` | Sine wave: frequency, peak-to-peak voltage. `square` and `triangle` are written the same way. |
+| `square,1000,2,1` | The same with an offset, here 1 V: a square wave from 0 V to 2 V. |
+| `dc,1.5` | DC voltage. |
+| `noise,0.1` | Noise: peak-to-peak voltage. |
+| `pdm`, `pdm,1.8` | The PDM stream, from 0 V to 3.3 V or to the given voltage. |
+| `out` | The output of the generator, or the test signal with `--no-generator`. |
+| `off` | 0 V. |
+
+### Remote control of the virtual scope
+
+The virtual scope accepts the same SCPI commands as a scope, on a TCP port
+instead of USB. One program can be connected at a time.
+
+    tools/scpi.py -p socket://127.0.0.1:5025 '*IDN?' --screen screen.png
+
+For a program that connects to a network address, such as hantek2xx2-gui,
+use `127.0.0.1:5025`.
+
+### Limits
+
+The inputs, the trigger and the generator are models, and the multimeter
+always shows the same reading for each function. The virtual scope does not
+show how accurate or how fast a scope is, and a change that works in it can
+still fail on a scope.
+
+To build the program without the window and its libraries, use
+`cargo sim --no-default-features`.
 
 ## Going back to the stock firmware
 

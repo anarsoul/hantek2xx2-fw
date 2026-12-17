@@ -8,7 +8,9 @@ How the code is put together, module by module. The rules that keep a device fro
 
 - `build.rs` makes the version of the firmware of `git describe --tags --always --dirty=+` (`FW_VERSION`, `VERSION` in `src/main.rs`): the tag, the commits since and the commit, the commit alone while there is no tag, a `+` for files that were changed, and the version of `Cargo.toml` without git. The console, `*IDN?` and the settings list show it; it has to fit into a `Label`, 20 characters.
 
-- `src/main.rs` sets the clocks as the stock firmware does (8 MHz HSE, 72 MHz), turns JTAG off to free PB4, and holds pins by keeping their `Output` alive: dropping an embassy `Output` turns the pin back into an input, which for PE1 means power off.
+- `src/main.rs` has the list of the modules, and which of them are others on the computer ("The virtual device" below).
+
+- `src/board.rs`, the start on the scope, sets the clocks as the stock firmware does (8 MHz HSE, 72 MHz), turns JTAG off to free PB4, and holds pins by keeping their `Output` alive: dropping an embassy `Output` turns the pin back into an input, which for PE1 means power off.
 
 ## Console, power and battery
 
@@ -168,6 +170,19 @@ How the code is put together, module by module. The rules that keep a device fro
 - `src/stack.rs`: fills the unused stack with a pattern at start and counts what is left of it, for `SYST:STAC?`: what something new may take of the RAM.
 
 - Timer use is constrained by the board: TIM1 (backlight, multimeter wave), TIM4 and TIM8 (buzzer) are taken, so embassy's time driver is on TIM2.
+
+## The virtual device
+
+Built for the computer (`cargo sim`, an alias in `.cargo/config.toml` for the profile `sim` and the target of the computer) the firmware is a program: one crate, two targets. What knows the hardware is in modules of its own, and `src/main.rs` takes the one of the same name in `src/sim/` for each of them, by `target_os`: `adc`, `buzzer`, `console`, `cs7721`, `flash`, `lcd`, `leds`, `link`, `matrix`, `power`, `stack`, `ufm`, `usb`. They have the same functions, so there are no traits. `board.rs` and `usb_driver.rs` are of the scope alone, and the dependencies of each target are in its own section of `Cargo.toml`: nothing of `src/sim/` or of its crates is in the image of the firmware, and none of the code that can reach PB4, the flash or PE1 is in the program.
+
+- `src/sim/mod.rs`: the options, the signals at the inputs, and the start of the tasks as in `board.rs`. All of them are in one executor; on the scope USB, the keys and the power key run above it. So a race between these is not seen here, nor a stack that is too small.
+- `src/sim/fpga.rs`: the FPGA, below the SPI frames of `src/link.rs`: the registers, the status, the start, the sample memory, the trigger, the roll, the two halves of the ADC, the wave table of the generator. It has no thread: what happened since is worked out when a frame comes. It is our reading of `docs/fpga.md` and `docs/quirks.md`, with the guesses there: that the firmware works with it does not tell that it works with a scope. Every frame is heard, unlike on a scope. Keep it in step with these documents.
+- `src/sim/signal.rs`: a signal at an input (`Signal`, as `--ch1` takes it) and the input itself: coupling, gain, position, bandwidth, noise. `pdm.bin` is 0.48 s of a sound as PDM, from the virtual device of rusty6022.
+- `src/sim/window.rs`: the window, on eframe with OpenGL, behind the feature `window`, which is on by default: the frame buffer of `src/sim/lcd.rs`, the keys (`matrix::set`), the LEDs of `Run/Stop`, the signals at the inputs. It has the main thread and the firmware another one; with `--headless` the firmware has the main one. Closing it is a press of the power key, so the settings are saved.
+- `src/sim/usb.rs`: the serial port as TCP. A connection is a program that has the port open, one at a time. The end of the connection does not wait for the input before it, which `scpi` may not take while it waits for a capture; what is left of that input is dropped when the next program connects.
+- `src/sim/flash.rs`: the four pages, in memory or in the file of `--flash`. `src/sim/ufm.rs`: a made-up calibration, with factors other than 1 so that one left out is seen. `src/sim/cs7721.rs`: a fixed reading for each function of the multimeter.
+
+Tests: `cargo test --target host-tuple` runs those of `src/sim/` and those of the modules without hardware.
 
 ## The flasher
 

@@ -5,7 +5,22 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Open firmware for the Hantek 2C42, 2C72, 2D42 and 2D72"
 
+[features]
+default = ["window"]
+# The window of the virtual device on the computer. Nothing on the scope.
+window = ["dep:eframe", "dep:winit"]
+
 [dependencies]
+embassy-sync = "0.9.0"
+embassy-futures = "0.1"
+embedded-graphics = "0.8"
+critical-section = "1"
+# Their features are those of the target, below.
+embassy-executor = "0.10.0"
+embassy-time = "0.5.1"
+
+# The scope.
+[target.'cfg(target_os = "none")'.dependencies]
 embassy-stm32 = { version = "0.6.0", features = [
     "stm32f103ve",
     "rt",
@@ -21,16 +36,30 @@ embassy-executor = { version = "0.10.0", features = [
     "executor-interrupt",
 ] }
 embassy-time = { version = "0.5.1", features = ["tick-hz-32_768"] }
-embassy-sync = "0.9.0"
-
-# For `port.rs`, which the computer runs too.
-critical-section = "1"
 cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }
 # The bootloader leaves VTOR at 0x08000000: see docs/bootloader.md.
 cortex-m-rt = { version = "0.7.5", features = ["set-vtor"] }
-embedded-graphics = "0.8"
 embassy-usb = { version = "0.6", default-features = false }
-embassy-futures = "0.1"
+
+# The virtual device: see src/sim.
+[target.'cfg(not(target_os = "none"))'.dependencies]
+embassy-executor = { version = "0.10.0", features = [
+    "platform-std",
+    "executor-thread",
+] }
+embassy-time = { version = "0.5.1", features = ["std"] }
+critical-section = { version = "1", features = ["std"] }
+# OpenGL: wgpu would bring three times the crates for one picture.
+eframe = { version = "0.38", optional = true, default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+# For the title bar on a Wayland desktop that draws none, as GNOME.
+winit = { version = "0.30", optional = true, default-features = false, features = [
+    "wayland-csd-adwaita",
+] }
 
 [profile.dev]
 opt-level = 1
@@ -40,3 +69,11 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 debug = 2
+
+# The virtual device, `cargo sim`: to run, not to be small.
+[profile.sim]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+debug = 1

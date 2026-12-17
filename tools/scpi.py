@@ -36,7 +36,8 @@ def find_port():
 
 class Scope:
     def __init__(self, port, timeout):
-        self.port = serial.Serial(port, timeout=timeout)
+        # Also a URL: socket://127.0.0.1:5025 is the virtual device.
+        self.port = serial.serial_for_url(port, timeout=timeout)
         self.port.reset_input_buffer()
 
     def write(self, line):
@@ -178,7 +179,8 @@ USAGE = """usage: scpi.py [-p PORT] [-t SECONDS] [--log] [LINE | --csv FILE | --
                 standard output
   --screen FILE save the picture on the screen: a BMP file if the name
                 ends in .bmp, a PNG otherwise
-  -p PORT       the serial port; found by its USB IDs if not given
+  -p PORT       the serial port; found by its USB IDs if not given.
+                socket://127.0.0.1:5025 is the virtual device (cargo sim)
   -t SECONDS    how long to wait for a reply (5)
   --log         after everything else, print the console output until Ctrl-C
 

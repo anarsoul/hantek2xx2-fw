@@ -807,7 +807,7 @@ Planned on 2026-12-16. The spectrum of one channel is in the code, see
 
 Planned on 2026-12-16, to start on 2026-12-17. The firmware running on
 the computer: the screen in a window, the keys from the keyboard, SCPI
-on a pseudo-terminal, and a model of the FPGA in place of the scope.
+on a TCP port, and a model of the FPGA in place of the scope.
 For trying the UI and SCPI without flashing, pictures for the README,
 and SCPI tests in CI.
 
@@ -836,46 +836,14 @@ Steps, each one commit, the firmware's steps tried on a device:
 
 1. Done: the drivers by themselves (`link`, `leds`, `flash`, `adc`,
    `matrix`, `cs7721`, `port`), see "Not tried on a device".
-2. The start of the firmware in a module of its own.
-3. Build for the computer: `no_std`/`no_main` and the panic handler for
-   the target only; the dependencies of the target
-   (`embassy-stm32`, `cortex-m`, `cortex-m-rt`) under
-   `[target.'cfg(target_os = "none")'.dependencies]`; `build.rs`
-   passes `memory.x` and `-Tlink.x` for the target only; on the
-   computer embassy-executor `arch-std`, embassy-time `std`,
-   critical-section `std`. Stubs first: the window shows the screen,
-   the scope says that the FPGA does not answer.
-4. The model of the FPGA (`sim/fpga.rs` or so): registers by the
-   frames (`docs/fpga.md` and `docs/quirks.md`), the status bits
-   (complete, triggered, the acquisition state, the generator), the
-   sample memory filled at the rate and gain written, with a signal per
-   channel (the 1 kHz test signal, sine, square, noise), a trigger at
-   the level and slope written, the roll. The model of the generator
-   reads the wave table. Later, as asked: a write that is not heard
-   (1 in 214), an FPGA that does not answer.
-5. The rest on the computer: keys from the keyboard (names as on the
-   front panel, `keys::code`), SCPI on a TCP port, 5025 by default
-   (see below), settings and zero calibration in a file in place of
-   the four flash pages, the battery a fixed voltage, the multimeter
-   frames of a fixed reading or none, the buzzer and power key no-ops,
-   `print!` to stdout.
-6. The window: eframe, as in `flasher/gui` (decided on 2026-12-17),
-   behind a feature: the screen, the keys of the front panel for the
-   mouse, and the signals at the inputs. `--headless` without it.
-   SCPI on TCP: a connection is a session of `usb` (the port opened,
-   `usb::session`), one connection at a time, the bytes as on the CDC
-   ACM port, binary blocks included. It is what `hantek2xx2_sim` of
-   hantek2xx2-gui listens on, so `hantek2xx2-gui --connect
-   127.0.0.1:5025` (`Network` in its menu) talks to the virtual device
-   as it does to a scope. `tools/scpi.py` opens `socket://host:port`
-   with pyserial's `serial_for_url` in place of `serial.Serial`.
-7. CI: build the virtual device; a few SCPI runs against it
-   (`*IDN?`, a capture as CSV, the screen as PNG); `agents/scpi-testing.md`
-   and the README ("Building") tell how to run it.
-8. `ARCHITECTURE.md` and `AGENTS.md`: the split and the rules
-   (nothing for the computer in the firmware's image, the model of the
-   FPGA kept in step with `docs/`).
-9. In hantek2xx2-gui, once the GUI was seen working with the virtual
+2. Done: the start of the firmware in `board.rs`, the build for the
+   computer, SCPI on TCP, the models of the FPGA and the multimeter, the
+   flash in a file, CI. "The virtual device" in `ARCHITECTURE.md`. Not
+   in it: a frame the FPGA does not hear (1 in 214), an FPGA that does
+   not answer.
+3. Done: the window (`src/sim/window.rs`). Tried under X11 only, not
+   under Wayland, Windows or macOS.
+4. In hantek2xx2-gui, once the GUI was seen working with the virtual
    device: take out its own simulation, `hantek2xx2_sim`, `--virtual`
    and `hantek2xx2_lib/src/scpi/virtual_scope.rs`, and point its README
    to the virtual device here. A commit of that repository, not of

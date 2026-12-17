@@ -4,6 +4,26 @@ How an agent tries a change on a real scope from the command line, with
 `tools/scpi.py`. The commands are in [docs/scpi.md](../docs/scpi.md); the
 code is `src/scpi.rs`.
 
+## Without a device
+
+The virtual device is this firmware on the computer, with a model of the
+FPGA. Try a change there first: the commands, the screen and the keys
+work as on a scope.
+
+    cargo sim -- --headless --ch1 sine,1000,2 &
+    tools/scpi.py -p socket://127.0.0.1:5025 '*IDN?' --screen /tmp/screen.png
+
+Wait for `SCPI on 127.0.0.1:5025` before the first command. `--help`
+lists the signals. The console output is on the standard output.
+
+It tells whether the firmware does what we think the FPGA needs, not
+whether the FPGA does what we think; nor anything of the timing, the
+stack, USB or the drivers of `src/`. What was tried there only was not
+run on a device: say so in the commit message and leave it in `PLAN.md`.
+
+The rest of this file is about a scope, but all of it that needs no
+person works with the virtual device, with `-p`.
+
 ## What needs a person
 
 Ask the user for these; none can be done from the computer.
