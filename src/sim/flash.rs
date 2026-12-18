@@ -64,11 +64,17 @@ pub fn address(page: usize, offset: usize) -> u32 {
 
 pub const STOCK_SAMPLES: usize = 512;
 
-/// The virtual device never ran the stock firmware: its arbitrary waves
-/// are blank, as on a scope where it saved none.
+/// The virtual device never ran the stock firmware: its first arbitrary
+/// wave is made up, a ramp from the least to the greatest as the stock
+/// firmware would have saved it, and the other three are blank, as on a
+/// scope where it saved none.
 pub fn stock_wave(slot: usize, i: usize) -> [u8; 2] {
     assert!(slot < 4 && i < STOCK_SAMPLES);
-    [0xff; 2]
+    if slot != 0 {
+        return [0xff; 2];
+    }
+    let sample = -32767 + (i * 65534 / (STOCK_SAMPLES - 1)) as i32;
+    crate::awg::table_bytes(sample as i16)
 }
 
 pub fn read(page: usize, offset: usize) -> u16 {

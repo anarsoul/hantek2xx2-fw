@@ -297,7 +297,7 @@ def arbitrary(program):
     with Device(program, "--ch1", "out") as d:
         d.scope.write("*RST")
         check("points, none", d.scope.query("SOUR:ARB:POIN?"), "0")
-        for wave in ("ARB", "ARB1"):
+        for wave in ("ARB", "ARB2"):
             d.scope.write("SOUR:FUNC " + wave)
             check("%s without a table" % wave, [e.split(",")[0] for e in d.scope.errors()],
                   ["-221"])
@@ -314,6 +314,16 @@ def arbitrary(program):
         check("arbitrary, frequency", d.measure("FREQ"), 10000, 50)
         check("arbitrary, Vpp", d.measure("VPP"), 2, 0.1)
         d.no_errors("the arbitrary wave")
+
+        # The first wave of the stock firmware, which the virtual device
+        # makes up: a ramp.
+        d.settle("SOUR:FUNC ARB1")
+        check("stock wave", d.scope.query("SOUR:FUNC?"), "ARB1")
+        check("stock wave, frequency", d.measure("FREQ"), 10000, 50)
+        check("stock wave, Vpp", d.measure("VPP"), 2, 0.1)
+        check("stock wave, mean", d.measure("VAVG"), 0, 0.1)
+        d.settle("SOUR:FUNC ARB")
+        d.no_errors("the stock wave")
 
         # A table loaded while it plays is put out at once.
         check("table of 4 codes", load(b"#18" + struct.pack("<4H", 0, 4095, 2048, 2048)), [])
@@ -376,7 +386,18 @@ def arbitrary(program):
         check("block past 128 bytes", [e.split(",")[0] for e in d.scope.errors()], ["-223"])
         check("block past 128 bytes, output", d.scope.query("OUTP?"), "1")
         check("block past 128 bytes, points", d.scope.query("SOUR:ARB:POIN?"), "0")
+        # A block of no length: its line is not executed, so that what
+        # comes after the `#0` is no command.
+        check("table again before #0 with a command", load(codes_block), [])
+        check("#0 with a command", load(b"#0;OUTP OFF"), ["-161"])
+        check("#0 with a command, output", d.scope.query("OUTP?"), "1")
+        check("#0 with a command, points", d.scope.query("SOUR:ARB:POIN?"), "0")
         d.no_errors("the lines that do not run")
+
+    # A model without a generator takes no table.
+    with Device(program, "--no-generator") as d:
+        check("no generator, table", load(codes_block), ["-241"])
+        check("no generator, points", d.scope.query("SOUR:ARB:POIN?"), "0")
 
 
 def connections(program):

@@ -118,5 +118,9 @@ always shows the same reading for each function. The virtual scope does not
 show how accurate or how fast a scope is, and a change that works in it can
 still fail on a scope.
 
+The virtual scope has none of the arbitrary waveforms that the stock
+firmware saves. `Arb 1` of the generator is a ramp made up in their place,
+and `Arb 2` to `Arb 4` have no data.
+
 To build the program without the window and its libraries, use
 `cargo sim --no-default-features`.

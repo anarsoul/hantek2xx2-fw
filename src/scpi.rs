@@ -56,8 +56,8 @@ const DATA_TYPE: i16 = -104;
 const MISSING_PARAMETER: i16 = -109;
 const UNDEFINED_HEADER: i16 = -113;
 const SUFFIX_OUT_OF_RANGE: i16 = -114;
-const INVALID_BLOCK: i16 = -161;
 const INVALID_UNIT: i16 = -131;
+const INVALID_BLOCK: i16 = -161;
 const CONFLICT: i16 = -221;
 const OUT_OF_RANGE: i16 = -222;
 const TOO_MUCH_DATA: i16 = -223;
@@ -2332,7 +2332,10 @@ impl Scpi {
             // The table came before the line, see `task`.
             (Cmd::ArbData, false) => {
                 let block = self.block.take().ok_or(DATA_TYPE)?;
-                remote(Remote::Generator(GeneratorSet::Table)).await?;
+                // A model without a generator keeps no table.
+                remote(Remote::Generator(GeneratorSet::Table))
+                    .await
+                    .inspect_err(|_| arbitrary::clear())?;
                 block.map_err(|refused| match refused {
                     arbitrary::Refused::Length => TOO_MUCH_DATA,
                     arbitrary::Refused::Code => OUT_OF_RANGE,
@@ -2615,7 +2618,8 @@ pub async fn task() {
     let mut len = 0;
     let mut too_long = false;
     let mut input = Input::Text;
-    // The blocks begun in the line; more than one refuses it.
+    // The blocks begun in the line; more than one refuses it, and so
+    // does one whose length cannot be read: `u8::MAX` then.
     let mut blocks = 0u8;
     let mut header = Header::NEW;
     let mut session = port::session();
@@ -2685,11 +2689,14 @@ pub async fn task() {
                             bytes: 0,
                         },
                         // `#0`, a block that ends with the line, is not
-                        // taken: what is left of it is text. The table
-                        // is emptied as by any refused block.
+                        // taken: what is left of it is text, and the
+                        // line is not executed, so that none of it is
+                        // taken for a command. The table is emptied as
+                        // by any refused block.
                         _ => {
                             arbitrary::clear();
                             scpi.block = Some(Err(arbitrary::Refused::Short));
+                            blocks = u8::MAX;
                             Input::Text
                         }
                     };
@@ -2712,6 +2719,7 @@ pub async fn task() {
                 Input::Length { .. } => {
                     arbitrary::clear();
                     scpi.block = Some(Err(arbitrary::Refused::Short));
+                    blocks = u8::MAX;
                     input = Input::Text;
                 }
                 Input::Text if b == b'#' && header.takes_block() => {

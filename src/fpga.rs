@@ -3158,7 +3158,7 @@ async fn ask_generator(
             return Err(Refused::Missing);
         }
         GeneratorSet::Output(Some(true)) | GeneratorSet::Wave(Some(Wave::Square)) if !was => {}
-        GeneratorSet::Output(_) | GeneratorSet::Wave(_) if !was => {
+        GeneratorSet::Output(_) | GeneratorSet::Wave(_) | GeneratorSet::Table if !was => {
             return Err(Refused::Missing);
         }
         GeneratorSet::Output(output) => {
@@ -3173,7 +3173,7 @@ async fn ask_generator(
             fpga.generator.set_wave(wave);
         }
         GeneratorSet::Table => {
-            if fpga.present() && fpga.generator.wave == Wave::Arbitrary {
+            if fpga.generator.wave == Wave::Arbitrary {
                 fpga.write_table();
                 fpga.write_trigger();
             }
