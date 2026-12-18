@@ -725,6 +725,12 @@ Not seen yet:
   capture on a 2D42 (2026-12-18), outside the remote mode: it had the new
   frequency after each change of the generator. Not seen: the same in
   the remote mode, and the scan and the roll in the remote mode.
+- A change of the generator while the scope runs starts a new
+  acquisition (`ask_generator`): seen on a 2D42 over SCPI in Y-T at
+  1 ms/div only. Not seen: the same in the roll and in the scan (100 ms/div
+  and slower), where the trace begins anew, and with the test signal of
+  a C model from the settings list, the one change of the generator
+  that the keys make while the scope runs.
 
 The fixes after the review of the spectrum, run on a 2C72 (2026-12-16,
 `9a8bbba`) with the test signal on CH1, over SCPI and with pictures of
