@@ -1010,6 +1010,10 @@ impl Scpi {
     /// Forgets what a program that opens the port may not know of: one
     /// that does not know `WAV:POIN` wants every point.
     fn begin_session(&mut self) {
+        // The errors and events of the program before, those of a wait
+        // that this one cut short too, are not for it.
+        self.count = 0;
+        self.esr = 0;
         self.wave_points = 0;
         self.wave_points_mode = Mode::Stride;
         self.snapped = None;
@@ -2154,7 +2158,17 @@ impl Scpi {
                     return Err(OUT_OF_RANGE);
                 }
                 ui::EVENTS.send(ui::Event::Key { key, down: true }).await;
-                time::after(Duration::from_millis(hold as u64)).await;
+                // Released at once when another program opens the port:
+                // that one is not to wait for the key of this one.
+                let session = port::session();
+                let until = time::now() + Duration::from_millis(hold as u64);
+                while port::session() == session {
+                    let left = until.saturating_duration_since(time::now());
+                    if left == Duration::from_ticks(0) {
+                        break;
+                    }
+                    time::after(left.min(WAIT_PERIOD)).await;
+                }
                 ui::EVENTS.send(ui::Event::Key { key, down: false }).await;
             }
             // A BMP file in a block as that of `WAV:DATA?`: the header
@@ -2545,9 +2559,15 @@ impl Scpi {
         }
     }
 
-    async fn line(&mut self, line: &str) {
+    /// Executes the commands of a line that came in `session`, as long
+    /// as no other program opened the port: a wait, as that of `*WAI`,
+    /// ends then, and the commands after it are not for that program.
+    async fn line(&mut self, line: &str, session: u32) {
         self.replied = false;
         for unit in line.split(';') {
+            if port::session() != session {
+                return;
+            }
             let unit = unit.trim();
             if !unit.is_empty() {
                 self.unit(unit).await;
@@ -2781,7 +2801,7 @@ pub async fn task() {
                 scpi.error(INVALID_BLOCK);
             } else {
                 match core::str::from_utf8(&line[..len]) {
-                    Ok(text) => scpi.line(text).await,
+                    Ok(text) => scpi.line(text, session).await,
                     Err(_) => scpi.error(INVALID_CHARACTER),
                 }
             }
@@ -2794,6 +2814,11 @@ pub async fn task() {
             blocks = 0;
             len = 0;
             too_long = false;
+            // Another program opened the port while the line was
+            // executed: the lines that were read with it are dropped.
+            if port::session() != session {
+                break;
+            }
         }
     }
 }

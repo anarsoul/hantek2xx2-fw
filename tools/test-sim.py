@@ -549,6 +549,56 @@ def connections(program):
             check("connection after one with %d lines left" % lines, reply, "hantek2xx2-fw")
             d.scope.port.close()
 
+        # What the program that went away left of its line, and the lines
+        # read with it, are not executed for the next one: the wait ends
+        # when the port is opened anew. Without the fix the scale was 2 V
+        # and the output on.
+        cases = (("line", b"SING;*WAI;CHAN1:SCAL 2;OUTP ON\n"),
+                 ("packet", b"SING;*WAI\nCHAN1:SCAL 2\nOUTP ON\n"))
+        for what, left in cases:
+            with socket.create_connection((host, int(port)), 5) as s:
+                s.sendall(b"*RST\nTRIG:SWE NORM\nTRIG:EDGE:LEV 1\n")
+                time.sleep(0.3)
+                s.sendall(left)
+                time.sleep(0.5)
+            d.scope = scpi.Scope("socket://" + ADDRESS, 5)
+            what = "rest of the %s of a program that went away" % what
+            check(what + ", scale", float(d.scope.query("CHAN1:SCAL?")), 0.5)
+            check(what + ", output", d.scope.query("OUTP?"), "0")
+            d.no_errors(what)
+            d.scope.port.close()
+
+        # A line read with the one that was cut short is dropped, not
+        # read: its block does not get into the table, which keeps the
+        # waveform loaded before.
+        table = b"\x00\x00\xff\x0f"
+        with socket.create_connection((host, int(port)), 5) as s:
+            s.sendall(b"*RST\nTRIG:SWE NORM\nTRIG:EDGE:LEV 1\nSOUR:ARB:DATA #14" + table + b"\n")
+            time.sleep(0.3)
+            s.sendall(b"SING;*WAI\nSOUR:ARB:DATA #14\x00\x00\x00\x00\n")
+            time.sleep(0.5)
+        d.scope = scpi.Scope("socket://" + ADDRESS, 5)
+        d.scope.port.write(b"SOUR:ARB:DATA?\n")
+        check("table after a block of a program that went away",
+              d.scope.port.read(8), b"#14" + table + b"\n")
+        d.no_errors("a block of a program that went away")
+        d.scope.port.close()
+
+        # The errors of the program that went away are not for the next
+        # one, and neither is the rest of the time it holds a key for.
+        with socket.create_connection((host, int(port)), 5) as s:
+            s.sendall(b"*RST\nNONE\nSYST:KEY Time,10000\n")
+            time.sleep(0.5)
+        d.scope = scpi.Scope("socket://" + ADDRESS, 5)
+        try:
+            reply = d.scope.query("*IDN?").split(",")[0]
+        except TimeoutError as e:
+            reply = str(e)
+        check("connection after one that holds a key", reply, "hantek2xx2-fw")
+        check("event register after a program that went away", d.scope.query("*ESR?"), "0")
+        d.no_errors("a program that went away")
+        d.scope.port.close()
+
 
 class WebSocket:
     """The same port as a web page uses it."""

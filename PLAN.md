@@ -816,6 +816,15 @@ was, the rectangular window during a scan left the screen empty until
 the scan was done. The roll and the spectrum are two values of
 `TIM:MODE`: there is no roll with the spectrum.
 
+What a program left of its line is not executed for the next one that
+opens the port (2026-12-18, `Scpi::line` and `scpi::task`): run on the
+virtual device only (`tools/test-sim.py`, `connections`). To see on a
+device: after `*RST;TRIG:SWE NORM;TRIG:EDGE:LEV 1` with no signal, send
+`SING;*WAI;CHAN1:SCAL 2;OUTP ON`, close the port and open it anew;
+`CHAN1:SCAL?` is to answer `5.0e-01` and `OUTP?` `0`, with no error.
+And `NONE`, then `SYST:KEY Time,10000`, close and open: `*IDN?` is to
+answer at once, `*ESR?` `0` and `SYST:ERR?` no error.
+
 ## Before the first release
 
 - USB IDs of our own in place of the test number `1209:0001`, which
@@ -859,20 +868,28 @@ first review had already found is left out. In the order to be done.
   the first of the others. With two devices in DFU mode, a restore can
   go to the other one. To do: keep the device in `Asking`, and refuse
   if it is no longer there.
-- `CLEAR_FEATURE(ENDPOINT_HALT)` leaves the data toggle as it was:
-  `endpoint_set_stalled` in `src/usb_driver.rs` sets the endpoint back
-  to `NAK` or `VALID` and keeps `DTOG`. The USB specification (9.4.5)
-  has it set back to DATA0, which the host does too, so the next packet
-  after a halt is cleared can be lost or taken twice. A host clears a
-  halt rarely (`libusb_clear_halt`). To do: clear `DTOG_RX` or `DTOG_TX`
-  when a halt is cleared, also of an endpoint that was not stalled; try
-  it on a device with `libusb_clear_halt`.
-- What is left of a line after another program opened the port is
-  still executed: `Scpi::line` checks the session for the replies only.
-  `SYST:KEY Time,10000;OUTP ON` turns the output on 10 s later for a
-  program that has just opened the port. To do: stop at the next
-  command, and at the next line of the same packet, when
-  `usb::session()` is not the one the line came in.
+- Priority: low; found again by the review of 2026-12-18, to be done
+  after the save cut short twice, in the section of that date.
+  `CLEAR_FEATURE(ENDPOINT_HALT)` leaves the data toggle as it was: `endpoint_set_stalled` in `src/usb_driver.rs` sets
+  the endpoint back to `NAK` or `VALID`, and `set` keeps `DTOG` by
+  writing 0 to it. The USB specification (9.4.5) has it set back to
+  DATA0, which the host does too, so the next packet after a halt is
+  cleared can be lost. `endpoint_set_enabled` keeps the toggle the same
+  way, for a `SET_CONFIGURATION` that no bus reset came before. Nothing
+  in the firmware stalls the two bulk endpoints, and a host clears a
+  halt rarely (`libusb_clear_halt`; `cdc-acm` of Linux after a stall
+  only), hence low. To do:
+  1. A function next to `set` that sets the toggle of one direction to
+     DATA0: the bit toggles when 1 is written, so it writes the bit as
+     it was read, and 0 to the other one and to `STAT`.
+  2. Call it in `endpoint_set_stalled(false)`, also for an endpoint
+     that was not stalled, and in `endpoint_set_enabled(true)`; not
+     for endpoint 0, whose toggles a SETUP packet sets.
+  3. On a device, which the virtual one cannot stand in for: after an
+     odd number of packets each way, `libusb_clear_halt` on the IN and
+     on the OUT endpoint, with and without a `SET_FEATURE` before it,
+     then `*IDN?`; before the change the first query gets no reply.
+     Also on a clone (`docs/clones.md`).
 - `TRIG:LEV?` answers whole mV: `Settings::trigger_level_mv` cuts the
   level off to a mV, and one count is 0.4 mV at 10 mV/div, so a level
   of one count reads `0`, and the label on the screen is no better. To
@@ -887,6 +904,43 @@ first review had already found is left out. In the order to be done.
   Not seen, and unlikely with the strip handed over by reference, but
   nothing keeps it so. To do: a `compiler_fence(SeqCst)` before the DMA
   is enabled, and one after `wait` has seen it end.
+
+## Found in the review of 2026-12-18
+
+A review of `f35d225`: three findings, all of them there in the code.
+Two were found by the second review of 2026-12-15 too: the rest of a
+line after another program opened the port, which is done, and the data
+toggle after `CLEAR_FEATURE(ENDPOINT_HALT)`, in its list above, to be
+done after the save below.
+
+- Priority: low. A save that is cut short twice can lose the last good
+  record of a pair of pages (`storage::save_locked`); seen with a model
+  of the flash on the computer, not on a device. A page counts as
+  the newer one (`storage::pair`) once its signature and count are
+  written. If the first record there is cut short, by the power or by
+  the flash, the page has no good record and no room (`record::look`).
+  The start still reads the record of the older page (`newest`), but
+  the next save erases that older page, as "the other one", before it
+  writes: cut short again, between the erase (40 ms) and the end of
+  the record, nothing good is left. The settings are then those of the
+  start and the zero calibration has to be run again; nothing else is
+  harmed, and it takes two failures in a row, hence low. To do:
+  1. In `save_locked`, when the newer page has no room: erase and write
+     the page that does not hold the record `newest` gives. That is
+     the other page as now, and the newer page itself when it has no
+     good record and the older one has. The count is one more than
+     that of the newer page in both cases, so the page written is the
+     newer one after it.
+  2. The choice as a function without the hardware in `record.rs`,
+     from the two `Page`s to the page to write, whether to erase it and
+     its count, with host tests: a save cut short after the signature,
+     after the count, after the head of the record and in its bytes,
+     then a second save cut short at every word; a good record is left
+     after each. The tests there have a model of a page already.
+  3. `docs/storage.md` and "storage" in `ARCHITECTURE.md`: which page
+     is erased.
+  4. On a device this cannot be tried without cutting the power; say
+     so in the commit message.
 
 ## Known and not done
 
