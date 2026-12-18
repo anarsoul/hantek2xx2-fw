@@ -1,5 +1,4 @@
-//! `hantek-flash`: the flasher on the command line. See "Flashing" in
-//! README.md.
+//! `hantek-flash`: the flasher on the command line. See FLASHING.md.
 
 use std::io::Write;
 use std::path::Path;

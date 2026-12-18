@@ -1,7 +1,7 @@
 #!/bin/sh
 # Writes an ELF to the device through Hantek's DFU bootloader with the
 # flasher of flasher/, and starts it. Enter DFU mode first: hold F1 while
-# turning the device on. See "Flashing" in README.md.
+# turning the device on. See FLASHING.md.
 #
 # HANTEK_FLASH names a hantek-flash to use instead of the one built from
 # flasher/, as one of the builds of GitHub Actions.

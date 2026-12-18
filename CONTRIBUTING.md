@@ -69,8 +69,8 @@ installs them on the first build. Flashing builds the flasher of
 
 builds the firmware and writes it to a device in DFU mode: hold `F1`
 while turning it on. The bootloader is not touched, so DFU mode works
-whatever the firmware does, and the README tells how to go back to the
-stock firmware.
+whatever the firmware does, and [FLASHING.md](FLASHING.md) tells how to go
+back to the stock firmware.
 
 `cargo test` cannot build for the target. The modules that do not need
 the hardware (`awg`, `cursors`, `measure`, `record`, `reduce`) have tests
@@ -102,7 +102,8 @@ change on a device from the command line, without anyone at the keys.
   `PLAN.md`. An entry there goes once it was seen to work.
 - A SCPI command for every new setting, so that it can be tested without
   the keys, and `docs/scpi.md` kept in step with `src/scpi.rs`.
-- `README.md` kept true, when what the user sees changes.
+- `README.md`, `MANUAL.md`, `FLASHING.md` and `SIMULATOR.md` kept true,
+  when what the user sees changes.
 - `ARCHITECTURE.md` and `AGENTS.md` kept true, when the layout changes
   or something new is learned of the hardware, and the file in `docs/` for what is learned of
   the hardware or the stock firmware. The docs mark what was read from

@@ -1,11 +1,11 @@
 # User's manual
 
 How to use a Hantek 2C42, 2C72, 2D42 or 2D72 with this firmware. To
-install the firmware, see "Flashing" in [README.md](README.md). The
+install the firmware, see [FLASHING.md](FLASHING.md). The
 commands for a computer are in [docs/scpi.md](docs/scpi.md).
 
-The pictures were taken on the virtual device (see "Running without a
-scope" in the README), as a 2D72, with the output of the generator
+The pictures were taken on the virtual device (see
+[SIMULATOR.md](SIMULATOR.md)), as a 2D72, with the output of the generator
 connected to CH1. A scope shows the same screens.
 
 Read the disclaimer in the README first.
@@ -32,7 +32,9 @@ Press the power key again to turn the scope off. The scope beeps and saves
 its settings first. If the scope does not respond, hold the power key for
 3 s: the scope turns off without saving the settings.
 
-The scope turns itself off when the battery is empty. It shows
+The scope turns itself off when the battery is empty: below 3.35 V on the
+cells, or below 3.1 V by the stock firmware's reading on processors other
+than kind 3 (see [docs/clones.md](docs/clones.md)). It shows
 `The battery is empty. Connect the charger.` first.
 
 To enter DFU mode, to write a new firmware, hold `F1` while turning the

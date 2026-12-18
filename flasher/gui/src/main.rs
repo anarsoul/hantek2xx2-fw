@@ -1,5 +1,4 @@
-//! `hantek-flash-gui`: the flasher in a window. See "Flashing" in
-//! README.md.
+//! `hantek-flash-gui`: the flasher in a window. See FLASHING.md.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
