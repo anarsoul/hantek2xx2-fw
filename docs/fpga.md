@@ -811,6 +811,59 @@ is the configuration of that 2C72, `FPGA : V07`, and with the read a
 copy of it can be taken from any device whose flash is not protected.
 Neither is kept in this repository: they are Hantek's.
 
+#### Decoding the configuration
+
+`tools/xo2unpack.py` turns such a copy into the `.config` text of
+prjtrellis: the routing, the LUTs, the settings of each tile and the
+initial contents of the block RAM. It needs only the database of
+prjtrellis (prjtrellis-db, the `database/` folder of prjtrellis), which
+it reads; the decoder is its own, written from prjtrellis's
+`Bitstream.cpp` and `BitDatabase.cpp`.
+
+    tools/xo2unpack.py fpga-config.bin --db prjtrellis-db > fpga.config
+
+On the copy of the 2C72 above and on Hantek's file (the same output),
+2026-12-18. The commands of the stream, **[C]** from the file:
+
+| Offset | Command | |
+|---|---|---|
+| `0x0000` | `ff ff bd b3` | preamble, then `ff ff` |
+| `0x0006` | `3b` LSC_RESET_CRC | |
+| `0x000a` | `02` LSC_WRITE_COMP_DIC | patterns 7..0 `90 30 03 05 28 50 48 ff` |
+| `0x0016` | `46` LSC_INIT_ADDRESS | |
+| `0x001a` | `b8 e0 01 4d` LSC_PROG_INCR_CMP | 333 compressed frames of 1080 bits, the LCMXO2-1200; one CRC16 after the last, which matches |
+| `0x58c0` | `72 10 54 0a`, 10 more bytes | not in prjtrellis; unknown |
+| `0x58ce` | `c2` ISC_PROGRAM_USERCODE | `00000000`, CRC matches |
+| `0x58d8` | `22` LSC_PROG_CNTRL0 | `c0000000` |
+| `0x58e4` | `f6`, `b2` six times | LSC_EBR_ADDRESS and LSC_EBR_WRITE: 1024 words of 9 bits to each of the EBRs 3 to 8 |
+| `0x7440` | `22` LSC_PROG_CNTRL0 | `40000000` |
+| `0x744c` | `5e` ISC_PROGRAM_DONE | then `ff`, and zeros to the end |
+
+No `ce` (ISC_PROGRAM_SECURITY) is in the stream: the stock firmware sends
+it after the write. Of the 42842 bits set in the frames, the database
+names all but 157.
+
+What the design uses, **[C]** as the database names it; what it is for is
+**[G]** or not known:
+
+- 981 LUT4 of the 1280, in 160 tiles of logic. 255 slices are in `CCU2`
+  mode, carry chains of counters and adders; 48 in `DPRAM` and 24 in
+  `RAMW`, distributed RAM, which looks like 24 blocks of 16x4 **[G]**.
+- All seven EBRs, each as `PDPW8KC` (pseudo dual port, one port writes,
+  the other reads), of several widths, some 9 and 18 bits wide.
+  The initial contents of six of them repeat a pattern, as a table
+  would; what the table is for is not known yet.
+- The PLL, `EHXPLLJ`, its four outputs (CLKOP, CLKOS, CLKOS2, CLKOS3)
+  on, feedback from its internal divider. The dividers are in the
+  output as raw fields; the frequencies are not worked out yet.
+- 47 pins: 19 inputs LVTTL33, 12 outputs LVTTL33, 10 outputs
+  SSTL25_I, 5 outputs `MIPI`, 1 bidirectional LVTTL33. Which pin of the
+  package each one is (`iodb.json` of the database) and what is wired
+  to it on the board is not worked out yet.
+- `SYSCONFIG.SLAVE_SPI_PORT ENABLE` and `SDM_PORT PROGRAMN`: the design
+  keeps the slave SPI port, PB4, in user mode, as "Programming an
+  erased FPGA from the ARM" below supposes.
+
 ### Not erasing the FPGA
 
 What can go wrong, and what a new firmware does about each:
