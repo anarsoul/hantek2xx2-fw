@@ -914,6 +914,16 @@ device it cannot be tried without cutting the power during a save; what
 can be seen there is that the settings still go from page to page as
 before (`SYST:STOR?`, "This firmware" in `docs/storage.md`).
 
+A page that a save cut short left without its signature, while it was
+erased or while the signature was written, no longer stops the saves of
+its pair (2026-12-18, `record::pages`): it is `Page::Damaged` when the
+other page of the pair is in use, or when only its first word is
+written, and is erased when a record goes there. `SYST:STOR?` shows it
+as `damaged`. Run on the computer only: the tests of `src/record.rs`
+(`cut_short_twice_anywhere` now asks that the third save is made in
+every case, `damaged_or_foreign`, `first_signature_cut_short`) and the
+virtual device with such pages in the file of `--flash`.
+
 ## Known and not done
 
 - Not to be done, since it costs too much for what it gives (decided on

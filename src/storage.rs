@@ -29,6 +29,7 @@ use crate::{buzzer, dmm, ui};
 /// The pages of the settings and those of the zero calibration.
 const SETTINGS: usize = 0;
 const ZERO: usize = 1;
+const _: () = assert!(PAGES == 4);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
@@ -59,10 +60,6 @@ impl Record {
     }
 }
 
-fn look(page: usize) -> Page {
-    record::look(|offset| flash::read(page, offset))
-}
-
 /// The pair of pages of the settings or of the zero calibration, as
 /// `record` has it: pages 0 and 1 of the pair.
 struct Pages(usize);
@@ -85,6 +82,12 @@ impl record::Pair for Pages {
     fn program(&mut self, page: usize, offset: usize, word: u16) -> bool {
         flash::program(self.page(page), offset, word)
     }
+}
+
+/// What is in each of the four pages, as `record::pages` has it.
+fn look() -> [Page; PAGES] {
+    let pairs = [SETTINGS, ZERO].map(|which| record::pages(&Pages(which)));
+    core::array::from_fn(|page| pairs[page / 2][page % 2])
 }
 
 /// The last record that was saved in a pair of pages.
@@ -506,10 +509,14 @@ static FOUND: Mutex<CriticalSectionRawMutex, Cell<Found>> = Mutex::new(Cell::new
 /// Reads what was saved and says on the console what is in the pages.
 /// Writes nothing.
 pub fn init() {
-    for page in 0..PAGES {
+    for (page, state) in look().into_iter().enumerate() {
         let at = flash::address(page, 0);
-        match look(page) {
+        match state {
             Page::Blank => println!("storage: page {:#010x} blank", at),
+            Page::Damaged => println!(
+                "storage: page {:#010x} cut short, erased when a record goes there",
+                at
+            ),
             Page::Foreign => println!(
                 "storage: page {:#010x} has something else in it, nothing will be saved there",
                 at
@@ -550,12 +557,14 @@ pub fn init() {
 }
 
 /// What is in the four pages, for the remote control: `blank`,
-/// `foreign`, or the number of the page in its pair and the bytes used.
+/// `damaged`, `foreign`, or the number of the page in its pair and the
+/// bytes used.
 pub fn describe(to: &mut impl core::fmt::Write) {
-    for page in 0..PAGES {
+    for (page, state) in look().into_iter().enumerate() {
         let _ = to.write_str(if page == 0 { "" } else { "," });
-        let _ = match look(page) {
+        let _ = match state {
             Page::Blank => to.write_str("blank"),
+            Page::Damaged => to.write_str("damaged"),
             Page::Foreign => to.write_str("foreign"),
             Page::Ours { count, free, .. } => write!(to, "{}:{}", count, free),
         };

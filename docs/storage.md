@@ -103,6 +103,17 @@ leaves it (`record::place`). A page in which something follows the
 records that is not blank, as a write cut short leaves it, is taken for
 full. Seen on the computer only, with the tests of `src/record.rs`.
 
+A page that is not blank and does not begin with `0x4853` was not
+written by this firmware, and nothing is saved to its pair, with two
+exceptions, which a save cut short leaves (`record::pages`): the other
+page of the pair is in use, because a page is only erased, or gets its
+signature at the change of page, when the other one is; or the first
+word alone is written, as when the first save to a pair is cut short
+while the signature is written. Such a page is damaged: it holds no
+record, and is erased when a record goes there; a blank page is taken
+before it. `SYST:STOR?` shows it as `damaged`. Seen on the computer
+only, with the tests of `src/record.rs` and with the virtual device.
+
 The settings are one list of fields, which is only ever added to at its
 end (`Settings` in `src/record.rs`, with the rules), and the version
 stays 8. A build reads the fields it knows: those that a shorter record

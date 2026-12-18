@@ -51,18 +51,31 @@ pub enum Page {
         free: usize,
         last: Option<Found>,
     },
+    /// One of this firmware that a save cut short left without its
+    /// signature: while it was erased, or while its signature was written.
+    /// It is erased when a record goes there. See `pages`.
+    Damaged,
+    /// Something this firmware did not write: its pair is left alone.
     Foreign,
 }
 
 /// What is in a page, of which `read` gives the word at an even offset
-/// below `PAGE`.
+/// below `PAGE`. A page of which only the first word is written, and is
+/// not the signature, is `Damaged`: the first save to a pair that was cut
+/// short while the signature was written leaves it so. Whether another
+/// page without the signature is `Damaged` depends on the other page of
+/// its pair: `pages`.
 pub fn look(read: impl Fn(usize) -> u16) -> Page {
     let blank = |from: usize| (from..PAGE).step_by(2).all(|o| read(o) == 0xffff);
     if blank(0) {
         return Page::Blank;
     }
     if read(0) != SIGNATURE {
-        return Page::Foreign;
+        return if blank(2) {
+            Page::Damaged
+        } else {
+            Page::Foreign
+        };
     }
     let count = read(2);
     let mut last = None;
@@ -123,9 +136,23 @@ pub trait Pair {
     fn program(&mut self, page: usize, offset: usize, word: u16) -> bool;
 }
 
+/// The two pages of a pair, 0 and 1. A page without the signature
+/// whose other page is one of this firmware is `Damaged`: a page is only
+/// erased, or given its signature at the change of page, when the other
+/// one is in use, and the stock firmware leaves these pages blank.
+pub fn pages(pair: &impl Pair) -> [Page; 2] {
+    let pages = [0, 1].map(|page| look(|offset| pair.read(page, offset)));
+    let ours = |page: Page| matches!(page, Page::Ours { .. });
+    [0, 1].map(|page| match pages[page] {
+        Page::Foreign if ours(pages[1 - page]) => Page::Damaged,
+        state => state,
+    })
+}
+
 /// The two pages of a pair, the one taken into use last first.
 pub fn order(pair: &impl Pair) -> [(usize, Page); 2] {
-    let pages = [0, 1].map(|page| (page, look(|offset| pair.read(page, offset))));
+    let [first, second] = pages(pair);
+    let pages = [(0, first), (1, second)];
     match (pages[0].1, pages[1].1) {
         (Page::Ours { count: a, .. }, Page::Ours { count: b, .. })
             if (b.wrapping_sub(a) as i16) > 0 =>
@@ -182,12 +209,15 @@ pub fn place(pages: [(usize, Page); 2], size: usize) -> Place {
             let keep = newest(&pages).map_or(pages[0].0, |(page, _)| page);
             start(1 - keep, count.wrapping_add(1))
         }
-        // Neither is in use.
+        // Neither is in use: a blank page if there is one, so that a
+        // damaged one is not erased for nothing.
+        _ if pages[0].1 != Page::Blank && pages[1].1 == Page::Blank => start(pages[1].0, 0),
         _ => start(pages[0].0, 0),
     }
 }
 
-/// Adds a record to a pair of which neither page is `Page::Foreign`.
+/// Adds a record to a pair of which neither page is `Page::Foreign`; a
+/// `Page::Damaged` one is erased when the record goes there.
 /// False if the flash did not take a word, or a page did not get blank.
 pub fn add(pair: &mut impl Pair, version: u8, bytes: &[u8]) -> bool {
     let (page, offset) = match place(order(pair), size(bytes.len())) {
@@ -800,6 +830,16 @@ mod tests {
     fn blank_and_foreign() {
         assert_eq!(look(|_| 0xffff), Page::Blank);
         assert_eq!(look(|_| 0), Page::Foreign);
+        // A signature written in part, and nothing after it.
+        assert_eq!(look(|o| if o == 0 { 0x4053 } else { 0xffff }), Page::Damaged);
+        assert_eq!(look(|o| if o == 0 { 0 } else { 0xffff }), Page::Damaged);
+        // Another word than the first one is written.
+        assert_eq!(look(|o| if o == 0 || o == 2 { 0 } else { 0xffff }), Page::Foreign);
+        assert_eq!(look(|o| if o == PAGE - 2 { 0 } else { 0xffff }), Page::Foreign);
+        assert_eq!(
+            look(|o| if o == 0 { 0xffff } else if o == 100 { 0 } else { 0xffff }),
+            Page::Foreign
+        );
     }
 
     /// A pair of pages in RAM whose flash takes `budget` erases and
@@ -820,6 +860,10 @@ mod tests {
 
         fn erase(&mut self, page: usize) -> bool {
             if self.budget == 0 {
+                // An erase cut short: some of the bits are set.
+                if self.garbage {
+                    self.pages[page].iter_mut().for_each(|word| *word |= 0x5555);
+                }
                 return false;
             }
             self.budget -= 1;
@@ -931,18 +975,63 @@ mod tests {
                                 "garbage {garbage}, {saved} saved, cut at {first} and {second}"
                             );
                         }
-                        match model.save(usize::MAX, &contents(saved + 2, len)) {
-                            Some(done) => {
-                                assert!(done);
-                                assert_eq!(model.last(), Some(contents(saved + 2, len)));
-                            }
-                            // A signature that was written in part.
-                            None => assert!(garbage),
-                        }
+                        assert_eq!(
+                            model.save(usize::MAX, &contents(saved + 2, len)),
+                            Some(true),
+                            "garbage {garbage}, {saved} saved, cut at {first} and {second}"
+                        );
+                        assert_eq!(model.last(), Some(contents(saved + 2, len)));
                     }
                 }
             }
         }
+    }
+
+    /// A page without the signature is damaged when the other page of its
+    /// pair is in use, and foreign when it is not.
+    #[test]
+    fn damaged_or_foreign() {
+        let mut model = Model::new(false);
+        model.pages[1][5] = 0;
+        assert_eq!(pages(&model), [Page::Blank, Page::Foreign]);
+        assert_eq!(model.save(usize::MAX, &contents(0, 10)), None);
+        // Damaged alone, which does not make the pair any less foreign.
+        model.pages[0][0] = 0x1234;
+        assert_eq!(pages(&model), [Page::Damaged, Page::Foreign]);
+        assert_eq!(model.save(usize::MAX, &contents(0, 10)), None);
+        model.pages[0][7] = 0;
+        assert_eq!(pages(&model), [Page::Foreign, Page::Foreign]);
+        model.pages[0].fill(0xffff);
+        model.pages[0][0] = SIGNATURE;
+        model.pages[0][1] = 3;
+        assert!(matches!(pages(&model), [Page::Ours { count: 3, .. }, Page::Damaged]));
+        // A record goes after the others, and the damaged page is erased
+        // only when the page is full.
+        for n in 0..12 {
+            assert_eq!(model.save(usize::MAX, &contents(n, 200)), Some(true));
+            assert_eq!(model.last(), Some(contents(n, 200)));
+        }
+        assert!(matches!(order(&model)[0], (1, Page::Ours { count: 4, .. })));
+        assert!(matches!(order(&model)[1], (0, Page::Ours { count: 3, .. })));
+    }
+
+    /// The first save to a pair, cut short while the signature is
+    /// written: the blank page is taken, and the damaged one later.
+    #[test]
+    fn first_signature_cut_short() {
+        let mut model = Model::new(true);
+        assert_eq!(model.save(0, &contents(0, 200)), Some(false));
+        assert_eq!(pages(&model), [Page::Damaged, Page::Blank]);
+        assert_eq!(model.last(), None);
+        let mut used = Vec::new();
+        for n in 1..20 {
+            assert_eq!(model.save(usize::MAX, &contents(n, 200)), Some(true));
+            assert_eq!(model.last(), Some(contents(n, 200)));
+            used.push(order(&model)[0].0);
+        }
+        assert_eq!(used[..9], [1; 9]);
+        assert_eq!(used[9..], [0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        assert!(matches!(order(&model)[0].1, Page::Ours { count: 2, .. }));
     }
 
     /// Without a cut: records go to the newer page until it is full, and

@@ -210,7 +210,7 @@ a key is what a query answers afterwards.
 | `CAL:ZERO` | Run the zero calibration of the channels that are on. Short their inputs to ground first. It takes about 26 s with one channel on and longer with both; the next reply comes when it is finished. An input that is not at 0 V gives `-340`, and its channel keeps the corrections that it had before. It also measures the two halves of the ADC for the interleaved sampling of a channel that is on alone, see `CAL:ZERO:INT?`. |
 | `CAL:ZERO:CLE` | Discard the corrections of the zero calibration, those of the interleaved sampling included. |
 | `CAL:ZERO:INT?` | The corrections that the zero calibration measured for the interleaved sampling (below 1 us/div with one channel on), in ADC counts, at the present V/div of each channel: 16 numbers, what is added to the even and to the odd samples of CH1 at 250 MS/s, 200 MS/s, 142.9 MS/s and 76.9 MS/s, then the same of CH2. `NAN` is a channel that was not measured: the factory value is used for it. |
-| `SYST:STOR?` | The four flash pages that hold the settings (the first two) and the zero calibration: `blank`, `foreign` (not written by this firmware and left alone), or the page's sequence number and the bytes used, as `3:412`. |
+| `SYST:STOR?` | The four flash pages that hold the settings (the first two) and the zero calibration: `blank`, `damaged` (a save was cut short there; the page is erased when the next record goes to it), `foreign` (not written by this firmware; nothing is saved to its pair), or the page's sequence number and the bytes used, as `3:412`. |
 | `SYST:STAC?` | The bytes of the stack that were never used since power-on: what is left of the RAM. |
 
 The zero calibration sets every V/div, with the channel alone and with
