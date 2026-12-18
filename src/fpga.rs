@@ -3136,6 +3136,9 @@ async fn ask_generator(
     let old = fpga.signal();
     let was = fpga.present();
     let mut on = standby.awg;
+    // A new table of the arbitrary wave that plays: the output changes,
+    // and the settings do not.
+    let mut table = false;
     match set {
         GeneratorSet::Force(force) => {
             fpga.forced = force;
@@ -3177,6 +3180,7 @@ async fn ask_generator(
             if fpga.generator.wave == Wave::Arbitrary {
                 fpga.write_table();
                 fpga.write_trigger();
+                table = true;
             }
         }
         GeneratorSet::Step {
@@ -3213,6 +3217,14 @@ async fn ask_generator(
         } else {
             fpga.set_generator();
         }
+    }
+    // Start a new acquisition, as a change of a scope setting does.
+    // Without this, the acquisition under way goes on, and its capture,
+    // made partly or wholly with the old signal, is the one that
+    // `WAV:SNAP` takes (seen on a device). While the scope is stopped,
+    // the next run starts one.
+    if (new != old || table) && *running {
+        fpga.start();
     }
     if on != standby.awg {
         standby.awg = on;
