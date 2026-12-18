@@ -371,7 +371,10 @@ battery was used a little and the charger connected again. Not seen:
 - The red icon below 3.42 V, which needs a battery that is nearly
   empty.
 - The icon on processors other than kind 3, which has steps of its own:
-  3.4, 3.6, 3.75 and 3.9 V, red below 3.3 V (`STOCK_STEPS`).
+  3.4, 3.6, 3.75 and 3.9 V, red below 3.3 V (`STOCK_STEPS`). Their
+  reading is the stock one and was not compared with a multimeter:
+  "Measuring the battery of another device" in `docs/power.md` says how
+  to take the numbers for them.
 - The corrected reading of kind 3 (`battery_mv`): the line is from the
   points of one device. Seen on that device with the scope running:
   within 0.01 V of a multimeter from 4.10 V down to 3.36 V, and the power

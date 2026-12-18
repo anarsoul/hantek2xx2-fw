@@ -349,6 +349,132 @@ For a new firmware: PC2 low, PC0 low from the moment a USB host
 enumerates the device and high on external power without one. Nothing
 else is needed for the battery to charge, if the guesses above hold.
 
+## Measuring the battery of another device
+
+The corrections of "Charging" above are from one device of kind 3. A
+device with another processor ([clones.md](clones.md)) keeps the reading
+of the stock firmware, and nothing says that it is right there: the
+reference is another one (1.2 V in place of 0.8 V), and the drop between
+the cells and the divider need not be the same. This is how to take the
+numbers that the code needs for such a device. One discharge and one
+charge, about a day with the device at hand.
+
+What the code needs, for each kind of processor:
+
+| Number | Where it goes | Kind 3 has |
+|---|---|---|
+| The line from the formula to the cells, on battery with the scope running | `battery_mv` in `src/battery.rs` | `formula * 0.952 + 0.306 V` |
+| How much higher the formula reads with the multimeter on the screen | `METER_LESS_DROP_MV` | 0.08 V |
+| How much higher than the cells the formula reads on external power, charging and charged | `battery_mv` | 0.05 V, 0.03 V |
+| The voltage of the cells where the device is to turn off | `empty_mv` | 3.35 V |
+| The voltage of the cells at each quarter of the time, and 20 and 30 minutes before the end | `battery_steps` in `src/ui/mod.rs` | 3.82, 3.61, 3.52, 3.45 V, red below 3.42 V |
+| Whether the first reading after a start is wrong | `first` in `battery::task` | 0.25 V high, dropped |
+
+### What it takes
+
+- The device open, and a multimeter on the terminals of the cells, with
+  wires that stay there while the device is used. A multimeter that
+  shows 1 mV at 4 V is best; with 10 mV the line is good to that. Mind
+  the wires: the cells give many amperes into a short.
+- The kind of processor: the row `Processor` of the settings list. Note
+  the model, and how many cells there are and of what make.
+- The reading of the firmware. Either of:
+  - The row `Battery` of the settings list. It shows the voltage after
+    the correction, so on the kinds other than 3 the formula is the
+    value shown plus 0.103 V on battery, and the value shown with `USB`
+    behind it. On kind 3 it is `(shown - 0.306 V) / 0.952` on battery
+    with the scope, 0.08 V more than that with the multimeter on the
+    screen, and the value shown plus 0.05 V or 0.03 V on USB.
+  - A serial adapter on PA9 (115200 baud, 3.3 V), which is better: the
+    line `battery = ... mV, formula = ... mV, adc = ..., ref = ...,
+    external = ..., charging = ..., meter = ...` has the formula as it
+    is and the two values of the ADC, and a terminal program that puts
+    the time before each line makes the log of the discharge by itself.
+    `SYST:LOG ON` gives the same lines over USB, but only for the part on
+    external power, and a computer may charge the cells with less
+    current than a charger (PC0, G, in "Charging").
+- Both show a reading only when it moved by 20 mV from the one shown
+  before, or when the cable or the charger changed. So a reading is good
+  to 20 mV, and exact at the moment it changes: read the multimeter when
+  a new line is printed or the row changes, not some time after. Going
+  to another screen and waiting for the next change does the same.
+
+### The measurements
+
+Write down for every point: the time, the screen (scope or multimeter),
+the backlight, the reading (with `adc` and `ref` if there is a serial
+adapter), `USB` and `charging` as shown, and the multimeter on the cells.
+
+1. **Charged, on external power.** Charge the device turned off until
+   the charge ends. Measure the cells. Turn the device on, on USB, and
+   take a point: the row has to say `USB` without `charging`. With a
+   serial adapter, compare the first line printed after the start with
+   the next ones; the firmware drops the first reading, so it is seen
+   only if `first` in `battery::task` is taken out for the try.
+2. **The discharge.** Set the backlight to 100 %, have the scope capture
+   CH1, and pull the cable. Note the time. Take a point right away, and
+   then one every 0.1 V of the cells or every half an hour, whichever
+   comes first, and every 0.02 V of the cells from 3.5 V down, where
+   they fall fast. Seven points or more between full and empty, all with
+   the scope running.
+3. **The multimeter, at the same points.** After a point with the scope,
+   go to the multimeter screen, wait for the reading to change (it rises;
+   a minute is enough), take a point, and go back to the scope. Do it at
+   five or six of the points, spread over the discharge.
+4. **Not measured on any device yet,** and worth a point each at one or
+   two voltages: the scope stopped by `Run/Stop`, the generator screen
+   with the output on (2D42, 2D72), and the backlight at 10 %. The
+   backlight changed nothing that could be seen on kind 3.
+5. **The end.** Leave the device running until it turns itself off, and
+   note the time of it and the last readings before it. On the kinds
+   other than 3 that is below 3.1 V of the stock reading, the threshold
+   of the stock firmware. On the way there, note where the cells start
+   to fall fast, where `ref` starts to rise (the 3.3 V supply falls with
+   the battery: about 3.55 V by the formula on kind 3), where the
+   backlight dims, and whether the traces or the offset of a channel
+   change. If the screen or the scope goes wrong before the device turns
+   off, turn it off there and note the voltage: the threshold has to be
+   above it. Measure the cells a few minutes after, with the device off.
+6. **The charge.** Connect a charger with the device on, and take three
+   points or more while the row says `USB charging`, between empty and
+   full. At one of them pull the cable, take a point on battery two
+   minutes later, and connect it again: that is both corrections on the
+   same cells. Charging with the device on is slow (0.08 V in 2 h 45 min
+   on kind 3); turning it off between the points is fine.
+
+Do not leave the cells empty afterwards: charge them.
+
+### What to make of them
+
+- **The line.** A straight line, by least squares, through the points on
+  battery with the scope running: the formula against the multimeter. It
+  should be within 10 mV of each point. The stock reading is the line
+  `formula - 0.103 V`: if that is within 0.02 V of the multimeter at
+  every point, the kind can keep it. An offset alone or a scale alone
+  did not fit kind 3.
+- **The multimeter screen.** The difference of the formula between each
+  pair of points with the scope and with the multimeter, less what the
+  cells moved between them. If it is the same at every voltage, it is
+  one number, as on kind 3.
+- **External power.** The formula less the multimeter, for the points
+  while charging and for the one at the end of the charge.
+- **The power off.** By the voltage of the cells, through the line: a
+  few minutes before the cells fall away or the device goes wrong, as
+  the 3.35 V of kind 3 are. A lower threshold gains minutes only.
+- **The icon.** From the log of the discharge, the voltage of the cells
+  at 75 %, 50 % and 25 % of the time to the power off for the upper
+  three segments, the voltage 30 minutes before the end for the last
+  one, and 20 minutes before the end for the red icon.
+
+Then the kind gets its own arm in `battery_mv` and `empty_mv` and its
+own steps in `battery_steps`, and the tables go into "Charging" above
+with the kind, the model and the cells named, as the ones of kind 3 are.
+`MANUAL.md` names the voltage of the power off, and `PLAN.md` lists what
+was not seen of the battery: change both with it. Two devices of one
+kind that give different lines would mean that the kind of processor is
+not what decides it (G: the board or the cells); say so there if it
+turns up.
+
 ## Timers (C)
 
 | Timer | Set up at | Period | Use |
