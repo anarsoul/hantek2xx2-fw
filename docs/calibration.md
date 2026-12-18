@@ -152,7 +152,8 @@ for the settings with both, and nothing is found for it. A channel
 whose mean is more than 15 counts from 128 at some setting
 (`ZERO_FAR`) keeps what it had before at all of them: a signal small
 enough at the coarse V/div to pass for 0 V would be taken for the zero
-there. Seen on a 2C72 before that was so, with the test signal through
+there. It keeps what it had of the two halves of the ADC too, see
+below, which are not measured from a zero that was not found. Seen on a 2C72 before that was so, with the test signal through
 a 10X probe on channel 1 (0 V to 0.2 V at the input): it failed, and
 the low level of the signal was 0.48 division below the zero mark at
 200 mV/div afterwards, 0.20 at 500 mV/div and 0.08 at 1 V/div. Seen on

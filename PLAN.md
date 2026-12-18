@@ -202,8 +202,9 @@ The screen of the multimeter (`src/ui/meter.rs`; the `DMM` and `Scope`
 keys) was seen in every function, with the settings list over it and
 after that was closed. The Ω a row lower, where it was moved after it
 was seen a row above the letters beside it, was seen in "kΩ" on a 2C72
-(2026-12-18), on the line of the k. Not seen: the µ there. Put off: the strip chart of the last
-readings of `design/ui.md`; a manual range.
+(2026-12-18), on the line of the k. Not seen: the µ there. Put off:
+the strip chart of the last readings of `design/ui.md`; a manual
+range.
 
 The window in which a function of the multimeter is chosen
 (`src/ui/functions.rs`; `F1`, `Up` or `Down` on the screen of the
@@ -227,9 +228,8 @@ then: the digits stayed as they were when the relative mode came on
 with the same frame; the screen is told of every change of the reading
 since, which was not run. The multimeter with resistance was there
 again after the device was off (2026-12-18, a 2C72). Not tried: `F3`
-right after a
-function was set does nothing while there is no reading, which is not
-told on the screen.
+right after a function was set does nothing while there is no reading,
+which is not told on the screen.
 
 The generator (`src/awg.rs`, `Fpga::change_generator`; the `AWG` key,
 `SYST:MODE GEN`, `SOUR:...`, `OUTP`) was not run on a device that has
@@ -384,6 +384,12 @@ The zero calibration (`Zero calibration` in the settings list,
 `CAL:ZERO`):
 
 - Both channels at once since the change of 2026-12-18 below.
+- That a channel that failed keeps what it had of the two halves of
+  the ADC (`CAL:ZERO:INT?`), with a level at its input that is a little
+  more than 15 counts from the middle at 10 mV/div, about 6 mV to
+  8 mV, or one that fails with both channels on only. The virtual
+  device does not show it: its two halves are as far from the middle
+  either way, and such a level was refused there before too.
 
 Seen on a 2C72 (2026-12-18) with CH1 alone: with the test signal at
 the input it fails, `-340`, with `The zero calibration failed.` and
@@ -479,7 +485,8 @@ was there again after the device was off, and the device started with
 the record of the settings of before this change in its flash, which
 is of another version. On CH2 (2026-12-18) it took the test signal of
 10 MHz from 0.70 to 0.53 Vpp, 25 % smaller, the mean of five captures
-each, twice. Not tried: a signal above 20 MHz. The status bar does not tell that it is on.
+each, twice. Not tried: a signal above 20 MHz. The status bar does not
+tell that it is on.
 
 `TFOR`, `*OPC?` ended by a line, the model in `*IDN?` and
 `SYST:DMM:READ?` were run: one capture without a trigger in the normal

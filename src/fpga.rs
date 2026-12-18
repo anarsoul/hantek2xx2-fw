@@ -2051,12 +2051,14 @@ impl Fpga {
     /// touched. False if a capture did not come or an input was not at
     /// 0 V. A channel whose input was not at 0 V at some V/div keeps what
     /// it had before at every V/div: where its signal was small enough
-    /// to pass for 0 V, what was found is the signal's mean. What was
-    /// found for the other channel is kept.
+    /// to pass for 0 V, what was found is the signal's mean. It keeps
+    /// what it had of the two halves of the ADC too, which are measured
+    /// from the zero that was found. What was found for the other
+    /// channel is kept.
     async fn calibrate_zero(&mut self, samples: &mut Memory) -> bool {
         let keep = self.settings;
         let chosen = keep.channels.map(|c| c.on);
-        let before = self.zero_trim;
+        let before = (self.zero_trim, self.interleave_trim);
         let mut failed = [false; 2];
         let mut all = true;
         println!(
@@ -2131,8 +2133,9 @@ impl Fpga {
                     self.zero_trim[mode][0][usize::from(scale)],
                     self.zero_trim[mode][1][usize::from(scale)]
                 );
+                // Not from a zero that was not found.
                 if let (Some(ch), Some(found)) = (alone, &mut halves)
-                    && !self.measure_interleave(samples, ch, found).await
+                    && (failed[ch] || !self.measure_interleave(samples, ch, found).await)
                 {
                     halves = None;
                 }
@@ -2156,9 +2159,12 @@ impl Fpga {
         }
         for ch in (0..2).filter(|&ch| failed[ch]) {
             println!("scope: zero of CH{} kept as it was", ch + 1);
-            for (now, was) in self.zero_trim.iter_mut().zip(before) {
+            for (now, was) in self.zero_trim.iter_mut().zip(before.0) {
                 now[ch] = was[ch];
             }
+            // Measured with the channel alone, before it failed with
+            // both on.
+            self.interleave_trim[ch] = before.1[ch];
         }
         self.settings = keep;
         all
@@ -3274,7 +3280,8 @@ async fn zero(fpga: &mut Fpga, samples: &mut Memory, running: bool) -> bool {
         "scope: zero calibration {}",
         if ok { "done" } else { "failed" }
     );
-    // What was found is kept in any case, as it is used.
+    // What was found is kept in any case, as it is used: after a
+    // failure, of the channels that did not fail.
     crate::storage::save_zero(&fpga.zero());
     if running {
         fpga.set_up().await;
