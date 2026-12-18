@@ -1,6 +1,8 @@
 # The FPGA: registers, capture, generator
 
-The scope and the generator are in the FPGA, a Lattice MachXO2-1200U. The
+The scope and the generator are in the FPGA, a Lattice MachXO2-1200HC
+(IDCODE `012ba043`, seen on a device; the 640UHC, the same die, has the
+same IDCODE, and the marking of the chip was not looked at). The
 processor sets registers over SPI and reads samples back. This is what the
 stock firmware sends, read from its code.
 
@@ -731,21 +733,83 @@ it to no device unless forced, and the ARM version `2010010101` with a
 than Hantek's `2021090901` that the docs are written from: 11 KB smaller,
 at the same `0x08005000`, without the measurement texts (`Vamp=`, `Rise=`,
 `+Duty=` and the like), the DMM's mA ranges and some debug prints of the
-later one. Which FPGA version that file is, and whether it is
-the one in the devices (`V07` on the 2C72 above), is not known: nothing in
-the file says so.
+later one. The FPGA file is what a 2C72 that shows `FPGA : V07` has in
+its configuration flash, page for page (below).
 
 The file (named `20200522114049530.bin`, uploaded 2020-05-22, SHA-256
 `a56d280173fa917b8c29221178ebeb658ef292c3594ec973290c1dccf6526539`):
 
-- 42992 bytes = 2687 pages of 16 bytes = 896 packets. 2687 is 2175 + 512,
-  the configuration and UFM pages of a MachXO2-1200 together **[G]**.
+- 42992 bytes = 2687 pages of 16 bytes = 896 packets. The 1200HC has
+  2175 pages of configuration flash and 511 of UFM (FPGA-TN-02155,
+  table 9.1): the file is one page longer than both together. What the
+  ARM does with the pages past 2175, all zeros in this file, was not
+  looked at; setting 3 erases only the configuration sector (`0e 04`),
+  not the UFM with the calibration.
 - It starts with the MachXO2 preamble `ff ff bd b3`, as the fuse data of a
   MachXO2 JEDEC file does. Data ends after page 1862 (offset `0x7460`);
   the rest is zeros.
-- What the ARM does with the pages past the configuration area (2175 on)
-  was not looked at: setting 3 erases only the configuration sector
-  (`0e 04`), not the UFM with the calibration.
+- The stock firmware ends the write with `ce`, ISC_PROGRAM_SECURITY
+  (FPGA-TN-02155, table 9.3): the configuration flash of a device updated
+  this way cannot be read back, see below.
+
+#### Reading the configuration back
+
+FPGA-TN-02155-5.1 (the MachXO2 Programming and Configuration User Guide,
+formerly TN1204), table 9.3, for the slave SPI port: opcode, then the
+operand bytes. With `ISC_ENABLE_X` and `ISC_ENABLE` the guide says not to
+send the last operand byte (note 1); the stock firmware sends all four,
+`74 08 00 00`, and its UFM read works so (seen on a device).
+
+| Frame | Name | Answer | What it does |
+|---|---|---|---|
+| `e0 00 00 00` | IDCODE_PUB | 4 bytes | Device ID: which MachXO2 it is |
+| `c0 00 00 00` | USERCODE | 4 bytes | 32 bits set by the design, `00000000` if not |
+| `19 00 00 00` | UIDCODE_PUB | 8 bytes | TraceID, unique to the chip |
+| `3c 00 00 00` | LSC_READ_STATUS | 4 bytes | Status register; bit 11 Read Enable, 0 when the selected memory is read-protected; 8 DONE, 12 Busy, 13 Fail |
+| `f0 00 00 00` | LSC_CHECK_BUSY | 1 byte | Bit 7 busy |
+| `e7 00 00 00` | LSC_READ_FEATURE | 8 bytes | Feature row |
+| `fb 00 00 00` | LSC_READ_FEABITS | 2 bytes | FEABITS |
+| `fa 00 00 00` | LSC_READ_OTP | 1 byte | Which memories are one-time programmable |
+| `74 08 00 00` | ISC_ENABLE_X | none | Transparent mode, the flash: the FPGA keeps running |
+| `46 00 00 00` | LSC_INIT_ADDRESS | none | Page pointer to the start of the configuration flash |
+| `73 10 PP PP` | LSC_READ_INCR_NV | 16 bytes a page | Read `PPPP` pages (14 bits); the first page comes twice, so ask for one more than wanted |
+| `26 00 00` | ISC_DISABLE | none | Leave transparent mode |
+
+The flow of section 9.3 reads `IDCODE_PUB` before the enable and the
+status after it; whether the other reads work without the enable, the
+guide does not say. Between the opcode of `73` and the end of its first operand byte
+at least 360 ns (1K devices and smaller) or 240 ns (2K and larger) have to
+pass, which an SPI clock below about 22 MHz gives by itself.
+
+With CONFIG_SECURE set, by `ce` above or in the design, read-back of the
+SRAM and the flash is blocked on every configuration port (section 7.3.4);
+the security bit goes only with an erase of the flash.
+
+Seen on a 2C72 (2026-12-18), with the reads above:
+
+| Read | Value | |
+|---|---|---|
+| IDCODE | `012ba043` | LCMXO2-1200HC or 640UHC |
+| USERCODE | `00000000` | not set: no version of the design in it |
+| TraceID | `004436205310204a` | the user's 8 bits are `00` |
+| Status before the enable | `00080109` | transparent mode, target flash, DONE, SDM enable |
+| Status after `74 08 00 00` | `00080f09` | the same, and ISC enable, write enable, **read enable** |
+| Feature row, FEABITS, OTP | all zero | no OTP, no password |
+
+So on that device the configuration flash is not read-protected: its
+FPGA was not updated with the stock `ce`, or the bit does not do what the
+guide says. The status before the enable already shows transparent mode
+and the flash as target: left from the UFM read at the start, as it
+seems.
+
+Its configuration flash, read with `46` and `73` (2175 pages, 34800
+bytes, SHA-256
+`b830be17a7ac275304778eb71105641fc220b650298e5f288e71732847381f92`), is
+the first 34800 bytes of Hantek's `20200522114049530.bin`, every page the
+same; the rest of that file is zeros. So the file from the update server
+is the configuration of that 2C72, `FPGA : V07`, and with the read a
+copy of it can be taken from any device whose flash is not protected.
+Neither is kept in this repository: they are Hantek's.
 
 ### Not erasing the FPGA
 
@@ -784,10 +848,10 @@ What can go wrong, and what a new firmware does about each:
 
 A copy of the configuration would make an erased FPGA repairable. The
 MachXO2 can read its configuration flash through the same port, unless
-that was locked when it was programmed. **Not tried, and the command not
-checked against Lattice's documentation (TN1204/TN1246):** to be done
-from a firmware made only for that, after the commands were read there,
-since a wrong command on this port is the very thing to avoid.
+that was locked when it was programmed: done on a 2C72 with a firmware
+made only for that, see "Reading the configuration back" above. Writing
+it back needs the erase and program commands, which no firmware here
+has.
 
 ## Delays
 
