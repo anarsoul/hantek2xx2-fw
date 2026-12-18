@@ -1217,3 +1217,47 @@ Steps, each one commit, the firmware's steps tried on a device:
    and `hantek2xx2_lib/src/scpi/virtual_scope.rs`, and point its README
    to the virtual device here. A commit of that repository, not of
    this one.
+
+### Splitting `src/fpga.rs`
+
+Planned on 2026-12-18, not started. `src/fpga.rs` has 5428 lines: the
+registers of the FPGA, the scope on them and what `ui`, `scpi` and
+`storage` see of it, and `task` alone is 1356 lines with about twenty
+variables of the loop. It has no tests of its own; `tools/test-sim.py`
+and the device are all there is. A split gives neither a smaller image
+nor a faster one (`lto = "fat"`, `codegen-units = 1`), so only what
+pays is planned, each when the code there is worked on anyway:
+
+1. `src/fpga/wire.rs`: the frames (`WRITE`, `READ`, `REG_*`) and
+   `send`, `send_twice`, `write`, `write_start`, `receive`, `read` and
+   the reads built on them, with `send` and `send_twice` private there,
+   so that no other code can write a register once (the rule "every
+   write twice but register `17`" checked by the compiler, not by a
+   review). Before it, `git mv src/fpga.rs src/fpga/mod.rs` alone, as
+   its own commit, for the history.
+2. `src/fpga/settings.rs`: `Settings`, `Input`, `Coupling`, `Slope`,
+   `Sweep`, `Trigger`, `RateLimit`, `View`, `Layout` and their tables,
+   with host tests (`cargo test --target host-tuple`) of `pre_post`,
+   `clock`, `mode_register`, `stage`, and of `corrected` and `raw`.
+3. `src/fpga/task.rs` with the variables of the loop in a struct
+   (`running`, `standby`, `held`, `last`, `leased`, `sequence`,
+   `state_sent`, `was_remote` and the others) and the arms of the
+   `match` as its methods: the keys, `Remote` (about 330 lines), the
+   read of a capture. When the loop is changed next (Welch's method or
+   the gain of the halves above). It is the one step that can change
+   what the firmware does: `tools/test-sim.py`, then a device.
+
+Left for when they are touched, since they only move code: `zero.rs`
+(the zero calibration), `auto.rs`, `generator.rs`, `setup.rs` (from
+`Settings` to the registers), `capture.rs`, `picture.rs`,
+`spectrum.rs`, and the types of `Command`, `Remote`, `Status`,
+`Capture` in `mod.rs` or a file of their own. Items stay at
+`crate::fpga::` by `pub use`, so `ui`, `scpi` and `storage` do not
+change.
+
+Each move its own commit, checked by `tools/size.sh`: the sections are
+to stay the size they were, or nearly. With each, the references to
+`src/fpga.rs` in `AGENTS.md`, `ARCHITECTURE.md`, `docs/fpga.md`,
+`docs/storage.md`, `docs/calibration.md`, this file, `src/link.rs`,
+`src/sim/` and `tools/test-sim.py`, and the commits of the moves in
+`.git-blame-ignore-revs`.
