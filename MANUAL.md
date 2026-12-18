@@ -364,12 +364,12 @@ On a 2D42 or 2D72:
 | `Up`, `Down` | Select a row. |
 | `Left`, `Right` | Change the value of the row. |
 | `F1`, `Run/Stop` | Turn the output on or off. The status bar shows `AWG On` or `AWG Off`. |
-| `F2` | Waveform: `Square`, `Ramp`, `Sine` or `Trapezoid`. |
+| `F2` | Waveform: `Square`, `Ramp`, `Sine`, `Trapezoid`, `Arbitrary` or `Arb 1` to `Arb 4`. An arbitrary waveform that has no data is passed over. |
 | `F3` | Frequency step: 1 Hz to 1 MHz, by ten. `Enter` does the same on the row `Frequency`. |
 
 | Row | Values |
 | --- | --- |
-| `Frequency` | From 1 Hz up to 10 MHz (square), 1 MHz (ramp), 25 MHz (sine) or 5 MHz (trapezoid). |
+| `Frequency` | From 1 Hz up to 10 MHz (square), 1 MHz (ramp), 25 MHz (sine, arbitrary) or 5 MHz (trapezoid). |
 | `Amplitude` | The peak voltage, in steps of 0.1 V. The peak-to-peak voltage is in brackets. |
 | `Offset` | In steps of 0.1 V. Amplitude and offset together are 2.5 V at most. |
 | `Duty cycle` | Square: the part of the period that is high, 0 % to 100 %. |
@@ -378,6 +378,12 @@ On a 2D42 or 2D72:
 
 The picture at the top shows one period of the wave as it is set. It does
 not show the frequency, the amplitude or the offset.
+
+`Arbitrary` is one period of a waveform that a computer loads with the
+command `SOUR:ARB:DATA` ([docs/scpi.md](docs/scpi.md)). The waveform is
+lost when the scope is turned off; `Square` is selected then. `Arb 1` to
+`Arb 4` are the arbitrary waveforms that the stock firmware saved in the
+scope. This firmware reads them and cannot change them.
 
 A 2C42 or 2C72 has no generator. Its output has a test signal: a square
 wave from 0 V to 2 V. The same screen sets its `Frequency` and

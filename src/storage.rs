@@ -639,7 +639,7 @@ mod tests {
     /// rest of the generator as saved.
     #[test]
     fn wave_not_there() {
-        for wave in [Wave::Arbitrary, Wave::Stock1] {
+        for wave in [Wave::Arbitrary, Wave::Stock2] {
             let mut saved = Saved::START;
             saved.generator = Generator {
                 wave,

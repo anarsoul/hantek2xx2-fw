@@ -127,8 +127,18 @@ blocks on a line, a line that is not UTF-8, the port opened anew, a
 block past the 128 bytes of a line), each of which left no table and the
 output at the offset. Not tried on a device: the start after a saved
 `ARB`, or `ARB1` to `ARB4` whose slot is blank, which is a square wave
-at 10 MHz at most with the rest kept (in a host test); and a model
-without a generator.
+at 10 MHz at most with the rest kept (in a host test).
+
+On a 2C72, which has no generator (2026-12-17), with the test signal at
+CH1: `SOUR:ARB:DATA` gives `-241` and loads nothing, as `SOUR:FUNC ARB`
+and `ARB1` do; a line with `#0` before `;SOUR:FREQ 5000` gives `-161`
+and leaves the frequency; two blocks on a line and a block cut short
+give `-161`; with `SYST:AWG:FORC ON` tables of 4 and 1024 codes are
+loaded, read back and selected, `ARB1` gives `-221` (its slot is blank
+there) and a refused block empties the table; after `SYST:AWG:FORC OFF`
+the test signal is as before, 1 kHz, 2 kHz and 10 kHz at 50 %, 30 % and
+70 %, 0 V to 2 V. The screen of the test signal is as it was. Not seen
+on a model with a generator: that a line with `#0` is not executed.
 
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`) was
 run on Linux with a 2C72 (2026-12-15), the command line and the window:
