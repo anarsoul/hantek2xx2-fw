@@ -10,10 +10,11 @@ use core::fmt::{self, Write};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 
-/// The unit of the places that are counted in characters (`draw_label`),
-/// as wide as a character of the font of 6 by 12 that was used before,
-/// whole: the digits of the small font are 6 pixels with the space after
-/// them, 7 in DejaVu Sans. The height of a line of the small font.
+/// The unit of the places that are counted in characters (the large
+/// text of `generator.rs` and `meter.rs`), as wide as a character of
+/// the font of 6 by 12 that was used before, whole: the digits of the
+/// small font are 6 pixels with the space after them, 7 in DejaVu Sans.
+/// The height of a line of the small font.
 pub const CHAR_WIDTH: i32 = 6;
 pub const CHAR_HEIGHT: i32 = 12;
 /// The most characters of a `Label`: the longest value of the settings
@@ -65,22 +66,6 @@ impl Write for Label {
         }
         Ok(())
     }
-}
-
-/// Draws a label in a place of `chars` characters at `x`, `y`, the top
-/// left, over what was there: from the left of the place, or in its
-/// middle. The place is as wide as `chars` characters of `CHAR_WIDTH`.
-pub fn draw_label<D: DrawTarget<Color = Rgb565>>(
-    lcd: &mut D,
-    place: (i32, i32),
-    chars: usize,
-    label: &Label,
-    middle: bool,
-    colour: Rgb565,
-    background: Rgb565,
-) {
-    let width = chars as i32 * CHAR_WIDTH;
-    draw_label_in(lcd, place, width, label, middle, (colour, background));
 }
 
 /// Draws a text at `x`, `y`, the top left, and leaves what is between
@@ -135,7 +120,8 @@ fn small_glyph(character: char) -> (usize, i32) {
     (usize::from(start), i32::from(width))
 }
 
-/// Draws a label in a place of `width` pixels, as `draw_label` does.
+/// Draws a label in a place of `width` pixels at `x`, `y`, the top left,
+/// over what was there: from the left of the place, or in its middle.
 pub fn draw_label_in<D: DrawTarget<Color = Rgb565>>(
     lcd: &mut D,
     place: (i32, i32),

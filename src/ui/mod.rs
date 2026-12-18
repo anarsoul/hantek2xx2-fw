@@ -1011,13 +1011,11 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
             bars.field(lcd, n, plain(Label::new(), TEXT));
         }
         draw_battery(lcd, bars, view);
-        let keys = if view.focus == Focus::Menu {
-            [None; 4]
-        } else {
-            meter_keys(meter)
-        };
-        for (n, cell) in keys.into_iter().enumerate() {
-            bars.cell(lcd, n, cell);
+        // The settings list draws its own.
+        if view.focus != Focus::Menu {
+            for (n, cell) in meter_keys(meter).into_iter().enumerate() {
+                bars.cell(lcd, n, cell);
+            }
         }
         return;
     }
@@ -1035,13 +1033,11 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
             bars.field(lcd, n, plain(Label::new(), TEXT));
         }
         draw_battery(lcd, bars, view);
-        let keys = if view.focus == Focus::Menu {
-            [None; 4]
-        } else {
-            generator_keys(awg)
-        };
-        for (n, cell) in keys.into_iter().enumerate() {
-            bars.cell(lcd, n, cell);
+        // The settings list draws its own.
+        if view.focus != Focus::Menu {
+            for (n, cell) in generator_keys(awg).into_iter().enumerate() {
+                bars.cell(lcd, n, cell);
+            }
         }
         return;
     }
@@ -1160,6 +1156,10 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         }
         return;
     }
+    // The settings list draws its own.
+    if view.focus == Focus::Menu {
+        return;
+    }
     let keys = function_keys(view.focus, settings);
     for (n, key) in keys.into_iter().enumerate() {
         bars.cell(lcd, n, key.map(|(cell, _)| cell));
@@ -1177,6 +1177,14 @@ struct Info {
     /// How the last zero calibration went.
     zero: Option<bool>,
 }
+
+/// The share of the transfers to the FPGA that were not answered, in
+/// hundredths of a percent, above which the row `Retried reads` says
+/// `high`, and the transfers there have to be first. Up to 1 % was seen on a 2C72 ("One
+/// transfer in two hundred is not answered" in `docs/quirks.md`), so
+/// twice that.
+const RETRIED_LIMIT: u64 = 200;
+const RETRIED_TRANSFERS: u32 = 1000;
 
 /// The values of the rows of the settings list.
 fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; menu::ROWS] {
@@ -1236,9 +1244,25 @@ fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; m
         ));
     }
     if let Some((_, counters)) = info.link {
-        values[menu::LINK] = Label::of(format_args!(
-            "{} / {}",
-            counters.unanswered, counters.dropped
+        values[menu::LINK] = Label::of(format_args!("{} / {}", counters.failed, counters.dropped));
+        // In hundredths of a percent, of all transfers. About one in
+        // two hundred is not answered at first: see "One transfer in two
+        // hundred is not answered" in `docs/quirks.md`. More than
+        // `RETRIED_LIMIT` is told as high, once there were enough
+        // transfers to tell.
+        let share = u64::from(counters.unanswered) * 10_000 / u64::from(counters.transfers.max(1));
+        let verdict = if counters.transfers < RETRIED_TRANSFERS {
+            ""
+        } else if share > RETRIED_LIMIT {
+            " (high)"
+        } else {
+            " (OK)"
+        };
+        values[menu::RETRIED] = Label::of(format_args!(
+            "{}.{:02} %{}",
+            share / 100,
+            share % 100,
+            verdict
         ));
     }
     values
@@ -1251,13 +1275,19 @@ fn set_backlight(lcd: &mut Lcd, steps: u8) {
     lcd.set_backlight(u32::from(steps) * lcd::BACKLIGHT_STEP);
 }
 
-/// An arrow key or `Enter` with the settings list open: `Up` and `Down`
-/// choose a row, the others change it.
+/// A key with the settings list open: `F1` turns the page, `Up` and
+/// `Down` choose a setting, `Left`, `Right` and `Enter` change it.
 fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
     let steps = BACKLIGHT.load(Ordering::Relaxed);
-    match (name, menu.selected()) {
-        ("Up", _) => menu.step(false),
-        ("Down", _) => menu.step(true),
+    match name {
+        "F1" => menu.turn(),
+        "Up" => menu.step(false),
+        "Down" => menu.step(true),
+        _ => {}
+    }
+    // Nothing on the page `Info`.
+    let row = menu.selected()?;
+    match (name, row) {
         ("Left", menu::BACKLIGHT) => set_backlight(lcd, steps.saturating_sub(1)),
         ("Right", menu::BACKLIGHT) => set_backlight(lcd, steps + 1),
         ("Enter", menu::BACKLIGHT) => set_backlight(lcd, steps % BACKLIGHT_STEPS + 1),
@@ -1311,12 +1341,8 @@ fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
         }
         ("Left" | "Right" | "Enter", menu::INTERLEAVE) => return Some(Command::Interleave),
         ("Enter", menu::ZERO) => return Some(Command::ZeroCalibration),
-        ("Enter", menu::RESET) => {
-            if menu.confirm_reset() {
-                return Some(Command::Reset);
-            }
-        }
-        ("Left" | "Right", menu::RESET) => menu.cancel_reset(),
+        // The first `Enter` asks, the second does it.
+        ("Enter", menu::RESET) if menu.confirm_reset() => return Some(Command::Reset),
         _ => {}
     }
     None
@@ -1731,7 +1757,12 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         // The list or the multimeter, whichever is where the traces
         // are, with the message over the multimeter.
         match (&mut menu, &mut meter, &mut awg) {
-            (Some(menu), ..) => menu.draw(&mut lcd, &menu_values(&view, &info, &settings)),
+            (Some(menu), ..) => {
+                menu.draw(&mut lcd, &menu_values(&view, &info, &settings));
+                for (n, cell) in menu.cells().into_iter().enumerate() {
+                    bars.cell(&mut lcd, n, cell);
+                }
+            }
             (None, Some(meter), _) => {
                 meter.set_message(message_set);
                 meter.draw(&mut lcd, &dmm::status());
@@ -2033,6 +2064,13 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     continue;
                 }
                 held = None;
+                // Any key but `Enter` takes back a reset that was asked
+                // for, `Run/Stop` and those the list does not use too.
+                if name != "Enter"
+                    && let Some(menu) = &mut menu
+                {
+                    menu.cancel_reset();
+                }
                 // Read by now.
                 if message.is_some_and(|(_, until)| until.is_some()) {
                     message = None;
@@ -2197,7 +2235,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     view.focus = focus;
                     draw_bars(&mut lcd, &mut bars, &view, &settings);
                     if focus == Focus::Menu {
-                        menu = Some(Menu::open(&mut lcd));
+                        menu = Some(Menu::open());
                     } else {
                         // The traces again where the list was, if it
                         // was open; if not, the channel the keys act on
@@ -2320,7 +2358,8 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         view.focus = Focus::Channel(channel);
                         Some(Command::FftSource)
                     }
-                    "F1" | "F2" | "F3" | "F4" => {
+                    // With the settings list open, `act` has them.
+                    "F1" | "F2" | "F3" | "F4" if menu.is_none() => {
                         let n = usize::from(name.as_bytes()[1] - b'1');
                         function_keys(view.focus, &settings)
                             .into_iter()
