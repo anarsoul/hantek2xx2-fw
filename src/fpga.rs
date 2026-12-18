@@ -3370,6 +3370,9 @@ fn to_trace(
         capture.settings.view = view;
         screen.capture.set((number, capture));
         let picture = &mut screen.picture;
+        // No levels of a spectrum in it any more: `ui` would not draw
+        // the trace of that channel.
+        picture.levels = 0;
         if xy {
             picture.traces = false;
             picture.len = 0;

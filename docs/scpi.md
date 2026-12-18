@@ -64,6 +64,11 @@ Seen on a device, a 2C72 with the test signal on CH1 and nothing on CH2:
   and a new scan at 100 ms/div.
 - `CAL:ZERO` with the test signal on CH1 gives `-340`, and `AUT` with
   coupling GND gives `100`.
+- With the test signal on CH2 and CH1 open: the trigger on CH2 put the
+  edge at 0 s within a few samples, rising and falling, at 1 ms/div,
+  10 us/div and 500 ns/div, with CH1 on and with CH2 alone; both
+  channels in the scan and in roll mode at 100 ms/div; 300 frames of
+  `WAV:FRAM?` with CH2's signal in them, none repeated.
 - `TRIG:POS`, `WAV:POIN` with its three modes, `WAV:ENV?` and `WAV:SNAP`
   with the test signal, with one channel on and with both: the points are
   those that a computer makes of the whole capture by the rules below.

@@ -193,8 +193,15 @@ So the -6 belongs to the samples at the even addresses when the flag is
 self-calibration measured it at 250 MS/s (its step 4 is at 200 ns/div);
 and at 500 ns/div, 200 MS/s, 2 to 3 counts are left, a pixel of the
 stock screen. No teeth are seen on the trace of the open firmware with
-the -6 taken off, at either rate. Channel 2 alone works too; its
-difference was not measured.
+the -6 taken off, at either rate. Channel 2 alone works too. Its
+difference, seen on the same 2C72 with the open firmware (2026-12-18),
+the test signal through a 10X probe at 500 mV/div and 500 ns/div, a
+capture read with `WAV:RAW?` and `WAV:DATA?`: the samples at the odd
+addresses less those at the even ones, at the low level (128) and the
+high one (219), were -8.5 and -7.4 counts at 200 MS/s with the limit
+of 250 MS/s, -8.7 and -7.5 with that of 200 MS/s, -7.6 and -6.9 at
+142.9 MS/s and -7.9 and -7.3 at 76.9 MS/s; with the corrections of its
+zero calibration, -0.6 to +1.5 counts.
 
 The open firmware measures the two halves itself in its zero
 calibration (`Fpga::measure_interleave`), with the input at 0 V and the

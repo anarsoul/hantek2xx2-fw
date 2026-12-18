@@ -255,11 +255,15 @@ device was off. Put off: digit entry for the frequency.
 The vertical position of a channel (`Up` and `Down` after `Channel`,
 `CHAN<n>:OFFS`):
 
-- V/div other than 500 mV, 1 V and 2 V: the test signal of 2 V does
-  not fit the finer ones and is a few counts at the coarser.
-- A signal on CH2 moved; it was moved with nothing connected.
 - A device without `bias_up` and `bias_dn`: `OFFSET_SPAN` is from one
   2C72, and its second half a guess.
+
+Seen on a 2C72 (2026-12-18) with the test signal on CH2 alone, the
+probe at 1X: its low and high levels stayed within 0.08 division (two
+counts) of where they were at the middle, at 50 mV/div from -2 to +1
+division, at 100 mV/div from -3 to +2, at 200 mV/div from -4 to +4, at
+500 mV/div and 1 V/div at -4 and +4. At 50 mV/div and +2 divisions the
+top of the signal is clipped at the top of the ADC, 5 divisions up.
 
 The X-Y mode (`Mode` on `F1` after `Time`, `TIM:MODE XY`) was run with
 two square waves, which is a rectangle with its diagonals, at
@@ -275,7 +279,8 @@ settings list changed with `Right`, `Left` and `Enter`, and infinite
 persistence at 100 ms/div, where a trace is shown as it comes: the
 earlier traces of 10 Hz stayed, dimmer, under the trace of 1 Hz while it
 was drawn; persistence of 5 s was there again after the device was off.
-Not tried: channel 2 as the channel the keys act on.
+With the keys on CH2, the earlier traces of CH2 (the test signal of
+1 kHz under that of 2 kHz) were there too.
 Seen on a device with CH1 on alone: the earlier traces are there with
 the keys on CH1 and with the keys on CH2, which is off.
 
@@ -317,8 +322,11 @@ GND it changed nothing and gave `100`. Seen to do badly:
 
 With AC coupling, the test signal through a 10X probe was found at
 1 kHz (500 mV/div, 500 us/div) and at 100 kHz (500 mV/div, 5 us/div),
-twice each, with the level at 0 V (2026-12-18, a 2C72). Not tried: a
-small signal, a signal on CH2 or on both channels.
+twice each, with the level at 0 V (2026-12-18, a 2C72). With the test
+signal on CH2 and CH1 on and open, from 5 V/div and 1 us/div: 1 kHz,
+100 kHz and 1 MHz found, CH2 at 1 V/div (2.1 Vpp at its input, where
+CH1 had 2.0 and got 500 mV/div), the trigger on CH2, CH1 as it was.
+Not tried: a small signal, a signal on both channels.
 
 The messages in a box over the traces. Seen on a device: `Searching
 for a signal...`, `No signal was found.` and that it is gone after
@@ -370,12 +378,6 @@ Time base and trigger:
   signal at 1 Hz, gave no `written again`: it did not act.
 - The second start, 20 ms after one that came after other writes: that
   it is heard is a guess.
-- The trigger on a signal on CH2; it was run with nothing connected
-  there.
-- Both channels in the scan and in the roll.
-- How the two halves of the ADC differ on CH2 with the interleaved
-  sampling, and its correction from the calibration and from the zero
-  calibration (`CAL:ZERO:INT?`), which was run with CH1 alone.
 - That a record of version 1 of the zero calibration is read.
 
 The zero calibration (`Zero calibration` in the settings list,
@@ -393,7 +395,9 @@ the channel keeps its corrections of before, and a run with the signal
 left the zero as it was at every V/div, 0.00 division from 100 mV/div
 to 10 V/div. Started with `Enter` in the settings list while stopped,
 the probe shorted: the row said `Running`, then `Done`, and the scope
-stayed stopped.
+stayed stopped. With the test signal on CH2 alone the run failed too,
+and CH2's zero was the same afterwards at every V/div from 50 mV/div to
+10 V/div.
 
 The settings and the zero calibration in the flash (`src/storage.rs`):
 
@@ -421,10 +425,12 @@ menu deepest. The save at power off cannot be seen with `SYST:STAC?`.
 
 The screen (`src/ui/`):
 
-- The measurements with both channels on, of CH2, and of a signal that
-  is not the test signal. The three sets were seen of CH1 alone with the
-  test signal at 1 kHz; the values of `MEAS:ITEM?` at 10 us/div,
-  200 us/div and 100 ms/div too.
+- The measurements of a signal that is not the test signal. The three
+  sets were seen of CH1 alone with the test signal at 1 kHz; the values
+  of `MEAS:ITEM?` at 10 us/div, 200 us/div and 100 ms/div too. With both
+  channels on and the test signal on CH2 (2026-12-18), the box had the
+  values of the channel that `F3` chose, in its colour: 2.13 Vpp,
+  1.000 kHz, 1.39 V RMS and 50.1 % of CH2, 68 mV of the open CH1.
 
 - Right after `*RST` with a channel turned on, one capture was drawn
   with CH1 two divisions lower than it is and no CH2; the next ones
@@ -465,15 +471,15 @@ five sets were seen on the screen. Not tried:
 - A rise time that is not that of the samples: the edges of the test
   signal are faster than a sample at most time bases. At 5 us/div and
   faster it gave 280 ns to 350 ns, which nothing else confirmed.
-- A signal on CH2, and the measurements of both channels on the screen.
 
 The bandwidth limit (`F4` after `Channel`, `CHAN<n>:BWL`) was run on
 CH1 with the test signal at 10 MHz, which it made 8 % smaller, see
 "Registers 00 and 01" in `docs/fpga.md`, and set with `F4` on CH2; it
 was there again after the device was off, and the device started with
 the record of the settings of before this change in its flash, which
-is of another version. Not tried: a signal on CH2 and a signal above
-20 MHz. The status bar does not tell that it is on.
+is of another version. On CH2 (2026-12-18) it took the test signal of
+10 MHz from 0.70 to 0.53 Vpp, 25 % smaller, the mean of five captures
+each, twice. Not tried: a signal above 20 MHz. The status bar does not tell that it is on.
 
 `TFOR`, `*OPC?` ended by a line, the model in `*IDN?` and
 `SYST:DMM:READ?` were run: one capture without a trigger in the normal
@@ -519,7 +525,6 @@ then read captures while the block went out. Not tried:
 - A read of the roll or of a slow acquisition that is dropped
   (`capture_to` gives `None`) leaves no capture held, since `samples`
   were written over; before, the one of before stayed held over them.
-- A signal on CH2 in a frame; it had the noise of an open input.
 - Frames for hours: the number of the capture going round, the stack.
   5.1 KB of the stack were never used after these runs, 5.5 KB at
   start. Before a release, with the signal at the input

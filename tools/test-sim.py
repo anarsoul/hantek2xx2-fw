@@ -327,6 +327,29 @@ def zero_failed(program):
         d.no_errors("the zero calibration")
 
 
+def ch2_pixels(d):
+    """The pixels of the screen in the colour of CH2 (`CHANNEL_COLOURS`
+    in src/ui/theme.rs): a trace has hundreds, its label in the status
+    bar and its mark fewer than 150."""
+    time.sleep(0.6)
+    rows = d.scope.block("DISP:DATA?")[-2 * 320 * 240:]
+    return sum(1 for i in range(0, len(rows), 2) if rows[i:i + 2] == b"\x9f\x44")
+
+
+def after_spectrum(program):
+    """The trace of the channel that the spectrum turned off is drawn
+    again in Y-T: its columns held the levels of the spectrum, and were
+    taken for those still. Seen on a 2C72 after tools/stack.py."""
+    with Device(program, "--ch2", "sine,3000,1") as d:
+        d.settle("*RST", "CHAN2:DISP ON", "CHAN2:OFFS -1")
+        check("CH2 drawn before the spectrum", ch2_pixels(d) > 300, True)
+        d.settle("TIM:MODE FFT")
+        time.sleep(0.5)
+        d.settle("TIM:MODE MAIN", "CHAN2:DISP ON", "CHAN2:OFFS -1")
+        check("CH2 drawn after the spectrum", ch2_pixels(d) > 300, True)
+        d.no_errors("Y-T after the spectrum")
+
+
 def spectrum(program):
     """The peak of the Hann window between two bins, at 20.3 bins: from
     the amplitudes of three bins, where a parabola through their levels
@@ -638,6 +661,7 @@ def main():
     auto_set(program)
     zero_failed(program)
     spectrum(program)
+    after_spectrum(program)
     arbitrary(program)
     generator_snap(program)
     connections(program)
