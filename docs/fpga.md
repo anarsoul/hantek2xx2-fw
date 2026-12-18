@@ -689,6 +689,64 @@ configuration), 4 programs 3 pages of 16 bytes from the command packet with
 done), `ce`, `26` (disable) and `79` (refresh). An open firmware must never
 answer these by accident.
 
+#### The computer's side: Hantek's updater
+
+From the disassembly of Hantek's PC software (`Hantek2000_Software`,
+installer of 2021-08-17): `HT2000Update.exe`, which `Scope.exe` starts, and
+`dsoUpdateFPGA` in `HTHardDll.dll` (RVA `0x3250`). Not run against a device.
+
+Where the file comes from **[C]**:
+
+- Online: the updater asks Hantek's update server for the software named
+  `HT2XXXFPGA` and gets back JSON with `Version` and `DownLoadUrl`; it
+  downloads that file and saves it next to itself as `<version>.bin`, the
+  version being `atoi` of `Version`. The ARM firmware comes the same way
+  (`HT2XXXARM`, `HT2XXXARMAuto`) as a `.dfu` file, written with ST's DFU
+  DLLs.
+- Offline: exactly one `*.bin` in the updater's folder, named with its
+  version: at most 5 characters, a number up to 100 (`0x4049d3`). The
+  `.dfu` of the ARM is named with ten digits, at least `2018010101` (a date
+  and a number, `0x404817`).
+
+Before writing, it reads the FPGA's version (`dsoGetFPGAVersion`: packet
+`00 0a 03 01 0c`, 10 bytes, the version is the first byte of the 64-byte
+answer) and writes only if that is lower than the file's version or the box
+"Force update FPGA" is ticked (`0x404a23`); otherwise it says "This device
+does not require upgrading the FPGA".
+
+`dsoUpdateFPGA(device, size, data)` **[C]**:
+
+- `size` has to have `0x567` in its top 12 bits (`size | 0x56700000`), or
+  nothing is sent; the real size is the low 20 bits.
+- Device setting 2, then 3, each a 10-byte packet `00 0a 03 00 0n`; then
+  3000 ms of waiting for the erase.
+- Then the file as it is, 48 bytes a packet: `00 36 03 00 04`, 48 bytes of
+  the file (fewer in the last), byte 53 set to 1 in the last packet only;
+  54 bytes are sent. The computer does not parse the file: the ARM writes
+  it as 16-byte pages of the configuration flash, in order.
+
+On 2026-12-18 the server gave the FPGA version `0`, so the updater offers
+it to no device unless forced, and the ARM version `2010010101` with a
+`.dfu` uploaded on 2021-02-22 whose version string is `2021012901`, older
+than Hantek's `2021090901` that the docs are written from: 11 KB smaller,
+at the same `0x08005000`, without the measurement texts (`Vamp=`, `Rise=`,
+`+Duty=` and the like), the DMM's mA ranges and some debug prints of the
+later one. Which FPGA version that file is, and whether it is
+the one in the devices (`V07` on the 2C72 above), is not known: nothing in
+the file says so.
+
+The file (named `20200522114049530.bin`, uploaded 2020-05-22, SHA-256
+`a56d280173fa917b8c29221178ebeb658ef292c3594ec973290c1dccf6526539`):
+
+- 42992 bytes = 2687 pages of 16 bytes = 896 packets. 2687 is 2175 + 512,
+  the configuration and UFM pages of a MachXO2-1200 together **[G]**.
+- It starts with the MachXO2 preamble `ff ff bd b3`, as the fuse data of a
+  MachXO2 JEDEC file does. Data ends after page 1862 (offset `0x7460`);
+  the rest is zeros.
+- What the ARM does with the pages past the configuration area (2175 on)
+  was not looked at: setting 3 erases only the configuration sector
+  (`0e 04`), not the UFM with the calibration.
+
 ### Not erasing the FPGA
 
 What can go wrong, and what a new firmware does about each:
