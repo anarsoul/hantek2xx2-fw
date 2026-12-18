@@ -433,10 +433,6 @@ The screen (`src/ui/`):
   test signal at 1 kHz; the values of `MEAS:ITEM?` at 10 us/div,
   200 us/div and 100 ms/div too.
 
-- The settings list: that `Backlight` changes the brightness and that
-  `Sound` silences the keys. The values were read back, the panel and
-  the buzzer not looked at and listened to.
-
 - Right after `*RST` with a channel turned on, one capture was drawn
   with CH1 two divisions lower than it is and no CH2; the next ones
   were right. Not seen again in 15 tries, of which the first four
