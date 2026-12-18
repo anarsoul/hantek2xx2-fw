@@ -7,6 +7,9 @@
 pub const FIRST_ROW: i32 = 0;
 pub const ROWS: i32 = 12;
 
+/// The bits of a pixel in `BITS`.
+pub const BITS_PER_PIXEL: usize = 2;
+
 /// Which pixel of `BITS` each character's box begins with and its width,
 /// for ' ' to '~' and then Δ.
 pub static GLYPHS: [(u16, u8); 96] = [

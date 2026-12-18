@@ -101,6 +101,17 @@ the virtual device: the scope, the settings, the generator and the
 multimeter. Not seen on a device: how the two colours between look on
 the panel, and whether a redraw of all strips still takes 14 ms.
 
+The fonts of embedded-graphics cut to their ink (2026-12-17): the small
+text in the font of 6 by 12 and the large text of the generator and the
+multimeter in that of 10 by 20, each character without the columns that
+have no ink on either side and with one of space after it, the digits all
+as wide, one bit a pixel (`tools/mono-font.py`); DejaVu Sans only with
+the feature `dejavu`. The image is 4.4 KB smaller. Seen on the virtual
+device: the scope, the settings, the multimeter with V, kΩ and nF, the
+generator, the cursors' readout with Δ, the spectrum and the box of the
+measurements. Not seen on a device. The screenshots of the README are
+still those of DejaVu Sans: take them again on a device.
+
 The box of the cursors' readout always 93 pixels wide (2026-12-17): as
 wide as its longest line, it cut the "1 kHz" of the logarithmic spectrum
 in two when a cursor was moved while stopped. Seen on the virtual device

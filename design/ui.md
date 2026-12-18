@@ -50,15 +50,18 @@ count y from the bottom.
   `#4090FF`, trigger orange `#EF9F27`, grid `#3a3a3a` dotted and
   `#5e5e5e` solid, text `#D1D1D1`, bars `#1c1c1c`, cells `#2c2c2c`,
   background black. Keep them in one module of constants.
-- Font: DejaVu Sans, hinted in full and smooth, a pixel in 4 steps
-  from the background to the colour of the text; each character as
-  wide as the font has it, less a column where one bit a pixel, which
-  places the box, leaves one too many, as for W: 11 px
-  for bars and labels, 18 px for the names and values of the DMM and
-  AWG screens, and the font of 10 × 20 of embedded-graphics, doubled,
-  for the unit of the DMM reading. Every text has a field of fixed
+- Font: the fonts of 6 × 12 and 10 × 20 of embedded-graphics, each
+  character cut to its ink with one column of space after it, so that
+  each is as wide as its strokes and the digits are all as wide: 6 × 12
+  for bars and labels, 10 × 20 for the names and values of the DMM and
+  AWG screens, and the font of 10 × 20, doubled, for the unit of the
+  DMM reading. With the feature `dejavu`: DejaVu Sans, hinted in full
+  and smooth, a pixel in 4 steps from the background to the colour of
+  the text, each character as wide as the font has it, less a column
+  where one bit a pixel, which places the box, leaves one too many, as
+  for W: 11 px for bars and labels, 18 px for the DMM and AWG screens. Every text has a field of fixed
   place and width, drawn whole with its background, so a value that
-  changes redraws only its own field; the digits of the 18 px font are
+  changes redraws only its own field; the digits of the large font are
   all as wide, so those of a value stay where they are.
 
 ## Interaction: focus, not nested menus

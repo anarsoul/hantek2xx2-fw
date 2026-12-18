@@ -53,7 +53,8 @@ const AUTO_LEFT: i32 = lcd::WIDTH as i32 - NAME_LEFT - AUTO_CHARS as i32 * CHAR_
 
 /// The fields of `AUTO` and `REL` for `text_on`, `x` and the width, the
 /// names at their right: that of `AUTO` a cell wider to the left than
-/// its cells were, since it is 49 pixels in DejaVu Sans, and that of
+/// its cells were, since it is 51 pixels in DejaVu Sans (36 in the
+/// font of 10 by 20 cut to its ink), and that of
 /// `REL` up to `REL_GAP` pixels before it.
 const AUTO_FIELD: (i32, i32) = (
     AUTO_LEFT - CHAR_WIDTH * NAME_SCALE,

@@ -3,6 +3,8 @@
 for the large text of the generator and the multimeter (`text_on` in
 src/ui/large.rs); with `small`, src/ui/small_font.rs: the same at 11
 pixels, ASCII only, for the small text (`draw_small` in src/ui/text.rs).
+These are the fonts of the firmware built with the feature `dejavu`;
+without it, those of tools/mono-font.py.
 
     tools/name-font.py /path/to/DejaVuSans.ttf > src/ui/name_font.rs
     tools/name-font.py /path/to/DejaVuSans.ttf small > src/ui/small_font.rs
@@ -166,6 +168,8 @@ def main():
         out.write("//! `name_font-LICENSE.txt`.\n\n")
         out.write("/// The first row of the `TEXT_HEIGHT` rows that a box has, and how many.\n")
     out.write("pub const FIRST_ROW: i32 = %d;\npub const ROWS: i32 = %d;\n\n" % (first, last - first + 1))
+    out.write("/// The bits of a pixel in `BITS`.\n")
+    out.write("pub const BITS_PER_PIXEL: usize = 2;\n\n")
     out.write("/// Which pixel of `BITS` each character's box begins with and its width,\n")
     out.write("/// for ' ' to '~'%s.\n" % (" and then Δ" if SMALL else " and then Ω and µ"))
     out.write("pub static GLYPHS: [(u16, u8); %d] = [\n" % len(table))

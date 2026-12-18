@@ -50,7 +50,8 @@ const NOTE_TOP: i32 = ROWS_TOP + 3 * ROW_HEIGHT;
 /// Characters of a name, and the cells of a value: their fields are as
 /// wide as the font of 6 by 12 twice its size had them. A value has up to
 /// `VALUE_CHARS` characters, "1.234 V (2.468 Vpp)", which DejaVu Sans
-/// fits into its field (178 of 180 pixels).
+/// fits into its field (178 of 180 pixels), and the font of 10 by 20 cut
+/// to its ink with room to spare (143).
 const NAME_CHARS: usize = 11;
 const VALUE_CELLS: usize = 15;
 const VALUE_CHARS: usize = 19;

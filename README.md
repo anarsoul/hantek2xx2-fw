@@ -157,6 +157,12 @@ named in `rust-toolchain.toml` on the first build.
 
     cargo build --release
 
+The text on the screen is in the fonts of embedded-graphics. To have it in
+DejaVu Sans, which is smooth and wider, build with the feature `dejavu`.
+The image is then 4.4 KB larger:
+
+    cargo build --release --features dejavu
+
 To try the firmware on the computer first, see
 [Running without a scope](#running-without-a-scope).
 
@@ -434,6 +440,9 @@ for what a report needs and what to check before you send a change.
 The firmware is under GPL-3.0-or-later, see [LICENSE](LICENSE). The
 documentation in `docs/` is under CC-BY-SA 4.0, see
 [docs/LICENSE](docs/LICENSE). The fonts of the text on the screen,
+`src/ui/fixed_large_font.rs` and `src/ui/fixed_small_font.rs`, are made
+from the X11 fonts "misc-fixed" that come with embedded-graphics, which
+are in the public domain. The fonts of the feature `dejavu`,
 `src/ui/name_font.rs` and `src/ui/small_font.rs`, are made from DejaVu Sans
 and are under its license, see
 [src/ui/name_font-LICENSE.txt](src/ui/name_font-LICENSE.txt).

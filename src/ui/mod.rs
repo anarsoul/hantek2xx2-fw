@@ -19,8 +19,12 @@ mod generator;
 mod large;
 mod menu;
 mod meter;
+// The fonts: those of embedded-graphics cut to their ink, or DejaVu Sans
+// with the feature `dejavu`. Both have the same items.
+#[cfg_attr(not(feature = "dejavu"), path = "fixed_large_font.rs")]
 mod name_font;
 mod scope;
+#[cfg_attr(not(feature = "dejavu"), path = "fixed_small_font.rs")]
 mod small_font;
 mod strip;
 mod text;

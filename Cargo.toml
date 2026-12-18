@@ -9,6 +9,10 @@ description = "Open firmware for the Hantek 2C42, 2C72, 2D42 and 2D72"
 default = ["window"]
 # The window of the virtual device on the computer. Nothing on the scope.
 window = ["dep:eframe", "dep:winit"]
+# The text on the screen in DejaVu Sans, smooth (tools/name-font.py),
+# instead of the fonts of embedded-graphics cut to their ink
+# (tools/mono-font.py). The image is 4.4 KB larger.
+dejavu = []
 
 [dependencies]
 embassy-sync = "0.9.0"

@@ -56,7 +56,9 @@ jobs:
           done
 
       - name: Lint
-        run: cargo clippy --release --locked -- -D warnings
+        run: |
+          cargo clippy --release --locked -- -D warnings
+          cargo clippy --release --locked --features dejavu -- -D warnings
 
       - name: Build
         run: cargo build --release --locked
@@ -117,6 +119,7 @@ jobs:
         run: |
           cargo clippy --target host-tuple --all-targets --locked -- -D warnings
           cargo clippy --target host-tuple --all-targets --locked --no-default-features -- -D warnings
+          cargo clippy --target host-tuple --all-targets --locked --features dejavu -- -D warnings
 
       - name: Test
         run: cargo test --target host-tuple --locked

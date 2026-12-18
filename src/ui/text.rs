@@ -1,5 +1,7 @@
-//! The small text on the screen: DejaVu Sans at 11 pixels, each character
-//! as wide as the font has it (`small_font.rs`). A place is drawn whole
+//! The small text on the screen, each character as wide as the font has
+//! it: the font of 6 by 12 of embedded-graphics cut to its ink, or DejaVu
+//! Sans at 11 pixels with the feature `dejavu` (`small_font`, which
+//! `mod.rs` takes from one file or the other). A place is drawn whole
 //! with its background, so that a value that changes leaves nothing of
 //! the one before.
 
@@ -9,9 +11,9 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 
 /// The unit of the places that are counted in characters (`draw_label`),
-/// as wide as a character of the font of 6 by 12 that was used before:
-/// the small font's digits are 7 pixels and most letters 6 to 8. The
-/// height of a line of the small font.
+/// as wide as a character of the font of 6 by 12 that was used before,
+/// whole: the digits of the small font are 6 pixels with the space after
+/// them, 7 in DejaVu Sans. The height of a line of the small font.
 pub const CHAR_WIDTH: i32 = 6;
 pub const CHAR_HEIGHT: i32 = 12;
 /// The most characters of a `Label`: the longest value of the settings
@@ -111,9 +113,14 @@ pub fn shades(colour: Rgb565, background: Rgb565) -> [Rgb565; 4] {
     [background, mix(1), mix(2), colour]
 }
 
-/// How much of the pixel `n` of `bits`, a font's `BITS`, is ink: 0 to 3.
-pub fn level(bits: &[u8], n: usize) -> u8 {
-    bits[n / 4] >> (6 - 2 * (n % 4)) & 3
+/// How much of the pixel `n` of `bits`, a font's `BITS` of `depth` bits
+/// a pixel, is ink: 0 to 3. A font of one bit a pixel has 0 and 3 only.
+pub fn level(bits: &[u8], depth: usize, n: usize) -> u8 {
+    if depth == 1 {
+        (bits[n / 8] >> (7 - n % 8) & 1) * 3
+    } else {
+        bits[n / 4] >> (6 - 2 * (n % 4)) & 3
+    }
 }
 
 /// The box of `character` in the small font: which pixel of
@@ -146,10 +153,9 @@ pub fn text_width(text: &str) -> i32 {
     text.chars().map(|c| small_glyph(c).1).sum()
 }
 
-/// Draws `text` in the small font, DejaVu Sans at 11 pixels with each
-/// character as wide as the font has it, in a place of `width` pixels at
-/// `x`, `y`, the top left, `CHAR_HEIGHT` high: from its left or in its
-/// `middle`. The whole place is drawn with its `background`, so that a
+/// Draws `text` in the small font, each character as wide as the font
+/// has it, in a place of `width` pixels at `x`, `y`, the top left,
+/// `CHAR_HEIGHT` high: from its left or in its `middle`. The whole place is drawn with its `background`, so that a
 /// text drawn over another leaves nothing of it. What does not fit into
 /// the place is left out.
 pub fn draw_small<D: DrawTarget<Color = Rgb565>>(
@@ -195,7 +201,7 @@ fn small_in<D: DrawTarget<Color = Rgb565>>(
     (colour, background, whole): (Rgb565, Rgb565, bool),
     columns: core::ops::Range<i32>,
 ) {
-    use super::small_font::{BITS, FIRST_ROW, ROWS};
+    use super::small_font::{BITS, BITS_PER_PIXEL, FIRST_ROW, ROWS};
     use embedded_graphics::primitives::Rectangle;
     let shades = shades(colour, background);
     let end = x + width;
@@ -230,7 +236,11 @@ fn small_in<D: DrawTarget<Color = Rgb565>>(
             if !(0..ROWS).contains(&r) {
                 return 0;
             }
-            level(&BITS, start + (r * glyph_width + column) as usize)
+            level(
+                &BITS,
+                BITS_PER_PIXEL,
+                start + (r * glyph_width + column) as usize,
+            )
         };
         if whole {
             let area = Rectangle::new(

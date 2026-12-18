@@ -1,5 +1,6 @@
 //! The large text of the multimeter and the generator: their names and
-//! values (`text_on`) in DejaVu Sans, each character as wide as the font
+//! values (`text_on`) in the font of 10 by 20 cut to its ink, or DejaVu
+//! Sans with the feature `dejavu`, each character as wide as the font
 //! has it, and the unit of the multimeter (`draw_unit`) in the font of 10
 //! by 20 of embedded-graphics twice its size, its edges smoothed.
 
@@ -126,7 +127,7 @@ fn paint(
     }
 }
 
-/// The box of `character` in DejaVu Sans: which pixel of
+/// The box of `character` in the large font: which pixel of
 /// `crate::ui::name_font::BITS` it begins with and its width. A character that is not in
 /// it is `?`.
 fn text_glyph(character: char) -> (usize, i32) {
@@ -140,7 +141,7 @@ fn text_glyph(character: char) -> (usize, i32) {
     (usize::from(start), i32::from(width))
 }
 
-/// Draws `text` in DejaVu Sans of `TEXT_HEIGHT`, each character as wide
+/// Draws `text` in the large font of `TEXT_HEIGHT`, each character as wide
 /// as the font has it: in the field of `width` pixels from `x`, `y`, at
 /// its left or at its `right`, and the rest of the field `background`.
 /// What does not fit is left out. The digits of the font are all as
@@ -174,7 +175,8 @@ pub fn text_on(
                 return 0;
             }
             let pixel = start + (r * glyph_width + column) as usize;
-            level(&crate::ui::name_font::BITS, pixel)
+            let depth = crate::ui::name_font::BITS_PER_PIXEL;
+            level(&crate::ui::name_font::BITS, depth, pixel)
         };
         paint(lcd, (left, y, shown, height), ink, colour, background);
         left += shown;
