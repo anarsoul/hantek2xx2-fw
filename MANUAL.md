@@ -277,24 +277,35 @@ the highest peak.
 
 ![The settings list](screenshots/manual/settings.png)
 
-Press `Menu` to open the list, and again to close it. `Up` and `Down`
-select a row; `Left`, `Right` and `Enter` change it.
+Press `Menu` to open the list, and again to close it. The list has two
+pages: `Settings`, and `Info` with information about the device. Press
+`F1` to show the other page. On the `Settings` page, `Up` and `Down`
+select a row, and `Left`, `Right` and `Enter` change it.
 
 | Row | Function |
 | --- | --- |
 | `Backlight` | Brightness of the screen, 10 % to 100 %. |
-| `Sound` | The key beep, on or off. |
-| `Test signal` | Frequency of the test signal of a 2C42 or 2C72: 1 Hz, 1 kHz, 100 kHz or 1 MHz. A 2D42 or 2D72 shows `AWG`: set the output on the generator screen. |
 | `Persistence` | `Off`, `1 s`, `5 s` or `Infinite`. See [Persistence](#persistence). |
+| `Sound` | The key beep, on or off. |
 | `Max sample rate` | The highest sample rate of the ADC. See below. |
 | `Interleaved sampling` | `Off` samples a channel that is on alone with one half of the ADC only. See below. |
 | `Zero calibration` | Measure the 0 V level of the inputs again. See below. |
-| `Reset settings` | Restore the default settings of the oscilloscope, the test signal, the cursors and the measurements. Press `Enter` twice to confirm. |
+| `Test signal` | Frequency of the test signal of a 2C42 or 2C72: 1 Hz, 1 kHz, 100 kHz or 1 MHz. A 2D42 or 2D72 shows `AWG`: set the output on the generator screen. |
+| `Reset settings` | Restore the default settings of the oscilloscope, the test signal, the cursors and the measurements. Press `Enter` twice to confirm; any other key cancels. |
 
-Below these rows the list shows the version of the firmware, the kind of
-processor, the version of the FPGA, the serial number, the battery voltage
-(`USB` when the cable is connected, `charging` while it charges), and two
-counters of errors in the link to the FPGA, which should stay at 0.
+![The Info page](screenshots/manual/settings-info.png)
+
+The `Info` page shows the version of the firmware, the kind of
+processor, the version of the FPGA, the serial number, the battery
+voltage (`USB` when the cable is connected, `charging` while it
+charges), and two lines about the link to the FPGA:
+
+- `Link errors`: two counts, the reads that failed and the captures that
+  were dropped, in that order. Both should stay at 0.
+- `Retried reads`: the share of the transfers to the FPGA that it did not
+  answer. The scope sends such a transfer again. About 0.5 % is normal,
+  and up to 1 % was seen. After the first 1000 transfers the row shows
+  `(OK)` up to 2 %, and `(high)` above.
 
 **Max sample rate.** The ADC, an AD9288, is made in grades of 100, 80 and
 40 MS/s for each channel. The default, `200 MS/s`, is right for the

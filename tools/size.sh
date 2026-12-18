@@ -24,6 +24,8 @@ flash=286720
 # ended at 6516: with the scope running, no key and no command, while
 # the probe was moved from a short to the test signal. Which part of
 # the code went that deep is not known.
+# 6564 on 2026-12-18 on a 2D42 with DejaVu Sans, after the settings
+# list on two pages, deepest at its step of tools/stack.py.
 least=7820
 # The most of .data, whose initial values are in the flash as well as
 # in the RAM. A static that starts all zero is in .bss instead; one

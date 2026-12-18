@@ -125,6 +125,7 @@ def main():
     try:
         w.key("Menu")
         w.key("Down", 16)
+        w.key("F1")
         w.key("Menu")
         w.report("settings list")
 

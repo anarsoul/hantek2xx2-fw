@@ -1,15 +1,18 @@
-//! The list behind the `Menu` key: the settings that are changed
-//! rarely, and under them what there is to know about the device. It
-//! takes the place of the traces while it is open.
+//! The list behind the `Menu` key, on two pages that `F1` turns: the
+//! settings that are changed rarely, in groups under headings, and what
+//! there is to know about the device. It takes the place of the traces
+//! while it is open.
 
+use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
-use super::text::{CHAR_WIDTH, LABEL, Label, draw_label, draw_label_in};
-use super::theme::{AREA_HEIGHT, AREA_TOP, BACKGROUND, CELL, TEXT, TEXT_DIM};
+use super::bars::Cell;
+use super::text::{CHAR_HEIGHT, Label, draw_label_in};
+use super::theme::{AREA_HEIGHT, AREA_TOP, BACKGROUND, CELL, GRID_LINES, TEXT, TEXT_DIM};
 use crate::lcd::{self, Lcd};
 
-/// The rows that can be chosen and changed, the first of the list.
+/// The rows that can be chosen and changed, all on the first page.
 pub const BACKLIGHT: usize = 0;
 pub const SOUND: usize = 1;
 pub const TEST_SIGNAL: usize = 2;
@@ -18,17 +21,18 @@ pub const RATE_LIMIT: usize = 4;
 pub const INTERLEAVE: usize = 5;
 pub const ZERO: usize = 6;
 pub const RESET: usize = 7;
-const SETTINGS: usize = 8;
-/// The rows that only tell something.
+/// The rows that only tell something, on the second page.
 pub const FIRMWARE: usize = 8;
 pub const PROCESSOR: usize = 9;
 pub const FPGA: usize = 10;
 pub const SERIAL: usize = 11;
 pub const BATTERY: usize = 12;
-/// The counters of the FPGA link: reads without an answer and captures
-/// dropped.
+/// The counters of the FPGA link: reads given up and captures dropped,
+/// which should stay at 0.
 pub const LINK: usize = 13;
-pub const ROWS: usize = 14;
+/// The share of the reads that were not answered and asked again.
+pub const RETRIED: usize = 14;
+pub const ROWS: usize = 15;
 
 const NAMES: [&str; ROWS] = [
     "Backlight",
@@ -44,27 +48,74 @@ const NAMES: [&str; ROWS] = [
     "FPGA",
     "Serial number",
     "Battery",
-    "Unanswered/dropped",
+    "Link errors",
+    "Retried reads",
 ];
 
-const LEFT: i32 = 10;
-/// Characters of a name; the value begins after them.
-const NAME: usize = 21;
-const VALUE_LEFT: i32 = LEFT + NAME as i32 * CHAR_WIDTH;
-/// The place of a value, to 4 pixels before the right edge: the serial
-/// number is wider than `LABEL` characters of `CHAR_WIDTH`.
-const VALUE_WIDTH: i32 = lcd::WIDTH as i32 - VALUE_LEFT - 4;
-const TITLE_TOP: i32 = AREA_TOP + 2;
-/// The font is as high: fourteen rows and the hint fit so, and no
-/// more.
-const ROW_HEIGHT: i32 = 12;
-const HINT_TOP: i32 = AREA_TOP + AREA_HEIGHT - 12;
-
-/// The top of a row. The rows that only tell something are set apart.
-fn row_top(row: usize) -> i32 {
-    let gap = if row < SETTINGS { 0 } else { 4 };
-    TITLE_TOP + 14 + row as i32 * ROW_HEIGHT + gap
+/// A line of a page, from the top.
+#[derive(Clone, Copy)]
+enum Line {
+    Heading(&'static str),
+    Row(usize),
 }
+use Line::{Heading, Row};
+
+struct Page {
+    /// The value of the label of `F1`.
+    name: &'static str,
+    lines: &'static [Line],
+}
+
+/// How high a heading is, with the space above it, and a row, on both
+/// pages: eight rows and three headings nearly fill the area.
+const HEADING_HEIGHT: i32 = 20;
+const ROW_HEIGHT: i32 = 16;
+
+/// The settings in the order of the page, which is the order in which
+/// `Up` and `Down` choose them. Then what there is to know.
+const PAGES: [Page; 2] = [
+    Page {
+        name: "Settings",
+        lines: &[
+            Heading("Screen and sound"),
+            Row(BACKLIGHT),
+            Row(PERSISTENCE),
+            Row(SOUND),
+            Heading("Sampling"),
+            Row(RATE_LIMIT),
+            Row(INTERLEAVE),
+            Row(ZERO),
+            Heading("Other"),
+            Row(TEST_SIGNAL),
+            Row(RESET),
+        ],
+    },
+    Page {
+        name: "Info",
+        lines: &[
+            Heading("Device"),
+            Row(FIRMWARE),
+            Row(PROCESSOR),
+            Row(FPGA),
+            Row(SERIAL),
+            Heading("Status"),
+            Row(BATTERY),
+            Row(LINK),
+            Row(RETRIED),
+        ],
+    },
+];
+
+/// Where the names and the values begin. A value goes to 8 pixels
+/// before the right edge: the serial number is wider than half the
+/// screen.
+const LEFT: i32 = 12;
+const VALUE_LEFT: i32 = 150;
+const VALUE_WIDTH: i32 = lcd::WIDTH as i32 - VALUE_LEFT - 8;
+/// The headings and the lines under them, and the bar of the chosen
+/// row.
+const HEADING_LEFT: i32 = 8;
+const BAR_LEFT: i32 = 4;
 
 /// Where the row `Reset settings` is: `Enter` asks first, and does it
 /// when pressed again.
@@ -76,38 +127,86 @@ enum Reset {
 }
 
 pub struct Menu {
-    /// The row the arrow keys act on.
+    page: usize,
+    /// The row of the first page the arrow keys act on.
     selected: usize,
     /// What is on the screen: the value of each row and whether it is
     /// drawn as the chosen one.
     shown: [Option<(Label, bool)>; ROWS],
+    /// The page is to be drawn whole, over what was there.
+    fresh: bool,
     reset: Reset,
 }
 
+fn fill(lcd: &mut Lcd, x: i32, y: i32, width: i32, height: i32, colour: Rgb565) {
+    // The LCD cannot fail.
+    let _ = lcd.fill_solid(
+        &Rectangle::new(Point::new(x, y), Size::new(width as u32, height as u32)),
+        colour,
+    );
+}
+
+/// The settings that `Up` and `Down` choose, in their order.
+fn settings() -> impl Iterator<Item = usize> {
+    PAGES[0].lines.iter().filter_map(|line| match line {
+        Row(row) => Some(*row),
+        Heading(_) => None,
+    })
+}
+
+/// A heading of `height` at `y`, and the line under it. Every pixel of
+/// its place is drawn once, so that what was there before goes without
+/// the place showing empty first.
+fn draw_heading(lcd: &mut Lcd, y: i32, height: i32, text: &str) {
+    let full = lcd::WIDTH as i32;
+    let width = full - 2 * HEADING_LEFT;
+    // The text and the line at the foot of the place.
+    let top = y + height - 16;
+    let line = top + CHAR_HEIGHT + 1;
+    fill(lcd, 0, y, full, top - y, BACKGROUND);
+    fill(lcd, 0, top, HEADING_LEFT, CHAR_HEIGHT, BACKGROUND);
+    let label = Label::of(format_args!("{}", text));
+    draw_label_in(
+        lcd,
+        (HEADING_LEFT, top),
+        width,
+        &label,
+        false,
+        (TEXT, BACKGROUND),
+    );
+    fill(
+        lcd,
+        full - HEADING_LEFT,
+        top,
+        HEADING_LEFT,
+        CHAR_HEIGHT,
+        BACKGROUND,
+    );
+    fill(lcd, 0, top + CHAR_HEIGHT, full, 1, BACKGROUND);
+    fill(lcd, 0, line, HEADING_LEFT, 1, BACKGROUND);
+    fill(lcd, HEADING_LEFT, line, width, 1, GRID_LINES);
+    fill(lcd, full - HEADING_LEFT, line, HEADING_LEFT, 1, BACKGROUND);
+    fill(lcd, 0, line + 1, full, y + height - line - 1, BACKGROUND);
+}
+
 impl Menu {
-    /// Clears the area of the traces and draws what does not change.
-    pub fn open(lcd: &mut Lcd) -> Self {
-        // The LCD cannot fail.
-        let _ = lcd.fill_solid(
-            &Rectangle::new(
-                Point::new(0, AREA_TOP),
-                Size::new(u32::from(lcd::WIDTH), AREA_HEIGHT as u32),
-            ),
-            BACKGROUND,
-        );
-        let text = |lcd: &mut Lcd, x, y, text: &str| {
-            let label = Label::of(format_args!("{}", text));
-            draw_label(lcd, (x, y), LABEL, &label, false, TEXT_DIM, BACKGROUND);
-        };
-        text(lcd, LEFT, TITLE_TOP, "Settings");
-        text(lcd, LEFT, HINT_TOP, "Up/Down: select");
-        text(lcd, LEFT + 17 * CHAR_WIDTH, HINT_TOP, "Left/Right: change");
-        text(lcd, LEFT + 37 * CHAR_WIDTH, HINT_TOP, "Menu: close");
+    /// The first page, drawn by `draw` over the traces.
+    pub fn open() -> Self {
         Self {
-            selected: 0,
+            page: 0,
+            selected: BACKLIGHT,
             shown: [None; ROWS],
+            fresh: true,
             reset: Reset::Idle,
         }
+    }
+
+    /// `F1`: the other page, drawn by `draw` over this one.
+    pub fn turn(&mut self) {
+        self.page = 1 - self.page;
+        self.reset = Reset::Idle;
+        self.shown = [None; ROWS];
+        self.fresh = true;
     }
 
     /// `Enter` on the row `Reset settings`: true if it is the second
@@ -118,26 +217,44 @@ impl Menu {
         confirmed
     }
 
-    /// Another key than `Enter`: a reset that was asked for is not
-    /// done.
+    /// Any key but `Enter`, `ui` calls it for each: a reset that was
+    /// asked for is not done.
     pub fn cancel_reset(&mut self) {
         if self.reset == Reset::Asked {
             self.reset = Reset::Idle;
         }
     }
 
-    pub fn selected(&self) -> usize {
-        self.selected
+    /// The row the arrow keys act on; none on the page `Info`.
+    pub fn selected(&self) -> Option<usize> {
+        (self.page == 0).then_some(self.selected)
     }
 
-    /// Chooses the row above or below, round again at the ends.
+    /// Chooses the setting above or below, round again at the ends.
     pub fn step(&mut self, down: bool) {
+        if self.page != 0 {
+            return;
+        }
         self.reset = Reset::Idle;
-        let step = if down { 1 } else { SETTINGS - 1 };
-        self.selected = (self.selected + step) % SETTINGS;
+        let count = settings().count();
+        let at = settings().position(|row| row == self.selected).unwrap_or(0);
+        let next = if down { at + 1 } else { at + count - 1 } % count;
+        self.selected = settings().nth(next).unwrap_or(BACKLIGHT);
     }
 
-    /// Makes the rows show `values`. Only rows that changed are drawn.
+    /// The labels of `F1` to `F4` while the list is open.
+    pub fn cells(&self) -> [Option<Cell>; 4] {
+        let page = Cell {
+            name: "Page",
+            value: Label::of(format_args!("{}", PAGES[self.page].name)),
+            colour: TEXT,
+        };
+        [Some(page), None, None, None]
+    }
+
+    /// Makes the page show `values`, from the top down. A page that is
+    /// new is drawn whole over the one before; after that only the rows
+    /// that changed are drawn.
     pub fn draw(&mut self, lcd: &mut Lcd, values: &[Label; ROWS]) {
         let reset = Label::of(format_args!(
             "{}",
@@ -147,25 +264,80 @@ impl Menu {
                 Reset::Done => "Done",
             }
         ));
-        for (row, value) in values.iter().enumerate() {
-            let value = if row == RESET { &reset } else { value };
-            let chosen = row == self.selected;
-            let old = self.shown[row].replace((*value, chosen));
-            if old == Some((*value, chosen)) {
-                continue;
-            }
-            let y = row_top(row);
-            let (name_colour, background) = if chosen {
-                (TEXT, CELL)
-            } else {
-                (TEXT_DIM, BACKGROUND)
+        let fresh = core::mem::take(&mut self.fresh);
+        let page = &PAGES[self.page];
+        let mut y = AREA_TOP;
+        for line in page.lines {
+            let row = match line {
+                Heading(text) => {
+                    if fresh {
+                        draw_heading(lcd, y, HEADING_HEIGHT, text);
+                    }
+                    y += HEADING_HEIGHT;
+                    continue;
+                }
+                Row(row) => *row,
             };
-            if old.map(|(_, chosen)| chosen) != Some(chosen) {
-                let name = Label::of(format_args!("{}", NAMES[row]));
-                draw_label(lcd, (LEFT, y), NAME, &name, false, name_colour, background);
-            }
-            let colours = (TEXT, background);
-            draw_label_in(lcd, (VALUE_LEFT, y), VALUE_WIDTH, value, false, colours);
+            let value = if row == RESET { &reset } else { &values[row] };
+            self.draw_row(lcd, y, ROW_HEIGHT, row, value);
+            y += ROW_HEIGHT;
         }
+        if fresh {
+            fill(
+                lcd,
+                0,
+                y,
+                lcd::WIDTH as i32,
+                AREA_TOP + AREA_HEIGHT - y,
+                BACKGROUND,
+            );
+        }
+    }
+
+    /// The row `row`, of `pitch` at `y`, if it is other than on the
+    /// screen: its value, and its name and bar if it was chosen or not
+    /// chosen before. The name and the value are drawn whole with their
+    /// background and only the bar around them is filled: a row filled
+    /// first and written after shows empty for a moment.
+    fn draw_row(&mut self, lcd: &mut Lcd, y: i32, pitch: i32, row: usize, value: &Label) {
+        let chosen = self.selected() == Some(row);
+        let old = self.shown[row].replace((*value, chosen));
+        if old == Some((*value, chosen)) {
+            return;
+        }
+        let (name_colour, background) = if chosen {
+            (TEXT, CELL)
+        } else {
+            (TEXT_DIM, BACKGROUND)
+        };
+        // The bar is a pixel less high than the row.
+        let height = pitch - 1;
+        // The text in the middle of the bar.
+        let top = y + (height - CHAR_HEIGHT) / 2;
+        if old.map(|(_, chosen)| chosen) != Some(chosen) {
+            let full = lcd::WIDTH as i32;
+            let width = full - 2 * BAR_LEFT;
+            let right = VALUE_LEFT + VALUE_WIDTH;
+            let below = top + CHAR_HEIGHT;
+            fill(lcd, 0, y, BAR_LEFT, pitch, BACKGROUND);
+            fill(lcd, BAR_LEFT, y, width, top - y, background);
+            fill(lcd, BAR_LEFT, top, LEFT - BAR_LEFT, CHAR_HEIGHT, background);
+            let name = Label::of(format_args!("{}", NAMES[row]));
+            let colours = (name_colour, background);
+            draw_label_in(lcd, (LEFT, top), VALUE_LEFT - LEFT, &name, false, colours);
+            fill(
+                lcd,
+                right,
+                top,
+                BAR_LEFT + width - right,
+                CHAR_HEIGHT,
+                background,
+            );
+            fill(lcd, BAR_LEFT, below, width, y + height - below, background);
+            fill(lcd, BAR_LEFT, y + height, width, 1, BACKGROUND);
+            fill(lcd, full - BAR_LEFT, y, BAR_LEFT, pitch, BACKGROUND);
+        }
+        let colours = (TEXT, background);
+        draw_label_in(lcd, (VALUE_LEFT, top), VALUE_WIDTH, value, false, colours);
     }
 }
