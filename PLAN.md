@@ -528,7 +528,11 @@ values of the channel that `F3` chose, in its colour: 2.13 Vpp,
 1.000 kHz, 1.39 V RMS and 50.1 % of CH2, 68 mV of the open CH1. To the
 eye, on a 2D42 (2026-12-18) with both channels on: nothing flickers,
 the dots of the grid are clear, and the two channels are easy to tell
-apart.
+apart. Right after `*RST` with a channel turned on, one capture was once
+drawn with CH1 two divisions lower than it is and no CH2, and not again
+in 15 tries. On a 2D42 (2026-12-19, `76d651c`), thirty times `*RST` and
+`CHAN2:DISP ON` with the screen read 0.15 s after, CH1 open: CH1 was
+where it is every time.
 
 Remote control (`docs/scpi.md`). What was run on a device is at the top
 of that file. Not tried:
