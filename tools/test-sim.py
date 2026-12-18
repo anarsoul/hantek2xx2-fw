@@ -5,13 +5,14 @@ measures against the signals at its inputs.
     cargo build --profile sim --target host-tuple
     tools/test-sim.py [PROGRAM]
 
-PROGRAM is the one cargo built, if it is not given. Takes about 25 s.
+PROGRAM is the one cargo built, if it is not given. Takes about 160 s.
 Needs pyserial. The exit status is 1 if a check failed.
 """
 
 import base64
 import hashlib
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -25,6 +26,9 @@ ADDRESS = "127.0.0.1:5026"
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 failed = 0
+# The flash of a virtual device whose zero calibration was done, which
+# every device starts with: `calibrate`.
+CALIBRATED = None
 
 
 def check(what, value, expected, tolerance=None):
@@ -50,12 +54,17 @@ class Device:
 
     def __init__(self, program, *options):
         self.log = tempfile.TemporaryFile("w+")
+        self.folder = tempfile.TemporaryDirectory()
+        if CALIBRATED and "--flash" not in options and "--no-flash" not in options:
+            flash = os.path.join(self.folder.name, "flash.bin")
+            shutil.copyfile(CALIBRATED, flash)
+            options += ("--flash", flash)
         self.process = subprocess.Popen(
             [program, "--headless", "--listen", ADDRESS, *options],
             stdout=self.log, stderr=subprocess.STDOUT)
         for _ in range(50):
             try:
-                self.scope = scpi.Scope("socket://" + ADDRESS, 60)
+                self.scope = scpi.Scope("socket://" + ADDRESS, 120)
                 return
             except OSError:
                 time.sleep(0.1)
@@ -74,6 +83,7 @@ class Device:
     def close(self):
         self.process.kill()
         self.process.wait()
+        self.folder.cleanup()
 
     def settle(self, *lines):
         """Sends the lines and waits for captures that have them."""
@@ -98,6 +108,125 @@ def help_text(program):
     for option, start in (("--help", "Usage:"), ("--version", "hantek2xx2-fw ")):
         done = subprocess.run([program, option], capture_output=True, text=True)
         check(option, (done.returncode, done.stdout.startswith(start)), (0, True))
+
+
+def calibrate(program, folder):
+    """The zero calibration of both channels with the inputs at 0 V, which
+    finds the offsets of the model of the inputs (`src/sim/ufm.rs`), not
+    the nominal ones of the firmware. Its flash is that of the devices
+    after it."""
+    global CALIBRATED
+    flash = os.path.join(folder, "calibrated.bin")
+    with Device(program, "--ch1", "dc,0", "--ch2", "dc,0", "--flash", flash) as d:
+        d.settle("*RST", "CHAN2:DISP ON")
+        check("offsets before the zero calibration", d.scope.query("CAL:ZERO:OFFS?"),
+              "NAN,NAN,NAN,NAN")
+        d.scope.write("CAL:ZERO")
+        d.no_errors("the zero calibration")
+        # 500 mV/div, both on: 0 V at 33407 and 33365, four divisions
+        # 528 and 522 more.
+        found = [int(x) for x in d.scope.query("CAL:ZERO:OFFS?").split(",")]
+        for what, value, expected, tolerance in (
+                ("CH1 middle", found[0], 33407, 6), ("CH1 span", found[1], 528, 6),
+                ("CH2 middle", found[2], 33365, 6), ("CH2 span", found[3], 522, 6)):
+            check("zero calibration, " + what, value, expected, tolerance)
+        d.settle("CHAN1:SCAL 2", "CHAN2:DISP OFF")
+        found = [x for x in d.scope.query("CAL:ZERO:OFFS?").split(",")]
+        check("zero calibration, CH1 alone at 2 V/div", found[:2], ["35135", "2080"])
+        # With coupling GND the samples are 2 counts higher with a channel
+        # on alone than with both (`ufm::GND_ALONE`).
+        check("zero calibration, GND with a channel alone",
+              d.scope.query("CAL:ZERO:GND?"), "-114,-109")
+        d.settle("CHAN1:COUP GND")
+        check("CH1 mean alone with coupling GND", d.measure("VAVG"), 0, 0.02)
+        d.settle("CHAN2:DISP ON", "CHAN2:SCAL 2", "CHAN2:COUP GND")
+        check("zero calibration, GND with both channels",
+              d.scope.query("CAL:ZERO:GND?"), "-116,-111")
+        for ch in (1, 2):
+            check("CH%d mean with both and coupling GND" % ch,
+                  d.measure("VAVG", ch), 0, 0.02)
+        d.settle("CHAN1:COUP DC", "CHAN2:COUP DC", "CHAN2:DISP OFF")
+        # 0 V stays at 0 V when it is moved: the span is that of the
+        # model, 23 % short of the nominal one at this V/div.
+        d.settle("CHAN1:OFFS 6")
+        check("CH1 mean 3 divisions up at 2 V/div", d.measure("VAVG"), 0, 0.1)
+        # At the fast clocks of the FPGA the model moves 0 V down by up to
+        # 12 offset DAC steps and 1.5 counts (`ufm::fast_clock`), 3.9
+        # counts at 10 mV/div: 1.6 mV without the correction. A count
+        # is 0.4 mV.
+        d.settle("CHAN1:OFFS 0", "CHAN1:SCAL 0.01", "CHAN2:SCAL 0.01", "ACQ:INT OFF")
+        for channels in ("both", "CH1 alone"):
+            d.settle("CHAN2:DISP %s" % ("ON" if channels == "both" else "OFF"))
+            shifts = d.scope.query("CAL:ZERO:CLOC?").split(",")
+            check("shifts at the fast clocks, %s" % channels,
+                  "NAN" in shifts[:4 if channels != "both" else 8], False)
+            for limit, scale, clock in (
+                    ("2.5e8", "200e-9", "125 MHz"), ("2e8", "5e-6", "100 MHz"),
+                    ("1.43e8", "1e-6", "71.4 MHz"), ("7.7e7", "2e-6", "38.5 MHz")):
+                d.settle("ACQ:SRAT:MAX " + limit, "TIM:SCAL " + scale)
+                for ch in ((1, 2) if channels == "both" else (1,)):
+                    check("CH%d mean at %s, %s" % (ch, clock, channels),
+                          d.measure("VAVG", ch), 0, 0.0002)
+                # With coupling GND the model has them up to 1.8 counts
+                # higher (`ufm::fast_clock_gnd`), kept in whole counts.
+                d.settle("CHAN1:COUP GND", "CHAN2:COUP GND")
+                for ch in ((1, 2) if channels == "both" else (1,)):
+                    check("CH%d mean with coupling GND at %s, %s" % (ch, clock, channels),
+                          d.measure("VAVG", ch), 0, 0.0002)
+                d.settle("CHAN1:COUP DC", "CHAN2:COUP DC")
+        # With the interleaved sampling the model has the samples with
+        # coupling GND 3 counts higher (`ufm::GND_INTERLEAVED`), and the
+        # halves 12 counts apart; at 0.5 V/div a count is 20 mV.
+        d.settle("ACQ:INT ON", "CHAN2:DISP OFF", "CHAN1:COUP GND", "TIM:SCAL 200e-9")
+        for scale, count in (("0.01", 0.0004), ("0.5", 0.02)):
+            d.settle("CHAN1:SCAL " + scale)
+            for limit, rate in (("2.5e8", "250"), ("2e8", "200"), ("1.43e8", "142.9"),
+                                ("7.7e7", "76.9")):
+                d.settle("ACQ:SRAT:MAX " + limit)
+                check("CH1 mean with coupling GND, interleaved at %s MS/s, %s V/div"
+                      % (rate, scale), d.measure("VAVG"), 0, count / 2)
+        d.settle("CHAN1:COUP DC", "CHAN1:SCAL 0.01")
+        d.settle("ACQ:SRAT:MAX 2e8", "TIM:SCAL 1e-3", "ACQ:INT ON")
+    CALIBRATED = flash
+
+
+def zero_power(program, folder):
+    """The zero on the battery and on external power, which the model of
+    the inputs moves by `ufm::POWER_SHIFT` (-20 and -26 offset DAC steps
+    on external power): with the default shift of -23 after a zero
+    calibration on external power alone, and with the one measured after
+    another on the battery, also when the device is on external power
+    again."""
+    flash = os.path.join(folder, "power.bin")
+    shutil.copyfile(CALIBRATED, flash)
+    # 10 mV/div with both channels on: 4 counts are 1.6 mV, the shift
+    # without a correction; 3 steps off are 0.24 mV.
+    zero = ("*RST", "CHAN2:DISP ON", "CHAN1:SCAL 0.01", "CHAN2:SCAL 0.01")
+    with Device(program, "--ch1", "dc,0", "--ch2", "dc,0", "--flash", flash,
+                "--battery") as d:
+        d.settle(*zero)
+        check("supplies, calibrated on external power",
+              d.scope.query("CAL:ZERO:POW?"), "BATT,EXT,NAN,NAN")
+        for ch in (1, 2):
+            check("CH%d mean on the battery, the default shift" % ch,
+                  d.measure("VAVG", ch), 0, 0.0004)
+        d.scope.write("CAL:ZERO")
+        d.no_errors("the zero calibration on the battery")
+        answer = d.scope.query("CAL:ZERO:POW?").split(",")
+        check("supplies, calibrated on the battery", answer[:2], ["BATT", "BATT"])
+        check("CH1 shift measured", answer[2], -20, 1)
+        check("CH2 shift measured", answer[3], -26, 1)
+    with Device(program, "--ch1", "dc,0", "--ch2", "dc,0", "--flash", flash) as d:
+        d.settle(*zero)
+        check("supplies on external power",
+              d.scope.query("CAL:ZERO:POW?").split(",")[:2], ["EXT", "BATT"])
+        for ch in (1, 2):
+            check("CH%d mean on external power, the measured shift" % ch,
+                  d.measure("VAVG", ch), 0, 0.0002)
+        d.settle("CHAN1:SCAL 0.5", "CHAN2:SCAL 0.5")
+        found = [int(x) for x in d.scope.query("CAL:ZERO:OFFS?").split(",")]
+        check("CH1 middle on external power", found[0], 33407, 6)
+        check("CH2 middle on external power", found[2], 33365, 6)
 
 
 def middle(d):
@@ -305,26 +434,59 @@ def auto_set(program):
             d.no_errors(what)
 
 
+ZERO_QUERIES = ("CAL:ZERO:OFFS?", "CAL:ZERO:GND?", "CAL:ZERO:INT?", "CAL:ZERO:CLOC?",
+                "CAL:ZERO:POW?")
+
+
+def zero_kept(d, what):
+    """A zero calibration that fails, and leaves all of the zero
+    calibration of both channels as it was."""
+    before = [d.scope.query(q) for q in ZERO_QUERIES]
+    d.scope.write("CAL:ZERO")
+    check("zero calibration " + what, d.scope.errors(), ['-340,"Calibration failed"'])
+    for query, was in zip(ZERO_QUERIES, before):
+        check("%s after it %s" % (query, what), d.scope.query(query), was)
+
+
 def zero_failed(program):
-    """A zero calibration with a signal at the input fails, and leaves the
-    zero of the channel as it was, also at the V/div where the signal is
+    """A zero calibration with a signal at an input fails, and leaves the
+    zero of both channels as it was, also at the V/div where the signal is
     small enough to pass for 0 V: seen on a device, which kept its mean
     there."""
-    with Device(program, "--ch1", "square,1000,0.2,0.1") as d:
+    with Device(program, "--ch1", "square,1000,0.2,0.1", "--ch2", "dc,0") as d:
         scales = ("0.2", "0.5", "1")
         means = {}
         d.settle("*RST")
         for scale in scales:
             d.settle("CHAN1:SCAL " + scale)
             means[scale] = float(d.measure("VAVG"))
-        d.scope.write("CAL:ZERO")
-        check("zero calibration with a signal", d.scope.errors(),
-              ['-340,"Calibration failed"'])
+        zero_kept(d, "with a signal")
         for scale in scales:
             d.settle("CHAN1:SCAL " + scale)
             check("mean at %s V/div after it" % scale, d.measure("VAVG"),
                   means[scale], float(scale) / 25)
         d.no_errors("the zero calibration")
+    # A quiet input that is not at 0 V: two divisions at 10 mV/div. CH2,
+    # which is off, is off again after it.
+    with Device(program, "--ch1", "dc,0.02", "--ch2", "dc,0") as d:
+        d.settle("*RST")
+        zero_kept(d, "with 20 mV")
+        check("CH2 after the zero calibration", d.scope.query("CHAN2:DISP?"), "0")
+        d.no_errors("the zero calibration with 20 mV")
+
+
+def zero_noisy(program):
+    """The zero calibration is made with the probes off. An input at 0 V
+    but noisy, as one shorted with clip leads (issue 9): at 10 mV/div
+    this noise has a standard deviation of 13 counts, an open input less
+    than 2. Then a hum of 50 Hz of 4 mV peak to peak, which looks flat
+    at 200 ns/div. Both are a probe on the input: the run fails, and
+    nothing changes."""
+    for signal in ("noise,0.018", "sine,50,0.004"):
+        with Device(program, "--ch1", signal, "--ch2", "dc,0") as d:
+            d.settle("*RST")
+            zero_kept(d, "with " + signal)
+            d.no_errors("the zero calibration with " + signal)
 
 
 def ch2_pixels(d):
@@ -702,6 +864,9 @@ def web_pages(program):
 def main():
     program = sys.argv[1] if len(sys.argv) > 1 else find_program()
     help_text(program)
+    folder = tempfile.TemporaryDirectory()
+    calibrate(program, folder.name)
+    zero_power(program, folder.name)
     scope_mode(program)
     remote_stopped(program)
     remote_measurements(program)
@@ -710,6 +875,7 @@ def main():
     generator(program)
     auto_set(program)
     zero_failed(program)
+    zero_noisy(program)
     spectrum(program)
     after_spectrum(program)
     arbitrary(program)

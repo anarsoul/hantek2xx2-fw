@@ -148,6 +148,7 @@ impl Fpga {
             offset: 0x8000,
             both: false,
             interleaved: false,
+            clock: 49,
         };
         Self {
             origin: Instant::now(),
@@ -248,6 +249,7 @@ impl Fpga {
                 offset: self.register16(0x0a + 2 * ch),
                 both: self.both(),
                 interleaved: self.interleaved(),
+                clock: self.clock,
             };
             Input::new(ch, self.signals[ch], &self.generator, stage)
         });
@@ -551,6 +553,11 @@ mod tests {
     #[test]
     fn both_channels_in_turn() {
         let mut fpga = model(["dc,1", "off"], 0x0c, 0x01);
+        // 0 V at the middle of each, at 500 mV/div with both on.
+        for (ch, register) in [0x0a, 0x0c].into_iter().enumerate() {
+            let [low, high] = (crate::ufm::offset(1, ch, 5).0 as u16).to_le_bytes();
+            fpga.write_at(&[0xa8, register, low, high], 0.0);
+        }
         fpga.write_at(&[0xa8, 0x17, 1], 1.0);
         for pair in samples(&mut fpga, MEMORY, 1.2).chunks(2) {
             assert!(pair[0].abs_diff(176) <= 2 && pair[1].abs_diff(128) <= 1);

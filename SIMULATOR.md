@@ -47,6 +47,21 @@ The red power key closes the program. So does closing the window. Both save
 the settings, the zero calibration and the signals at the inputs for the
 next start.
 
+The inputs of the virtual device have the offsets of a real 2C72, which
+the firmware does not know until it is calibrated: at the first start it
+shows `The scope is not calibrated.` Set both inputs to `dc,0`, turn both
+channels on and run `Zero calibration` from the settings list, or
+`CAL:ZERO` over SCPI, once; with `--headless` and no `--flash` it is not
+kept. As on a scope, the 0 V level also moves a little at the time
+bases of 5 us/div and faster, which the zero calibration measures and
+the firmware corrects.
+
+The virtual device is on USB power at start. Clear `USB power` above the
+screen to put it on its battery, or start it with `--battery`. As on a
+scope, the 0 V level of the inputs moves a little between the two
+supplies, which the firmware corrects (see "Zero calibration on USB
+power" in [MANUAL.md](MANUAL.md)).
+
 Choose the signals at the inputs above the screen: a sine, square or
 triangle wave, noise, a DC voltage, ground, the output of the generator, or
 a recorded sound as a 4 Mbit/s PDM stream. To change a number, drag it, or
@@ -63,6 +78,7 @@ Options follow the name of the program, or `--` after `cargo sim`:
 | --- | --- |
 | `--ch1 SIGNAL`, `--ch2 SIGNAL` | Set the signal at an input. |
 | `--no-generator` | Simulate a 2C72, which has no signal generator. Without this option it is a 2D72. |
+| `--battery` | Start on the battery, not on USB power. |
 | `--flash FILE` | Keep the settings and the zero calibration in this file and not in the usual folder. The signals at the inputs are not saved then. |
 | `--no-flash` | Start with the default settings and signals, and do not save them. |
 | `--headless` | Run without a window. Press Ctrl-C to end the program. Without `--flash`, the program starts with the default settings and saves nothing. With `--flash`, it reads the settings from the file, but saves only the zero calibration. |

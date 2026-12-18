@@ -186,6 +186,10 @@ enum Cmd {
     Zero,
     ZeroClear,
     ZeroInterleave,
+    ZeroOffset,
+    ZeroGnd,
+    ZeroPower,
+    ZeroClock,
     AutoScale,
     Storage,
     Stack,
@@ -236,7 +240,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 128] = [
+const COMMANDS: [(&str, Cmd); 132] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -326,6 +330,10 @@ const COMMANDS: [(&str, Cmd); 128] = [
     ("SYSTem:STACk", Cmd::Stack),
     ("CALibrate:ZERO:CLEar", Cmd::ZeroClear),
     ("CALibrate:ZERO:INTerleave", Cmd::ZeroInterleave),
+    ("CALibrate:ZERO:OFFSet", Cmd::ZeroOffset),
+    ("CALibrate:ZERO:GND", Cmd::ZeroGnd),
+    ("CALibrate:ZERO:POWer", Cmd::ZeroPower),
+    ("CALibrate:ZERO:CLOCk", Cmd::ZeroClock),
     ("AUToscale", Cmd::AutoScale),
     ("SYSTem:MODE", Cmd::Mode),
     ("CONFigure:VOLTage:DC", Cmd::Configure(Function::DcV)),
@@ -2397,6 +2405,59 @@ impl Scpi {
                             };
                         }
                     }
+                }
+            }
+            (Cmd::ZeroOffset, true) => {
+                let answer = self.answer();
+                let mut separator = "";
+                for found in fpga::status().offsets {
+                    for value in [found.map(|f| f.0), found.map(|f| f.1)] {
+                        let _ = answer.write_str(separator);
+                        separator = ",";
+                        let _ = match value {
+                            Some(v) => write!(answer, "{}", v),
+                            None => answer.write_str("NAN"),
+                        };
+                    }
+                }
+            }
+            (Cmd::ZeroClock, true) => {
+                let answer = self.answer();
+                let mut separator = "";
+                for shift in fpga::status().clocks.iter().flatten() {
+                    let _ = answer.write_str(separator);
+                    separator = ",";
+                    let _ = match shift {
+                        Some(s) => write!(answer, "{}", s),
+                        None => answer.write_str("NAN"),
+                    };
+                }
+            }
+            (Cmd::ZeroGnd, true) => {
+                let answer = self.answer();
+                for (ch, level) in fpga::status().gnd.iter().enumerate() {
+                    let _ = answer.write_str(if ch == 0 { "" } else { "," });
+                    let _ = match level {
+                        Some(l) => write!(answer, "{}", l),
+                        None => answer.write_str("NAN"),
+                    };
+                }
+            }
+            (Cmd::ZeroPower, true) => {
+                let status = fpga::status();
+                let supply = |external| if external { "EXT" } else { "BATT" };
+                let answer = self.answer();
+                let _ = write!(
+                    answer,
+                    "{},{}",
+                    supply(status.external),
+                    status.power.map_or("NONE", supply)
+                );
+                for shift in status.shift {
+                    let _ = match shift {
+                        Some(s) => write!(answer, ",{}", s),
+                        None => answer.write_str(",NAN"),
+                    };
                 }
             }
             (Cmd::AutoScale, false) => remote(Remote::AutoSet).await?,

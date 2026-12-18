@@ -148,17 +148,50 @@ each) and the counts of voltage cursors A and B above it (one byte
 each), and is 51 bytes long with those of the generator after them. The
 order of all of them is that of `record::Settings`.
 
-The zero calibration, version 2, 192 bytes (`Zero` in `src/record.rs`,
-with the same rules as the settings): 40 values of 16 bits, by channel
-mode (alone, both), channel and V/div; eight for the interleaved
-sampling, by channel, sample rate (250 MS/s, 200 MS/s) and half: what is
-added to the samples at the even addresses and to the ones at the odd
-addresses at 500 mV/div, in tenths of a count, `0x8000` if not measured;
-and, by channel and sample rate (250, 200, 142.9 and 76.9 MS/s), 12
-bytes: what is added to the odd samples less what is added to the even
-ones, 16 bits, `0x8000` if not measured, and the mean of the two for
-each V/div, a signed byte each, in tenths of a count. The record of the
-builds before has only the first 96 bytes: the value of 250 MS/s is used
-for that rate and the one of 200 MS/s for the others, at every V/div.
-The eight values are still written for those builds. Version 1 was the
-40 values alone; a record of it is still read.
+The zero calibration, version 4, 253 bytes (`Zero` in `src/record.rs`,
+with the same rules as the settings), by channel mode (alone, both),
+channel and V/div where it says so: 40 values of 16 bits, the offset DAC
+value that puts 0 V at the middle, 0 if not measured; 40 signed bytes,
+what that value changes by for four divisions, as a part of the nominal
+value of `fpga.rs` (`OFFSET_SPAN`): the nominal times (256 + the byte) /
+256, -128 if not measured; four signed bytes, by channel mode and
+channel, the level of the samples with coupling GND in counts from the
+middle, -128 if not measured (see "The level with coupling GND by
+channel mode" in `calibration.md`); and, by channel and sample rate
+(200, 142.9 and 76.9 MS/s; 250 MS/s is not measured and gets those of
+200 MS/s, `record::SAVED_RATES`), 12 bytes for the interleaved
+sampling: what is added to the odd samples less what is added to the
+even ones, 16 bits, `0x8000` if not measured, and the mean of the two
+for each V/div, a signed byte each, in tenths of a count. Then a byte,
+the supply that the values of the middle are for: 0 the battery, 1
+external power, `0xff` not known; two signed bytes, by channel, what
+the middle changes by on external power from that on the battery, in
+offset DAC steps, -128 if not measured (see "On external power" in
+`calibration.md`); by channel mode, channel and fast clock of the FPGA
+(125, 100, 71.4 and 38.5 MHz), two signed bytes: what is added at that
+clock to the offset DAC value of the middle, in offset DAC steps, -128
+if not measured, and in tenths of a count, which are steps by the span
+of the V/div; and by channel mode, channel and fast clock a signed
+byte, what the samples with coupling GND are higher there than at
+10 MHz, in tenths of a count, -128 if not measured; and by channel and
+sample rate of the halves that are saved, a signed byte: what the
+samples with coupling GND of the channel alone are higher with the
+interleaved sampling, as the FPGA gives them, than without it at the
+same clock, in tenths of a count, -128 if not measured (see "At the fast clocks" in
+`calibration.md`). The longest record that every build reads
+is 256 bytes (`record::LONGEST`).
+
+Version 3 (218 to 255 bytes, 2026-12-18) held the same but the last
+field, with the level with coupling GND with a channel alone after the
+shift of external power, and the interleaved sampling at 250 MS/s too.
+It is not read: the scope has nominal values until its zero calibration
+is run again.
+
+Versions 1 (80 bytes) and 2 (192 bytes) of the builds before held what
+was added to the offset DAC values of the stock self-calibration
+(`CaliResult` in the UFM), which this firmware does not use any more:
+a record of them is not read, and the scope has nominal values until
+its zero calibration is run again. The builds before version 3 do not
+read the versions after theirs, and use the stock self-calibration
+without corrections; those of version 3 do not read version 4 and use
+nominal values.

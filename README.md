@@ -51,8 +51,13 @@ Oscilloscope:
 - Cursors for the time and the voltage, and for the frequency and the
   level in the spectrum.
 - Persistence of 1 s, 5 s or infinite.
-- Zero calibration, started from the settings list. The factory
-  calibration is read and never written.
+- Zero calibration, started from the settings list: the 0 V level, the
+  scale of the vertical position and the two halves of the ADC, measured
+  by the scope itself. Run it once after installing this firmware. The
+  0 V level is corrected for USB power and for the time bases of 5 us/div
+  and faster, which move it a little. Of
+  the factory calibration only the gains are used; it is read and never
+  written.
 
 Multimeter: DC and AC voltage, DC and AC current, resistance, continuity,
 the diode test and capacitance, with hold, the relative mode, and the
@@ -147,8 +152,8 @@ to go back to the stock firmware. In short:
 
        hantek-flash flash hantek2xx2-fw.dfu
 
-   Add `--erase-settings` to start from the default settings and the
-   factory calibration.
+   Add `--erase-settings` to start from the default settings and without
+   a zero calibration. Run `Zero calibration` again afterwards.
 
 To go back to the stock firmware, write the backup back in DFU mode:
 

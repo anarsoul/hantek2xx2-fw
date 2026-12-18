@@ -480,7 +480,7 @@ pub fn restore(
 
 /// Erases the pages where this firmware saves its settings and its zero
 /// calibration, `0x0805e000..0x08060000`: it then starts with the
-/// defaults and the factory calibration. Pages that are blank already
+/// defaults and without a zero calibration. Pages that are blank already
 /// are not erased; the others are read back.
 pub fn erase_settings(
     flash: &mut dyn Flash,
@@ -507,7 +507,7 @@ pub fn erased_summary(done: &Written) -> String {
         0 => "The settings and the zero calibration of this firmware were blank already.".into(),
         n => format!(
             "The settings and the zero calibration of this firmware were erased \
-             ({}). It starts with the default settings and the factory calibration.",
+             ({}). It starts with the default settings. Run its zero calibration again.",
             count(n, "page", "pages")
         ),
     }

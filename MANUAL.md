@@ -321,14 +321,45 @@ below it at 200 MS/s, at half the sample rate less the frequency of the
 signal. Set `Interleaved sampling` to `Off` to sample at half the rate,
 without the image.
 
-**Zero calibration.** The calibration is of the channels that are on.
-Short their inputs to ground (connect the probe tip to its ground clip),
-select `Zero calibration` and press `Enter`. Keep the inputs shorted until
-the scope shows `The zero calibration is done.` If it shows
-`The zero calibration failed.`, check that the inputs are shorted and try
-again. A channel whose input was not at 0 V keeps its zero calibration
-from before. The scope saves the zero calibration at once. The factory
-calibration is read from the scope and never changed.
+**Zero calibration.** The zero calibration measures, for every V/div,
+where 0 V is and how far the trace moves with the vertical position.
+It also measures how far 0 V moves at the time bases of 5 us/div and
+faster, where the scope samples with a faster clock. Run
+it once after installing this firmware. Until then the scope uses typical
+values, measured on another scope: 0 V can be off the channel's zero
+mark, and the vertical position less accurate. The scope shows
+`The scope is not calibrated.` when it is turned on without a zero
+calibration. It shows this message also after an update of the
+firmware whose zero calibration is saved in another form: run the zero
+calibration again then.
+
+The calibration is of both channels, also of a channel that is off.
+Disconnect the probes from both inputs, select `Zero calibration` and
+press `Enter`. Leave nothing connected to the inputs until the scope
+shows `The zero calibration is done.` Do not short the probe tip to its
+ground clip instead: the loop of the leads picks up noise, most of all
+when the scope is connected to a computer by USB, and the calibration
+fails.
+
+If the scope shows `The zero calibration failed.`, an input had noise
+or a signal, or was not at 0 V. Disconnect the probes and run it again.
+After a failure both channels keep their zero calibration from before.
+The scope saves the zero calibration at once. The factory
+calibration is read from the scope and never changed; of it the scope
+uses the gains only.
+
+**Zero calibration on USB power.** The 0 V level moves by a few ADC
+counts when the scope is powered by USB, from a computer or from a
+charger. The scope corrects this by itself: it knows which supply the
+zero calibration ran on, and on the other supply it moves the 0 V level
+by a typical amount. One zero calibration, on either supply, is enough.
+If the zero calibration is run again on the other supply, it also
+measures how far 0 V moves on this scope, and the scope then uses that
+value. After a zero calibration the row
+`Zero calibration` shows `Done`, or `Done on USB power` if it ran on
+USB power, and after a failure `Failed`. Do
+not connect or disconnect the USB cable while the zero calibration
+runs: it then fails and keeps nothing.
 
 ## Multimeter
 
@@ -419,9 +450,10 @@ connected to the computer's ground through the cable.
 | --- | --- |
 | `Searching for a signal...` | `Auto` is running. |
 | `No signal was found. Check the probe and the input.` | `Auto` found no signal and changed nothing. |
-| `The zero calibration is running. Keep the inputs shorted to ground.` | Wait for it to end. |
+| `The scope is not calibrated. Run Zero calibration in the settings.` | No zero calibration is saved. Disconnect the probes and run `Zero calibration`. |
+| `The zero calibration is running. Leave the inputs as they are.` | Wait for it to end. |
 | `The zero calibration is done.` | The new zero calibration is saved. |
-| `The zero calibration failed. Short the inputs to ground first.` | An input was not at 0 V, or no capture came. Short the inputs and try again. |
+| `The zero calibration failed. Disconnect the probes and run it again.` | An input had noise or a signal, or was not at 0 V, or no capture came. Both channels keep their zero calibration from before. |
 | `The battery is empty. Connect the charger.` | The scope turns off. |
 | `Remote control is active. The keys are locked.` | A program controls the scope. Close the program, or disconnect the USB cable, to use the keys. |
 | `No FPGA` in the status bar | The FPGA did not answer. The scope cannot capture. Turn the scope off and on again. |

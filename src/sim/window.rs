@@ -11,7 +11,7 @@ use eframe::egui::{
 };
 
 use crate::sim::signal::{MAX_HZ, MIN_HZ, Signal, Wave};
-use crate::{keys, lcd, leds, matrix, power, sim};
+use crate::{keys, lcd, leds, matrix, power, sim, usb};
 
 /// How often the screen is looked at.
 const FRAME: Duration = Duration::from_millis(20);
@@ -511,6 +511,19 @@ impl eframe::App for App {
                     for (ch, input) in self.inputs.iter_mut().enumerate() {
                         input.ui(ui, ch);
                     }
+                    ui.label("Supply");
+                    let mut external = usb::external_power();
+                    if ui
+                        .checkbox(&mut external, "USB power")
+                        .on_hover_text(
+                            "Powered by USB or by the battery. \
+                             The zero of the inputs moves a little on USB power, as on a scope.",
+                        )
+                        .changed()
+                    {
+                        usb::set_external_power(external);
+                    }
+                    ui.end_row();
                 });
             ui.add_space(6.0);
         });

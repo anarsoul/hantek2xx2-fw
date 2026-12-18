@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -59,9 +60,19 @@ static INPUT: Mutex<VecDeque<(u32, Vec<u8>)>> = Mutex::new(VecDeque::new());
 /// Something was put into `INPUT`.
 static INPUT_ADDED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
-/// The cable is in: the virtual device is not on its battery.
+/// The cable is in: the virtual device is not on its battery. On unless
+/// `--battery` was given; the window changes it.
+static EXTERNAL: AtomicBool = AtomicBool::new(true);
+
 pub fn external_power() -> bool {
-    true
+    EXTERNAL.load(Ordering::Relaxed)
+}
+
+/// Puts the virtual device on external power or on its battery, which
+/// moves the inputs (`ufm::POWER_SHIFT`).
+pub fn set_external_power(on: bool) {
+    EXTERNAL.store(on, Ordering::Relaxed);
+    crate::sim::inputs_changed();
 }
 
 /// The FPGA told what the device is.

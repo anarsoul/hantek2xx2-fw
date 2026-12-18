@@ -284,8 +284,8 @@ impl App {
                     erase,
                     "Also erase the settings and the zero calibration",
                     "Erase what this firmware saved at 0x0805e000: it then starts with the \
-                     default settings and the factory calibration. The stock firmware's \
-                     settings and the calibration are not touched.",
+                     default settings, and its zero calibration has to be run again. The \
+                     stock firmware's settings and the calibration are not touched.",
                 ),
             ),
             Asking::Restore(path, _, calibration) => (

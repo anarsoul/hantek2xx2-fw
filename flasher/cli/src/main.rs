@@ -32,7 +32,7 @@ Options:
   --erase-settings        with `flash`, also erase the settings and the
                           zero calibration that this firmware saved at
                           0x0805e000. It then starts with the defaults
-                          and the factory calibration
+                          and without a zero calibration
   --calibration           with `restore`, write the backup's copy of the
                           calibration at 0x0806f000 too. Only for a
                           backup of this same scope

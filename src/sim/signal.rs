@@ -273,6 +273,9 @@ pub struct Stage {
     pub both: bool,
     /// One channel is sampled by both halves of the ADC.
     pub interleaved: bool,
+    /// What is written with `c8 07`, the divider of the 500 MHz clock,
+    /// less 1.
+    pub clock: u8,
 }
 
 impl Stage {
@@ -352,23 +355,46 @@ impl Input {
             }
         };
 
-        // What the calibration says of this unit is how it is.
+        // How this unit is, as `ufm` has it; the gain as the record of
+        // its UFM has it, which the firmware uses.
         let calibration = Calibration::new(ufm::record());
         let mode = usize::from(stage.both);
-        let gnd = 128.0 + f64::from(calibration.gnd(ch).unwrap_or(0));
+        let gnd = 128.0
+            + f64::from(ufm::GND[ch])
+            + if stage.both {
+                0.0
+            } else {
+                f64::from(ufm::GND_ALONE)
+            }
+            + ufm::fast_clock_gnd(stage.clock)
+            + if stage.interleaved {
+                ufm::GND_INTERLEAVED
+            } else {
+                0.0
+            };
         let scale = stage.scale();
         let (gain, zero) = scale.map_or((0.0, 128.0), |scale| {
-            let value = |v: Option<u16>| f64::from(v.unwrap_or(0));
-            let middle = value(calibration.bias_zero(mode, ch, scale));
-            let span = value(calibration.bias_up(mode, ch, scale)) - middle;
+            let (middle, span) = ufm::offset(mode, ch, scale);
+            // Those of `ufm` are on external power, the default.
+            let middle = middle
+                - if crate::usb::external_power() {
+                    0
+                } else {
+                    ufm::POWER_SHIFT[ch]
+                };
+            // At a fast clock 0 V is lower.
+            let (steps, counts) = ufm::fast_clock(stage.clock);
             let factor = f64::from(calibration.gain(mode, ch, scale).unwrap_or(1.0));
             (
                 COUNTS_PER_DIVISION / SCALES[scale] / factor,
-                128.0 + (f64::from(stage.offset) - middle) * 100.0 / span,
+                128.0
+                    + (f64::from(stage.offset) - f64::from(middle) + steps) * 100.0
+                        / f64::from(span)
+                    + counts,
             )
         });
-        let halves = match calibration.interleave(ch) {
-            Some((half, add)) if stage.interleaved => f64::from(if half == 1 { -add } else { add }),
+        let halves = match ufm::INTERLEAVE[ch] {
+            (half, add) if stage.interleaved => f64::from(if half == 1 { -add } else { add }),
             _ => 0.0,
         };
         Self {
@@ -474,6 +500,7 @@ mod tests {
             offset,
             both: false,
             interleaved: false,
+            clock: 49,
         }
     }
 
@@ -488,10 +515,11 @@ mod tests {
         // 50 mV/div, a division is 25 counts.
         assert!((at(0x30, false, 35711, 0.05) - 128.0 - 25.0 / 1.05).abs() < 0.01);
         // Four divisions up by the offset.
-        assert!((at(0x90, true, 33399 + 512, 0.0) - 228.0).abs() < 0.01);
+        assert!((at(0x90, true, 33399 + 520, 0.0) - 228.0).abs() < 0.01);
         // AC, and GND.
         assert!((at(0x80, true, 33399, 2.0) - 128.0).abs() < 0.01);
-        assert_eq!(at(0xf0, true, 33399, 2.0), 12.0);
+        // With channel 1 on alone, `ufm::GND_ALONE` higher than with both.
+        assert_eq!(at(0xf0, true, 33399, 2.0), 14.0);
     }
 
     #[test]

@@ -2,7 +2,11 @@
 //! them in the UFM of the FPGA. See `docs/calibration.md` for the layout;
 //! the names are those of the stock debug texts.
 //!
-//! Read only: this firmware does not write the record.
+//! Read only: this firmware does not write the record. Of it this
+//! firmware uses what the factory writes, `CaliParam`, and the factors
+//! of the current ranges. What the stock self-calibration makes,
+//! `CaliResult`, is only printed: the zero calibration of this firmware
+//! takes its place (`Fpga::calibrate_zero`).
 
 use core::fmt;
 
@@ -106,39 +110,15 @@ impl Calibration {
         self.record[CURRENT_FLAG] == 1
     }
 
-    /// Offset DAC value that puts the trace at position 0, the middle.
-    /// `mode` is 0 with one channel on and 1 with both, `ch` 0 or 1,
-    /// `scale` 0 (10 mV/div) to 9 (10 V/div). `None` if the UFM has no
-    /// `CaliResult` or the value is none the DAC takes.
-    pub fn bias_zero(&self, mode: usize, ch: usize, scale: usize) -> Option<u16> {
-        self.bias(BIAS_ZERO, mode, ch, scale)
-    }
-
-    /// The same for position +100, four divisions up.
-    pub fn bias_up(&self, mode: usize, ch: usize, scale: usize) -> Option<u16> {
-        self.bias(BIAS_UP, mode, ch, scale)
-    }
-
-    /// The same for position -100.
-    pub fn bias_dn(&self, mode: usize, ch: usize, scale: usize) -> Option<u16> {
-        self.bias(BIAS_DN, mode, ch, scale)
-    }
-
-    fn bias(&self, table: usize, mode: usize, ch: usize, scale: usize) -> Option<u16> {
-        if !self.has_result() || mode >= MODES || ch >= CHANNELS || scale >= SCALES {
-            return None;
-        }
-        let at = RESULT + table + 4 * ((mode * CHANNELS + ch) * SCALES + scale);
-        u16::try_from(self.i32_at(at)).ok()
-    }
-
     /// `volt_cali_data` as it is in the record, not checked for being a
-    /// sensible number. Indices as for `bias_zero`, and in range.
+    /// sensible number. Indices as for `gain`, and in range.
     fn volt(&self, mode: usize, ch: usize, scale: usize) -> f32 {
         self.f32_at(PARAM + VOLT + 4 * ((mode * CHANNELS + ch) * SCALES + scale))
     }
 
-    /// Gain correction of the samples. Indices as for `bias_zero`. `None`
+    /// Gain correction of the samples. `mode` is 0 with one channel on
+    /// and 1 with both, `ch` 0 or 1, `scale` 0 (10 mV/div) to 9
+    /// (10 V/div). `None`
     /// if the UFM has no `CaliParam` or the value is not within 0.8 to
     /// 1.2, which are the limits the stock firmware has for the factors
     /// of the multimeter; whether it checks this one was not looked at.
@@ -192,32 +172,6 @@ impl Calibration {
             gain: (gain * 65536.0 + 0.5) as u32,
             offset: (offset * 1000.0 + if offset < 0.0 { -0.5 } else { 0.5 }) as i32,
         }
-    }
-
-    /// Where the samples of a channel are with coupling GND, from the
-    /// middle, as the self-calibration measured it with both channels on.
-    /// `None` if the UFM has no `CaliResult` or the value is none a sample
-    /// can have.
-    pub fn gnd(&self, ch: usize) -> Option<i32> {
-        if !self.has_result() || ch >= CHANNELS {
-            return None;
-        }
-        let level = self.i32_at(RESULT + GND + 4 * ch);
-        (-128..=127).contains(&level).then_some(level)
-    }
-
-    /// The correction of the interleaved samples of a channel: the flag
-    /// of the half, 0 or 1, and what is added, in ADC counts. Seen on a
-    /// device: with the flag 1 it is the samples at the even addresses
-    /// that need it.
-    /// `None` if the self-calibration did not measure it.
-    pub fn interleave(&self, ch: usize) -> Option<(usize, i32)> {
-        if !self.has_result() || ch >= CHANNELS || self.record[RESULT + INTERLEAVE_VALID] != 1 {
-            return None;
-        }
-        let half = usize::from(self.record[RESULT + INTERLEAVE_HALF + ch]);
-        let correction = self.i32_at(RESULT + INTERLEAVE + 4 * ch);
-        (half < 2 && (-128..=127).contains(&correction)).then_some((half, correction))
     }
 
     /// The serial number, if the UFM has one that is text.

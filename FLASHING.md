@@ -59,7 +59,7 @@ about 50 s:
 
 The firmware keeps its settings and its zero calibration in
 `0x0805e000..0x08060000` across writes. To start from the default
-settings and the factory calibration, add `--erase-settings`: after the
+settings and without a zero calibration, add `--erase-settings`: after the
 write, the flasher erases those four pages, and only those (in the
 window, tick the box in the question before the write). The stock
 firmware's settings and the calibration of the scope are not touched:

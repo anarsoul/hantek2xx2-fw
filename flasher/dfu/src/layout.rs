@@ -14,7 +14,7 @@ pub const APP_START: u32 = 0x0800_5000;
 pub const APP_END: u32 = 0x0804_b000;
 /// The four pages where this firmware saves its settings and its zero
 /// calibration (`src/flash.rs`), in an area the stock firmware leaves
-/// blank. Erased, they give the defaults and the factory calibration.
+/// blank. Erased, they give the defaults and no zero calibration.
 pub const SETTINGS_START: u32 = 0x0805_e000;
 pub const SETTINGS_END: u32 = 0x0806_0000;
 /// The stock firmware's copy of a part of the calibration, one page

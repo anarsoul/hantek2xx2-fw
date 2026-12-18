@@ -181,7 +181,11 @@ pub enum Place {
     After { page: usize, offset: usize },
     /// At the start of a page, which is erased first unless it is blank,
     /// and gets its signature and its count.
-    Start { page: usize, erase: bool, count: u16 },
+    Start {
+        page: usize,
+        erase: bool,
+        count: u16,
+    },
 }
 
 /// Where a record of `size` bytes goes, of `pages` as `order` gives
@@ -193,7 +197,11 @@ pub enum Place {
 /// so, and its count is written, which makes it the newer.
 pub fn place(pages: [(usize, Page); 2], size: usize) -> Place {
     let start = |page: usize, count: u16| {
-        let state = if page == pages[0].0 { pages[0].1 } else { pages[1].1 };
+        let state = if page == pages[0].0 {
+            pages[0].1
+        } else {
+            pages[1].1
+        };
         Place::Start {
             page,
             erase: state != Page::Blank,
@@ -437,9 +445,11 @@ const _: () = assert!(Settings::LEN >= 51 && Settings::LEN <= LONGEST);
 pub const SCALES: usize = 10;
 pub const RATES: usize = 4;
 
-/// In place of a value of the interleaved sampling that was not
+/// In place of a difference of the interleaved sampling that was not
 /// measured.
 pub const NOT_MEASURED: i16 = i16::MIN;
+/// In place of a span or a GND level that was not measured.
+pub const NOT_MEASURED_8: i8 = i8::MIN;
 
 layout! {
     /// What the zero calibration found of the two halves of the ADC, of
@@ -456,20 +466,6 @@ layout! {
 }
 
 impl Halves {
-    /// Those of the two values of one V/div, the only ones a build
-    /// before this struct saved, taken for all of them. `None` if they
-    /// were not measured.
-    pub fn of_pair([even, odd]: [i16; 2]) -> Option<Self> {
-        if even == NOT_MEASURED || odd == NOT_MEASURED {
-            return None;
-        }
-        let (even, odd) = (i32::from(even), i32::from(odd));
-        Some(Self {
-            difference: i16::try_from(odd - even).ok()?,
-            mean: [i8::try_from((even + odd) / 2).ok()?; SCALES],
-        })
-    }
-
     /// What is added to the even and to the odd samples at a V/div, in
     /// tenths of a count.
     pub fn pair(&self, scale: usize) -> [i16; 2] {
@@ -488,27 +484,137 @@ impl Halves {
     }
 }
 
+/// The clocks of the FPGA that are faster than the 10 MHz at which the
+/// zero calibration finds the middle: `c8 07` 3, 4, 6 and 12, 125, 100,
+/// 71.4 and 38.5 MHz, those of `fpga::RateLimit::ALL` in its order.
+pub const CLOCKS: usize = 4;
+
 layout! {
-    /// The record of the zero calibration. The rules are those of
-    /// `Settings`.
-    Zero {
-        /// What is added to the offset DAC values, by channel mode,
-        /// channel and V/div.
-        trim: [[[i16; SCALES]; 2]; 2],
-        /// By channel, 250 and 200 MS/s, and half: what is added at
-        /// 500 mV/div, for the builds that do not know `halves`.
-        /// `NOT_MEASURED` if it was not measured.
-        pairs: [[[i16; 2]; 2]; 2],
-        /// By channel and sample rate. The difference is `NOT_MEASURED`
-        /// if it was not measured.
-        halves: [[Halves; RATES]; 2],
+    /// What the zero calibration found of a channel at one of the fast
+    /// clocks of the FPGA, without the interleaved sampling: what is
+    /// added there to the offset DAC value of the middle, in steps of the
+    /// offset DAC and in tenths of a count, which is another number of
+    /// steps at every V/div. See "At the fast clocks" in
+    /// `docs/calibration.md`.
+    Shift {
+        /// `NOT_MEASURED_8` if it was not measured.
+        steps: i8,
+        tenths: i8,
     }
 }
 
-/// The bytes of `trim`, which is all there was in version 1.
-pub const ZERO_LEAST: usize = 2 * 2 * 2 * SCALES;
-/// How long it was before `halves`: it never gets shorter.
-const _: () = assert!(Zero::LEN >= 96 && Zero::LEN <= LONGEST);
+impl Shift {
+    pub const NOT_MEASURED: Self = Self {
+        steps: NOT_MEASURED_8,
+        tenths: 0,
+    };
+
+    pub fn measured(&self) -> bool {
+        self.steps != NOT_MEASURED_8
+    }
+
+    /// What is added to the offset DAC value of the middle at a V/div
+    /// whose span, the steps of 100 counts, is `span`.
+    pub fn at(&self, span: i32) -> i32 {
+        i32::from(self.steps) + nearest(i64::from(self.tenths) * i64::from(span), 1000) as i32
+    }
+
+    /// The shift that brings the means of a channel at a fast clock to
+    /// the middle, by least squares over the V/div: `points` are the mean
+    /// at a V/div, in tenths of a count from the middle, where it is at
+    /// 10 MHz, and the span there. A mean moves by 1000 / span tenths for
+    /// a step and by one for a tenth. `None` with fewer than two spans,
+    /// or if the shift is out of what is saved.
+    pub fn fit(points: impl Iterator<Item = (i32, i32)>) -> Option<Self> {
+        // The tenths of a count of a step, times 1024.
+        let (mut n, mut su, mut suu, mut sm, mut sum) = (0i64, 0i64, 0i64, 0i64, 0i64);
+        for (mean, span) in points.filter(|&(_, span)| span > 0) {
+            let (m, u) = (i64::from(mean), 1000 * 1024 / i64::from(span));
+            n += 1;
+            su += u;
+            suu += u * u;
+            sm += m;
+            sum += u * m;
+        }
+        let spread = n * suu - su * su;
+        if n < 2 || spread <= 0 {
+            return None;
+        }
+        // The mean is -steps * u / 1024 - tenths.
+        let slope = 1024 * (n * sum - su * sm);
+        let steps = -nearest(slope, spread);
+        let tenths = -nearest(1024 * sm * spread - slope * su, 1024 * n * spread);
+        match (i8::try_from(steps), i8::try_from(tenths)) {
+            (Ok(steps), Ok(tenths)) if steps != NOT_MEASURED_8 => Some(Self { steps, tenths }),
+            _ => None,
+        }
+    }
+}
+
+/// `a / b` to the nearest whole number, for a positive `b`.
+fn nearest(a: i64, b: i64) -> i64 {
+    (2 * a + a.signum() * b) / (2 * b)
+}
+
+/// The sample rates with the interleaved sampling whose halves are
+/// saved: 200, 142.9 and 76.9 MS/s, the last three of `RATES`. The first,
+/// 250 MS/s, is not measured and gets what the second has.
+pub const SAVED_RATES: usize = RATES - 1;
+
+layout! {
+    /// The record of the zero calibration, version 4: all that this
+    /// firmware needs of the offsets of the inputs, measured by itself,
+    /// without the self-calibration of the stock firmware. The rules
+    /// are those of `Settings`. Versions 1 and 2 held what was added to
+    /// the offset DAC values of that self-calibration, version 3 the same
+    /// as this in another order and without `gnd_clock`; none is read.
+    Zero {
+        /// The offset DAC value that puts 0 V at the middle, by channel
+        /// mode, channel and V/div. 0 if it was not measured.
+        middle: [[[u16; SCALES]; 2]; 2],
+        /// What that value changes by when the trace goes four divisions
+        /// up, as a part of the nominal one of `fpga` (`OFFSET_SPAN`):
+        /// the nominal times (256 + this) / 256. `NOT_MEASURED_8` if it
+        /// was not measured.
+        span: [[[i8; SCALES]; 2]; 2],
+        /// Where the samples are with coupling GND, in counts from the
+        /// middle, by channel mode and channel: with a channel on alone
+        /// they are higher, 1.5 counts for CH1, 0.4 for CH2 on a 2C72.
+        /// `NOT_MEASURED_8` if it was not measured.
+        gnd: [[i8; 2]; 2],
+        /// By channel and sample rate of `SAVED_RATES`. The difference is
+        /// `NOT_MEASURED` if it was not measured.
+        halves: [[Halves; SAVED_RATES]; 2],
+        /// The supply that `middle` is for: `POWER_BATTERY` or
+        /// `POWER_EXTERNAL`; another value is not known.
+        power: u8,
+        /// By channel, what the offset DAC value of the middle changes by
+        /// on external power, from that on the battery, at every V/div.
+        /// `NOT_MEASURED_8` if it was not measured.
+        shift: [i8; 2],
+        /// By channel mode, channel and fast clock.
+        clock: [[[Shift; CLOCKS]; 2]; 2],
+        /// What the samples with coupling GND are higher at a fast clock
+        /// than at 10 MHz, in tenths of a count, by channel mode, channel
+        /// and fast clock. `NOT_MEASURED_8` if it was not measured.
+        gnd_clock: [[[i8; CLOCKS]; 2]; 2],
+        /// What the samples with coupling GND of a channel alone are
+        /// higher with the interleaved sampling, as the FPGA gives them,
+        /// than without it at the same clock (`gnd_clock`), in tenths of
+        /// a count, by channel and sample rate of `SAVED_RATES`: 3 to 3.5
+        /// counts on a 2C72, where at the middle the mean of the halves is
+        /// the same as without. 250 MS/s gets that of 200 MS/s.
+        /// `NOT_MEASURED_8` if it was not measured.
+        gnd_interleave: [[i8; SAVED_RATES]; 2],
+    }
+}
+
+/// Values of `Zero::power`.
+pub const POWER_BATTERY: u8 = 0;
+pub const POWER_EXTERNAL: u8 = 1;
+pub const POWER_UNKNOWN: u8 = 0xff;
+
+const _: () = assert!(Zero::LEN == 253 && Zero::LEN <= LONGEST);
 
 #[cfg(test)]
 mod tests {
@@ -688,45 +794,106 @@ mod tests {
         assert_eq!(HALVES.pair(5), [-38, 44]);
         assert_eq!(HALVES.counts(5), [-4, 4]);
         assert_eq!(HALVES.counts(9), [-6, 2]);
-        let found = Halves::of_pair([-24, 43]).unwrap();
-        assert_eq!(found.difference, 67);
-        assert_eq!(found.mean, [9; SCALES]);
         for (scale, &mean) in HALVES.mean.iter().enumerate() {
             let [even, odd] = HALVES.counts(scale);
             assert!((10 * (odd - even) - 82).abs() <= 5);
             assert!((5 * (odd + even) - i32::from(mean)).abs() <= 5);
         }
-        assert_eq!(Halves::of_pair([NOT_MEASURED, 43]), None);
-        assert_eq!(Halves::of_pair([300, 300]), None);
     }
 
-    /// The record of 96 bytes of the builds before `halves`, and that
-    /// those find their values in the one of now.
+    /// The record of the zero calibration as it is in the flash.
     #[test]
     fn zero_calibration() {
         let zero = Zero {
-            trim: [[[-17; SCALES], [300; SCALES]], [[5; SCALES], [-6; SCALES]]],
-            pairs: [[[-40, 42], [-38, 44]], [[NOT_MEASURED; 2]; 2]],
-            halves: [[HALVES; RATES]; 2],
+            middle: [
+                [[33407; SCALES], [44543; SCALES]],
+                [[1; SCALES], [65535; SCALES]],
+            ],
+            span: [
+                [[-3; SCALES], [127; SCALES]],
+                [[0; SCALES], [NOT_MEASURED_8; SCALES]],
+            ],
+            gnd: [[-115, -112], [-116, NOT_MEASURED_8]],
+            halves: [[HALVES; SAVED_RATES]; 2],
+            power: POWER_EXTERNAL,
+            shift: [-23, NOT_MEASURED_8],
+            clock: [[[Shift {
+                steps: -10,
+                tenths: 11,
+            }; CLOCKS]; 2]; 2],
+            gnd_clock: [[[8, 18, NOT_MEASURED_8, -3]; 2]; 2],
+            gnd_interleave: [[35, 31, NOT_MEASURED_8], [-2, 0, 1]],
         };
         let others = Zero {
-            trim: [[[0; SCALES]; 2]; 2],
-            pairs: [[[NOT_MEASURED; 2]; 2]; 2],
+            middle: [[[0; SCALES]; 2]; 2],
+            span: [[[NOT_MEASURED_8; SCALES]; 2]; 2],
+            gnd: [[NOT_MEASURED_8; 2]; 2],
             halves: [[Halves {
                 difference: NOT_MEASURED,
                 mean: [0; SCALES],
-            }; RATES]; 2],
+            }; SAVED_RATES]; 2],
+            power: POWER_UNKNOWN,
+            shift: [NOT_MEASURED_8; 2],
+            clock: [[[Shift::NOT_MEASURED; CLOCKS]; 2]; 2],
+            gnd_clock: [[[NOT_MEASURED_8; CLOCKS]; 2]; 2],
+            gnd_interleave: [[NOT_MEASURED_8; SAVED_RATES]; 2],
         };
         let bytes = zero.bytes();
-        assert_eq!(bytes.len(), 192);
-        assert_eq!(bytes[80..88], [0xd8, 0xff, 42, 0, 0xda, 0xff, 44, 0]);
+        assert_eq!(bytes.len(), 253);
+        assert_eq!(bytes[247..], [35, 31, 0x80, 0xfe, 0, 1]);
+        assert_eq!(bytes[..2], [0x7f, 0x82]);
+        assert_eq!(bytes[80..82], [0xfd, 0xfd]);
+        // The GND levels, then the difference of the first halves.
+        assert_eq!(bytes[120..126], [0x8d, 0x90, 0x8c, 0x80, 82, 0]);
+        assert_eq!(bytes[196..201], [1, 0xe9, 0x80, 0xf6, 11]);
+        assert_eq!(bytes[231..235], [8, 18, 0x80, 0xfd]);
         assert_eq!(Zero::read(&bytes, &others), zero);
-        let old = Zero::read(&bytes[..96], &others);
-        assert_eq!((old.trim, old.pairs), (zero.trim, zero.pairs));
-        assert_eq!(old.halves, others.halves);
-        // Version 1.
-        let first = Zero::read(&bytes[..80], &others);
-        assert_eq!((first.trim, first.pairs), (zero.trim, others.pairs));
+        let short = Zero::read(&bytes[..124], &others);
+        assert_eq!(
+            (short.middle, short.span, short.gnd),
+            (zero.middle, zero.span, zero.gnd)
+        );
+        assert_eq!(short.halves, others.halves);
+        assert_eq!(short.gnd_clock, others.gnd_clock);
+        assert_eq!(short.gnd_interleave, others.gnd_interleave);
+    }
+
+    /// The shift at the fast clocks from the means by V/div, with the
+    /// spans of a 2C72.
+    #[test]
+    fn shift_fit() {
+        const SPANS: [i32; SCALES] = [508, 1020, 2540, 5082, 10165, 507, 1019, 2031, 5082, 10165];
+        let shift = Shift {
+            steps: -10,
+            tenths: 11,
+        };
+        // What the trace moves by without it, in tenths of a count.
+        let mean =
+            |span: i32| -(i32::from(shift.steps) * 1000 + i32::from(shift.tenths) * span) / span;
+        let points = || SPANS.iter().map(|&span| (mean(span), span));
+        assert_eq!(Shift::fit(points()), Some(shift));
+        // Each mean brought to within a step of the middle.
+        for span in SPANS {
+            let moved = shift.at(span) * 1000 / span;
+            assert!((mean(span) + moved).abs() <= 1000 / span + 1, "{span}");
+        }
+        assert_eq!(shift.at(10165), -10 + 112);
+        assert_eq!(shift.at(508), -10 + 6);
+        // A few tenths of noise.
+        let noisy = SPANS
+            .iter()
+            .enumerate()
+            .map(|(i, &span)| (mean(span) + [3, -3][i % 2], span));
+        let found = Shift::fit(noisy).unwrap();
+        assert!(
+            (found.steps + 10).abs() <= 1 && (found.tenths - 11).abs() <= 2,
+            "{found:?}"
+        );
+        // Not from one V/div, nor out of the range.
+        assert_eq!(Shift::fit([(-31, 508)].into_iter()), None);
+        assert_eq!(Shift::fit([(-31, 508), (-31, 508)].into_iter()), None);
+        assert_eq!(Shift::fit([(-3000, 508), (0, 10165)].into_iter()), None);
+        assert!(!Shift::NOT_MEASURED.measured());
     }
 
     /// Whatever the length, a field is either the one that was saved or
@@ -831,13 +998,28 @@ mod tests {
         assert_eq!(look(|_| 0xffff), Page::Blank);
         assert_eq!(look(|_| 0), Page::Foreign);
         // A signature written in part, and nothing after it.
-        assert_eq!(look(|o| if o == 0 { 0x4053 } else { 0xffff }), Page::Damaged);
+        assert_eq!(
+            look(|o| if o == 0 { 0x4053 } else { 0xffff }),
+            Page::Damaged
+        );
         assert_eq!(look(|o| if o == 0 { 0 } else { 0xffff }), Page::Damaged);
         // Another word than the first one is written.
-        assert_eq!(look(|o| if o == 0 || o == 2 { 0 } else { 0xffff }), Page::Foreign);
-        assert_eq!(look(|o| if o == PAGE - 2 { 0 } else { 0xffff }), Page::Foreign);
         assert_eq!(
-            look(|o| if o == 0 { 0xffff } else if o == 100 { 0 } else { 0xffff }),
+            look(|o| if o == 0 || o == 2 { 0 } else { 0xffff }),
+            Page::Foreign
+        );
+        assert_eq!(
+            look(|o| if o == PAGE - 2 { 0 } else { 0xffff }),
+            Page::Foreign
+        );
+        assert_eq!(
+            look(|o| if o == 0 {
+                0xffff
+            } else if o == 100 {
+                0
+            } else {
+                0xffff
+            }),
             Page::Foreign
         );
     }
@@ -933,7 +1115,14 @@ mod tests {
         assert_eq!(model.save(3, &contents(7, 256)), Some(false));
         assert!(matches!(
             order(&model)[0],
-            (1, Page::Ours { count: 1, free: PAGE, last: None })
+            (
+                1,
+                Page::Ours {
+                    count: 1,
+                    free: PAGE,
+                    last: None
+                }
+            )
         ));
         assert_eq!(model.last(), Some(contents(6, 256)));
         assert_eq!(model.save(1, &contents(8, 256)), Some(false));
@@ -1004,7 +1193,10 @@ mod tests {
         model.pages[0].fill(0xffff);
         model.pages[0][0] = SIGNATURE;
         model.pages[0][1] = 3;
-        assert!(matches!(pages(&model), [Page::Ours { count: 3, .. }, Page::Damaged]));
+        assert!(matches!(
+            pages(&model),
+            [Page::Ours { count: 3, .. }, Page::Damaged]
+        ));
         // A record goes after the others, and the damaged page is erased
         // only when the page is full.
         for n in 0..12 {
@@ -1045,7 +1237,9 @@ mod tests {
             assert_eq!(model.last(), Some(contents(n, 200)));
             pages.push(order(&model)[0].0);
         }
-        let changes: Vec<_> = (1..pages.len()).filter(|&i| pages[i] != pages[i - 1]).collect();
+        let changes: Vec<_> = (1..pages.len())
+            .filter(|&i| pages[i] != pages[i - 1])
+            .collect();
         assert_eq!(changes, [9, 18, 27, 36]);
         assert!(matches!(order(&model)[0].1, Page::Ours { count: 4, .. }));
     }

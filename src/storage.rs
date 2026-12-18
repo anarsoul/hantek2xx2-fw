@@ -22,7 +22,9 @@ use crate::cursors::{self, Cursors};
 use crate::flash::{self, PAGES};
 use crate::fpga::{self, Coupling, Input, RateLimit, Settings, Slope, Sweep, Trigger, View};
 use crate::println;
-use crate::record::{self, Halves, LONGEST, NOT_MEASURED, Page, RATES};
+use crate::record::{
+    self, CLOCKS, Halves, LONGEST, NOT_MEASURED, NOT_MEASURED_8, Page, RATES, SAVED_RATES, Shift,
+};
 use crate::timebase;
 use crate::{buzzer, dmm, ui};
 
@@ -432,79 +434,151 @@ impl Saved {
     }
 }
 
-/// What the zero calibration adds to the offset DAC values, as
-/// `fpga::Fpga` has it.
-pub type ZeroTrim = [[[i16; fpga::SCALES]; 2]; 2];
 /// What the zero calibration found of the interleaved sampling, by
 /// channel and sample rate, as `fpga::Fpga` has it: `None` if it was not
 /// measured.
 pub type Interleave = [Option<[Halves; RATES]>; 2];
+/// By channel mode, channel and V/div, as `fpga::Fpga` has it.
+pub type ByScale<T> = [[[T; fpga::SCALES]; 2]; 2];
 /// What is saved of the zero calibration, in a record of its own, which a
-/// change of the settings does not touch: `record::Zero`.
+/// change of the settings does not touch: `record::Zero`, where the
+/// fields are told.
 #[derive(Clone, Copy)]
 pub struct Zero {
-    pub trim: ZeroTrim,
+    pub middle: ByScale<u16>,
+    pub span: ByScale<i8>,
+    /// By channel mode and channel.
+    pub gnd: [[i8; 2]; 2],
     pub interleave: Interleave,
+    /// The supply that `middle` is for: `Some(true)` external power,
+    /// `Some(false)` the battery, `None` not known (a record of an older
+    /// build, or nothing measured).
+    pub power: Option<bool>,
+    /// By channel, what the middle changes by on external power, from
+    /// that on the battery, in offset DAC steps; `None` if it was not
+    /// measured.
+    pub shift: [Option<i8>; 2],
+    /// By channel mode, channel and fast clock, `Shift::NOT_MEASURED` if
+    /// it was not measured.
+    pub clock: ByClock,
+    /// By channel mode, channel and fast clock, in tenths of a count:
+    /// what the samples with coupling GND are higher than at 10 MHz.
+    /// `NOT_MEASURED_8` if it was not measured.
+    pub gnd_clock: [[[i8; CLOCKS]; 2]; 2],
+    /// By channel and sample rate of `record::SAVED_RATES`, in tenths of
+    /// a count: what the samples with coupling GND are higher with the
+    /// interleaved sampling than without it at the same clock.
+    /// `NOT_MEASURED_8` if it was not measured.
+    pub gnd_interleave: [[i8; SAVED_RATES]; 2],
 }
-const ZERO_VERSION: u8 = 2;
-/// Version 1 was the trim alone; a record of it is still read.
-const TRIM_VERSION: u8 = 1;
+/// By channel mode, channel and fast clock of the FPGA, as `fpga::Fpga`
+/// has it.
+pub type ByClock = [[[Shift; CLOCKS]; 2]; 2];
+const ZERO_VERSION: u8 = 4;
 const _: () = assert!(fpga::SCALES == record::SCALES && RateLimit::ALL.len() == RATES);
 
 impl Zero {
-    const HALVES_NOT_MEASURED: [Halves; RATES] = [Halves {
+    /// Nothing measured.
+    pub const NONE: Self = Self {
+        middle: [[[0; fpga::SCALES]; 2]; 2],
+        span: [[[NOT_MEASURED_8; fpga::SCALES]; 2]; 2],
+        gnd: [[NOT_MEASURED_8; 2]; 2],
+        interleave: [None; 2],
+        power: None,
+        shift: [None; 2],
+        clock: [[[Shift::NOT_MEASURED; CLOCKS]; 2]; 2],
+        gnd_clock: [[[NOT_MEASURED_8; CLOCKS]; 2]; 2],
+        gnd_interleave: [[NOT_MEASURED_8; SAVED_RATES]; 2],
+    };
+    const HALVES_NOT_MEASURED: [Halves; SAVED_RATES] = [Halves {
         difference: NOT_MEASURED,
         mean: [0; record::SCALES],
-    }; RATES];
+    }; SAVED_RATES];
     /// What is not in a record.
     const NOTHING: record::Zero = record::Zero {
-        trim: [[[0; record::SCALES]; 2]; 2],
-        pairs: [[[NOT_MEASURED; 2]; 2]; 2],
+        middle: Self::NONE.middle,
+        span: Self::NONE.span,
+        gnd: Self::NONE.gnd,
         halves: [Self::HALVES_NOT_MEASURED; 2],
+        power: record::POWER_UNKNOWN,
+        shift: [NOT_MEASURED_8; 2],
+        clock: Self::NONE.clock,
+        gnd_clock: Self::NONE.gnd_clock,
+        gnd_interleave: Self::NONE.gnd_interleave,
     };
 
     fn record(&self) -> record::Zero {
-        let scale = usize::from(Settings::START.channels[0].scale);
         record::Zero {
-            trim: self.trim,
-            pairs: self.interleave.map(|channel| {
-                channel.map_or([[NOT_MEASURED; 2]; 2], |found| {
-                    [found[0].pair(scale), found[1].pair(scale)]
+            middle: self.middle,
+            span: self.span,
+            gnd: self.gnd,
+            // 250 MS/s, the first, has what 200 MS/s has.
+            halves: self.interleave.map(|channel| {
+                channel.map_or(Self::HALVES_NOT_MEASURED, |rates| {
+                    core::array::from_fn(|i| rates[i + 1])
                 })
             }),
-            halves: self
-                .interleave
-                .map(|channel| channel.unwrap_or(Self::HALVES_NOT_MEASURED)),
+            power: match self.power {
+                Some(true) => record::POWER_EXTERNAL,
+                Some(false) => record::POWER_BATTERY,
+                None => record::POWER_UNKNOWN,
+            },
+            shift: self.shift.map(|s| s.unwrap_or(NOT_MEASURED_8)),
+            clock: self.clock,
+            gnd_clock: self.gnd_clock,
+            gnd_interleave: self.gnd_interleave,
         }
     }
 
-    /// Of a record of an older build, which has two sample rates at one
-    /// V/div, the first value is for 250 MS/s and the second for all
-    /// others, as that build used them.
     fn of(bytes: &[u8]) -> Self {
         let r = record::Zero::read(bytes, &Self::NOTHING);
-        let mut interleave: Interleave = [None; 2];
-        for (ch, found) in interleave.iter_mut().enumerate() {
-            let halves = r.halves[ch];
-            *found = if halves.iter().all(|h| h.difference != NOT_MEASURED) {
-                Some(halves)
-            } else {
-                let [first, other] = r.pairs[ch].map(Halves::of_pair);
-                first
-                    .zip(other)
-                    .map(|(first, other)| [first, other, other, other])
-            };
-        }
         Self {
-            trim: r.trim,
-            interleave,
+            middle: r.middle,
+            span: r.span,
+            gnd: r.gnd,
+            interleave: r.halves.map(|halves| {
+                halves
+                    .iter()
+                    .all(|h| h.difference != NOT_MEASURED)
+                    .then(|| core::array::from_fn(|i| halves[i.max(1) - 1]))
+            }),
+            power: match r.power {
+                record::POWER_EXTERNAL => Some(true),
+                record::POWER_BATTERY => Some(false),
+                _ => None,
+            },
+            shift: r.shift.map(|s| (s != NOT_MEASURED_8).then_some(s)),
+            clock: r.clock,
+            gnd_clock: r.gnd_clock,
+            gnd_interleave: r.gnd_interleave,
         }
+    }
+
+    /// Whether anything was measured.
+    pub fn any(&self) -> bool {
+        self.middle.iter().flatten().flatten().any(|&m| m != 0)
     }
 }
 
 /// What `init` found, for the tasks that start after it.
-type Found = (Option<Saved>, Option<Zero>);
-static FOUND: Mutex<CriticalSectionRawMutex, Cell<Found>> = Mutex::new(Cell::new((None, None)));
+/// The settings, read once at start. The zero calibration is not kept
+/// here: it is read from the flash when it is asked for, so that RAM has
+/// no copy of it for the rest of the time.
+static FOUND: Mutex<CriticalSectionRawMutex, Cell<Option<Saved>>> = Mutex::new(Cell::new(None));
+
+/// The last record of the zero calibration, and whether the last one is
+/// of an older version, which is not read: those of versions 1 and 2
+/// were added to the values of the stock self-calibration, which are not
+/// used any more.
+fn read_zero() -> (Option<Zero>, bool) {
+    let mut bytes = [0; LONGEST];
+    let last = newest(ZERO);
+    let older = last.is_some_and(|record| record.found.version < ZERO_VERSION);
+    let zero = last
+        .filter(|record| record.found.version == ZERO_VERSION)
+        .map(|record| Zero::of(record.copy(&mut bytes)));
+    (zero, older)
+}
 
 /// Reads what was saved and says on the console what is in the pages.
 /// Writes nothing.
@@ -538,12 +612,7 @@ pub fn init() {
     let saved = newest(SETTINGS)
         .filter(|record| record.found.version == SETTINGS_VERSION)
         .map(|record| Saved::of(record.copy(&mut bytes)));
-    let zero = newest(ZERO)
-        .filter(|record| {
-            matches!(record.found.version, TRIM_VERSION | ZERO_VERSION)
-                && record.found.len >= record::ZERO_LEAST
-        })
-        .map(|record| Zero::of(record.copy(&mut bytes)));
+    let (zero, older) = read_zero();
     println!(
         "storage: settings {}, zero calibration {}",
         if saved.is_some() {
@@ -551,9 +620,13 @@ pub fn init() {
         } else {
             "not saved, those of the start"
         },
-        if zero.is_some() { "read" } else { "not saved" }
+        match (zero.is_some(), older) {
+            (true, _) => "read",
+            (false, true) => "of an older build, not used",
+            (false, false) => "not saved",
+        }
     );
-    FOUND.lock(|found| found.set((saved, zero)));
+    FOUND.lock(|found| found.set(saved));
 }
 
 /// What is in the four pages, for the remote control: `blank`,
@@ -573,12 +646,13 @@ pub fn describe(to: &mut impl core::fmt::Write) {
 
 /// The settings that were saved, `None` if there are none that are good.
 pub fn settings() -> Option<Saved> {
-    FOUND.lock(|found| found.get().0)
+    FOUND.lock(|found| found.get())
 }
 
-/// What the last zero calibration found, if it was saved.
+/// What the last zero calibration found, if it was saved: read from the
+/// flash.
 pub fn zero() -> Option<Zero> {
-    FOUND.lock(|found| found.get().1)
+    read_zero().0
 }
 
 /// Saves the settings as they are now. For the moment before the device

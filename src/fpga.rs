@@ -35,8 +35,8 @@ use crate::fft;
 use crate::leds::Leds;
 use crate::link::{self, Link};
 use crate::measure;
-use crate::record::{Halves, RATES};
-use crate::storage::Interleave;
+use crate::record::{CLOCKS, Halves, NOT_MEASURED_8, RATES, Shift};
+use crate::storage::{Interleave, Zero};
 use crate::time;
 use crate::timebase;
 use crate::ufm;
@@ -241,17 +241,25 @@ const SLOW_SAMPLES_PER_COLUMN: i32 = 4;
 
 /// Offset DAC values that put the trace of channel 1 at the middle on the
 /// one 2C72 whose calibration was read, by scale, see
-/// `docs/calibration.md`. Used if this device gives none.
+/// `docs/calibration.md`. Used until the zero calibration measured this
+/// device, and what it starts from.
 const OFFSET_MIDDLE: [u16; SCALES] = [
     33407, 33983, 35711, 38655, 44543, 33399, 33967, 35135, 38655, 44543,
 ];
 
 /// What the offset DAC value changes by when the trace goes four
-/// divisions up, on that 2C72, by scale: `bias_up` less `bias_zero`.
-/// Those of the first five scales are of its calibration; that the
-/// other five, which are the same gains behind the other relay, have
-/// the same is a guess. Used if this device gives none.
-const OFFSET_SPAN: [u16; SCALES] = [512, 1024, 2560, 5184, 10368, 512, 1024, 2560, 5184, 10368];
+/// divisions up, on that 2C72, by scale: `bias_up` less `bias_zero` of
+/// its self-calibration, with channel 1 alone. Used until the zero
+/// calibration measured this device, and what its spans are saved as a
+/// part of.
+const OFFSET_SPAN: [u16; SCALES] = [512, 1024, 2560, 5184, 10368, 520, 1040, 2080, 5184, 10368];
+
+/// What the offset DAC value of the middle changes by on external power
+/// (USB), from that on the battery, of a channel whose zero calibration
+/// was not run on both: the same at every V/div and in both channel
+/// modes, -21 to -27 on a 2C72 for both channels, about -25 on a 2D42.
+/// See "On external power" in `docs/calibration.md`.
+const POWER_SHIFT: i32 = -23;
 
 /// The zero calibration: after each new offset DAC value, before the
 /// capture that tells what it did, as the stock firmware waits in its
@@ -261,23 +269,108 @@ const OFFSET_SETTLE: Duration = Duration::from_millis(50);
 /// 500 mV/div the input takes 0.35 s to within 0.2 counts of where it
 /// stays, and is a count off after 0.1 s; at the others 0.1 s is enough.
 const SCALE_SETTLE: Duration = Duration::from_millis(400);
-/// Captures of each setting: the last one only tells what is left.
-const ZERO_PASSES: usize = 3;
-/// A mean this far from the middle, in tenths of a count, is not that
-/// of a grounded input: nothing is corrected by it.
-const ZERO_FAR: i32 = 150;
+/// Captures of each setting at the most until the mean is at the middle.
+/// The first ones may only bring it into the range of the ADC, a span
+/// at a time.
+const ZERO_PASSES: usize = 8;
+/// A mean this near the middle, in tenths of a count, is at the middle.
+const ZERO_CLOSE: i32 = 3;
+/// A mean this far from the middle, in tenths of a count, after the
+/// last capture, is not that of an input at 0 V.
+const ZERO_LEFT: i32 = 20;
+/// A mean this far from the middle, in tenths of a count, is out of the
+/// range of the ADC, or near enough to its end to be cut: the offset is
+/// moved by four divisions towards it.
+const ZERO_OUT: i32 = 1000;
+/// An offset DAC value for 0 V that is further than this from
+/// `OFFSET_MIDDLE`, in counts at the span found, is not that of an
+/// input at 0 V, but of a voltage there: a division. On the 2C72 whose
+/// self-calibration was read the values of both channels and both
+/// channel modes are within 7 counts of those of channel 1 alone.
+const ZERO_FAR: i32 = 25;
+/// A capture whose samples have a standard deviation above this, in
+/// counts, is not of an input with nothing connected, but of one with a
+/// probe on it, which may have a signal whose mean is 0 V. Open, at
+/// 10 mV/div, the inputs of a 2C72 had 0.5 counts, and those of a 2D42 on
+/// the USB of a laptop 1 to 5 mV peak to peak (seen on a device): the
+/// 2.5 to 12 counts there are about 2 of standard deviation. Shorted with
+/// clip leads they pick up 3 to 9 counts, and more from a laptop: the
+/// zero calibration is made with the probes off.
+const ZERO_NOISE: i64 = 4;
+/// Where the trace is put above and below the middle to measure the
+/// span of the offset DAC, in counts: well within the ADC's range at
+/// every span that is taken.
+const SPAN_POSITION: i8 = 60;
+/// A span this far from the nominal one, in 1/256 of it, is not taken:
+/// what is saved of it is an `i8`.
+const SPAN_FAR: i32 = 127;
 /// The time base at which the zero calibration measures the two halves
 /// of the ADC, 200 ns/div: with each limit of the sample rate it has the
 /// rate of that limit.
 const INTERLEAVE_TIMEBASE: u8 = timebase::FAST_BELOW - 1;
-/// The captures at each rate and V/div that are measured.
-const INTERLEAVE_CAPTURES: i32 = 2;
-/// A capture whose samples are further apart than this, in counts, is
-/// not of an input at 0 V: the halves and the noise are within it.
-const INTERLEAVE_FLAT: u8 = 40;
+/// The rate at which the two halves are not measured: at 250 MS/s, over
+/// every grade of the ADC, the mean of a half jumps by 2 to 3 counts
+/// from one capture to the next with the input shorted, and the
+/// difference of the halves is 6.0 to 7.9 counts by V/div, where it is
+/// 7.8 to 8.3 at 200 MS/s (seen on a 2C72). It gets what was found at
+/// `INTERLEAVE_LIKE`: its mean is within a count of that.
+const INTERLEAVE_UNMEASURED: RateLimit = RateLimit::Off;
+const INTERLEAVE_LIKE: RateLimit = RateLimit::Grade100;
+// `storage` saves the rates after the first, and gives the first what
+// the second has (`record::SAVED_RATES`).
+const _: () = assert!(INTERLEAVE_UNMEASURED as usize == 0 && INTERLEAVE_LIKE as usize == 1);
 /// A half further from the middle than this, in tenths of a count, is
 /// not taken.
 const INTERLEAVE_FAR: i32 = 200;
+/// The clocks of the FPGA, `c8 07`, at which 0 V is another than at the
+/// 10 MHz of the zero calibration (`record::CLOCKS`): 125, 100, 71.4 and
+/// 38.5 MHz, those of 200 ns/div with each limit of `RateLimit::ALL`.
+/// Seen on a 2C72 with both channels on at 10 mV/div: 3.6, 3.0, 1.5 and
+/// 0.4 counts below, at every time base that has the clock. See "At the
+/// fast clocks" in `docs/calibration.md`.
+const FAST_CLOCKS: [u8; CLOCKS] = [3, 4, 6, 12];
+/// The captures at each fast clock and V/div that are measured.
+const CLOCK_CAPTURES: i32 = 2;
+/// The captures of a fast clock and V/div whose means of a channel are
+/// further apart than this, in tenths of a count, are not of an input
+/// with nothing connected: a hum, slow enough to look flat at
+/// 200 ns/div, moves them, and a hum of 4 mV peak to peak passes
+/// `ZERO_NOISE` at 10 mV/div. With the inputs shorted the means of the
+/// halves of the ADC stayed within 0.7 counts at 200, 142.9 and
+/// 76.9 MS/s (seen on a device).
+const CLOCK_AGREE: i32 = 20;
+/// In place of a mean at a fast clock that was not measured.
+const NO_MEAN: i16 = i16::MIN;
+
+/// The sums of some samples, for their mean and their spread.
+#[derive(Clone, Copy, Default)]
+struct Sums {
+    count: i64,
+    sum: i64,
+    squares: i64,
+}
+
+impl Sums {
+    fn add(&mut self, sample: u8) {
+        let sample = i64::from(sample);
+        self.count += 1;
+        self.sum += sample;
+        self.squares += sample * sample;
+    }
+
+    /// The mean, in tenths of a count from the middle.
+    fn mean(&self) -> i32 {
+        (self.sum * 10 / self.count.max(1)) as i32 - 10 * MIDDLE
+    }
+
+    /// Whether the standard deviation is within `ZERO_NOISE`, as that of
+    /// an input at 0 V: the variance times the count squared against the
+    /// limit's.
+    fn quiet(&self) -> bool {
+        self.count * self.squares - self.sum * self.sum
+            <= (ZERO_NOISE * self.count) * (ZERO_NOISE * self.count)
+    }
+}
 
 /// The auto set looks for the levels with the settings of this time
 /// base, 2 ms/div, but for the dividers of the clock, which are those of
@@ -322,8 +415,13 @@ pub const VERTICAL_LIMIT: i8 = 100;
 /// What a key moves a channel by: a fifth of a division.
 const VERTICAL_STEP: i8 = 5;
 /// Where the samples are with coupling GND, from the middle, on the one
-/// 2C72 whose calibration was read. Used if this device gives none.
+/// 2C72 whose calibration was read. Used until the zero calibration
+/// measured this device.
 const GND_LEVEL: i32 = -116;
+/// How far from `GND_LEVEL` the level with coupling GND can be, in
+/// counts. Once on a 2C72 (2026-12-18) the samples of CH1 alone were flat
+/// at the middle, as if coupling GND had not switched yet.
+const GND_FAR: i32 = 30;
 /// A gain of 1, and the bits behind the point of a gain.
 const GAIN_BITS: u32 = 10;
 const GAIN_ONE: i32 = 1 << GAIN_BITS;
@@ -1137,6 +1235,17 @@ impl Settings {
         }
     }
 
+    /// Which of `FAST_CLOCKS` the FPGA has, without the interleaved
+    /// sampling, whose correction has what the clock moves already.
+    /// `None` at the clock of the zero calibration, 10 MHz.
+    pub fn fast_clock(&self) -> Option<usize> {
+        if self.interleaved() {
+            return None;
+        }
+        let clock = self.clock().0;
+        FAST_CLOCKS.iter().position(|&c| c == clock)
+    }
+
     /// The fastest clock, that of the time bases below 500 ns/div, for
     /// which bit 1 of the acquisition mode register is set.
     fn fast(&self) -> bool {
@@ -1496,7 +1605,7 @@ pub enum Remote {
 pub enum Refused {
     /// Not with what is set otherwise.
     Conflict,
-    /// The zero calibration did not find 0 V at an input.
+    /// The zero calibration failed (`Zeroed::Failed`).
     Failed,
     /// The auto set found no signal.
     NoSignal,
@@ -1506,6 +1615,16 @@ pub enum Refused {
     Missing,
     /// A value of the generator that cannot be set.
     Range,
+}
+
+/// How a zero calibration went.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Zeroed {
+    /// Everything was found.
+    Done,
+    /// A capture did not come, or an input did not look as one with
+    /// nothing connected: everything stays as it was before.
+    Failed,
 }
 
 /// The answer to the last `Remote`. One asks at a time.
@@ -1520,8 +1639,25 @@ pub struct Status {
     /// `None` until the UFM was read, and if it has none.
     pub serial: Option<Serial>,
     /// What the zero calibration found of the interleaved sampling, see
-    /// `Fpga::interleave_trim`.
+    /// `Fpga::zero`.
     pub interleave: Interleave,
+    /// Of each channel as it is set, what the zero calibration found of
+    /// the offset DAC, see `Fpga::found_offsets`.
+    pub offsets: [Option<(u16, u16)>; 2],
+    /// Where the samples of each channel are with coupling GND, in counts
+    /// from the middle, in the channel mode and at the clock that are
+    /// set, if the zero calibration found it (`Fpga::gnd_level`).
+    pub gnd: [Option<i32>; 2],
+    /// The supply the device is on, `true` external power, and the
+    /// supply the zero calibration ran on and its shifts, see
+    /// `Fpga::power_shift`.
+    pub external: bool,
+    pub power: Option<bool>,
+    pub shift: [Option<i8>; 2],
+    /// Of each channel as it is set, in the channel mode that is set:
+    /// what is added to the offset DAC value of the middle at each of the
+    /// fast clocks, see `Fpga::clock_shifts`.
+    pub clocks: [[Option<i32>; CLOCKS]; 2],
     /// Counts the captures that were read: another number is another
     /// capture. What there is of a slow acquisition or of the roll is
     /// one each time it is read.
@@ -1539,6 +1675,12 @@ static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::n
     state: State::Stopped,
     serial: None,
     interleave: [None; 2],
+    offsets: [None; 2],
+    gnd: [None; 2],
+    external: false,
+    power: None,
+    shift: [None; 2],
+    clocks: [[None; CLOCKS]; 2],
     sequence: 0,
     held: false,
     spectrum: 0,
@@ -1759,16 +1901,16 @@ struct Fpga {
     unsure: bool,
     /// `None` if the UFM could not be read.
     calibration: Option<Calibration>,
-    /// What the zero calibration adds to the offset DAC value, by the
-    /// channel mode, the channel and the scale. Lost when the device is
-    /// turned off.
-    zero_trim: [[[i16; SCALES]; 2]; 2],
-    /// What the zero calibration found of the interleaved sampling, by
-    /// channel and sample rate (`Settings::interleaved_rate`): what is
-    /// added to the samples at the even addresses and to the ones at the
-    /// odd addresses. `None` if it was not measured: the one value of the
-    /// UFM is used then.
-    interleave_trim: Interleave,
+    /// What the zero calibration found: the offset DAC values by
+    /// channel mode, channel and V/div, the level with coupling GND, and
+    /// the interleaved sampling by channel and sample rate
+    /// (`Settings::interleaved_rate`). What was not measured is taken
+    /// from the nominal values here; the self-calibration of the stock
+    /// firmware, in the UFM, is not used.
+    zero: Zero,
+    /// The device is on external power (USB), as the task saw it last:
+    /// the offsets are for it.
+    external: bool,
     /// What the generator is set to, on a model that has one.
     generator: Generator,
     /// The FPGA said at start that there is a generator.
@@ -1790,8 +1932,8 @@ impl Fpga {
             wrote: false,
             unsure: false,
             calibration: None,
-            zero_trim: [[[0; SCALES]; 2]; 2],
-            interleave_trim: [None; 2],
+            zero: Zero::NONE,
+            external: false,
             generator: Generator::START,
             has_generator: false,
             forced: false,
@@ -1845,39 +1987,67 @@ impl Fpga {
         Ok(())
     }
 
-    /// Of the calibration, for a channel as it is set: the offset DAC
-    /// value that puts its trace at the middle, and what that changes by
-    /// when the trace goes four divisions up, and down.
-    fn bias(&self, ch: usize) -> (i32, i32, i32) {
+    /// Of a channel at a channel mode and a V/div: the offset DAC value
+    /// that puts its trace at the middle, and what that changes by when
+    /// the trace goes four divisions up or down. What the zero
+    /// calibration found, or the nominal values.
+    fn bias_at(&self, mode: usize, ch: usize, scale: usize) -> (i32, i32) {
+        let middle = match self.zero.middle[mode][ch][scale] {
+            0 => i32::from(OFFSET_MIDDLE[scale]),
+            found => i32::from(found) + self.power_shift(ch),
+        };
+        let nominal = i32::from(OFFSET_SPAN[scale]);
+        let span = match self.zero.span[mode][ch][scale] {
+            NOT_MEASURED_8 => nominal,
+            part => nominal * (256 + i32::from(part)) / 256,
+        };
+        (middle, span)
+    }
+
+    /// What is added to the offset DAC values of the middle that the zero
+    /// calibration found for a channel, for the supply the device is on
+    /// now: nothing on the supply it ran on, or if that is not known.
+    fn power_shift(&self, ch: usize) -> i32 {
+        match self.zero.power {
+            Some(on) if on != self.external => {
+                let shift = self.zero.shift[ch].map_or(POWER_SHIFT, i32::from);
+                if self.external { shift } else { -shift }
+            }
+            _ => 0,
+        }
+    }
+
+    /// The same for a channel as it is set, with the shift of the fast
+    /// clock it has (`clock_shift`).
+    fn bias(&self, ch: usize) -> (i32, i32) {
         let scale = usize::from(self.settings.channels[ch].scale);
         let mode = self.settings.mode();
-        let calibration = self.calibration.as_ref();
-        let zero = calibration
-            .and_then(|c| c.bias_zero(mode, ch, scale))
-            .map_or(i32::from(OFFSET_MIDDLE[scale]), i32::from);
-        let span = i32::from(OFFSET_SPAN[scale]);
-        let up = calibration
-            .and_then(|c| c.bias_up(mode, ch, scale))
-            .map_or(span, |up| i32::from(up) - zero);
-        let down = calibration
-            .and_then(|c| c.bias_dn(mode, ch, scale))
-            .map_or(span, |dn| zero - i32::from(dn));
-        (zero, up, down)
+        let (middle, span) = self.bias_at(mode, ch, scale);
+        (
+            middle + self.clock_shift(&self.settings, ch).unwrap_or(0),
+            span,
+        )
+    }
+
+    /// What is added to the offset DAC value of the middle of a channel
+    /// at the fast clock of `settings`, as the zero calibration found it:
+    /// `None` at 10 MHz, with the interleaved sampling, and where it was
+    /// not measured.
+    fn clock_shift(&self, settings: &Settings, ch: usize) -> Option<i32> {
+        let shift = self.zero.clock[settings.mode()][ch][settings.fast_clock()?];
+        let scale = usize::from(settings.channels[ch].scale);
+        let (_, span) = self.bias_at(settings.mode(), ch, scale);
+        shift.measured().then(|| shift.at(span))
     }
 
     /// Offset DAC value that puts the trace of a channel at its
-    /// position: between that of the middle and that of four divisions
-    /// up or down, as the stock firmware has it, see "How it is applied"
-    /// in `docs/calibration.md`, and what the zero calibration of this
-    /// firmware found to be missing.
+    /// position: that of the middle, and the span times the position, as
+    /// the stock firmware has it with its self-calibration, see "How it
+    /// is applied" in `docs/calibration.md`.
     fn offset(&self, ch: usize) -> u16 {
-        let input = &self.settings.channels[ch];
-        let (zero, up, down) = self.bias(ch);
-        let trim = self.zero_trim[self.settings.mode()][ch][usize::from(input.scale)];
-        let position = i32::from(input.position);
-        let span = if position >= 0 { up } else { down };
-        (zero + i32::from(trim) + position * span / i32::from(VERTICAL_LIMIT)).clamp(0, 0xffff)
-            as u16
+        let (middle, span) = self.bias(ch);
+        let position = i32::from(self.settings.channels[ch].position);
+        (middle + position * span / i32::from(VERTICAL_LIMIT)).clamp(0, 0xffff) as u16
     }
 
     /// One acquisition with what is set, and its capture. `None` if none
@@ -2078,45 +2248,82 @@ impl Fpga {
         true
     }
 
-    /// The zero calibration of the channels that are on: with their
-    /// inputs at 0 V, as with the probes shorted, it puts the mean of a
-    /// capture at the middle for every V/div, with the channel alone and
-    /// with both on, by adding to the offset DAC value of the
-    /// calibration. A channel that is off is turned on for the captures
-    /// with both, but nothing is found for it and its input may be
-    /// anything, so that one probe is enough. What it adds is kept in RAM
-    /// until the device is turned off; the calibration in the UFM is not
-    /// touched. False if a capture did not come or an input was not at
-    /// 0 V. A channel whose input was not at 0 V at some V/div keeps what
-    /// it had before at every V/div: where its signal was small enough
-    /// to pass for 0 V, what was found is the signal's mean. It keeps
-    /// what it had of the two halves of the ADC too, which are measured
-    /// from the zero that was found. What was found for the other
-    /// channel is kept.
-    async fn calibrate_zero(&mut self, samples: &mut Memory) -> bool {
+    /// The zero calibration of both channels, whichever are on: with the
+    /// inputs open, nothing connected to them, it finds for every V/div,
+    /// with each channel alone and with both on, the offset DAC value
+    /// that puts the mean of a capture at the middle and what that value
+    /// changes by for four divisions, then where the samples are with
+    /// coupling GND, and the two halves of the ADC with the interleaved
+    /// sampling. Nothing of the self-calibration of the stock firmware is
+    /// needed: it starts from the nominal values, or from what it found
+    /// before. The settings are those of before afterwards, the channels
+    /// that were off off again. The UFM is not touched.
+    ///
+    /// All or nothing: an input that does not look as one with nothing
+    /// connected, by its standard deviation, its mean or its span, ends
+    /// the run at once, and everything stays as it was before. Such an
+    /// input has a probe on it: a signal small enough to pass for 0 V at
+    /// the coarse V/div would be taken for the zero there.
+    ///
+    /// What it finds is for the supply it runs on, battery or external
+    /// power. What was found before is first taken over to that supply,
+    /// with the shift of `power_shift`; if it was for the other one, the
+    /// shift of each channel is then measured anew from the difference.
+    /// If the supply changes while it runs, nothing found is kept.
+    async fn calibrate_zero(&mut self, samples: &mut Memory) -> Zeroed {
         let keep = self.settings;
-        let chosen = keep.channels.map(|c| c.on);
-        let before = (self.zero_trim, self.interleave_trim);
-        let mut failed = [false; 2];
-        let mut all = true;
-        println!(
-            "scope: zero calibration of CH1 {} CH2 {}",
-            chosen[0], chosen[1]
-        );
-        for on in [[true, false], [false, true], [true, true]] {
-            // Alone only those that are calibrated.
-            if on != [true, true] && on != chosen && chosen != [true, true] {
-                continue;
+        let original = self.zero;
+        let external = crate::usb::external_power();
+        self.external = external;
+        let was = self.zero.power;
+        let applied = [0, 1].map(|ch| self.power_shift(ch));
+        for by_mode in &mut self.zero.middle {
+            for (middles, applied) in by_mode.iter_mut().zip(applied) {
+                for middle in middles.iter_mut().filter(|m| **m != 0) {
+                    *middle = (i32::from(*middle) + applied).clamp(1, 0xffff) as u16;
+                }
             }
+        }
+        self.zero.power = Some(external);
+        let before = self.zero;
+        println!("scope: zero calibration");
+        let mut found = self.find_zero(samples).await;
+        if found && crate::usb::external_power() != external {
+            println!("scope: zero: the supply changed meanwhile");
+            found = false;
+        }
+        self.settings = keep;
+        if !found {
+            println!("scope: zero kept as it was");
+            self.zero = original;
+            return Zeroed::Failed;
+        }
+        if was == Some(!external) {
+            for ch in 0..2 {
+                self.measure_shift(&before, ch, external);
+            }
+        }
+        Zeroed::Done
+    }
+
+    /// The steps of `calibrate_zero`, into `zero`: false as soon as one
+    /// fails, with `zero` and the settings as they are then.
+    async fn find_zero(&mut self, samples: &mut Memory) -> bool {
+        // What is found at the fast clocks, and nothing of it used
+        // meanwhile.
+        let mut clocks = self.zero.clock;
+        self.zero.clock = Zero::NONE.clock;
+        for on in [[true, false], [false, true], [true, true]] {
             // The channel that is on alone, and what is found of the two
             // halves of the ADC with it.
             let alone = (0..2).find(|&ch| on[ch] && !on[1 - ch]);
-            let mut halves = Some(
-                [Halves {
-                    difference: 0,
-                    mean: [0; SCALES],
-                }; RATES],
-            );
+            // By channel, fast clock and V/div, as `measure_clocks`
+            // finds them.
+            let mut means = [[[NO_MEAN; SCALES]; CLOCKS]; 2];
+            let mut halves = [Halves {
+                difference: 0,
+                mean: [0; SCALES],
+            }; RATES];
             for scale in 0..SCALES as u8 {
                 let mut settings = Settings::START;
                 // No trigger comes from a flat line.
@@ -2126,86 +2333,500 @@ impl Fpga {
                     input.scale = scale;
                 }
                 self.settings = settings;
-                self.set_up().await;
-                let mode = settings.mode();
-                // What is left of each channel, in tenths of a count.
-                let mut left = [None; 2];
-                for pass in 0..ZERO_PASSES {
-                    time::after(if pass == 0 {
-                        SCALE_SETTLE
-                    } else {
-                        OFFSET_SETTLE
-                    })
-                    .await;
-                    let Some(capture) = self.single(samples).await else {
-                        all = false;
-                        failed = chosen;
-                        break;
-                    };
-                    for ch in (0..2).filter(|&ch| chosen[ch]) {
-                        let Some(levels) = capture.levels[ch] else {
-                            continue;
-                        };
-                        left[ch] = Some(levels.mean);
-                        if levels.mean.abs() > ZERO_FAR {
-                            all = false;
-                            failed[ch] = true;
-                        } else if pass + 1 < ZERO_PASSES {
-                            let (_, up, down) = self.bias(ch);
-                            let span = if levels.mean < 0 { up } else { down };
-                            // The span is that of 100 counts.
-                            let trim = &mut self.zero_trim[mode][ch][usize::from(scale)];
-                            *trim = (i32::from(*trim) - levels.mean * span / 1000)
-                                .clamp(-span / 2, span / 2)
-                                as i16;
-                        }
+                if !self.find_offset(samples, on).await {
+                    return false;
+                }
+                let Some(at_scale) = self.measure_clocks(samples, on, false).await else {
+                    return false;
+                };
+                for (means, at_scale) in means.iter_mut().zip(at_scale) {
+                    for (means, mean) in means.iter_mut().zip(at_scale) {
+                        means[usize::from(scale)] = mean;
                     }
-                    self.write_offsets();
                 }
-                println!(
-                    "scope: zero CH1 {} CH2 {}, {}/div: left {:?} tenths of a count, added {} {}",
-                    on[0],
-                    on[1],
-                    settings.channels[0].scale_name(),
-                    left,
-                    self.zero_trim[mode][0][usize::from(scale)],
-                    self.zero_trim[mode][1][usize::from(scale)]
-                );
-                // Not from a zero that was not found.
-                if let (Some(ch), Some(found)) = (alone, &mut halves)
-                    && (failed[ch] || !self.measure_interleave(samples, ch, found).await)
+                if let Some(ch) = alone
+                    && !self.measure_interleave(samples, ch, &mut halves).await
                 {
-                    halves = None;
+                    return false;
                 }
+            }
+            let mode = usize::from(on == [true, true]);
+            for ch in (0..2).filter(|&ch| on[ch]) {
+                self.fit_clocks(mode, ch, &means[ch], &mut clocks[mode][ch]);
             }
             if let Some(ch) = alone {
-                match halves {
-                    Some(mut found) => {
-                        for of_rate in &mut found {
-                            of_rate.difference /= SCALES as i16;
-                        }
-                        println!(
-                            "scope: interleave of CH{}: odd less even {:?} tenths of a count",
-                            ch + 1,
-                            found.map(|of_rate| of_rate.difference)
-                        );
-                        self.interleave_trim[ch] = Some(found);
-                    }
-                    None => all = false,
+                for of_rate in &mut halves {
+                    of_rate.difference /= SCALES as i16;
+                }
+                halves[usize::from(INTERLEAVE_UNMEASURED.index())] =
+                    halves[usize::from(INTERLEAVE_LIKE.index())];
+                println!(
+                    "scope: interleave of CH{}: odd less even {:?} tenths of a count",
+                    ch + 1,
+                    halves.map(|of_rate| of_rate.difference)
+                );
+                self.zero.interleave[ch] = Some(halves);
+                if !self.find_gnd(samples, on).await {
+                    return false;
                 }
             }
         }
-        for ch in (0..2).filter(|&ch| failed[ch]) {
-            println!("scope: zero of CH{} kept as it was", ch + 1);
-            for (now, was) in self.zero_trim.iter_mut().zip(before.0) {
-                now[ch] = was[ch];
-            }
-            // Measured with the channel alone, before it failed with
-            // both on.
-            self.interleave_trim[ch] = before.1[ch];
+        if !self.find_gnd(samples, [true, true]).await {
+            return false;
         }
+        self.zero.clock = clocks;
+        true
+    }
+
+    /// The means of the channels that are `measured` at each of
+    /// `FAST_CLOCKS`, without the interleaved sampling, at the channel
+    /// mode and V/div that are set and with the offsets that put them at
+    /// the middle at 10 MHz: in tenths of a count from the middle, the
+    /// mean of `CLOCK_CAPTURES` captures, by channel and clock. With
+    /// `interleave`, of the one channel that is on, with the interleaved
+    /// sampling at each sample rate but `INTERLEAVE_UNMEASURED`, as the
+    /// FPGA gives them, by rate. `NO_MEAN` for a channel that is not
+    /// measured. `None` if a capture did not come, or the samples of a
+    /// channel are not flat in a capture, or its means in the captures
+    /// are more than `CLOCK_AGREE` apart. The FPGA is left at the last
+    /// clock: what comes after it in the zero calibration, and the run,
+    /// set the time base first.
+    async fn measure_clocks(
+        &mut self,
+        samples: &mut Memory,
+        measured: [bool; 2],
+        interleave: bool,
+    ) -> Option<[[i16; CLOCKS]; 2]> {
+        let keep = self.settings;
+        self.settings.interleave = interleave;
+        self.settings.timebase = INTERLEAVE_TIMEBASE;
+        let mut means = [[NO_MEAN; CLOCKS]; 2];
+        for (clock, limit) in RateLimit::ALL.into_iter().enumerate() {
+            self.settings.rate_limit = limit;
+            let at = if interleave {
+                limit != INTERLEAVE_UNMEASURED && self.settings.interleaved_rate() == clock
+            } else {
+                self.settings.fast_clock() == Some(clock)
+            };
+            if !at {
+                continue;
+            }
+            // The wait of `write_clock` is enough: with 100 ms more the
+            // trace afterwards was no closer to 0 V (seen on a 2C72).
+            self.set_timebase().await;
+            let mut sum = [0; 2];
+            // The lowest and the highest mean of each channel.
+            let mut range = [(i32::MAX, i32::MIN); 2];
+            for _ in 0..CLOCK_CAPTURES {
+                let Some(found) = self.flat_means(samples, measured, " at a fast clock").await
+                else {
+                    self.settings = keep;
+                    return None;
+                };
+                for ((sum, range), mean) in sum.iter_mut().zip(&mut range).zip(found) {
+                    *sum += mean;
+                    *range = (range.0.min(mean), range.1.max(mean));
+                }
+            }
+            for ch in (0..2).filter(|&ch| measured[ch]) {
+                let (low, high) = range[ch];
+                if high - low > CLOCK_AGREE {
+                    println!(
+                        "scope: zero of CH{}: the captures differ at clock {}, {} to {} tenths of a count",
+                        ch + 1,
+                        self.settings.clock().0,
+                        low,
+                        high
+                    );
+                    self.settings = keep;
+                    return None;
+                }
+                // Within the 8 bits of the ADC, in tenths.
+                means[ch][clock] = (sum[ch] / CLOCK_CAPTURES) as i16;
+            }
+        }
+        print!(
+            "scope: zero CH1 {} CH2 {}, {}/div: at the fast clocks",
+            keep.channels[0].on,
+            keep.channels[1].on,
+            keep.channels[0].scale_name(),
+        );
+        for ch in (0..2).filter(|&ch| measured[ch]) {
+            print!(" CH{}", ch + 1);
+            for mean in means[ch] {
+                print!(" {}", mean);
+            }
+        }
+        println!(" tenths of a count");
         self.settings = keep;
-        all
+        Some(means)
+    }
+
+    /// What brings a channel to the middle at each of the fast clocks, in
+    /// a channel mode, from the means that `measure_clocks` found of it
+    /// at every V/div: into `found`, which keeps what it has for a clock
+    /// with no fit, as one with too few means. Not in the future of the
+    /// zero calibration, to keep the image small.
+    #[inline(never)]
+    fn fit_clocks(
+        &self,
+        mode: usize,
+        ch: usize,
+        means: &[[i16; SCALES]; CLOCKS],
+        found: &mut [Shift; CLOCKS],
+    ) {
+        for (clock, means) in means.iter().enumerate() {
+            let points = (0..SCALES)
+                .filter(|&scale| means[scale] != NO_MEAN)
+                .map(|scale| (i32::from(means[scale]), self.bias_at(mode, ch, scale).1));
+            match Shift::fit(points) {
+                Some(shift) => found[clock] = shift,
+                None => println!(
+                    "scope: zero of CH{}: no shift at clock {}",
+                    ch + 1,
+                    FAST_CLOCKS[clock]
+                ),
+            }
+        }
+        print!(
+            "scope: zero of CH{} {}: at the fast clocks, steps and tenths:",
+            ch + 1,
+            if mode == 1 { "with both on" } else { "alone" },
+        );
+        for shift in found.iter() {
+            print!(" {} {}", shift.steps, shift.tenths);
+        }
+        println!();
+    }
+
+    /// The shift of the middle of a channel on external power, from what
+    /// the zero calibration found on one supply, now in `zero`, and what
+    /// it found before on the other, taken over with the shift it had
+    /// (`before`): that shift and the mean of the differences, weighted by
+    /// how finely the middle is found, which is to a part of a count, so
+    /// by the inverse square of the span: 10 mV/div and 500 mV/div count
+    /// the most. Into `zero`, unless it is out of what is saved.
+    fn measure_shift(&mut self, before: &Zero, ch: usize, external: bool) {
+        let (mut sum, mut weights) = (0i64, 0i64);
+        for mode in 0..2 {
+            for scale in 0..SCALES {
+                let (new, old) = (
+                    self.zero.middle[mode][ch][scale],
+                    before.middle[mode][ch][scale],
+                );
+                if new == 0 || old == 0 {
+                    continue;
+                }
+                let span = i64::from(self.bias_at(mode, ch, scale).1.max(1));
+                let weight = (1 << 30) / (span * span);
+                sum += weight * (i64::from(new) - i64::from(old));
+                weights += weight;
+            }
+        }
+        if weights == 0 {
+            return;
+        }
+        let moved = (2 * sum + sum.signum() * weights) / (2 * weights);
+        let used = before.shift[ch].map_or(POWER_SHIFT, i32::from);
+        let shift = i64::from(used) + if external { moved } else { -moved };
+        match i8::try_from(shift) {
+            Ok(shift) if shift != NOT_MEASURED_8 => {
+                self.zero.shift[ch] = Some(shift);
+                println!(
+                    "scope: zero: CH{} on external power {} offset DAC steps",
+                    ch + 1,
+                    shift
+                );
+            }
+            _ => println!(
+                "scope: zero: CH{} on external power {} offset DAC steps, not kept",
+                ch + 1,
+                shift
+            ),
+        }
+    }
+
+    /// One capture with what is set, and of each channel that is on: the
+    /// mean of its samples as they were read, in tenths of a count from
+    /// the middle, and whether their standard deviation is within
+    /// `ZERO_NOISE`, as that of an input at 0 V is: with the interleaved
+    /// sampling, that of each half of the ADC, since the halves are
+    /// 6 to 9 counts apart, which alone makes 3 to 4.5 of the standard
+    /// deviation of all (seen on a 2C72). `None` if no capture came.
+    async fn raw_means(&mut self, samples: &mut Memory) -> Option<[Option<(i32, bool)>; 2]> {
+        self.single(samples).await?;
+        let settings = self.started;
+        let split = usize::from(settings.interleaved());
+        Some([0, 1].map(|ch| {
+            let layout = settings.layout(ch)?;
+            let mut halves = [Sums::default(); 2];
+            for i in 0..DEPTH {
+                let at = layout.first + i * layout.step;
+                halves[at % 2 * split].add(samples[at]);
+            }
+            let [a, b] = halves;
+            let all = Sums {
+                count: a.count + b.count,
+                sum: a.sum + b.sum,
+                squares: a.squares + b.squares,
+            };
+            Some((all.mean(), halves.iter().all(|h| h.count == 0 || h.quiet())))
+        }))
+    }
+
+    /// The offset DAC values of the channels that are `measured`, at the
+    /// channel mode and V/div that are set, with the inputs open: first
+    /// where the mean is at the middle, then what the value changes by
+    /// from `SPAN_POSITION` counts below the middle to as many above it,
+    /// then the middle again with that span. Into `zero`. False if a
+    /// capture did not come, or an input does not look as one with
+    /// nothing connected: by the standard deviation of its samples
+    /// (`ZERO_NOISE`), its middle (`ZERO_FAR`), its span (`SPAN_FAR`) or
+    /// what is left of its mean (`ZERO_LEFT`).
+    async fn find_offset(&mut self, samples: &mut Memory, measured: [bool; 2]) -> bool {
+        let mode = self.settings.mode();
+        let scale = usize::from(self.settings.channels[0].scale);
+        let chosen = || (0..2).filter(move |&ch| measured[ch]);
+        // Measured from here, though the start may be right already.
+        for ch in chosen() {
+            self.zero.middle[mode][ch][scale] = self.bias_at(mode, ch, scale).0 as u16;
+        }
+        self.set_up().await;
+        time::after(SCALE_SETTLE).await;
+        // What is left of each channel at the middle, in tenths of a
+        // count.
+        let mut left = [None; 2];
+        // The middle, a span at a time while it is out of the ADC's
+        // range, then by the span.
+        for pass in 0..ZERO_PASSES {
+            if pass > 0 {
+                self.write_offsets();
+                time::after(OFFSET_SETTLE).await;
+            }
+            let Some(means) = self.flat_means(samples, measured, "").await else {
+                return false;
+            };
+            let mut done = true;
+            for ch in chosen() {
+                let mean = means[ch];
+                left[ch] = Some(mean);
+                if mean.abs() > ZERO_CLOSE {
+                    done = false;
+                    self.move_middle(mode, ch, scale, mean);
+                }
+            }
+            if done {
+                break;
+            }
+        }
+        // The span: the trace above the middle, then below.
+        let mut ends = [[0; 2]; 2];
+        for (end, position) in [SPAN_POSITION, -SPAN_POSITION].into_iter().enumerate() {
+            for input in &mut self.settings.channels {
+                input.position = position;
+            }
+            self.write_offsets();
+            time::after(OFFSET_SETTLE).await;
+            let Some(means) = self.flat_means(samples, measured, " off the middle").await else {
+                return false;
+            };
+            for ch in 0..2 {
+                ends[ch][end] = means[ch];
+            }
+        }
+        for input in &mut self.settings.channels {
+            input.position = 0;
+        }
+        for ch in chosen() {
+            let (_, span) = self.bias_at(mode, ch, scale);
+            // What `offset` gave at the two positions.
+            let moved = 2 * (i32::from(SPAN_POSITION) * span / i32::from(VERTICAL_LIMIT));
+            let counts = ends[ch][0] - ends[ch][1];
+            let nominal = i32::from(OFFSET_SPAN[scale]);
+            // The span of 100 counts, as a part of the nominal one.
+            let part = (counts > 0).then(|| {
+                let found = i64::from(moved) * 1000 * 256 / i64::from(counts);
+                ((found + i64::from(nominal) / 2) / i64::from(nominal) - 256) as i32
+            });
+            match part.filter(|part| part.abs() <= SPAN_FAR) {
+                Some(part) => self.zero.span[mode][ch][scale] = part as i8,
+                None => {
+                    println!(
+                        "scope: zero of CH{}: {} DAC moved it {} tenths of a count",
+                        ch + 1,
+                        moved,
+                        counts
+                    );
+                    return false;
+                }
+            }
+        }
+        // The middle again, with the span found.
+        self.write_offsets();
+        time::after(OFFSET_SETTLE).await;
+        let Some(means) = self.flat_means(samples, measured, " at the end").await else {
+            return false;
+        };
+        for ch in chosen() {
+            let mean = means[ch];
+            left[ch] = Some(mean);
+            if mean.abs() > ZERO_CLOSE {
+                self.move_middle(mode, ch, scale, mean);
+            }
+            let (middle, span) = self.bias_at(mode, ch, scale);
+            let far = (middle - i32::from(OFFSET_MIDDLE[scale])) * i32::from(VERTICAL_LIMIT) / span;
+            if far.abs() > ZERO_FAR || mean.abs() > ZERO_LEFT {
+                println!(
+                    "scope: zero of CH{}: {} counts from the nominal value, {} tenths left",
+                    ch + 1,
+                    far,
+                    mean
+                );
+                return false;
+            }
+        }
+        self.write_offsets();
+        println!(
+            "scope: zero CH1 {} CH2 {}, {}/div: left {:?} tenths of a count, middle {:?}",
+            self.settings.channels[0].on,
+            self.settings.channels[1].on,
+            self.settings.channels[0].scale_name(),
+            left,
+            [0, 1].map(|ch| self.bias_at(mode, ch, scale)),
+        );
+        true
+    }
+
+    /// `raw_means` of the channels that are `measured`, 0 for the others:
+    /// `None` if no capture came or a channel's samples are not flat, as
+    /// those of an input with nothing connected are, which is printed
+    /// with `at`.
+    async fn flat_means(
+        &mut self,
+        samples: &mut Memory,
+        measured: [bool; 2],
+        at: &str,
+    ) -> Option<[i32; 2]> {
+        let means = self.raw_means(samples).await?;
+        let mut flat = [0; 2];
+        for ch in (0..2).filter(|&ch| measured[ch]) {
+            match means[ch] {
+                Some((mean, true)) => flat[ch] = mean,
+                _ => {
+                    println!("scope: zero of CH{}: too noisy{}", ch + 1, at);
+                    return None;
+                }
+            }
+        }
+        Some(flat)
+    }
+
+    /// Moves the offset DAC value of the middle of a channel by what
+    /// brings a mean, in tenths of a count, to the middle: by the span,
+    /// four divisions, if it is out of the ADC's range.
+    fn move_middle(&mut self, mode: usize, ch: usize, scale: usize, mean: i32) {
+        let (middle, span) = self.bias_at(mode, ch, scale);
+        let by = if mean.abs() >= ZERO_OUT {
+            mean.signum() * span
+        } else {
+            mean * span / 1000
+        };
+        self.zero.middle[mode][ch][scale] = (middle - by).clamp(1, 0xffff) as u16;
+    }
+
+    /// Where the samples of the channels that are `on` are with coupling
+    /// GND, at 10 mV/div, as the self-calibration of the stock firmware
+    /// measures it with both on: the offset does not move them (seen on a
+    /// device). With a channel on alone they are higher, 1.5 counts for
+    /// CH1 and 0.4 for CH2 on a 2C72, so it is measured in both channel
+    /// modes. Then how far they are from that level at each of
+    /// `FAST_CLOCKS` (`Zero::gnd_clock`). Into `zero`. A channel gets
+    /// nothing at a fast clock where its samples are not flat. False if
+    /// a capture did not come, or the samples of a channel are not flat
+    /// or not near `GND_LEVEL` at 10 MHz.
+    async fn find_gnd(&mut self, samples: &mut Memory, on: [bool; 2]) -> bool {
+        let mut settings = Settings::START;
+        settings.trigger.force = true;
+        for (input, on) in settings.channels.iter_mut().zip(on) {
+            input.on = on;
+            input.scale = 0;
+            input.coupling = Coupling::Gnd;
+        }
+        let mode = settings.mode();
+        self.settings = settings;
+        self.set_up().await;
+        let near = |mean: i32| (mean / 10 - GND_LEVEL).abs() <= GND_FAR;
+        let mut means = [None; 2];
+        for _ in 0..2 {
+            time::after(SCALE_SETTLE).await;
+            let Some(found) = self.raw_means(samples).await else {
+                return false;
+            };
+            means = found;
+            let far = (0..2)
+                .any(|ch| on[ch] && matches!(means[ch], Some((mean, true)) if !near(mean)));
+            if !far {
+                break;
+            }
+            println!("scope: zero: not at the level of coupling GND, measured again");
+        }
+        for ch in (0..2).filter(|&ch| on[ch]) {
+            match means[ch] {
+                Some((mean, true)) if near(mean) => {
+                    let level = (mean + 5 * mean.signum()) / 10;
+                    self.zero.gnd[mode][ch] = level.clamp(-127, 127) as i8;
+                }
+                _ => {
+                    println!(
+                        "scope: zero of CH{}: not at the level of coupling GND",
+                        ch + 1
+                    );
+                    return false;
+                }
+            }
+        }
+        println!(
+            "scope: zero: with coupling GND, CH1 {} CH2 {}, {:?} counts",
+            on[0], on[1], self.zero.gnd[mode]
+        );
+        // At the fast clocks they are higher, 0.4 to 1.8 counts on a
+        // 2C72: what the mean there is above the level at 10 MHz.
+        let Some(means) = self.measure_clocks(samples, on, false).await else {
+            return false;
+        };
+        let above = |mean: i16, level: i8| match mean {
+            NO_MEAN => NOT_MEASURED_8,
+            mean => (i32::from(mean) - 10 * i32::from(level)).clamp(-127, 127) as i8,
+        };
+        for ch in (0..2).filter(|&ch| on[ch]) {
+            let level = self.zero.gnd[mode][ch];
+            self.zero.gnd_clock[mode][ch] = means[ch].map(|mean| above(mean, level));
+        }
+        // With the interleaved sampling, of a channel alone: the mean of
+        // the two halves is 3.5 counts higher than without it on a 2C72,
+        // where at the middle it is the same.
+        let Some(ch) = (0..2).find(|&ch| on[ch] && mode == 0) else {
+            return true;
+        };
+        let Some(means) = self.measure_clocks(samples, on, true).await else {
+            return false;
+        };
+        // What is above the level at the same clock without it: 250 MS/s,
+        // not measured, gets that of 200 MS/s at its own clock.
+        let level = self.zero.gnd[mode][ch];
+        let at_clock = self.zero.gnd_clock[mode][ch];
+        for (rate, found) in self.zero.gnd_interleave[ch].iter_mut().enumerate() {
+            *found = match (above(means[ch][rate + 1], level), at_clock[rate + 1]) {
+                (NOT_MEASURED_8, _) | (_, NOT_MEASURED_8) => NOT_MEASURED_8,
+                (with, without) => with.saturating_sub(without).max(-127),
+            };
+        }
+        println!(
+            "scope: zero: with coupling GND, CH{} with the interleaved sampling {:?} tenths",
+            ch + 1,
+            self.zero.gnd_interleave[ch]
+        );
+        true
     }
 
     /// Where the two halves of the ADC are with the interleaved
@@ -2213,14 +2834,16 @@ impl Fpga {
     /// calibrated just before, so that the channel is at the middle
     /// without the interleaved sampling: what brings the mean of the
     /// samples at the even addresses to the middle, and that of the ones
-    /// at the odd addresses, in tenths of a count, of
-    /// `INTERLEAVE_CAPTURES` captures at each sample rate. Neither half
+    /// at the odd addresses, in tenths of a count, of a capture at each
+    /// sample rate but `INTERLEAVE_UNMEASURED`, which the caller fills
+    /// in. Neither half
     /// is at the middle, they are not the same at every rate, and the
     /// mean of the two is another at every V/div, see "How it is applied"
     /// in `docs/calibration.md`. The mean goes into `found`, and the
     /// difference, which is nearly the same at every V/div, is added to
-    /// the sum of them there. False if a capture did not come, is not
-    /// flat, or a half is further from the middle than `INTERLEAVE_FAR`.
+    /// the sum of them there. False if a capture did not come, if the
+    /// standard deviation of a half is above `ZERO_NOISE`, or if a half
+    /// is further from the middle than `INTERLEAVE_FAR`.
     async fn measure_interleave(
         &mut self,
         samples: &mut Memory,
@@ -2230,43 +2853,28 @@ impl Fpga {
         let scale = usize::from(self.settings.channels[ch].scale);
         let mut adds = [[0; 2]; RATES];
         for (rate, limit) in RateLimit::ALL.into_iter().enumerate() {
+            if limit == INTERLEAVE_UNMEASURED {
+                continue;
+            }
             // The input stays as it is: only the clock is another.
             self.settings.timebase = INTERLEAVE_TIMEBASE;
             self.settings.rate_limit = limit;
             self.set_timebase().await;
             time::after(OFFSET_SETTLE).await;
-            let mut sum = [0; 2];
-            for _ in 0..INTERLEAVE_CAPTURES {
-                if self.single(samples).await.is_none() {
-                    return false;
-                }
-                // Alone, every byte is a sample of the channel, and the
-                // capture begins at an even address.
-                let of_channel = &samples[..DEPTH];
-                let (min, max) = of_channel
-                    .iter()
-                    .fold((u8::MAX, u8::MIN), |(min, max), &s| {
-                        (min.min(s), max.max(s))
-                    });
-                if max - min > INTERLEAVE_FLAT {
-                    println!(
-                        "scope: interleave of CH{}: {}..{}, not flat",
-                        ch + 1,
-                        min,
-                        max
-                    );
-                    return false;
-                }
-                let mut sums = [0i32; 2];
-                for (i, &s) in of_channel.iter().enumerate() {
-                    sums[i % 2] += i32::from(s);
-                }
-                let half = (DEPTH / 2) as i32;
-                for (sum, of_half) in sum.iter_mut().zip(sums) {
-                    *sum += 10 * MIDDLE - of_half * 10 / half;
-                }
+            if self.single(samples).await.is_none() {
+                return false;
             }
-            let add = sum.map(|sum| sum / INTERLEAVE_CAPTURES);
+            // Alone, every byte is a sample of the channel, and the
+            // capture begins at an even address.
+            let mut sums = [Sums::default(); 2];
+            for (i, &s) in samples[..DEPTH].iter().enumerate() {
+                sums[i % 2].add(s);
+            }
+            if !sums.iter().all(Sums::quiet) {
+                println!("scope: interleave of CH{}: too noisy", ch + 1);
+                return false;
+            }
+            let add = sums.map(|of_half| -of_half.mean());
             adds[rate] = add;
             let [even, odd] = add;
             let mean = i8::try_from((even + odd) / 2).ok();
@@ -2310,11 +2918,7 @@ impl Fpga {
         let position = i32::from(settings.channels[ch].position);
         let zero = MIDDLE + position;
         if settings.channels[ch].coupling == Coupling::Gnd {
-            let level = self
-                .calibration
-                .as_ref()
-                .and_then(|c| c.gnd(ch))
-                .unwrap_or(GND_LEVEL);
+            let level = self.gnd_level(settings, ch).unwrap_or(GND_LEVEL);
             Correction {
                 shift: position - level,
                 zero,
@@ -2331,29 +2935,99 @@ impl Fpga {
         }
     }
 
+    /// Where the samples of a channel are with coupling GND, in counts
+    /// from the middle, for a capture taken with `settings`, as the zero
+    /// calibration found it: in its channel mode, or that with both on
+    /// if it was not measured with the channel alone; and at its clock,
+    /// with what they are higher at a fast one (`Zero::gnd_clock`).
+    fn gnd_level(&self, settings: &Settings, ch: usize) -> Option<i32> {
+        let mode = settings.mode();
+        let (mode, level) = [mode, 1]
+            .into_iter()
+            .map(|mode| (mode, self.zero.gnd[mode][ch]))
+            .find(|&(_, g)| g != NOT_MEASURED_8)?;
+        let tenths = |t: i8| if t == NOT_MEASURED_8 { 0 } else { i32::from(t) };
+        // With the interleaved sampling the rate is that of the clock,
+        // and 250 MS/s has what is above it of 200 MS/s.
+        let clock = if settings.interleaved() {
+            Some(settings.interleaved_rate())
+        } else {
+            settings.fast_clock()
+        };
+        let higher = clock.map_or(0, |clock| tenths(self.zero.gnd_clock[mode][ch][clock]))
+            + if settings.interleaved() {
+                tenths(self.zero.gnd_interleave[ch][settings.interleaved_rate().max(1) - 1])
+            } else {
+                0
+            };
+        // The samples get the correction of the halves of the V/div too:
+        // its mean, which is another at every V/div, moves them.
+        let higher = higher
+            + self
+                .interleave(settings, ch)
+                .filter(|_| settings.interleaved())
+                .map_or(0, |[even, odd]| 5 * (even + odd));
+        let tenths = 10 * i32::from(level) + higher;
+        Some((tenths + 5 * tenths.signum()) / 10)
+    }
+
     /// The correction of the interleaved samples of a channel at the
     /// sample rate and V/div of `settings`: what is added to the samples
-    /// at the even addresses and to the ones at the odd addresses. What
-    /// the zero calibration found if it measured the channel. If not, what
-    /// the UFM has, which is for one half only, the other one than its
-    /// flag says (seen on a device: with 1 there and -6 the even samples
-    /// are 6 above the odd ones); the trace is a few counts off 0 V
-    /// then. `None` if the device has neither.
+    /// at the even addresses and to the ones at the odd addresses, as the
+    /// zero calibration found it. `None` if it did not measure the
+    /// channel: there are teeth on the trace then, see "How it is applied"
+    /// in `docs/calibration.md`.
     fn interleave(&self, settings: &Settings, ch: usize) -> Option<[i32; 2]> {
-        let Some(found) = self.interleave_trim[ch] else {
-            let (half, add) = self.calibration.as_ref()?.interleave(ch)?;
-            return Some(if half == 1 { [add, 0] } else { [0, add] });
-        };
+        let found = self.zero.interleave[ch]?;
         let scale = usize::from(settings.channels[ch].scale);
         Some(found[settings.interleaved_rate()].counts(scale))
     }
 
-    /// What the zero calibration found, as it is saved.
-    fn zero(&self) -> crate::storage::Zero {
-        crate::storage::Zero {
-            trim: self.zero_trim,
-            interleave: self.interleave_trim,
+    /// Takes the zero calibration that was saved, if there is one, and
+    /// tells whether there is. A function of its own, called once: the
+    /// record read is in its own stack frame, not in that of the task,
+    /// nor in the memory of the task.
+    #[inline(never)]
+    fn load_zero(&mut self) -> bool {
+        match crate::storage::zero().filter(Zero::any) {
+            Some(zero) => {
+                self.zero = zero;
+                true
+            }
+            None => false,
         }
+    }
+
+    /// Of each channel as it is set, what the zero calibration found of
+    /// the offset DAC: the value of the middle and that of four
+    /// divisions. `None` where it has nothing.
+    fn found_offsets(&self) -> [Option<(u16, u16)>; 2] {
+        let mode = self.settings.mode();
+        [0, 1].map(|ch| {
+            let scale = usize::from(self.settings.channels[ch].scale);
+            let measured = self.zero.middle[mode][ch][scale] != 0
+                && self.zero.span[mode][ch][scale] != NOT_MEASURED_8;
+            let (middle, span) = self.bias_at(mode, ch, scale);
+            measured.then_some((middle as u16, span as u16))
+        })
+    }
+
+    /// Of each channel as it is set, without the interleaved sampling:
+    /// what is added to the offset DAC value of the middle at each of
+    /// `FAST_CLOCKS`, as the zero calibration found it. `None` where it
+    /// has nothing.
+    fn clock_shifts(&self) -> [[Option<i32>; CLOCKS]; 2] {
+        let mut settings = self.settings;
+        settings.interleave = false;
+        settings.timebase = INTERLEAVE_TIMEBASE;
+        let mut shifts = [[None; CLOCKS]; 2];
+        for (clock, limit) in RateLimit::ALL.into_iter().enumerate() {
+            settings.rate_limit = limit;
+            for (ch, shifts) in shifts.iter_mut().enumerate() {
+                shifts[clock] = self.clock_shift(&settings, ch);
+            }
+        }
+        shifts
     }
 
     fn write_offsets(&mut self) {
@@ -2599,11 +3273,14 @@ impl Fpga {
     /// Sets the sample rate of the time base, as the stock firmware does:
     /// the divider of the clock, a wait, the divider of the sample clock,
     /// the acquisition mode. And the samples before and after the
-    /// trigger, which are counted otherwise with the interleaved sampling.
+    /// trigger, which are counted otherwise with the interleaved sampling,
+    /// and the offsets, which are others at a fast clock.
     async fn set_timebase(&mut self) {
         self.write_clock(self.settings.clock()).await;
         self.write(REG_MODE, &[self.settings.mode_register()]);
         self.write_pre_post();
+        // At another clock 0 V is another (`clock_shift`).
+        self.write_offsets();
     }
 
     /// Writes the two dividers of the clock, `c8 07` and register `0f`,
@@ -3311,22 +3988,26 @@ async fn ask_generator(
 /// Does the zero calibration and goes on as before: tells the screen
 /// that it runs and how it went. The keys pressed meanwhile are dropped
 /// by the caller, see `Command::scope_key`.
-async fn zero(fpga: &mut Fpga, samples: &mut Memory, running: bool) -> bool {
+async fn zero(fpga: &mut Fpga, samples: &mut Memory, running: bool) -> Zeroed {
     EVENTS.send(Event::State(State::Calibrating)).await;
-    let ok = fpga.calibrate_zero(samples).await;
+    let zeroed = fpga.calibrate_zero(samples).await;
     println!(
         "scope: zero calibration {}",
-        if ok { "done" } else { "failed" }
+        match zeroed {
+            Zeroed::Done => "done",
+            Zeroed::Failed => "failed",
+        }
     );
-    // What was found is kept in any case, as it is used: after a
-    // failure, of the channels that did not fail.
-    crate::storage::save_zero(&fpga.zero());
+    // After a failure nothing changed.
+    if zeroed == Zeroed::Done {
+        crate::storage::save_zero(&fpga.zero);
+    }
     if running {
         fpga.set_up().await;
         fpga.start();
     }
-    EVENTS.send(Event::Calibrated(ok)).await;
-    ok
+    EVENTS.send(Event::Calibrated(zeroed)).await;
+    zeroed
 }
 
 /// Does the auto set and runs, or goes on as before if it found no
@@ -3846,10 +4527,8 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
             })
         });
     }
-    if let Some(zero) = crate::storage::zero() {
-        fpga.zero_trim = zero.trim;
-        fpga.interleave_trim = zero.interleave;
-    }
+    let calibrated = fpga.load_zero();
+    fpga.external = crate::usb::external_power();
     let saved = crate::storage::settings();
     if let Some(saved) = saved {
         fpga.generator = saved.generator;
@@ -3896,7 +4575,13 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
         Some(v) => println!("FPGA version: {:02x?}", v),
         None => println!("FPGA version: no answer"),
     }
-    EVENTS.send(Event::Fpga { version, serial }).await;
+    EVENTS
+        .send(Event::Fpga {
+            version,
+            serial,
+            calibrated,
+        })
+        .await;
     match fpga.status() {
         Some(s) => println!("FPGA status at start: {:02x}", s),
         None => println!("FPGA status at start: no answer"),
@@ -3986,6 +4671,23 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
         // A command ends the wait: the remote control waits for the
         // answer to each, and a frame takes four of them.
         select(time::after(POLL), COMMANDS.ready_to_receive()).await;
+
+        // The offsets of the zero calibration are another on external
+        // power, see `Fpga::power_shift`.
+        let external = crate::usb::external_power();
+        if external != fpga.external {
+            fpga.external = external;
+            println!(
+                "scope: external power {}, offsets {} {}",
+                external,
+                fpga.offset(0),
+                fpga.offset(1)
+            );
+            if running {
+                fpga.write_offsets();
+                fpga.start();
+            }
+        }
 
         while let Ok(command) = COMMANDS.try_receive() {
             heard = time::now();
@@ -4316,21 +5018,23 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                             Ok(())
                         }
                         Remote::ZeroClear => {
-                            fpga.zero_trim = [[[0; SCALES]; 2]; 2];
-                            fpga.interleave_trim = [None; 2];
-                            crate::storage::save_zero(&fpga.zero());
+                            fpga.zero = Zero::NONE;
+                            crate::storage::save_zero(&fpga.zero);
                             if running {
                                 fpga.write_offsets();
                             }
                             Ok(())
                         }
                         Remote::ZeroCalibration => {
-                            let ok = zero(&mut fpga, &mut samples, running).await;
+                            let zeroed = zero(&mut fpga, &mut samples, running).await;
                             stale = COMMANDS.len();
                             held = None;
                             heard = time::now();
                             state_sent.0 = State::Calibrating;
-                            if ok { Ok(()) } else { Err(Refused::Failed) }
+                            match zeroed {
+                                Zeroed::Done => Ok(()),
+                                Zeroed::Failed => Err(Refused::Failed),
+                            }
                         }
                         Remote::AutoSet => {
                             let ok =
@@ -4425,7 +5129,13 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                             running,
                             state,
                             serial,
-                            interleave: fpga.interleave_trim,
+                            interleave: fpga.zero.interleave,
+                            offsets: fpga.found_offsets(),
+                            gnd: [0, 1].map(|ch| fpga.gnd_level(&fpga.settings, ch)),
+                            external: fpga.external,
+                            power: fpga.zero.power,
+                            shift: fpga.zero.shift,
+                            clocks: fpga.clock_shifts(),
                             sequence,
                             held: held.is_some(),
                             spectrum: average.sequence,
@@ -5089,7 +5799,13 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                 running,
                 state,
                 serial,
-                interleave: fpga.interleave_trim,
+                interleave: fpga.zero.interleave,
+                offsets: fpga.found_offsets(),
+                gnd: [0, 1].map(|ch| fpga.gnd_level(&fpga.settings, ch)),
+                external: fpga.external,
+                power: fpga.zero.power,
+                shift: fpga.zero.shift,
+                clocks: fpga.clock_shifts(),
                 sequence,
                 held: held.is_some(),
                 spectrum: average.sequence,

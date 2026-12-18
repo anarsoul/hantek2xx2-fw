@@ -56,6 +56,9 @@ Options:
                                          frequency in Hz, peak-to-peak
                                          voltage and offset in V
   --no-generator      a 2C72, which has no signal generator. Default: a 2D72
+  --battery           start on the battery, not on USB power. The zero of
+                      the inputs moves a little on USB power, as on a
+                      scope
   --flash FILE        keep the settings and the zero calibration in FILE,
                       and do not keep the signals.
                       Default: all of them are kept in a folder of the
@@ -75,6 +78,8 @@ pub struct Options {
     /// Of web pages, besides those that `websocket.rs` knows.
     pub origins: Vec<String>,
     pub generator: bool,
+    /// `--battery`: not on external power at start.
+    pub battery: bool,
     pub files: Files,
     /// The signals of `--ch1` and `--ch2`.
     signals: [Option<Signal>; 2],
@@ -136,6 +141,11 @@ pub fn save_signals() {
     }
 }
 
+/// Something that the inputs depend on changed, besides the signals.
+pub fn inputs_changed() {
+    CHANGED.store(true, Ordering::Release);
+}
+
 fn take_changed() -> bool {
     CHANGED.swap(false, Ordering::Acquire)
 }
@@ -150,6 +160,7 @@ fn parse(
         listen: "127.0.0.1:5025".into(),
         origins: Vec::new(),
         generator: true,
+        battery: false,
         files: Files::default(),
         signals: [None; 2],
         headless: !cfg!(feature = "window"),
@@ -168,6 +179,7 @@ fn parse(
             "--ch1" => options.signals[0] = Some(value()?.parse().map_err(Err)?),
             "--ch2" => options.signals[1] = Some(value()?.parse().map_err(Err)?),
             "--no-generator" => options.generator = false,
+            "--battery" => options.battery = true,
             "--flash" => options.files.flash = Some(value()?.into()),
             "--no-flash" => keep = false,
             "--headless" => options.headless = true,
@@ -204,6 +216,9 @@ pub fn main() -> ExitCode {
     };
     let options = OPTIONS.get_or_init(|| options);
     load_signals(options);
+    if options.battery {
+        usb::set_external_power(false);
+    }
     let listener = match TcpListener::bind(&options.listen) {
         Ok(listener) => listener,
         Err(e) => {

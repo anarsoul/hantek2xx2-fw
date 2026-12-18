@@ -453,13 +453,108 @@ Time base and trigger:
   signal at 1 Hz, gave no `written again`: it did not act.
 - The second start, 20 ms after one that came after other writes: that
   it is heard is a guess.
-- That a record of version 1 of the zero calibration is read.
 
 The zero calibration (`Zero calibration` in the settings list,
 `CAL:ZERO`):
 
-- Both channels at once, the two halves of the ADC measured too: on a
-  2D42 they were not, see below.
+- Since it does without the stock self-calibration (`CaliResult`,
+  2026-12-18), on the virtual device only: the coarse steps of four
+  divisions while the mean is out of the ADC's range, the checks that
+  refuse an input that is not at 0 V (`ZERO_NOISE`, `ZERO_FAR`,
+  `SPAN_FAR`, `ZERO_LEFT`), that coupling GND draws the line at 0 V with
+  the level it found (`CAL:ZERO:GND?`), and how long a run takes. Seen
+  on a 2C72 (`c55e5aa`): the start message, both channels calibrated
+  alone, the middles and the spans against `CaliResult`, and 0 V within
+  1.3 counts at positions from -4 to 4 divisions, see "How it is
+  applied" in `docs/calibration.md`.
+- Since the standard deviation in place of the span of a capture
+  (`ZERO_NOISE`, `INTERLEAVE_AGREE`, issue 9, 2026-12-18). Seen on the
+  2C72 that failed with them before: CH1 alone, shorted with a clip
+  lead held off the desk, passes (with the halves still measured at
+  250 MS/s); with the BNC shorted and 250 MS/s given the values of
+  200 MS/s, passes, the trace within a count of 0 V at the measured
+  rates and within 2 at 250 MS/s; with clip leads so, passes too, the
+  differences of the halves within 0.6 counts of those with the BNC
+  shorted. Seen on the 2C72 (5d3a258+): the
+  test signal at 1 kHz through a 10X probe ends with `102` and `There
+  is noise or a signal at the inputs.`; at 1 MHz, which is a flat line
+  at 1 ms/div, with `-340`. Not seen on a device: the rows `Failed:
+  noisy input`, `Failed: not at 0 V` and `Done, halves failed`. On the virtual device only: a hum of
+  50 Hz ends with `101` and the message `The ADC halves were not
+  calibrated.` Not seen: the 2D42 of issue 9, the message and the row
+  `Done, halves failed` on a device. All of this until the change
+  below, which took `101`, `102` and their messages out.
+- With the inputs open, all or nothing (2026-12-18): `ZERO_NOISE` 4
+  counts in place of 16, the first failure ends the run and both
+  channels keep everything they had, nothing saved; one capture for the
+  halves of the ADC, whose `INTERLEAVE_AGREE` is now `CLOCK_AGREE` in
+  `measure_clocks`, which fails the run, as samples that are not flat
+  at a fast clock do (they gave no value for that clock before); `101`
+  and `102` gone,
+  every failure `-340`, the row `Failed`. Seen on a 2C72 on USB, inputs
+  open: the run passes in 64 s, no channel refused by `ZERO_NOISE` or
+  `CLOCK_AGREE` at any V/div or fast clock, the halves within 0.2
+  counts of the run before, and the mean at 10 mV/div within 0.7
+  counts of 0 V at 1 ms/div and at 200 ns/div, each channel alone
+  (interleaved) and both. A first build failed at coupling GND with the
+  interleaved sampling, by the standard deviation of all samples, which
+  the 8 counts between the halves make 4 (now that of each half,
+  `raw_means`): `-340`, and all five `CAL:ZERO:*` queries the same
+  afterwards. To see on a device: that open inputs pass on a 2D42
+  powered by the USB of a laptop (a failure by `ZERO_NOISE` prints
+  `too noisy` on the console), that a probe shorted with its clip
+  fails, the halves the same as with two captures, that no fast clock
+  is refused by `CLOCK_AGREE` with nothing connected (the console
+  prints `the captures differ`), and the row `Failed`.
+
+- On a 2D42: both channels at once, the two halves of the ADC measured
+  too. The zero calibration before this one did not measure them there,
+  see below.
+- The correction of 0 V on external power ("On external power" in
+  `docs/calibration.md`, `Fpga::power_shift`, 2026-12-18). Seen on a
+  2C72 with both channels: a run on USB, then on the battery with the
+  default of -23, the shift measured by a run on the battery (-23,
+  -24), and USB again; the trace stays at 0 V within a count, and the
+  rows `Done: CH1, CH2, USB` and `Done: CH1, CH2`. Not seen: a run during
+  which the cable is put in or pulled out (`-340`, the zero kept), a
+  channel calibrated alone (`Done: CH2`), the means on the battery
+  better than the console's whole counts, a 2D42 or other devices,
+  for which -23 is not known to be right.
+- The level with coupling GND by channel mode ("The level with
+  coupling GND by channel mode" in `docs/calibration.md`, 2026-12-18).
+  Seen on a 2C72: after a zero calibration with both channels on, the
+  trace with coupling GND within half a count of 0 V at every V/div
+  with both and with each alone. Not seen: a zero calibration of one
+  channel alone, a record of the build before.
+- The correction of 0 V at the fast clocks of the FPGA ("At the fast
+  clocks" in `docs/calibration.md`, `Fpga::measure_clocks`,
+  `Fpga::clock_shift`, 2026-12-18). Seen on a 2C72 on the battery: a
+  record of the build before gives no correction (`NAN`); after a zero
+  calibration with both channels on, 0 V within 0.5 counts at 100 and
+  71.4 MHz in most cases, up to +1.0 at 38.5 MHz and -1.5 for CH2 at
+  125 MHz (see "At the fast clocks" in `docs/calibration.md`), where it
+  was -3 counts; a calibration of CH1 alone after it; the record of
+  255 bytes the same after a restart; on USB power, with the
+  calibration made on the battery and after one on USB. Not seen: a
+  noisy input at a fast clock (the clock keeps what it had), other
+  devices. Open: CH2 stays 1.4 to 1.5 counts below 0 V at 125 MHz (no
+  limit of the sample rate) after every calibration.
+- The level with coupling GND at the fast clocks (`gnd_clock`, record
+  version 4, 2026-12-18). Seen on a 2C72 on USB: a record of version 3
+  dropped (`CAL:ZERO:POW?` `EXT,NONE`), and after a zero calibration
+  with both channels the trace with coupling GND within 0.5 counts of
+  0 V at every fast clock without the interleaved sampling, both
+  channels and each alone (up to +1.8 counts before).
+- The level with coupling GND with the interleaved sampling
+  (`gnd_interleave`, 2026-12-18). Seen on a 2C72 on USB: CH1 alone with
+  coupling GND within 0.53 counts of 0 V at 250 and 200 MS/s (+5.1 and
+  +3.5 before), and the record of version 4 read back after a restart.
+  Not seen on a device: a level with coupling GND far from -116
+  measured again (`GND_FAR`, once seen at 0 for CH1 alone).
+- Known: after the zero calibration, the trace at 10 mV/div is 1.2 to
+  1.5 counts low at 125 MHz for CH2 and up to 1.4 counts high at
+  38.5 MHz, steadily; the cause is not known (see "At the fast clocks"
+  in `docs/calibration.md`).
 - That a channel that failed keeps what it had of the two halves of
   the ADC (`CAL:ZERO:INT?`), with a level at its input that is a little
   more than 15 counts from the middle at 10 mV/div, about 6 mV to
@@ -495,12 +590,17 @@ run gave `-340` and `Short the inputs to ground first.`, with the inputs
 shorted. Whether the leads catch that much or a 2D42 has more noise
 there is not known: not tried with a shorting cap. `CAL:ZERO:INT?` was
 `NAN` before and after.
+That was the zero calibration before it did without `CaliResult`
+(`INTERLEAVE_FLAT` is gone): the one of now runs with the inputs open,
+and shorted clip leads that pick up that much fail it by `ZERO_NOISE`.
+Not tried on a 2D42 yet, see above.
 
 The settings and the zero calibration in the flash (`src/storage.rs`):
 
 - The way back to the first page of a pair, which is the first time a
   page is erased. The change to the second page was seen for both pairs.
-- That a build from before reads the zero calibration of 192 bytes.
+- That a build from before, given a record of version 3, uses the stock
+  self-calibration as it did without one.
 - A page with something else in it, a record cut short, and a record
   that is shorter or longer than that of the build: on the computer
   only, with the tests of `src/record.rs`.
@@ -928,6 +1028,20 @@ every case, `damaged_or_foreign`, `first_signature_cut_short`) and the
 virtual device with such pages in the file of `--flash`.
 
 ## Known and not done
+
+- The virtual device's signals run on the clock of the computer
+  (`origin.elapsed()` in `src/sim/fpga.rs`), not on the captures: the
+  test of the zero calibration with a hum of 50 Hz in
+  `tools/test-sim.py` (`zero_noisy`) fails now and then, when the two
+  captures of the halves fall at the same phase of the hum and the
+  halves are measured from it. To do: the time of the model from the
+  captures and the time bases, so that a test gives the same result
+  every time.
+
+- The shift of 0 V at the fast clocks of the FPGA is not kept by
+  supply: with a channel alone it was 0.5 to 0.9 counts larger on the
+  battery than on USB, which the other supply keeps after one zero
+  calibration ("At the fast clocks" in `docs/calibration.md`).
 
 - Not to be done, since it costs too much for what it gives (decided on
   2026-12-15): captures that are aligned, with the trigger at the same

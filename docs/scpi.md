@@ -158,7 +158,7 @@ answers `NAN`. Read the queue with `SYST:ERR?` until it answers
 | `-224` | The value is not one of those allowed. |
 | `-230` | There is no capture to read, no point of it between `WAV:STAR` and `WAV:STOP`, or no reading of the multimeter. |
 | `-241` | The model has no signal generator. |
-| `-340` | The zero calibration failed: an input was not at 0 V. |
+| `-340` | The zero calibration failed: an input had noise or a signal, or was not at 0 V. |
 | `100` | `AUT` found no signal on a channel that is on. |
 | `-350` | The error queue was full; errors were lost. |
 
@@ -207,21 +207,29 @@ a key is what a query answers afterwards.
 | `CURS:YDEL?` | The voltage from cursor A to cursor B in volts; with the spectrum, the level in dB. |
 | `CURS:SOUR?` | The channel that the voltage cursors measure: `CHAN1` or `CHAN2`. It is the selected channel, which the `Channel` key and `F3` after the multi-function key change. OpenOSC has no commands for cursors or markers in the spectrum; these follow the cursors of the time and the voltage. |
 | `SYST:BEEP:STAT ON\|OFF` | Turn the key sound on or off. The query answers `1` or `0`. |
-| `CAL:ZERO` | Run the zero calibration of the channels that are on. Short their inputs to ground first. It takes about 26 s with one channel on and longer with both; the next reply comes when it is finished. An input that is not at 0 V gives `-340`, and its channel keeps the corrections that it had before. It also measures the two halves of the ADC for the interleaved sampling of a channel that is on alone, see `CAL:ZERO:INT?`. |
-| `CAL:ZERO:CLE` | Discard the corrections of the zero calibration, those of the interleaved sampling included. |
-| `CAL:ZERO:INT?` | The corrections that the zero calibration measured for the interleaved sampling (below 1 us/div with one channel on), in ADC counts, at the present V/div of each channel: 16 numbers, what is added to the even and to the odd samples of CH1 at 250 MS/s, 200 MS/s, 142.9 MS/s and 76.9 MS/s, then the same of CH2. `NAN` is a channel that was not measured: the factory value is used for it. |
+| `CAL:ZERO` | Run the zero calibration of both channels, whichever are on. Disconnect both probes first: nothing may be connected to the inputs. It takes about 67 s; the next reply comes when it is finished. An input that has noise or a signal, or is not at 0 V, gives `-340`, and both channels keep what they had before. It measures the offset of 0 V and the span of the vertical position (`CAL:ZERO:OFFS?`), the level with coupling GND (`CAL:ZERO:GND?`), the two halves of the ADC for the interleaved sampling of a channel that is on alone (`CAL:ZERO:INT?`), and how far 0 V moves at the fast clocks of 5 us/div and faster (`CAL:ZERO:CLOC?`). The 0 V level moves a little on USB power. The result is for the supply that the scope is on now, the battery or USB power. If the last zero calibration was on the other supply, it also measures how far 0 V moves between the two (`CAL:ZERO:POW?`). If the USB cable is connected or disconnected while it runs, nothing is kept and it gives `-340`. |
+| `CAL:ZERO:CLE` | Discard what the zero calibration found. Typical values are used until it is run again. |
+| `CAL:ZERO:OFFS?` | What the zero calibration found of the offset DAC at the present V/div and channel mode (one channel on, or both): for CH1, then CH2, the value that puts 0 V at the middle of the screen on the supply that the scope is on now (see `CAL:ZERO:POW?`), and what it changes by when the trace goes four divisions up. 4 numbers; `NAN` for a channel that was not measured there, which gets typical values. Of this firmware, not of OpenOSC. |
+| `CAL:ZERO:GND?` | Where the samples of CH1 and CH2 are with coupling GND, in ADC counts from the middle, as the zero calibration found it in the present channel mode (one channel on, or both) and at the present time base. With one channel on they can be a count or two higher, and from 5 us/div down a count or two higher again, or about 3 counts with the interleaved sampling. `NAN` for a channel that was not measured. Of this firmware, not of OpenOSC. |
+| `CAL:ZERO:POW?` | The supplies of the zero calibration: `<now>,<calibrated>,<CH1>,<CH2>`, for example `EXT,BATT,-21,-25`. `<now>` is the supply that the scope is on: `BATT` (the battery) or `EXT` (USB power, from a computer or a charger). `<calibrated>` is the supply that the last zero calibration ran on: `BATT`, `EXT`, or `NONE` if there is no zero calibration or it was made by an older build. `<CH1>` and `<CH2>` are how far the offset DAC value that puts 0 V at the middle moves on USB power from that on the battery, in steps of the offset DAC, the same at every V/div. They are measured when the zero calibration runs on one supply after it ran on the other. `NAN` is a channel that was not measured: it gets -23. On the supply that the zero calibration ran on, nothing is added. Of this firmware, not of OpenOSC. |
+| `CAL:ZERO:CLOC?` | What is added to the offset DAC value of 0 V at the fast clocks of the FPGA, without the interleaved sampling, at the present V/div and channel mode (one channel on, or both), in steps of the offset DAC: for CH1, then CH2, at the clocks of 125 MHz (200 ns/div and faster without a limit of the sample rate), 100 MHz (5 us/div to 500 ns/div, and faster with the limit of 200 MSa/s), 71.4 MHz (1 us/div and faster with the limit of 142.9 MSa/s) and 38.5 MHz (2 us/div and faster with the limit of 76.9 MSa/s). 8 numbers. 0 V is a little lower at these clocks than at the 10 MHz of 10 us/div and slower, where the zero calibration finds it. `NAN` for a channel that was not measured: it gets no correction. Of this firmware, not of OpenOSC. |
+| `CAL:ZERO:INT?` | The corrections that the zero calibration measured for the interleaved sampling (below 1 us/div with one channel on), in ADC counts, at the present V/div of each channel: 16 numbers, what is added to the even and to the odd samples of CH1 at 250 MS/s, 200 MS/s, 142.9 MS/s and 76.9 MS/s, then the same of CH2. Those of 250 MS/s are the ones measured at 200 MS/s: at 250 MS/s, over the rated speed of the ADC, the halves are too unsteady to be measured. `NAN` is a channel that was not measured: its samples get no correction. |
 | `SYST:STOR?` | The four flash pages that hold the settings (the first two) and the zero calibration: `blank`, `damaged` (a save was cut short there; the page is erased when the next record goes to it), `foreign` (not written by this firmware; nothing is saved to its pair), or the page's sequence number and the bytes used, as `3:412`. |
 | `SYST:STAC?` | The bytes of the stack that were never used since power-on: what is left of the RAM. |
 | `DIAG:FPGA:ID?` | With the feature `fpga-readback` only. The FPGA's configuration port, each field in hexadecimal as read, high byte first: `ID` IDCODE, `USER` USERCODE, `TRACE` TraceID, `STAT` the status before and `STAT_EN` after the enable, `FEAT` the feature row, `FEABITS`, `OTP`. All zeros on the virtual device. |
 | `DIAG:FPGA:CONF? <n>` | With the feature `fpga-readback` only. Block of the configuration flash from page `64 * n`, 1024 bytes (the last, `n` = 33, 1008); `n` from 0 to 33, 2175 pages in all. Error -230 on the virtual device. `tools/fpga-readback.py` reads them all. |
 
 The zero calibration sets every V/div, with the channel alone and with
-both channels on, and corrects the offset so that 0 V is at the channel's
-zero mark. It does so for the channels that are on when it is started,
-and keeps the corrections of a channel that is off, so one probe is
-enough: calibrate one channel, then the other. The relays click while
-it runs. The corrections are saved and
-are used again after the scope was turned off.
+both channels on, and finds the offset that puts 0 V at the channel's
+zero mark and the offset that moves the trace by four divisions. It does
+so for both channels, whichever are on when it is started, and turns
+off again a channel that was off. If an input has noise or a signal,
+it stops, and both channels keep what they had before. The relays click
+while it runs. What it
+finds is saved and is used again after the scope was turned off. The
+self-calibration of the stock firmware, in the FPGA's user flash, is not
+used: after installing this firmware, and after `CAL:ZERO:CLE`, the
+scope has typical values until `CAL:ZERO` is run.
 
 The settings are saved when the scope is turned off with the power key,
 and restored when it is turned on. They are not saved when the supply is

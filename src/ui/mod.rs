@@ -62,10 +62,12 @@ pub enum Event {
         charging: bool,
     },
     /// The version the FPGA gave at start, `None` if it did not answer,
-    /// and the serial number from its UFM, `None` if there is none.
+    /// the serial number from its UFM, `None` if there is none, and
+    /// whether a zero calibration was saved.
     Fpga {
         version: Option<[u8; 8]>,
         serial: Option<Serial>,
+        calibrated: bool,
     },
     /// The status of the FPGA, `None` if it did not answer, and how the
     /// reads went so far.
@@ -80,8 +82,8 @@ pub enum Event {
     Settings(fpga::Settings),
     /// What the scope is doing changed.
     State(fpga::State),
-    /// The zero calibration is over; whether it found 0 V at the inputs.
-    Calibrated(bool),
+    /// The zero calibration is over, and how it went.
+    Calibrated(fpga::Zeroed),
     /// The auto set is over; whether it found a signal.
     AutoSet(bool),
     /// The battery is empty and the device is turned off in
@@ -1174,8 +1176,9 @@ struct Info {
     serial: Option<Serial>,
     /// Whether the FPGA answered the last time, and how its reads went.
     link: Option<(bool, fpga::Counters)>,
-    /// How the last zero calibration went.
-    zero: Option<bool>,
+    /// How the last zero calibration went, and whether it ran on
+    /// external power.
+    zero: Option<(fpga::Zeroed, bool)>,
 }
 
 /// The share of the transfers to the FPGA that were not answered, in
@@ -1204,15 +1207,16 @@ fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; m
     // of the ADC leaves codes out" in `docs/quirks.md`.
     values[menu::RATE_LIMIT] = Label::of(format_args!("{}", settings.rate_limit.name()));
     values[menu::INTERLEAVE] = Label::of(format_args!("{}", on_off(settings.interleave)));
-    values[menu::ZERO] = Label::of(format_args!(
-        "{}",
-        match (view.state, info.zero) {
-            (fpga::State::Calibrating, _) => "Running",
-            (_, Some(true)) => "Done",
-            (_, Some(false)) => "Failed: inputs open?",
-            (_, None) => "Short inputs, Enter",
-        }
-    ));
+    // `Done on USB power` if the zero calibration ran on it.
+    values[menu::ZERO] = match (view.state, info.zero) {
+        (fpga::State::Calibrating, _) => Label::of(format_args!("Running")),
+        (_, Some((fpga::Zeroed::Done, external))) => Label::of(format_args!(
+            "Done{}",
+            if external { " on USB power" } else { "" },
+        )),
+        (_, Some(_)) => Label::of(format_args!("Failed")),
+        (_, None) => Label::of(format_args!("Probes off, Enter")),
+    };
     values[menu::FIRMWARE] = Label::of(format_args!("{}", crate::VERSION));
     values[menu::PROCESSOR] = Label::of(format_args!(
         "{}",
@@ -1375,13 +1379,19 @@ const SEARCHING: scope::Message = ["Searching for a signal...", ""];
 const NO_SIGNAL: scope::Message = ["No signal was found.", "Check the probe and the input."];
 const CALIBRATING: scope::Message = [
     "The zero calibration is running.",
-    "Keep the inputs shorted to ground.",
+    "Leave the inputs as they are.",
 ];
 const CALIBRATED: scope::Message = ["The zero calibration is done.", ""];
 const NOT_CALIBRATED: scope::Message = [
     "The zero calibration failed.",
-    "Short the inputs to ground first.",
+    "Disconnect the probes and run it again.",
 ];
+const UNCALIBRATED: scope::Message = [
+    "The scope is not calibrated.",
+    "Run Zero calibration in the settings.",
+];
+/// How long `UNCALIBRATED` stays at start.
+const UNCALIBRATED_TIME: Duration = Duration::from_secs(8);
 const BATTERY_EMPTY: scope::Message = ["The battery is empty.", "Connect the charger."];
 const REMOTE_CONTROL: scope::Message = ["Remote control is active.", "The keys are locked."];
 
@@ -1910,9 +1920,12 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 CURSORS.lock(|c| c.set(view.cursors));
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
-            Event::Calibrated(ok) => {
-                info.zero = Some(ok);
-                let text = if ok { CALIBRATED } else { NOT_CALIBRATED };
+            Event::Calibrated(zeroed) => {
+                info.zero = Some((zeroed, crate::usb::external_power()));
+                let text = match zeroed {
+                    fpga::Zeroed::Done => CALIBRATED,
+                    fpga::Zeroed::Failed => NOT_CALIBRATED,
+                };
                 message = Some((text, Some(time::now() + MESSAGE_TIME)));
             }
             Event::AutoSet(ok) => {
@@ -1963,9 +1976,16 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 view.battery = Some((mv, external, charging));
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
-            Event::Fpga { version, serial } => {
+            Event::Fpga {
+                version,
+                serial,
+                calibrated,
+            } => {
                 info.fpga = Some(version);
                 info.serial = serial;
+                if !calibrated && message.is_none() {
+                    message = Some((UNCALIBRATED, Some(time::now() + UNCALIBRATED_TIME)));
+                }
                 view.answered = version.is_some();
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
