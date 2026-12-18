@@ -1,7 +1,9 @@
 # Builds the firmware and keeps the image as an artifact of the run:
 # the .dfu file for dfu-util, the flasher or ST's DfuSe Demo, the plain
-# image, and the ELF with its debug information. Builds the flasher and
-# the virtual device too, for Linux, Windows and macOS, and tests them.
+# image, and the ELF with its debug information; and the same again with
+# the text in DejaVu Sans (the feature `dejavu`), a second artifact.
+# Builds the flasher and the virtual device too, for Linux, Windows and
+# macOS, and tests them.
 name: Build
 
 on:
@@ -95,6 +97,40 @@ jobs:
         with:
           name: hantek2xx2-fw-${{ steps.files.outputs.tag }}
           path: out/
+          if-no-files-found: error
+
+      # The same with the text in DejaVu Sans, after the files above were
+      # copied: the build writes over them.
+      - name: Build and pack with DejaVu Sans
+        run: tools/build-dfu.sh --locked --features dejavu
+
+      - name: Sizes with DejaVu Sans
+        run: |
+          result=0
+          tools/size.sh > "$RUNNER_TEMP/sizes-dejavu.md" || result=$?
+          {
+            echo
+            echo "With DejaVu Sans (the feature \`dejavu\`):"
+            echo
+            cat "$RUNNER_TEMP/sizes-dejavu.md"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$result"
+
+      - name: Collect the files with DejaVu Sans
+        run: |
+          name=hantek2xx2-fw
+          out="$name-dejavu-${{ steps.files.outputs.tag }}"
+          mkdir out-dejavu
+          cp "target/$name.dfu" "out-dejavu/$out.dfu"
+          cp "target/thumbv7m-none-eabi/release/$name.bin" "out-dejavu/$out.bin"
+          cp "target/thumbv7m-none-eabi/release/$name" "out-dejavu/$out.elf"
+          (cd out-dejavu && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          ls -l out-dejavu
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hantek2xx2-fw-dejavu-${{ steps.files.outputs.tag }}
+          path: out-dejavu/
           if-no-files-found: error
 
   # The virtual device: the firmware as a program, with a model of the
