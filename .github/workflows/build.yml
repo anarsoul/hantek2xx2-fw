@@ -198,7 +198,9 @@ jobs:
         run: cargo test --locked --workspace
 
   # The programs for the computer, to download: the flasher and the
-  # virtual device, an artifact each.
+  # virtual device, an artifact each for each system. The runner of macOS
+  # is of ARM64 and builds for Intel too (`cross_name`, `cross_target`),
+  # with artifacts of their own.
   programs:
     name: programs (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -210,29 +212,23 @@ jobs:
           - name: x86_64-linux
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            native: true
           # A runner of ARM64, of the same Ubuntu: nothing cross-compiled.
           - name: aarch64-linux
             os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
-            native: true
           - name: x86_64-windows
             os: windows-latest
             target: x86_64-pc-windows-msvc
-            native: true
           - name: aarch64-macos
             os: macos-latest
             target: aarch64-apple-darwin
-            native: true
-          # Cross-compiled on the ARM runner, and not run there.
-          - name: x86_64-macos
-            os: macos-latest
-            target: x86_64-apple-darwin
-            native: false
+            cross_name: x86_64-macos
+            cross_target: x86_64-apple-darwin
     env:
       # 13 MB in place of 100.
       CARGO_PROFILE_SIM_DEBUG: "0"
       CARGO_PROFILE_SIM_STRIP: "true"
+      TARGETS: ${{ matrix.target }} ${{ matrix.cross_target }}
     defaults:
       run:
         shell: bash
@@ -250,7 +246,7 @@ jobs:
             (
               cd "$folder"
               rustup show active-toolchain || rustup toolchain install
-              rustup target add ${{ matrix.target }}
+              rustup target add $TARGETS
             )
           done
 
@@ -259,33 +255,42 @@ jobs:
           workspaces: |
             .
             flasher
-          key: ${{ matrix.target }}
+          key: ${{ matrix.name }}
 
       - name: Build the flasher
         working-directory: flasher
-        run: cargo build --release --locked --workspace --target ${{ matrix.target }}
+        run: |
+          for target in $TARGETS; do
+            cargo build --release --locked --workspace --target "$target"
+          done
 
       - name: Build the virtual device
-        run: cargo build --profile sim --locked --target ${{ matrix.target }}
-
-      # With the profile of the build, so that the crates are built once.
-      # The job `sim` runs them with the checks of a debug build.
-      - name: Test the virtual device
-        if: matrix.native
-        run: cargo test --profile sim --locked --target ${{ matrix.target }}
+        run: |
+          for target in $TARGETS; do
+            cargo build --profile sim --locked --target "$target"
+          done
 
       - uses: actions/setup-python@v6
-        if: matrix.native
         with:
           python-version: "3.13"
 
-      - name: SCPI commands to the virtual device
-        if: matrix.native
+      # With the profile of the build, so that the crates are built once.
+      # The job `sim` runs them with the checks of a debug build. The
+      # programs for Intel run on the ARM64 runner of macOS through
+      # Rosetta 2, when it has it.
+      - name: Test the virtual device
         run: |
           python -m pip install pyserial
-          program="target/${{ matrix.target }}/sim/hantek2xx2-fw"
-          if [ "$RUNNER_OS" = Windows ]; then program="$program.exe"; fi
-          python tools/test-sim.py "$program"
+          for target in $TARGETS; do
+            if [ "$target" = x86_64-apple-darwin ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+              echo "::notice::No Rosetta 2 on the runner: $target is not tested"
+              continue
+            fi
+            cargo test --profile sim --locked --target "$target"
+            program="target/$target/sim/hantek2xx2-fw"
+            if [ "$RUNNER_OS" = Windows ]; then program="$program.exe"; fi
+            python tools/test-sim.py "$program"
+          done
 
       # Linux: a tarball, which keeps the executable bit an artifact does
       # not, for the flasher with the udev rule. Windows: the .exe as they
@@ -294,16 +299,11 @@ jobs:
       # program opened from Finder opens in Terminal), signed ad hoc as a
       # whole, as Apple silicon refuses a bundle whose seal does not
       # match; with the program for the command line beside it, in a zip,
-      # which keeps both.
+      # which keeps both. Each target in out/NAME/flash and out/NAME/sim.
       - name: Collect the files
         id: files
         run: |
           tag=$(git describe --tags --always --abbrev=7)
-          flash="hantek-flash-$tag-${{ matrix.name }}"
-          sim="hantek2xx2-sim-$tag-${{ matrix.name }}"
-          flash_from="flasher/target/${{ matrix.target }}/release"
-          sim_from="target/${{ matrix.target }}/sim/hantek2xx2-fw"
-          mkdir -p out/flash out/sim "bundle/$flash" "bundle/$sim"
 
           # NAME.app in FOLDER, of PROGRAM, with the Info.plist PLIST and
           # the version of the Cargo.toml MANIFEST.
@@ -319,36 +319,65 @@ jobs:
             codesign --verify --strict --verbose=2 "$app"
           }
 
-          if [ "$RUNNER_OS" = Windows ]; then
-            cp "$flash_from/hantek-flash.exe" "$flash_from/hantek-flash-gui.exe" out/flash/
-            cp "$sim_from.exe" out/sim/hantek2xx2-sim.exe
-          else
-            cp "$flash_from/hantek-flash" "bundle/$flash/"
-            cp "$sim_from" "bundle/$sim/hantek2xx2-sim"
-            if [ "$RUNNER_OS" = macOS ]; then
-              application "bundle/$flash" "Hantek Flasher" "$flash_from/hantek-flash-gui" \
-                flasher/gui/macos/Info.plist flasher/Cargo.toml
-              application "bundle/$sim" "Hantek Virtual Scope" "bundle/$sim/hantek2xx2-sim" \
-                src/sim/macos/Info.plist Cargo.toml
-              (cd bundle && ditto -c -k --keepParent "$flash" "../out/flash/$flash.zip")
-              (cd bundle && ditto -c -k --keepParent "$sim" "../out/sim/$sim.zip")
+          # The files of TARGET in out/NAME.
+          collect() {
+            local name="$1" target="$2"
+            local flash="hantek-flash-$tag-$name" sim="hantek2xx2-sim-$tag-$name"
+            local flash_from="flasher/target/$target/release"
+            local sim_from="target/$target/sim/hantek2xx2-fw"
+            local out="$PWD/out/$name" bundle="bundle/$name"
+            mkdir -p "$out/flash" "$out/sim" "$bundle/$flash" "$bundle/$sim"
+
+            if [ "$RUNNER_OS" = Windows ]; then
+              cp "$flash_from/hantek-flash.exe" "$flash_from/hantek-flash-gui.exe" "$out/flash/"
+              cp "$sim_from.exe" "$out/sim/hantek2xx2-sim.exe"
             else
-              cp "$flash_from/hantek-flash-gui" flasher/60-hantek2xx2-dfu.rules "bundle/$flash/"
-              tar czf "out/flash/$flash.tar.gz" -C bundle "$flash"
-              tar czf "out/sim/$sim.tar.gz" -C bundle "$sim"
+              cp "$flash_from/hantek-flash" "$bundle/$flash/"
+              cp "$sim_from" "$bundle/$sim/hantek2xx2-sim"
+              if [ "$RUNNER_OS" = macOS ]; then
+                application "$bundle/$flash" "Hantek Flasher" "$flash_from/hantek-flash-gui" \
+                  flasher/gui/macos/Info.plist flasher/Cargo.toml
+                application "$bundle/$sim" "Hantek Virtual Scope" "$bundle/$sim/hantek2xx2-sim" \
+                  src/sim/macos/Info.plist Cargo.toml
+                (cd "$bundle" && ditto -c -k --keepParent "$flash" "$out/flash/$flash.zip")
+                (cd "$bundle" && ditto -c -k --keepParent "$sim" "$out/sim/$sim.zip")
+              else
+                cp "$flash_from/hantek-flash-gui" flasher/60-hantek2xx2-dfu.rules "$bundle/$flash/"
+                tar czf "$out/flash/$flash.tar.gz" -C "$bundle" "$flash"
+                tar czf "$out/sim/$sim.tar.gz" -C "$bundle" "$sim"
+              fi
             fi
+          }
+
+          collect "${{ matrix.name }}" "${{ matrix.target }}"
+          if [ -n "${{ matrix.cross_target }}" ]; then
+            collect "${{ matrix.cross_name }}" "${{ matrix.cross_target }}"
           fi
-          ls -l out/*
+          ls -lR out
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
           name: hantek-flash-${{ steps.files.outputs.tag }}-${{ matrix.name }}
-          path: out/flash/
+          path: out/${{ matrix.name }}/flash/
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
         with:
           name: hantek2xx2-sim-${{ steps.files.outputs.tag }}-${{ matrix.name }}
-          path: out/sim/
+          path: out/${{ matrix.name }}/sim/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.cross_target
+        with:
+          name: hantek-flash-${{ steps.files.outputs.tag }}-${{ matrix.cross_name }}
+          path: out/${{ matrix.cross_name }}/flash/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.cross_target
+        with:
+          name: hantek2xx2-sim-${{ steps.files.outputs.tag }}-${{ matrix.cross_name }}
+          path: out/${{ matrix.cross_name }}/sim/
           if-no-files-found: error
