@@ -2049,10 +2049,15 @@ impl Fpga {
     /// anything, so that one probe is enough. What it adds is kept in RAM
     /// until the device is turned off; the calibration in the UFM is not
     /// touched. False if a capture did not come or an input was not at
-    /// 0 V; what was found for the others is kept.
+    /// 0 V. A channel whose input was not at 0 V at some V/div keeps what
+    /// it had before at every V/div: where its signal was small enough
+    /// to pass for 0 V, what was found is the signal's mean. What was
+    /// found for the other channel is kept.
     async fn calibrate_zero(&mut self, samples: &mut Memory) -> bool {
         let keep = self.settings;
         let chosen = keep.channels.map(|c| c.on);
+        let before = self.zero_trim;
+        let mut failed = [false; 2];
         let mut all = true;
         println!(
             "scope: zero calibration of CH1 {} CH2 {}",
@@ -2094,6 +2099,7 @@ impl Fpga {
                     .await;
                     let Some(capture) = self.single(samples).await else {
                         all = false;
+                        failed = chosen;
                         break;
                     };
                     for ch in (0..2).filter(|&ch| chosen[ch]) {
@@ -2103,6 +2109,7 @@ impl Fpga {
                         left[ch] = Some(levels.mean);
                         if levels.mean.abs() > ZERO_FAR {
                             all = false;
+                            failed[ch] = true;
                         } else if pass + 1 < ZERO_PASSES {
                             let (_, up, down) = self.bias(ch);
                             let span = if levels.mean < 0 { up } else { down };
@@ -2145,6 +2152,12 @@ impl Fpga {
                     }
                     None => all = false,
                 }
+            }
+        }
+        for ch in (0..2).filter(|&ch| failed[ch]) {
+            println!("scope: zero of CH{} kept as it was", ch + 1);
+            for (now, was) in self.zero_trim.iter_mut().zip(before) {
+                now[ch] = was[ch];
             }
         }
         self.settings = keep;

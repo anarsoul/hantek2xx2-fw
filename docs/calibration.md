@@ -148,8 +148,15 @@ The open firmware has a zero calibration of its own for it
 for each of these 30 settings, what brings the mean to 128, and keeps
 that in RAM. The record of the UFM is not written. It does so for the
 channels that are on when it is started: one that is off is turned on
-for the settings with both, and nothing is found for it. Seen on a
-device with channel 2 on alone: 11 s, channel 2 within 0.1 counts
+for the settings with both, and nothing is found for it. A channel
+whose mean is more than 15 counts from 128 at some setting
+(`ZERO_FAR`) keeps what it had before at all of them: a signal small
+enough at the coarse V/div to pass for 0 V would be taken for the zero
+there. Seen on a 2C72 before that was so, with the test signal through
+a 10X probe on channel 1 (0 V to 0.2 V at the input): it failed, and
+the low level of the signal was 0.48 division below the zero mark at
+200 mV/div afterwards, 0.20 at 500 mV/div and 0.08 at 1 V/div. Seen on
+a device with channel 2 on alone: 11 s, channel 2 within 0.1 counts
 afterwards and channel 1 as it was, within 0.5.
 
 Seen on that device, with the same on the inputs (both times are of

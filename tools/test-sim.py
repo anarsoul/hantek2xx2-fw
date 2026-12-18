@@ -305,6 +305,28 @@ def auto_set(program):
             d.no_errors(what)
 
 
+def zero_failed(program):
+    """A zero calibration with a signal at the input fails, and leaves the
+    zero of the channel as it was, also at the V/div where the signal is
+    small enough to pass for 0 V: seen on a device, which kept its mean
+    there."""
+    with Device(program, "--ch1", "square,1000,0.2,0.1") as d:
+        scales = ("0.2", "0.5", "1")
+        means = {}
+        d.settle("*RST")
+        for scale in scales:
+            d.settle("CHAN1:SCAL " + scale)
+            means[scale] = float(d.measure("VAVG"))
+        d.scope.write("CAL:ZERO")
+        check("zero calibration with a signal", d.scope.errors(),
+              ['-340,"Calibration failed"'])
+        for scale in scales:
+            d.settle("CHAN1:SCAL " + scale)
+            check("mean at %s V/div after it" % scale, d.measure("VAVG"),
+                  means[scale], float(scale) / 25)
+        d.no_errors("the zero calibration")
+
+
 def spectrum(program):
     """The peak of the Hann window between two bins, at 20.3 bins: from
     the amplitudes of three bins, where a parabola through their levels
@@ -614,6 +636,7 @@ def main():
     sample_rates(program)
     generator(program)
     auto_set(program)
+    zero_failed(program)
     spectrum(program)
     arbitrary(program)
     generator_snap(program)

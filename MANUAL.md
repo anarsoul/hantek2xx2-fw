@@ -326,7 +326,8 @@ Short their inputs to ground (connect the probe tip to its ground clip),
 select `Zero calibration` and press `Enter`. Keep the inputs shorted until
 the scope shows `The zero calibration is done.` If it shows
 `The zero calibration failed.`, check that the inputs are shorted and try
-again. The scope saves the zero calibration at once. The factory
+again. A channel whose input was not at 0 V keeps its zero calibration
+from before. The scope saves the zero calibration at once. The factory
 calibration is read from the scope and never changed.
 
 ## Multimeter
