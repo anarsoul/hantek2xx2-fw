@@ -30,10 +30,18 @@ Seen on a device, a 2C72 with the test signal on CH1 and nothing on CH2:
 - Every command of "Common commands" but `CAL:ZERO` and `CAL:ZERO:CLE`,
   and every command of "Acquisition", "Channels", "Time base", "Trigger",
   "Waveform data" and "Test signal" but those named below, each value set and read back; the
-  errors of the table below but `-101`, `-340` and `100`.
+  errors of the table below but `-101`.
 - A capture of the test signal at every time base from 5 ns/div to
   50 ms/div: its period was within 0.03 % of what was set, and the trigger
-  at 0 s.
+  at 0 s. At 200 ms/div in the normal sweep, with `TIM:OFFS` from nine
+  divisions left to nine right, the edge was at 0 s in every capture
+  after a move; at 2 s/div and 5 s/div too (50 S/s and 20 S/s). The
+  test signal of 1 Hz has a period of 1.0106 s there and at 200 ms/div,
+  that of 10 Hz 0.1005 s.
+- `SYST:KEY Enter` after `Time` puts the trigger back in the middle, and
+  after `Trig` the level half way up the signal: 0.98 V for the test
+  signal of 0 V to 2 V. `TIM:OFFS` while stopped draws the held capture
+  with the trigger mark in its new place.
 - `SYST:KEY`, with and without a time, and `DISP:DATA?` on a panel that is
   an ST7789V.
 - "Frames", `SYST:REM`, `TFOR`, `CHAN<n>:BWL`, `SYST:DMM:READ?`,
@@ -42,6 +50,20 @@ Seen on a device, a 2C72 with the test signal on CH1 and nothing on CH2:
   capture, and the measurements are those of the test signal at 1 kHz to
   1 MHz and duty cycles of 25 %, 50 % and 80 %.
 - `ACQ:SRAT:LIM` and `WAV:RAW?` with a PDM stream of 4 Mbit/s.
+- `ACQ:SRAT?` and `ACQ:SRAT:MAX?` with nine digits: the four limits, the
+  replies of before sent back, and the rates at 100 ns/div, 1 us/div and
+  500 s/div, all as in `sample_rates` of `tools/test-sim.py`.
+- `SYST:REM` with `AUT` and `CAL:ZERO`: `Remote control is active.` is
+  back when their own message is gone. `SYST:REM OFF` while stopped draws
+  the capture that was held in the remote mode, in Y-T, in the scan at
+  100 ms/div, in roll mode and with the spectrum.
+- `WAV:SNAP` and `WAV:SPEC?` in the remote mode: after each change of the
+  test signal the spectrum had the new frequency, at 1 ms/div (70 ms to
+  90 ms a reply) and in the scan at 100 ms/div (1.5 s). A change of the
+  test signal from the settings list starts the trace anew in roll mode
+  and a new scan at 100 ms/div.
+- `CAL:ZERO` with the test signal on CH1 gives `-340`, and `AUT` with
+  coupling GND gives `100`.
 - `TRIG:POS`, `WAV:POIN` with its three modes, `WAV:ENV?` and `WAV:SNAP`
   with the test signal, with one channel on and with both: the points are
   those that a computer makes of the whole capture by the rules below.

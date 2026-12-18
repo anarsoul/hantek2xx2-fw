@@ -9,19 +9,14 @@ put what of it was not tried under "Not tried on a device".
 ## Not tried on a device
 
 `time::now`, `time::after`, and `Label::of` and `Scpi::answer` not
-inlined (2026-12-17): 9.8 KB less of the image. Seen on the virtual
-device only. To see on a device: the redraws a second of Y-T and of the
-spectrum as before, and the stack of `tools/stack.py`.
-
-The message of the remote mode after `AUT` and `CAL:ZERO` (2026-12-17):
-it is back when their own message is gone. Seen on the virtual device
-only.
-
-The held capture drawn when the remote mode ends while the scope is
-stopped (2026-12-17), in place of the traces of before the remote mode,
-before the next command after `SYST:REM OFF`, and with its measurements.
-Seen on the virtual device only, with the trace; not tried with the
-spectrum, the scan of the slow time bases or the roll.
+inlined (2026-12-17): 9.8 KB less of the image. Seen on a 2C72
+(2026-12-18): a redraw of all strips takes 14.2 to 14.3 ms, 22 a second,
+in Y-T at 1 ms/div and 10 us/div and with the spectrum; `WAV:FRAM?` in
+the remote mode gives 48.8 frames a second at 10 us/div and 22.4 at
+1 ms/div, as before. Not seen: the stack of `tools/stack.py` after a
+power on. Its run of 2026-12-18 started on the screen of the multimeter,
+where the steps of the scope were not drawn, so it does not count:
+6484 bytes, of which the generator and the frames went deepest.
 
 The split of the drivers from what uses them (2026-12-17: `link`,
 `leds`, `flash`, `adc`, `matrix`, `cs7721`, `port`) was run on a 2C72
@@ -101,22 +96,6 @@ the virtual device: the scope, the settings, the generator and the
 multimeter. Not seen on a device: how the two colours between look on
 the panel, and whether a redraw of all strips still takes 14 ms.
 
-The fonts of embedded-graphics cut to their ink (2026-12-17): the small
-text in the font of 6 by 12 and the large text of the generator and the
-multimeter in that of 10 by 20, each character without the columns that
-have no ink on either side and with one of space after it, the digits all
-as wide, one bit a pixel (`tools/mono-font.py`); DejaVu Sans only with
-the feature `dejavu`. The image is 4.4 KB smaller. Seen on the virtual
-device: the scope, the settings, the multimeter with V, kΩ and nF, the
-generator, the cursors' readout with Δ, the spectrum and the box of the
-measurements. Not seen on a device. The screenshots of the README are
-still those of DejaVu Sans: take them again on a device.
-
-The box of the cursors' readout always 93 pixels wide (2026-12-17): as
-wide as its longest line, it cut the "1 kHz" of the logarithmic spectrum
-in two when a cursor was moved while stopped. Seen on the virtual device
-only, not on a device.
-
 Arbitrary waves (2026-12-17, `src/arbitrary.rs`): seen on a 2D42 with
 the output to CH1: every command and its errors; uploads of 2, 256 and
 1024 points, also while the wave plays; a byte 0x0a in a block; a form
@@ -154,8 +133,6 @@ tried:
 - Windows with WinUSB put on by Zadig, and macOS; the builds of
   Windows and macOS in CI, and `Hantek Flasher.app`.
 - The window on Windows with Direct3D 12, and the software adapter.
-- `tools/flash.sh` with the flasher, `cargo run --release`: run with
-  `check` in place of `flash` only.
 
 The commands for zoyi_gui (`*ESE`, `SYST:CAP?`, `SYST:DMM:RES?`,
 `SYST:DMM:STAT?`) were run on a 2C72 with nothing at the inputs of the
@@ -201,24 +178,13 @@ model, and an FPGA that does not answer, where USB is to come up after
 The limit of 76.9 MS/s (`RateLimit::Grade40`, the third value of `Max
 sample rate`, `ACQ:SRAT:MAX`), for the -40 grade of the AD9288, was run
 on a 2D42, see "At 125 MS/s a half of the ADC leaves codes out" in
-`docs/quirks.md`. Not tried: the setting being there again after the
+`docs/quirks.md`; on a 2C72 (2026-12-18) it was there again after the
 device was off.
 
 The limit of 142.9 MS/s (`RateLimit::Grade80`, `ACQ:SRAT:MAX`), for the
 -80 grade, was run on a 2C72, see "At 125 MS/s a half of the ADC leaves
 codes out" in `docs/quirks.md`, and was there again after the device
 was turned off and on.
-
-`ACQ:SRAT?` and `ACQ:SRAT:MAX?` with nine significant digits, rounded
-(`Sci9` in `src/scpi.rs`: `7.14285714e+07` in place of `7.142857e+07`),
-and the other replies rounded to seven in place of cut off, were run
-on the virtual device only: the four limits, their replies sent back,
-the replies of before (`1.428571e+08`, `7.692307e+07`) sent back,
-`142.857e6`, which is a millionth below the limit, and the rates at
-100 ns/div, 1 us/div and 500 s/div, all in `tools/test-sim.py`
-(`sample_rates`). The reply stays with
-an exponent and is not a plain decimal (`71428571.43`): it is shorter,
-and a program reads either.
 
 The limit of the sample rate (`Max sample rate` in the settings list,
 `ACQ:SRAT:LIM`) was run with a PDM stream of 4 Mbit/s on CH1, see "At
@@ -242,9 +208,9 @@ which is drawn from its number and not from the segments of the frame.
 
 The screen of the multimeter (`src/ui/meter.rs`; the `DMM` and `Scope`
 keys) was seen in every function, with the settings list over it and
-after that was closed. Not seen: the Ω and the µ a row lower, which
-they were moved after the Ω was seen a row above the letters beside
-it. Put off: the strip chart of the last
+after that was closed. The Ω a row lower, where it was moved after it
+was seen a row above the letters beside it, was seen in "kΩ" on a 2C72
+(2026-12-18), on the line of the k. Not seen: the µ there. Put off: the strip chart of the last
 readings of `design/ui.md`; a manual range.
 
 The window in which a function of the multimeter is chosen
@@ -267,8 +233,9 @@ and the LED of the key red, green without it; the relative mode (`F3`,
 (`F4`, `SYST:DMM:STAT?`) were run, over SCPI and with `SYST:KEY`. Seen
 then: the digits stayed as they were when the relative mode came on
 with the same frame; the screen is told of every change of the reading
-since, which was not run. Not tried: the multimeter and its function
-being there again after the device was off; `F3` right after a
+since, which was not run. The multimeter with resistance was there
+again after the device was off (2026-12-18, a 2C72). Not tried: `F3`
+right after a
 function was set does nothing while there is no reading, which is not
 told on the screen.
 
@@ -307,19 +274,16 @@ two square waves, which is a rectangle with its diagonals, at
 200 us/div and at 100 ms/div, and the mode was there again after the
 device was off. Not tried: a figure of two sine waves.
 
-The text of a message in the middle of the traces is drawn as that of
-the measurements is since the redraw was made faster: the characters
-that are in the strip, without their background. The measurements were
-seen so; a message was not.
-
 The persistence (`Persistence` in the settings list, `DISP:PERS`) was
 run with a PDM stream on CH1 at 200 ns/div and at 10 us/div: the
 earlier traces are there, dimmer, under the trace; a redraw of all
 strips takes 14.2 ms to 14.4 ms with it, as without; 9.5 KB of the
-stack were never used. Not tried: that it is there again after the
-device was off, the row of the settings list changed with the keys,
-channel 2 as the channel the keys act on, and the slow time bases from
-100 ms/div on, where a trace is shown as it comes.
+stack were never used. Seen on a 2C72 (2026-12-18): the row of the
+settings list changed with `Right`, `Left` and `Enter`, and infinite
+persistence at 100 ms/div, where a trace is shown as it comes: the
+earlier traces of 10 Hz stayed, dimmer, under the trace of 1 Hz while it
+was drawn; persistence of 5 s was there again after the device was off.
+Not tried: channel 2 as the channel the keys act on.
 Seen on a device with CH1 on alone: the earlier traces are there with
 the keys on CH1 and with the keys on CH2, which is off.
 
@@ -359,15 +323,19 @@ GND it changed nothing and gave `100`. Seen to do badly:
   settled and ended with `100`. It looks like the input not settled
   after the change of V/div; not looked into.
 
-Not tried: a small signal, AC coupling with a signal that is found, a
-signal on CH2 or on both channels.
+With AC coupling, the test signal through a 10X probe was found at
+1 kHz (500 mV/div, 500 us/div) and at 100 kHz (500 mV/div, 5 us/div),
+twice each, with the level at 0 V (2026-12-18, a 2C72). Not tried: a
+small signal, a signal on CH2 or on both channels.
 
 The messages in a box over the traces. Seen on a device: `Searching
 for a signal...`, `No signal was found.` and that it is gone after
 3 s, `The zero calibration is done.`. Not tried:
 
-- A key that takes a message away, and the messages of a zero
-  calibration that runs or failed.
+- The message of a zero calibration that runs. A key takes a message
+  away (`No signal was found.`, `Time`, which also did its own job),
+  and `The zero calibration failed.` comes with `Short the inputs to
+  ground first.`: seen on a 2C72 (2026-12-18).
 - `The battery is empty.` for 3 s before the device turns off, with
   the settings list open too, which it closes. It needs a battery
   that is empty.
@@ -405,21 +373,14 @@ Time base and trigger:
   capture whose end is not `bak` after its trigger is dropped and `pre`
   and `bak` are written again. Move the trigger left and right a few
   times at 200 ms/div; the console says `written again` when it acts,
-  and the capture after that has to have its edge at the mark.
+  and the capture after that has to have its edge at the mark. On a
+  2C72 (2026-12-18) 16 moves in the normal sweep at 200 ms/div, the test
+  signal at 1 Hz, gave no `written again`: it did not act.
 - The second start, 20 ms after one that came after other writes: that
   it is heard is a guess.
-- The normal sweep at 200 ms/div and slower with the trigger moved: the
-  edge at the mark in every capture. Only the auto sweep was run there,
-  which goes on without a trigger when the signal is slower than about
-  2 Hz.
-- `Enter` after `Time` (the trigger back in the middle) and after `Trig`
-  (the level half way up the signal).
-- The trigger nine divisions from the middle, and a move of it while
-  the scope is stopped.
 - The trigger on a signal on CH2; it was run with nothing connected
   there.
 - Both channels in the scan and in the roll.
-- Time bases slower than 1 s/div.
 - How the two halves of the ADC differ on CH2 with the interleaved
   sampling, and its correction from the calibration and from the zero
   calibration (`CAL:ZERO:INT?`), which was run with CH1 alone.
@@ -428,11 +389,19 @@ Time base and trigger:
 The zero calibration (`Zero calibration` in the settings list,
 `CAL:ZERO`):
 
-- That it fails with a signal on an input, and what the settings list
-  says then.
-- Started with `Enter` in the settings list; it was started with
-  `CAL:ZERO`.
-- Started while the scope is stopped.
+- Both channels at once since the change of 2026-12-18 below.
+
+Seen on a 2C72 (2026-12-18) with CH1 alone: with the test signal at
+the input it fails, `-340`, with `The zero calibration failed.` and
+`Short the inputs to ground first.` over the traces and `Failed: inputs
+open?` in the settings list. It kept the corrections that it found at
+the V/div where the signal was small enough to pass for 0 V, and saved
+them, see `Fpga::calibrate_zero` in `docs/calibration.md`; since then
+the channel keeps its corrections of before, and a run with the signal
+left the zero as it was at every V/div, 0.00 division from 100 mV/div
+to 10 V/div. Started with `Enter` in the settings list while stopped,
+the probe shorted: the row said `Running`, then `Done`, and the scope
+stayed stopped.
 
 The settings and the zero calibration in the flash (`src/storage.rs`):
 
@@ -459,9 +428,10 @@ it after power-on. The save at power off cannot be seen with
 
 The screen (`src/ui/`):
 
-- The measurements with both channels on, of CH2, at other time bases
-  than 1 ms/div, and of a signal that is not the test signal. The three
-  sets were seen of CH1 alone with the test signal at 1 kHz.
+- The measurements with both channels on, of CH2, and of a signal that
+  is not the test signal. The three sets were seen of CH1 alone with the
+  test signal at 1 kHz; the values of `MEAS:ITEM?` at 10 us/div,
+  200 us/div and 100 ms/div too.
 
 - The settings list: that `Backlight` changes the brightness and that
   `Sound` silences the keys. The values were read back, the panel and
@@ -497,8 +467,9 @@ of that file. Not tried:
 The measurements (`src/measure.rs`; the multi-function key,
 `WAV:MEAS?`, `MEAS:ITEM?`) were run with the test signal on CH1, 1 kHz
 to 1 MHz, duty cycles of 25 %, 50 % and 80 %, DC and AC coupling, with
-a position, with a part of the points, and with a signal that leaves
-the range; the five sets were seen on the screen. Not tried:
+a position, with a part of the points, with a signal that leaves
+the range, and with a 10X probe (all values ten times those at 1X); the
+five sets were seen on the screen. Not tried:
 
 - A signal that is not a square wave: the RMS and the rise time of a
   sine wave are in the tests on the computer only.
@@ -506,7 +477,6 @@ the range; the five sets were seen on the screen. Not tried:
   signal are faster than a sample at most time bases. At 5 us/div and
   faster it gave 280 ns to 350 ns, which nothing else confirmed.
 - A signal on CH2, and the measurements of both channels on the screen.
-- A probe other than 1X.
 
 The bandwidth limit (`F4` after `Channel`, `CHAN<n>:BWL`) was run on
 CH1 with the test signal at 10 MHz, which it made 8 % smaller, see
@@ -543,11 +513,10 @@ base, no `NAN`, no error; the rates of the table in "Frames" of
 Releasing the lease before the block was sent made that 14.8: the task
 then read captures while the block went out. Not tried:
 
-- The keys in the remote mode with a finger: that they do nothing while
-  a program has the port open, that the power key still turns the
-  device off, and that a key ends the mode when nobody has the port
-  open. `SYST:KEY` was seen to act, and the port being closed to end
-  the mode.
+- A key with a finger ending the remote mode when nobody has the port
+  open. Seen on a 2C72 (2026-12-18) with the port open in the remote mode
+  on the screen of the multimeter: `Menu` pressed twice did nothing, and
+  the power key turned the device off, which saved its settings.
 - Whether a key ever came between the reads of the two channels of a
   frame in the runs above, so that the next capture was read
   (`FRAME_TRIES`): nothing tells it from the host.
@@ -714,23 +683,6 @@ Not seen yet:
   screen (-21.38 dBV against -21.4 dBV), `averaged` 1, counting up to
   64, and `MAX`, `FLAT`, `-221` in Y-T, and 6 ms a reply; zoyi_gui
   shows it.
-- `WAV:SPEC?` in the remote mode (2026-12-16), seen on a 2C72 with
-  the test signal at 1 ms/div: before the fix the spectrum stayed as it
-  was at `SYST:REM ON` (zoyi_gui); after it, with `DISP:FFT:AVER OFF`,
-  6 replies of 6 differed, with and without `SYST:REM`, `averaged`
-  counted up to 16 with `16`, and `WAV:SNAP` then `WAV:SPEC?` took 47
-  to 53 ms. `WAV:FRAM?` of one channel in the remote mode, FFT against
-  Y-T: 22.2 against 22.8 frames a second at 1 ms/div, 38.6 against 50.0
-  at 10 us/div. The spectrum after `WAV:SNAP` was seen to be of a newer
-  capture on a 2D42 (2026-12-18), outside the remote mode: it had the new
-  frequency after each change of the generator. Not seen: the same in
-  the remote mode, and the scan and the roll in the remote mode.
-- A change of the generator while the scope runs starts a new
-  acquisition (`ask_generator`): seen on a 2D42 over SCPI in Y-T at
-  1 ms/div only. Not seen: the same in the roll and in the scan (100 ms/div
-  and slower), where the trace begins anew, and with the test signal of
-  a C model from the settings list, the one change of the generator
-  that the keys make while the scope runs.
 
 The fixes after the review of the spectrum, run on a 2C72 (2026-12-16,
 `9a8bbba`) with the test signal on CH1, over SCPI and with pictures of
@@ -760,8 +712,13 @@ the screen:
   bin 1 on both scales, and with 200 Hz at 500 us/div to column 0.
 - `SYST:STAC?` said 5912 after these runs, of 12276.
 
-Not tried: the roll with the spectrum, and another window during a scan
-before its samples are there, which is to leave the screen empty.
+Another window during a scan before its samples are there, on a 2C72
+(2026-12-18): after 1 s/div to 2 s/div and `DISP:FFT:WIND RECT`, the
+spectrum of the capture of before was drawn with the new window and
+Hz/div gray, as after another time base while stopped, not the empty
+screen that was expected; the new spectrum came when the samples were
+there. The roll and the spectrum are two values of `TIM:MODE`: there is
+no roll with the spectrum.
 
 ## Before the first release
 
@@ -850,6 +807,9 @@ first review had already found is left out. In the order to be done.
   place between two samples where the signal crossed the level
   (`WAV:TOFF?` was the idea) is not told for the same reason: a program
   finds it in the samples, as zoyi_gui does.
+- When a cursor is on the line of 1 kHz of the logarithmic spectrum, its
+  letter is drawn over the "1" of the label "1 kHz" (seen on a 2C72,
+  2026-12-18).
 - A capture that is read while the scope runs and is not good
   (`dropped`) leaves none to read. A `STOP` right after it has
   `WAV:FRAM?` answer `NAN` until the next run.
