@@ -125,7 +125,7 @@ made for the stock firmware.
 
 ## Screenshots
 
-Taken on a 2D42 with `tools/scpi.py --screen`, the generator's output connected to CH1.
+Taken with `tools/scpi.py --screen` on the virtual device (`cargo sim`).
 
 <table>
   <tr>
@@ -133,7 +133,7 @@ Taken on a 2D42 with `tools/scpi.py --screen`, the generator's output connected 
     <td width="50%"><img src="screenshots/settings.png" alt="The settings list" width="320"></td>
   </tr>
   <tr>
-    <td width="50%">The oscilloscope: a 1 MHz square wave from the generator on CH1, the 20 MHz bandwidth limit, persistence of 1 s, Vpp and frequency</td>
+    <td width="50%">The oscilloscope: a PDM stream of a recorded sound on CH1 (<code>--ch1 pdm</code>), persistence of 1 s, rise and fall time</td>
     <td width="50%">The settings list (<code>Menu</code>)</td>
   </tr>
   <tr>
