@@ -1550,8 +1550,8 @@ const _: () = assert!(DEPTH >= 2 * fft::BINS);
 impl Waveform {
     /// What the capture was taken with; `Settings::START` before the
     /// first one.
-    pub fn settings(&self) -> Settings {
-        self.settings.get().unwrap_or(Settings::START)
+    pub fn settings(&self) -> &Settings {
+        self.settings.as_ref().unwrap_or(&Settings::START)
     }
 
     /// After `Remote::Spectrum`, in place of the samples: the level of
@@ -3301,7 +3301,7 @@ fn to_trace(
         let screen = &mut *screen.borrow_mut();
         let number = screen
             .capture
-            .get()
+            .as_ref()
             .map_or(0, |(number, _)| number.wrapping_add(1));
         let mut capture = *capture;
         capture.settings.view = view;
@@ -3698,7 +3698,7 @@ fn to_spectrum(
         }
         let number = screen
             .capture
-            .get()
+            .as_ref()
             .map_or(0, |(number, _)| number.wrapping_add(1));
         screen.capture.set((number, capture));
     });

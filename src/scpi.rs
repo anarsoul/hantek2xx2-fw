@@ -1139,7 +1139,7 @@ impl Scpi {
         let reduction = points(&waveform)?;
         let channels = waveform.settings().channels.map(|c| c.on);
         let (settings, trigger, sequence) =
-            (waveform.settings(), waveform.trigger, waveform.sequence);
+            (*waveform.settings(), waveform.trigger, waveform.sequence);
         if !channels[channel] {
             return Err(Unread::Error(NO_DATA));
         }
@@ -1214,7 +1214,7 @@ impl Scpi {
     /// spectra averaged (`MAX` for max hold), then the amplitude of each
     /// bin in counts from 0 Hz on, as float32.
     async fn send_spectrum(&mut self, spectrum: &fpga::Waveform) {
-        let settings = &spectrum.settings();
+        let settings = spectrum.settings();
         let channel = usize::from(!settings.channels[0].on);
         let input = settings.channels[channel];
         // A frequency of `milli` thousandths of a bin, in nHz: the
@@ -1923,7 +1923,7 @@ impl Scpi {
                 } else {
                     self.reduction(waveform.points)?
                 };
-                let (settings, trigger) = (waveform.settings(), waveform.trigger);
+                let (settings, trigger) = (*waveform.settings(), waveform.trigger);
                 drop(waveform);
                 preamble(self.answer(), &settings, trigger, &points, channel);
             }
