@@ -598,42 +598,86 @@ fn number(text: &str, units: &[(&str, i32)], exponent: i32) -> Result<i64, i16> 
 }
 
 /// A number of 10^exponent as SCPI writes it, with seven digits at the
-/// most: "2.5e-03".
+/// most, rounded: "2.5e-03".
 struct Sci(i64, i32);
 
 impl fmt::Display for Sci {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut digits = [0u8; 20];
-        let mut count = 0;
-        let mut rest = self.0.unsigned_abs();
-        while rest != 0 {
-            digits[count] = b'0' + (rest % 10) as u8;
-            rest /= 10;
-            count += 1;
-        }
-        if count == 0 {
-            return f.write_str("0.0e+00");
-        }
-        // The first digit is the last of `digits`.
-        let exponent = self.1 + count as i32 - 1;
-        let mut last = count.saturating_sub(7);
-        while last + 1 < count && digits[last] == b'0' {
-            last += 1;
-        }
-        if self.0 < 0 {
-            f.write_char('-')?;
-        }
-        f.write_char(char::from(digits[count - 1]))?;
-        f.write_char('.')?;
-        if last + 1 == count {
-            f.write_char('0')?;
-        }
-        for &d in digits[last..count - 1].iter().rev() {
-            f.write_char(char::from(d))?;
-        }
-        let sign = if exponent < 0 { '-' } else { '+' };
-        write!(f, "e{}{:02}", sign, exponent.unsigned_abs())
+        sci(f, self.0, self.1, 10_000_000)
     }
+}
+
+/// As `Sci`, with nine digits at the most, for a sample rate: every one
+/// is 10^9 / k Sa/s with a whole k, and nine digits, the most that
+/// 250 MSa/s has, make 500 MHz / 7 right to 1 Sa/s.
+struct Sci9(i64, i32);
+
+impl fmt::Display for Sci9 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        sci(f, self.0, self.1, 1_000_000_000)
+    }
+}
+
+/// Writes `value` of 10^`exponent` for `Sci` and `Sci9`, rounded to the
+/// digits of a number below `limit`, a power of ten.
+fn sci(f: &mut fmt::Formatter<'_>, value: i64, exponent: i32, limit: u64) -> fmt::Result {
+    let mut rest = value.unsigned_abs();
+    if rest == 0 {
+        return f.write_str("0.0e+00");
+    }
+    // The digits that are too many are rounded away: one is added if
+    // the first of them is 5 or more. 9999999.6 gets a digit more by
+    // it, which is a zero and is left out below.
+    let mut exponent = exponent - 1;
+    let mut gone = 0;
+    while rest >= limit {
+        gone = rest % 10;
+        rest /= 10;
+        exponent += 1;
+    }
+    rest += u64::from(gone >= 5);
+    let mut digits = [0u8; 20];
+    let mut count = 0;
+    while rest != 0 {
+        digits[count] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        count += 1;
+    }
+    // The first digit is the last of `digits`.
+    exponent += count as i32;
+    let mut last = 0;
+    while last + 1 < count && digits[last] == b'0' {
+        last += 1;
+    }
+    if value < 0 {
+        f.write_char('-')?;
+    }
+    f.write_char(char::from(digits[count - 1]))?;
+    f.write_char('.')?;
+    if last + 1 == count {
+        f.write_char('0')?;
+    }
+    for &d in digits[last..count - 1].iter().rev() {
+        f.write_char(char::from(d))?;
+    }
+    let sign = if exponent < 0 { '-' } else { '+' };
+    write!(f, "e{}{:02}", sign, exponent.unsigned_abs())
+}
+
+/// The limit that `ACQ:SRAT:MAX` sets for a rate in Sa/s: the fastest
+/// one that is not above the rate asked for; the slowest one if all
+/// are. The query's reply had seven digits, cut off, before it had
+/// nine, which left it up to a millionth below the rate: that much is
+/// allowed, so that such a reply ("1.428571e+08") sent back sets the
+/// same limit. One more is allowed for `max_rate`, which is rounded and
+/// may be above the rate by a part of 1 Sa/s: "142.857e6" with a
+/// millionth is 500 MHz / 7 twice, and is below 142 857 143.
+fn rate_limit(asked: i64) -> RateLimit {
+    let allowed = asked.saturating_add(asked / 1_000_000).saturating_add(1);
+    RateLimit::ALL
+        .into_iter()
+        .find(|l| l.max_rate() <= allowed)
+        .unwrap_or(RateLimit::Grade40)
 }
 
 /// The index of the step nearest to `value`, of `count` steps that grow:
@@ -1671,7 +1715,7 @@ impl Scpi {
             }
             (Cmd::SampleRate, true) => {
                 let period = settings.sample_period().max(1) as i64;
-                let rate = Sci(1_000_000_000_000_000_000 / period, -6);
+                let rate = Sci9(1_000_000_000_000_000_000 / period, -6);
                 let _ = write!(self.answer(), "{}", rate);
             }
             (Cmd::RateLimit, false) => {
@@ -1771,21 +1815,11 @@ impl Scpi {
                 let _ = write!(self.answer(), "{}", u8::from(on));
             }
             (Cmd::MaxRate, false) => {
-                // The fastest limit that is not above the rate asked
-                // for; the slowest one if all are. The query's reply
-                // has seven digits, cut off, which leaves it up to a
-                // millionth below the rate: that much is allowed, so
-                // that the reply sent back sets the same limit.
-                let asked = number(value()?, &[], 0)?;
-                let allowed = asked.saturating_add(asked / 1_000_000);
-                let limit = RateLimit::ALL
-                    .into_iter()
-                    .find(|l| l.max_rate() <= allowed)
-                    .unwrap_or(RateLimit::Grade40);
+                let limit = rate_limit(number(value()?, &[], 0)?);
                 remote(Remote::RateLimit(limit)).await?;
             }
             (Cmd::MaxRate, true) => {
-                let _ = write!(self.answer(), "{}", Sci(settings.rate_limit.max_rate(), 0));
+                let _ = write!(self.answer(), "{}", Sci9(settings.rate_limit.max_rate(), 0));
             }
             (Cmd::Depth, true) => {
                 let _ = write!(self.answer(), "{}", fpga::DEPTH);
@@ -2766,7 +2800,65 @@ pub async fn task() {
 
 #[cfg(test)]
 mod tests {
-    use super::Header;
+    use super::{Header, RateLimit, Sci, Sci9, number, rate_limit};
+
+    /// What `ACQ:SRAT:MAX` sets, and that the reply of the query, of
+    /// now and of before, sets the same limit.
+    #[test]
+    fn rate_limits() {
+        for (text, limit) in [
+            ("250e6", RateLimit::Off),
+            ("1e9", RateLimit::Off),
+            ("2.5e+08", RateLimit::Off),
+            ("249e6", RateLimit::Grade100),
+            ("2.0e+08", RateLimit::Grade100),
+            ("2.2e8", RateLimit::Grade100),
+            ("150e6", RateLimit::Grade80),
+            ("1.42857143e+08", RateLimit::Grade80),
+            ("1.428571e+08", RateLimit::Grade80),
+            ("142.857e6", RateLimit::Grade80),
+            ("142.9e6", RateLimit::Grade80),
+            ("142.8e6", RateLimit::Grade40),
+            ("80e6", RateLimit::Grade40),
+            ("7.6923077e+07", RateLimit::Grade40),
+            ("7.692307e+07", RateLimit::Grade40),
+            ("76.923e6", RateLimit::Grade40),
+            ("1", RateLimit::Grade40),
+            ("0", RateLimit::Grade40),
+        ] {
+            let asked = number(text, &[], 0).unwrap_or(-1);
+            assert!(rate_limit(asked) == limit, "{text}");
+        }
+        for limit in RateLimit::ALL {
+            let reply = format!("{}", Sci9(limit.max_rate(), 0));
+            let asked = number(&reply, &[], 0).unwrap_or(-1);
+            assert!(rate_limit(asked) == limit, "{reply}");
+        }
+    }
+
+    #[test]
+    fn sci() {
+        for (value, exponent, seven, nine) in [
+            (0, -3, "0.0e+00", "0.0e+00"),
+            (25, -4, "2.5e-03", "2.5e-03"),
+            (-1000, -3, "-1.0e+00", "-1.0e+00"),
+            (250_000_000, 0, "2.5e+08", "2.5e+08"),
+            // 500 MHz / 7 and twice that, 500 MHz / 13, in uSa/s.
+            (71_428_571_428_571, -6, "7.142857e+07", "7.14285714e+07"),
+            (142_857_142_857_142, -6, "1.428571e+08", "1.42857143e+08"),
+            (38_461_538_461_538, -6, "3.846154e+07", "3.84615385e+07"),
+            (142_857_143, 0, "1.428571e+08", "1.42857143e+08"),
+            (200_000, -6, "2.0e-01", "2.0e-01"),
+            // Rounding that gives a digit more.
+            (99_999_996, -1, "1.0e+07", "9.9999996e+06"),
+            (-9_999_999_996, 0, "-1.0e+10", "-1.0e+10"),
+            (i64::MAX, 0, "9.223372e+18", "9.22337204e+18"),
+            (i64::MIN, 0, "-9.223372e+18", "-9.22337204e+18"),
+        ] {
+            assert_eq!(format!("{}", Sci(value, exponent)), seven);
+            assert_eq!(format!("{}", Sci9(value, exponent)), nine);
+        }
+    }
 
     /// Whether `Header` takes a block at the `#` after `before`.
     fn takes(before: &[u8]) -> bool {

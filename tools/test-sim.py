@@ -241,6 +241,40 @@ def time_bases(program):
         d.no_errors("the time bases")
 
 
+def sample_rates(program):
+    """The replies of ACQ:SRAT? and ACQ:SRAT:MAX? with nine digits, and
+    the limit that a rate sets: a reply sent back sets the same one."""
+    with Device(program, "--ch1", "sine,1e6,2") as d:
+        d.settle("*RST")
+        q = d.scope.query
+        check("limit after *RST", q("ACQ:SRAT:MAX?"), "2.0e+08")
+        for asked, reply in (
+                ("250e6", "2.5e+08"), ("2.5e+08", "2.5e+08"),
+                ("2.0e+08", "2.0e+08"), ("150e6", "1.42857143e+08"),
+                ("1.42857143e+08", "1.42857143e+08"),
+                ("1.428571e+08", "1.42857143e+08"),
+                ("142.857e6", "1.42857143e+08"),
+                ("142.8e6", "7.6923077e+07"), ("80e6", "7.6923077e+07"),
+                ("7.6923077e+07", "7.6923077e+07"),
+                ("7.692307e+07", "7.6923077e+07"),
+                ("76.923e6", "7.6923077e+07"), ("1", "7.6923077e+07")):
+            d.scope.write("ACQ:SRAT:MAX " + asked)
+            check("ACQ:SRAT:MAX " + asked, q("ACQ:SRAT:MAX?"), reply)
+        for limit, scale, rate in (
+                ("250e6", "1e-7", "2.5e+08"),
+                ("200e6", "1e-7", "2.0e+08"),
+                ("142.857e6", "1e-7", "1.42857143e+08"),
+                ("142.857e6", "1e-6", "7.14285714e+07"),
+                ("76.923e6", "1e-7", "7.69230769e+07"),
+                ("76.923e6", "1e-6", "3.84615385e+07"),
+                ("76.923e6", "500", "2.0e-01")):
+            d.scope.write("ACQ:SRAT:MAX " + limit)
+            d.scope.write("TIM:SCAL " + scale)
+            check("rate at %s s/div, limit %s" % (scale, limit),
+                  q("ACQ:SRAT?"), rate)
+        d.no_errors("the sample rates")
+
+
 def generator(program):
     with Device(program, "--ch1", "out") as d:
         d.settle("*RST", "SOUR:FUNC SIN", "SOUR:FREQ 10000", "SOUR:VOLT 1", "OUTP ON",
@@ -527,6 +561,7 @@ def main():
     remote_stopped(program)
     remote_measurements(program)
     time_bases(program)
+    sample_rates(program)
     generator(program)
     auto_set(program)
     spectrum(program)

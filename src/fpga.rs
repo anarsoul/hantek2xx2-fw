@@ -800,7 +800,8 @@ impl RateLimit {
     pub const fn max_rate(self) -> i64 {
         match self {
             Self::Off => 250_000_000,
-            _ => 1_000_000_000 / self.least_division() as i64,
+            // To the nearest: 142 857 143 S/s for 500 MHz / 7 twice.
+            _ => (1_000_000_000 + self.least_division() as i64 / 2) / self.least_division() as i64,
         }
     }
 
