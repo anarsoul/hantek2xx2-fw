@@ -19,8 +19,12 @@ flash=286720
 # the interrupts on while `to_trace` runs; 6572 on 2026-12-16 after the
 # cursors and the logarithmic scale of the spectrum; 6652 on 2026-12-16
 # after the window and the average of the spectrum, with the cursors;
-# 6716 on 2026-12-17 after the rows of the afterglow left `Scope`.
-least=7740
+# 6716 on 2026-12-17 after the rows of the afterglow left `Scope`;
+# 6796 on 2026-12-17 on a 2C72, not in a step of tools/stack.py, which
+# ended at 6516: with the scope running, no key and no command, while
+# the probe was moved from a short to the test signal. Which part of
+# the code went that deep is not known.
+least=7820
 # The most of .data, whose initial values are in the flash as well as
 # in the RAM. A static that starts all zero is in .bss instead; one
 # byte that is not zero puts all of it here, as `Settings::START` and

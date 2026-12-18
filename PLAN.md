@@ -550,7 +550,11 @@ then read captures while the block went out. Not tried:
 - A signal on CH2 in a frame; it had the noise of an open input.
 - Frames for hours: the number of the capture going round, the stack.
   5.1 KB of the stack were never used after these runs, 5.5 KB at
-  start.
+  start. Before a release, with the signal at the input
+  changed meanwhile: on a 2C72 (2026-12-17) the stack in use went from
+  6588 to 6796 bytes with the scope running, no key and no command,
+  while the probe was moved from a short to the test signal, and what
+  used them is not known (`least` in `tools/size.sh`).
 
 From the review of 2026-12-15, built and not run:
 
