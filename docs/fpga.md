@@ -96,7 +96,9 @@ captures of each, and its RMS without the mean 118 mV and 116 mV against
 wave of 10 MHz. At 1 MHz nothing differs. On a 2D42 (2026-12-18), a
 sine wave of 25 MHz from the generator at 50 ns/div, the mean of five
 captures each: 2.42 V peak to peak with the bit clear and 1.66 V with it
-set, 0.69 of it, where one pole at 20 MHz gives 0.62.
+set, 0.69 of it, where one pole at 20 MHz gives 0.62. On channel 2 of
+the same 2D42 at 20 ns/div, twice each: 2.80 V and 3.11 V with the bit
+clear, 1.98 V and 1.83 V with it set, 0.64 of it.
 
 Seen on a device, a 2C72, with the open firmware: channel 1 alone, coupling
 1, 1 ms/div, the test signal of 0 V to 2 V on the input, and each scale set
