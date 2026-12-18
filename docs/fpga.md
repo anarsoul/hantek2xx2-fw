@@ -302,6 +302,12 @@ was dropped in some 6000, over every index from 7 to 18. The indexes not
 in the table were set too and gave captures, but the signal did not reach
 the trigger level then, so nothing was measured.
 
+`c8 07` 50 with register 0f 196, 500 MHz / 51 / 197, is what the auto
+set of the open firmware looks for the levels with. Seen on a device, a
+2C72, 2026-12-17: the test signal at 1 MHz, a flat line at 2 ms/div
+(50 kS/s), gives its two levels so, as it would if it were folded to
+4.7 kHz; the rate itself was not measured.
+
 The divider leaves samples out; it does not average them. Seen on a
 device, a 2C72 with the open firmware, 2026-12-16: a PDM signal, a
 stream of bits at about 3 MHz between 0 V and 3.3 V, captured at

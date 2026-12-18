@@ -256,6 +256,21 @@ def generator(program):
         d.no_errors("the multimeter")
 
 
+def auto_set(program):
+    """Signals at a multiple of 50 kHz, the sample rate of 2 ms/div,
+    where a capture of them is a flat line: the auto set looks for the
+    levels at another rate, see `AUTO_LEVELS_CLOCK` in src/fpga.rs."""
+    for hertz, scale in ((100000, 5e-6), (1000000, 5e-7)):
+        with Device(program, "--ch1", "square,%d,2" % hertz) as d:
+            what = "auto set at %d kHz" % (hertz // 1000)
+            d.settle("*RST", "CHAN1:SCAL 5", "TIM:SCAL 1e-3")
+            d.settle("AUT")
+            check(what + ", V/div", d.scope.query("CHAN1:SCAL?"), 0.5, 1e-6)
+            check(what + ", time base", d.scope.query("TIM:SCAL?"), scale, scale / 1e3)
+            check(what + ", frequency", d.measure("FREQ"), hertz, hertz / 200)
+            d.no_errors(what)
+
+
 def spectrum(program):
     """The peak of the Hann window between two bins, at 20.3 bins: from
     the amplitudes of three bins, where a parabola through their levels
@@ -400,6 +415,7 @@ def main():
     remote_measurements(program)
     time_bases(program)
     generator(program)
+    auto_set(program)
     spectrum(program)
     connections(program)
     web_pages(program)

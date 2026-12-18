@@ -279,9 +279,21 @@ const INTERLEAVE_FLAT: u8 = 40;
 /// not taken.
 const INTERLEAVE_FAR: i32 = 200;
 
-/// The auto set looks for the levels at this time base, 2 ms/div: a
-/// capture of 61 ms, which has a whole period of 17 Hz and more.
+/// The auto set looks for the levels with the settings of this time
+/// base, 2 ms/div, but for the dividers of the clock, which are those of
+/// `AUTO_LEVELS_CLOCK`: a capture of 61.7 ms, which has a whole period
+/// of 17 Hz and more.
 const AUTO_LEVELS_AT: u8 = 17;
+/// The dividers of the clock for the levels, `c8 07` and register `0f`:
+/// 500 MHz / 51 / 197, 49.77 kS/s. At the 50 kS/s of 2 ms/div a signal
+/// at a multiple of 50 kHz, as the test signal at 100 kHz or 1 MHz,
+/// which comes from the same clock, is sampled at the same place of its
+/// period every time, and the capture is a flat line (seen on a device).
+/// 10047 has no factor 2 or 5, so that no frequency of 1, 2 or 5 times a
+/// power of ten is a multiple of this rate: 50 kHz is folded to 234 Hz,
+/// 100 kHz to 468 Hz, 1 MHz to 4.7 kHz, 10 MHz to 2.9 kHz. A signal at
+/// a multiple of 49 766 Hz is the flat line instead.
+const AUTO_LEVELS_CLOCK: (u8, u32) = (50, 196);
 /// And for the period at these, the fastest first, so that the first
 /// that has two edges in a capture samples the signal fast enough: 8 ns
 /// a sample or 4, then 100 ns, 1 us, 10 us, 100 us and 500 us, which is
@@ -1891,6 +1903,10 @@ impl Fpga {
         for _ in 0..AUTO_PASSES {
             self.settings = settings;
             self.set_up().await;
+            // The settings, and so the capture, still have the sample
+            // period of `AUTO_LEVELS_AT`, 0.5 % less than it is: only
+            // the levels are taken from this capture, no time.
+            self.write_clock(AUTO_LEVELS_CLOCK).await;
             time::after(OFFSET_SETTLE).await;
             let Some(capture) = self.single(samples).await else {
                 println!("scope: auto set: no capture");
@@ -2522,12 +2538,17 @@ impl Fpga {
     /// the acquisition mode. And the samples before and after the
     /// trigger, which are counted otherwise with the interleaved sampling.
     async fn set_timebase(&mut self) {
-        let (clock, divider) = self.settings.clock();
+        self.write_clock(self.settings.clock()).await;
+        self.write(REG_MODE, &[self.settings.mode_register()]);
+        self.write_pre_post();
+    }
+
+    /// Writes the two dividers of the clock, `c8 07` and register `0f`,
+    /// with the wait between them.
+    async fn write_clock(&mut self, (clock, divider): (u8, u32)) {
         self.send_twice(&[CLOCK[0], CLOCK[1], clock]);
         time::after(CLOCK_SETTLE).await;
         self.write(REG_DIVIDER, &divider.to_le_bytes());
-        self.write(REG_MODE, &[self.settings.mode_register()]);
-        self.write_pre_post();
     }
 
     /// Writes how many samples to take before and after the trigger.

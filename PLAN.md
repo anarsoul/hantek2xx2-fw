@@ -301,10 +301,30 @@ GND it changed nothing and gave `100`. Seen to do badly:
   captures are 61 ms long, so it saw one level and its noise, and took
   the noise for the signal. A signal that slow should be told as none,
   or be looked for with slower captures.
-- The test signal of 100 kHz and of 1 MHz: `100`, no signal. It is in
-  step with the sample clock, and at the 50 kS/s of the search every
-  sample is at the same place of its period. Not so with a signal from
-  elsewhere.
+- The test signal of 100 kHz and of 1 MHz, before the levels were
+  looked for at 49.77 kS/s (`AUTO_LEVELS_CLOCK`): it is in step with
+  the sample clock, and at the 50 kS/s of 2 ms/div every sample was at
+  the same place of its period, a flat line. Whether a signal was found
+  then hung on single samples off that line, so it was found now and
+  then, with V/div and the trigger level from the noise. A generator
+  within a few Hz of a multiple of 50 kHz must have done the same: so
+  on the virtual device, not seen on a device. At 49.77 kS/s, seen on a
+  2C72 with the test signal at about 0.2 V on CH1: 1 MHz found five
+  times of five (50 mV/div, 500 ns/div), 1 kHz five of five
+  (500 us/div), 100 kHz four of five (5 us/div). And five of five
+  each, at 50 mV/div with the level half way up: 50 kHz (5 us/div),
+  100 kHz (5 us/div), 150 kHz (2 us/div). Not tried there: 10 MHz, and
+  a generator from elsewhere at 1 MHz.
+- A signal within a few Hz of a multiple of 49 766 Hz is the flat line
+  now, and is not found: no round frequency is one, but a generator
+  can be set to it. Seen on a 2C72 with the test signal at 49 766 Hz:
+  `100` once of five, and four times V/div and a time base from the
+  noise, 10 or 50 mV/div and 10 ns/div to 10 us/div.
+- Once in those fifteen, the first capture after `CHAN1:SCAL 5` and
+  `AUT` sent at once was at the top of the ADC from end to end, at
+  10 V/div: clipped at the coarsest V/div, the search took that as
+  settled and ended with `100`. It looks like the input not settled
+  after the change of V/div; not looked into.
 
 Not tried: a small signal, AC coupling with a signal that is found, a
 signal on CH2 or on both channels.
