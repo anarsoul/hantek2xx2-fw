@@ -32,6 +32,8 @@
 //!   knows the transfer and the reset interrupt and nothing else.
 //! - An endpoint other than 0 has one direction, see `available`.
 //!
+//! It works on a processor from ST as well, seen on a device.
+//!
 //! Control, bulk and interrupt endpoints only; nothing isochronous.
 
 use core::future::poll_fn;
@@ -134,6 +136,28 @@ fn set(index: usize, rx: Option<Stat>, tx: Option<Stat>, kind: Option<bool>) {
         if let Some(kind) = kind {
             w.set_ep_kind(kind);
         }
+        reg.write_value(w);
+    });
+}
+
+/// Sets the data toggle of the directions given to DATA0, and leaves the
+/// rest of the register as it is: a `DTOG` bit toggles when 1 is written
+/// to it, so the bit is written as it was read. The USB specification
+/// (9.4.5) has the toggle at DATA0 after `CLEAR_FEATURE(ENDPOINT_HALT)`
+/// and after `SET_CONFIGURATION`; the host starts there too. Not for
+/// endpoint 0, whose toggles a SETUP packet sets.
+fn data0(index: usize, rx: bool, tx: bool) {
+    cortex_m::interrupt::free(|_| {
+        let reg = pac::USB.epr(index);
+        let r = reg.read();
+        let mut w = r;
+        // The two flags are cleared by 0 and kept by 1.
+        w.set_ctr_rx(true);
+        w.set_ctr_tx(true);
+        w.set_dtog_rx(rx && r.dtog_rx());
+        w.set_dtog_tx(tx && r.dtog_tx());
+        w.set_stat_rx(Stat::from_bits(0));
+        w.set_stat_tx(Stat::from_bits(0));
         reg.write_value(w);
     });
 }
@@ -573,6 +597,9 @@ impl<'d> driver::Bus for Bus<'d> {
         let r = pac::USB.epr(index).read();
         match ep_addr.direction() {
             Direction::In => {
+                if !stalled && index != 0 {
+                    data0(index, false, true);
+                }
                 match (stalled, r.stat_tx()) {
                     (_, Stat::DISABLED) => {}
                     (true, _) => set(index, None, Some(Stat::STALL), None),
@@ -582,6 +609,11 @@ impl<'d> driver::Bus for Bus<'d> {
                 EP_IN_WAKERS[index].wake();
             }
             Direction::Out => {
+                // Before the endpoint is VALID, so that no packet is
+                // taken with the toggle of before.
+                if !stalled && index != 0 {
+                    data0(index, true, false);
+                }
                 match (stalled, r.stat_rx()) {
                     (_, Stat::DISABLED) => {}
                     (true, _) => set(index, Some(Stat::STALL), None, None),
@@ -606,11 +638,17 @@ impl<'d> driver::Bus for Bus<'d> {
         match ep_addr.direction() {
             Direction::In => {
                 let stat = if enabled { Stat::NAK } else { Stat::DISABLED };
+                if enabled && index != 0 {
+                    data0(index, false, true);
+                }
                 set(index, None, Some(stat), None);
                 EP_IN_WAKERS[index].wake();
             }
             Direction::Out => {
                 let stat = if enabled { Stat::VALID } else { Stat::DISABLED };
+                if enabled && index != 0 {
+                    data0(index, true, false);
+                }
                 set(index, Some(stat), None, None);
                 EP_OUT_WAKERS[index].wake();
             }

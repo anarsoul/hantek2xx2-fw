@@ -543,6 +543,17 @@ of that file. Not tried:
   `docs/scpi.md`.
 - That what was set is seen on the screen: the values were read back,
   and the screen looked at for a few only.
+- The data toggle after `CLEAR_FEATURE(ENDPOINT_HALT)` and after a
+  `SET_CONFIGURATION` that no bus reset came before (2026-12-18,
+  `data0` in `src/usb_driver.rs`), which the USB specification (9.4.5)
+  has at DATA0. Seen for `CLEAR_FEATURE` on a 2C72 of kind 3, see
+  "Seen on a device" in `docs/clones.md`. Not tried: a processor from
+  ST, and the `SET_CONFIGURATION` without a bus reset. The virtual
+  device cannot stand in for it. To try: after an odd number of
+  packets each way, `CLEAR_FEATURE(ENDPOINT_HALT)` as a plain control
+  transfer to the IN and to the OUT endpoint, then `*IDN?`, which has
+  to be answered; not `libusb_clear_halt`, which loses packets of its
+  own on a Linux host with xHCI.
 - That a program written for OpenOSC reads the preamble and a frame
   right: the forms are from its documents, not from a run against it.
 - `CAL:ZERO:CLE` in this run; it was run before. `CAL:ZERO` was run on
@@ -868,27 +879,6 @@ first review had already found is left out. In the order to be done.
   the first of the others. With two devices in DFU mode, a restore can
   go to the other one. To do: keep the device in `Asking`, and refuse
   if it is no longer there.
-- Priority: low; found again by the review of 2026-12-18.
-  `CLEAR_FEATURE(ENDPOINT_HALT)` leaves the data toggle as it was: `endpoint_set_stalled` in `src/usb_driver.rs` sets
-  the endpoint back to `NAK` or `VALID`, and `set` keeps `DTOG` by
-  writing 0 to it. The USB specification (9.4.5) has it set back to
-  DATA0, which the host does too, so the next packet after a halt is
-  cleared can be lost. `endpoint_set_enabled` keeps the toggle the same
-  way, for a `SET_CONFIGURATION` that no bus reset came before. Nothing
-  in the firmware stalls the two bulk endpoints, and a host clears a
-  halt rarely (`libusb_clear_halt`; `cdc-acm` of Linux after a stall
-  only), hence low. To do:
-  1. A function next to `set` that sets the toggle of one direction to
-     DATA0: the bit toggles when 1 is written, so it writes the bit as
-     it was read, and 0 to the other one and to `STAT`.
-  2. Call it in `endpoint_set_stalled(false)`, also for an endpoint
-     that was not stalled, and in `endpoint_set_enabled(true)`; not
-     for endpoint 0, whose toggles a SETUP packet sets.
-  3. On a device, which the virtual one cannot stand in for: after an
-     odd number of packets each way, `libusb_clear_halt` on the IN and
-     on the OUT endpoint, with and without a `SET_FEATURE` before it,
-     then `*IDN?`; before the change the first query gets no reply.
-     Also on a clone (`docs/clones.md`).
 - `TRIG:LEV?` answers whole mV: `Settings::trigger_level_mv` cuts the
   level off to a mV, and one count is 0.4 mV at 10 mV/div, so a level
   of one count reads `0`, and the label on the screen is no better. To
@@ -909,8 +899,9 @@ first review had already found is left out. In the order to be done.
 A review of `f35d225`: three findings, all of them there in the code.
 Two were found by the second review of 2026-12-15 too: the rest of a
 line after another program opened the port, and the data toggle after
-`CLEAR_FEATURE(ENDPOINT_HALT)`, in its list above. The first and the
-save cut short twice are done.
+`CLEAR_FEATURE(ENDPOINT_HALT)`. All three are done; the toggle was
+seen on a 2C72 of kind 3, not on a processor from ST (see "Remote
+control" above).
 
 A save that is cut short twice in a row no longer loses the last good
 record of a pair of pages (2026-12-18, `record::place`): when the newer

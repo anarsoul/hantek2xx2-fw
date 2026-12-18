@@ -146,7 +146,9 @@ Kind 3, with this firmware:
 - **USB does not work with embassy's driver** (embassy-stm32 0.6.0), which
   counts on what ST's part does by itself. `src/usb_driver.rs` is used
   instead; with it the unit enumerates and the serial port works on a
-  Linux host with xHCI and on one with EHCI (a Pinebook). What was seen,
+  Linux host with xHCI and on one with EHCI (a Pinebook). The same driver
+  works on a processor from ST too (seen on a device; the data toggle of
+  `data0` was not tried there). What was seen on kind 3,
   with the registers of the peripheral traced in the interrupt:
   - With embassy's driver the interrupt came without end with `RESET`
     set in `ISTR`, the bus idle (`FNR` `9800`), and nothing else ran, not
@@ -194,6 +196,19 @@ Kind 3, with this firmware:
     `0x0803fb52` in the 2C72 dump) has bulk IN on `0x81` and bulk OUT
     on `0x02`. ST's virtual COM port example keeps them apart too.
     Neither ST nor Hangshun was found to say anything of it.
+  - The data toggle bits `DTOG_RX` and `DTOG_TX` toggle when 1 is
+    written to them and stay when 0 is, as on ST's part, in both states
+    of the endpoint: `data0` in the driver set them back to DATA0 at
+    every `CLEAR_FEATURE(ENDPOINT_HALT)` of a 2C72 (2026-12-18), with
+    `EP2R` going from `7002` to `3002` (OUT, VALID) and from `5002` to
+    `1002` (OUT, STALL), and `EP3R` from `0063` to `0023` (IN, NAK) and
+    from `0053` to `0013` (IN, STALL); a bit at 0 stayed 0. With the
+    request sent as a plain control transfer from a Linux host with
+    xHCI (kernel 7.3), no packet after it was lost in 16 tries, 7 of
+    them with the toggle at DATA1 before. With `libusb_clear_halt` on
+    the same host packets were lost while the device was at DATA0, in
+    no order that the toggle of the host before the request explains:
+    the host's doing, not looked into further.
 - The stock firmware never suspends the USB peripheral: its interrupt
   handler (`0x0803e4d8`) knows `CTR` and `RESET` only, and clears `RESET`
   by writing `0000fbff` to `ISTR`.
