@@ -8,16 +8,6 @@ put what of it was not tried under "Not tried on a device".
 
 ## Not tried on a device
 
-`time::now`, `time::after`, and `Label::of` and `Scpi::answer` not
-inlined (2026-12-17): 9.8 KB less of the image. Seen on a 2C72
-(2026-12-18): a redraw of all strips takes 14.2 to 14.3 ms, 22 a second,
-in Y-T at 1 ms/div and 10 us/div and with the spectrum; `WAV:FRAM?` in
-the remote mode gives 48.8 frames a second at 10 us/div and 22.4 at
-1 ms/div, as before. Not seen: the stack of `tools/stack.py` after a
-power on. Its run of 2026-12-18 started on the screen of the multimeter,
-where the steps of the scope were not drawn, so it does not count:
-6484 bytes, of which the generator and the frames went deepest.
-
 The split of the drivers from what uses them (2026-12-17: `link`,
 `leds`, `flash`, `adc`, `matrix`, `cs7721`, `port`) was run on a 2C72
 over SCPI: the test signal from 1 Hz to 1 MHz on CH1 with a
@@ -124,10 +114,12 @@ run on Linux with a 2C72 (2026-12-15), the command line and the window:
 `list`; `backup`, the same file as dfu-util's upload of the whole flash;
 `flash` of Hantek's `HantekHTX2021090901.dfu` over this firmware (118
 pages of 121 written) and of this firmware back over it (118 of 118),
-50 s each, written and checked; both started after the write. Not
-tried:
+50 s each, written and checked; both started after the write. On
+2026-12-18 `tools/flash.sh` (`cargo run --release`) wrote 132 of 132
+pages over a build of another version, 66 of 132 over one that differed
+in the version string, and nothing over the same build: "All 132 pages
+already hold what is to be written", 0.6 s. Not tried:
 
-- A second write of the same firmware, which is to write nothing.
 - `restore`, with and without `--calibration` (the box in the window);
   `leave` by itself and its refusal with no firmware.
 - Windows with WinUSB put on by Zadig, and macOS; the builds of
@@ -423,8 +415,9 @@ mode, the roll, the auto set, the multimeter, the generator with
 through the screens after it 6500 of 13868, which is what the margin is
 made of now; which step went deeper was not told apart then.
 `tools/stack.py` does the run and prints the use after every step: run
-it after power-on. The save at power off cannot be seen with
-`SYST:STAC?`.
+it after power-on. On a 2C72 (2026-12-18, `7f9ec17`), after the start
+of a flash: 6580 bytes of 9940 at the most, the multimeter with its
+menu deepest. The save at power off cannot be seen with `SYST:STAC?`.
 
 The screen (`src/ui/`):
 
