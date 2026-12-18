@@ -75,6 +75,30 @@ Seen on a device, a 2C72 with the test signal on CH1 and nothing on CH2:
   zoyi_gui, with its code for this firmware turned off, reads the scope as
   one with OpenOSC; `PLAN.md` has what it still needs to know.
 
+Seen on a 2D42 with the generator's output on CH1 (2026-12-18), with a
+host on macOS:
+
+- The device descriptor: `Hantek 2D42`, `hantek2xx2-fw`, the serial
+  number as in `*IDN?`, and USB 2.10.
+- A program that does not set DTR: the commands and the replies work,
+  and the remote mode is on.
+- A second program that opened the port while the first waited for the
+  reply to `*OPC?`: the replies crossed. While DTR is set the scope
+  cannot tell that another program opened the port, and the host gives
+  the replies to whichever program reads first. Do not share the port.
+- `WAV:FRAM?` read without a pause for two hours in the remote mode, CH1
+  at 10 us/div with a sine of 100 kHz: 273000 frames, 37.9 a second, all
+  whole, no `NAN`, no error, the number of the capture always going up.
+  It went up by 280049: the scope made 38.9 captures a second, a little
+  more than the program read. The stack never used stayed the same from
+  start to end.
+- The capture held when the remote mode ends while the scope is
+  stopped, with a setting changed in the remote mode (100 us/div to
+  1 ms/div, the scan from 100 to 200 ms/div, the roll from 200 to
+  500 ms/div): drawn right after `SYST:REM OFF`, and crossing the middle
+  as often as a capture taken while stopped without the remote mode.
+  The spectrum, turned on in the remote mode, was drawn too.
+
 For the rest see `PLAN.md`.
 
 > **The USB port is not isolated from the inputs.** The probe ground is

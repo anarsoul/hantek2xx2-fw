@@ -23,7 +23,11 @@ settings were there again after turning off and on, and `*IDN?` gave the
 model and the serial number 31 ms after the port appeared. By hand: the
 keys and their beep, the relays with V/div, the red LED of `Run/Stop`
 when stopped, and a NiMH cell on the multimeter, 1.291 V as expected.
-Not tried: a D model.
+On a 2D42 (2026-12-18, `76d651c`) over SCPI: the generator's sine at
+CH1 measured, the settings list, the multimeter screen and
+`SYST:DMM:READ?` with nothing at its inputs; a key by hand (`Menu` in
+the remote mode), and the multimeter fed by the generator, see below.
+Not tried on a D model: the other keys by hand.
 
 The text in DejaVu Sans (2026-12-17): the large text of the generator
 and the multimeter (`text_on` and `draw_unit` in `src/ui/large.rs`) and
@@ -45,12 +49,14 @@ the small text in pixels. Seen on a 2D42 over SCPI:
   14.2 and 18.4 ms with the font of 6 by 12; the spectrum 12.6 ms both
   ways; 5616 bytes of the stack never used after those screens.
 
-Not seen yet: the units with k, µ, Hz and %; a message box over the
-traces; "No FPGA"; the generator screen of a model
-without a generator (2C42 and 2C72), with its note; and how long the
-generator screen takes to draw. The screenshots of the README were taken
-again on the 2D42: the scope with Vpp and frequency, the settings list,
-the multimeter and the generator.
+Seen on a 2D42 (2026-12-18) with DejaVu Sans (e244bd5): the units with
+k, Hz and %, and a message box over the traces. The small text writes
+`us`; only the large text of the multimeter has µ. Not seen yet: "No
+FPGA"; the generator screen of a model without a generator (2C42 and
+2C72), with its note; and how long the generator screen takes to draw.
+The screenshots of the README were taken again on the 2D42: the scope
+with Vpp and frequency, the settings list, the multimeter and the
+generator.
 
 After a review of the widths in the small font: the lines of a message
 box over the reading are centred by their width, not by their count of
@@ -65,8 +71,12 @@ MHz" (89 pixels), not 84 at the most. Seen on the 2D42: "X-600mV" and
 whole, with "Normal" beside them; the fields clean after the spectrum
 and back, twice; "-100 dBV" with GND and "-60dBVGND"; "1/ΔT 1.226 MHz"
 whole in its box; "Remote control is active." in the middle of its box
-over the reading and over the generator. Not seen: "No FPGA", and "100
-kHz", which no time base that was tried gave.
+over the reading and over the generator. Not seen: "No FPGA". No time
+base gives "100 kHz": Hz/div is the step of 1, 2 or 5 that puts 12
+divisions within half the sample rate (`fft::division_mhz`), which for
+100 kHz needs 2.4 to 4.8 MS/s, and the time bases give 2 MS/s at 50
+us/div and 5 MS/s at 20 us/div. Seen on a 2D42 (2026-12-18): 20 kHz,
+50 kHz, 200 kHz and 200 kHz at 100, 50, 20 and 10 us/div.
 
 The glyphs as tools/name-font.py places them: a box that one bit a
 pixel leaves a whole column or more wider than the outline's side
@@ -94,9 +104,15 @@ pictures; `ARB1` to `ARB4` as the stock firmware put them out; and every
 block that is refused or whose line does not run (cut short, `#0`, two
 blocks on a line, a line that is not UTF-8, the port opened anew, a
 block past the 128 bytes of a line), each of which left no table and the
-output at the offset. Not tried on a device: the start after a saved
-`ARB`, or `ARB1` to `ARB4` whose slot is blank, which is a square wave
-at 10 MHz at most with the rest kept (in a host test).
+output at the offset. The start after a saved `ARB`, seen on a 2D42
+(2026-12-18, `76d651c`): saved at 15 MHz, 0.7 V and 0.3 V with the
+output on, it started as a square wave at 10 MHz with the rest kept,
+no table, on the generator screen. `ARB1` to `ARB4` whose slots are
+blank, seen on the 2D42 with its four pages at `0x0805a000` erased with
+`hantek-flash restore` and written back after: a saved `ARB2` started
+as a square wave at 10 MHz with the rest kept; `ARB1` to `ARB4` give
+`-221`; `F2` goes from `Trapezoid` to `Square`, and to `Arbitrary`
+only with a table loaded.
 
 On a 2C72, which has no generator (2026-12-17), with the test signal at
 CH1: `SOUR:ARB:DATA` gives `-241` and loads nothing, as `SOUR:FUNC ARB`
@@ -106,8 +122,11 @@ give `-161`; with `SYST:AWG:FORC ON` tables of 4 and 1024 codes are
 loaded, read back and selected, `ARB1` gives `-221` (its slot is blank
 there) and a refused block empties the table; after `SYST:AWG:FORC OFF`
 the test signal is as before, 1 kHz, 2 kHz and 10 kHz at 50 %, 30 % and
-70 %, 0 V to 2 V. The screen of the test signal is as it was. Not seen
-on a model with a generator: that a line with `#0` is not executed.
+70 %, 0 V to 2 V. The screen of the test signal is as it was. On a
+2D42, which has a generator (2026-12-18, `76d651c`), a line with
+`#0;OUTP OFF` or `#3x1;OUTP OFF` gives `-161` and the output stays on;
+every refused block of `tools/test-sim.py` empties the table and puts
+the output at about 0 V.
 
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`) was
 run on Linux with a 2C72 (2026-12-15), the command line and the window:
@@ -118,12 +137,19 @@ pages of 121 written) and of this firmware back over it (118 of 118),
 2026-12-18 `tools/flash.sh` (`cargo run --release`) wrote 132 of 132
 pages over a build of another version, 66 of 132 over one that differed
 in the version string, and nothing over the same build: "All 132 pages
-already hold what is to be written", 0.6 s. Not tried:
+already hold what is to be written", 0.6 s. `hantek-flash` built on
+macOS on Apple silicon was run with a 2D42 (2026-12-15 to 2026-12-18):
+`list`; `flash` many times, 131 to 136 pages in about 1 min 5 s;
+`backup`; and `restore` without `--calibration`, with and without
+`--no-leave`, which wrote only the pages that differed: 4 for the four
+pages of `ARB1` to `ARB4` erased, 5 for them and the settings page put
+back, after which a backup was the same as the first to the byte. Not
+tried:
 
-- `restore`, with and without `--calibration` (the box in the window);
-  `leave` by itself and its refusal with no firmware.
-- Windows with WinUSB put on by Zadig, and macOS; the builds of
-  Windows and macOS in CI, and `Hantek Flasher.app`.
+- `restore` with `--calibration` (the box in the window); `leave` by
+  itself and its refusal with no firmware.
+- Windows with WinUSB put on by Zadig; the builds of Windows and macOS
+  in CI, and `Hantek Flasher.app`.
 - The window on Windows with Direct3D 12, and the software adapter.
 
 The commands for zoyi_gui (`*ESE`, `SYST:CAP?`, `SYST:DMM:RES?`,
@@ -158,14 +184,16 @@ measurements, the X-Y mode entered and left while running and while
 stopped, the persistence, pictures of the scope, the settings list
 and the multimeter, the auto set, and 2264 frames of `WAV:FRAM?` in
 the remote mode without one repeated or left out. `SYST:STAC?` said
-9008 after these runs, of 14876 bytes of stack. Not tried: the means
-of the measurements with a signal that changes, and the zero
-calibration.
+9008 after these runs, of 14876 bytes of stack. Not tried: the zero
+calibration. The means of the measurements with a signal that changes,
+seen on a 2D42 (2026-12-18): after the amplitude went from 2 Vpp to
+1 Vpp, the screen showed `Vpp 1.31 V` 0.25 s later, a mean of captures
+of both, and `Vpp 1.04 V` 1.75 s later.
 
 The strings of the USB device descriptor (`usb::identify`): not tried
-are a host with Windows or macOS, a scope without a serial number, a D
-model, and an FPGA that does not answer, where USB is to come up after
-5 s without the serial number.
+are a host with Windows, a scope without a serial number, and an FPGA
+that does not answer, where USB is to come up after 5 s without the
+serial number.
 
 The limit of 76.9 MS/s (`RateLimit::Grade40`, the third value of `Max
 sample rate`, `ACQ:SRAT:MAX`), for the -40 grade of the AD9288, was run
@@ -191,12 +219,18 @@ The multimeter (`src/dmm.rs`; `SYST:MODE DMM`, `CONF:...`, `MEAS?`,
 function comes up with its unit, AC and DC of the current functions as
 asked, and the scope runs again after `SYST:MODE SCOP`. A voltage, a
 resistance, continuity, a capacitance and a p-n junction in the diode
-test were measured with the keys and the screen. Not tried: a current,
-in A or mA, DC or AC; AC and DC mV with something known; whether frames
-come without the pulse of bit 7 of register
-A; what PB15 is at while the multimeter is off; a chip that stops
-sending, which is started anew; a current with a factor other than 1,
-which is drawn from its number and not from the segments of the frame.
+test were measured with the keys and the screen. On a 2D42
+(2026-12-18, `76d651c`) fed by its own generator at V and COM, which
+plays on in the multimeter mode: DC V of a flat `ARB` table at offsets
+-2 V to 2 V within 5 mV (`1998,3,0,V,DC AUTO`), DC mV at -200 mV to
+300 mV within 2 mV (`2019,1,-3,V,DC`), and AC V of a sine at 1 kHz,
+1.401 V for 1.414 V down to 0.169 V for 0.177 V, 0.065 V for 0.071 V
+at 0.2 Vpp, 8 % low at the bottom of the range; 0.702 V to 0.704 V at
+50 Hz to 400 Hz. Not tried: a current, in A or mA, DC or AC; whether
+frames come without the pulse of bit 7 of register A; what PB15 is at
+while the multimeter is off; a chip that stops sending, which is
+started anew; a current with a factor other than 1, which is drawn from
+its number and not from the segments of the frame.
 
 The screen of the multimeter (`src/ui/meter.rs`; the `DMM` and `Scope`
 keys) was seen in every function, with the settings list over it and
@@ -232,8 +266,8 @@ right after a function was set does nothing while there is no reading,
 which is not told on the screen.
 
 The generator (`src/awg.rs`, `Fpga::change_generator`; the `AWG` key,
-`SYST:MODE GEN`, `SOUR:...`, `OUTP`) was not run on a device that has
-one: no 2D42 or 2D72 was at hand. On a 2C72 the screen of the test
+`SYST:MODE GEN`, `SOUR:...`, `OUTP`) was run on a 2D42, see below. On
+a 2C72, which has none, the screen of the test
 signal was seen, its keys were tried with `SYST:KEY`, and the output
 was measured on channel 1: 2199.4 Hz and 47.0 % high for 2200 Hz and
 47 %, 12345.7 Hz and 25.4 % for 12345 Hz and 25 %, 776.8 Hz and 80.2 %
@@ -245,12 +279,34 @@ generator (`SYST:AWG:FORC ON`) the screen was seen with every wave
 type, the keys and the limits were tried over SCPI, and the frequency
 and the duty cycle were measured at the output, see "The generator" in
 `docs/fpga.md`. 6.6 KB of the stack were never used then, 9.5 KB
-before. Not tried: that status bit 6 is set
-there; any wave type but the square, every amplitude and offset but
-1 V and 1 V, the factors of the calibration; the output off, which
-writes an amplitude of 0 and clears bit 6 of register `02`; the LEDs of
-`Run/Stop`; the screen of the generator being there again after the
-device was off. Put off: digit entry for the frequency.
+before. Put off: digit entry for the frequency.
+
+Seen on a 2D42 (2026-12-18, `76d651c`) with the output on CH1:
+`SYST:AWG:PRES?` is 1 with `SYST:AWG:FORC` off, so status bit 6 is set.
+At 1 kHz and 1 V, 1000 Hz and 1.98 to 2.04 Vpp each: the square at 20 %,
+50 % and 80 % (20.1 %, 50.1 % and 79.9 % measured), the sine, the ramp
+at 10 %, 50 % and 90 % (rise times of 78 us, 401 us and 716 us, the fall
+times the other way) and the trapezoid of 20 %, 30 % and 20 %. The
+amplitude from 0.1 V to 2.5 V gave twice it peak to peak, within 4 % at
+0.1 V and 0.2 V and within 1 % from 0.5 V up, and 0 V gave 0.03 Vpp.
+The offset from -2 V to 2 V with 0.5 V of amplitude was within 50 mV of
+what was set, the reading with the output off taken off, at 1.01 to
+1.03 Vpp. So the factors of the calibration are used. An amplitude of
+2.6 V, or the amplitude and the offset above 2.5 V together, gives
+`-222` and keeps the value of before. The frequency from 1 Hz to the
+limit of each type, the square 10 MHz, the ramp 1 MHz, the sine 25 MHz
+and the trapezoid 5 MHz, was within 1 %, 1 Hz as 0.99 Hz; 1 Hz above the
+limit gives `-222`, and a type with a lower limit takes the frequency
+down to it. At 1 MHz the square was 2.64 Vpp with the bandwidth limit,
+at 10 MHz 3.22 Vpp without it; the sine 2.44 Vpp at 10 MHz and 2.38 Vpp
+at 25 MHz. With `SYST:KEY` on the generator screen: `F2` goes through
+the nine types, `F1` and `Run/Stop` turn the output off and on, `Right`
+on `Frequency` adds 100 Hz and after `F3` 1 kHz, `Left` on `Amplitude`
+takes 0.1 V off, `Right` on `Offset` adds 0.1 V, `Left` on `Duty cycle`
+takes 1 % off, and `Scope` leaves the screen with the output on. The
+LED of `Run/Stop` on the generator screen was green with the output on
+and red with it off, and the screen of the generator, its settings and
+the output on were there again after the device was off.
 
 The vertical position of a channel (`Up` and `Down` after `Channel`,
 `CHAN<n>:OFFS`):
@@ -264,6 +320,9 @@ counts) of where they were at the middle, at 50 mV/div from -2 to +1
 division, at 100 mV/div from -3 to +2, at 200 mV/div from -4 to +4, at
 500 mV/div and 1 V/div at -4 and +4. At 50 mV/div and +2 divisions the
 top of the signal is clipped at the top of the ADC, 5 divisions up.
+On a 2D42 (2026-12-18) with the generator at CH1 at 100 mV, 200 mV and
+5 V/div: 2 divisions up moved the samples by 50.2 to 50.5 counts, and
+the mean in volts and Vpp stayed.
 
 The X-Y mode (`Mode` on `F1` after `Time`, `TIM:MODE XY`) was run with
 two square waves, which is a rectangle with its diagonals, at
@@ -289,36 +348,47 @@ to 4.3 V, through a 10X probe on CH1, and with the test signal of 1 kHz
 on CH1, alone and with CH2 on and nothing there: from 5 V/div and
 1 us/div it set 500 mV/div, 500 us/div and the level half way up, and
 with both on CH1 was in the upper half and CH2 as it was. With coupling
-GND it changed nothing and gave `100`. Seen to do badly:
+GND it changed nothing and gave `100`. Since the levels are looked for
+at 49.77 kS/s (`AUTO_LEVELS_CLOCK`), seen on a 2C72 with the test
+signal at about 0.2 V on CH1: 1 MHz found five times of five (50
+mV/div, 500 ns/div), 1 kHz five of five (500 us/div), 100 kHz four of
+five (5 us/div); and five of five each, at 50 mV/div with the level
+half way up, 50 kHz (5 us/div), 100 kHz (5 us/div) and 150 kHz
+(2 us/div). On a 2D42 (2026-12-18) with its generator, a sine of 0.2
+Vpp on CH2 and CH1 open, from 5 V/div and 1 us/div, five of five each:
+1 kHz (100 mV/div, 500 us/div), 1 MHz (100 mV/div, 500 ns/div) and
+10 MHz without the bandwidth limit (200 mV/div, 50 ns/div), the trigger
+on CH2, 2.6 s to 3.1 s each. Seen to do badly:
 
 - The test signal of 1 Hz: it set 20 mV/div and 20 ms/div. Its
   captures are 61 ms long, so it saw one level and its noise, and took
   the noise for the signal. A signal that slow should be told as none,
   or be looked for with slower captures.
 - The test signal of 100 kHz and of 1 MHz, before the levels were
-  looked for at 49.77 kS/s (`AUTO_LEVELS_CLOCK`): it is in step with
-  the sample clock, and at the 50 kS/s of 2 ms/div every sample was at
-  the same place of its period, a flat line. Whether a signal was found
-  then hung on single samples off that line, so it was found now and
-  then, with V/div and the trigger level from the noise. A generator
-  within a few Hz of a multiple of 50 kHz must have done the same: so
-  on the virtual device, not seen on a device. At 49.77 kS/s, seen on a
-  2C72 with the test signal at about 0.2 V on CH1: 1 MHz found five
-  times of five (50 mV/div, 500 ns/div), 1 kHz five of five
-  (500 us/div), 100 kHz four of five (5 us/div). And five of five
-  each, at 50 mV/div with the level half way up: 50 kHz (5 us/div),
-  100 kHz (5 us/div), 150 kHz (2 us/div). Not tried there: 10 MHz, and
-  a generator from elsewhere at 1 MHz.
+  looked for at 49.77 kS/s: it is in step with the sample clock, and at
+  the 50 kS/s of 2 ms/div every sample was at the same place of its
+  period, a flat line. Whether a signal was found then hung on single
+  samples off that line, so it was found now and then, with V/div and
+  the trigger level from the noise. A generator within a few Hz of a
+  multiple of 50 kHz must have done the same: so on the virtual device,
+  not seen on a device.
 - A signal within a few Hz of a multiple of 49 766 Hz is the flat line
   now, and is not found: no round frequency is one, but a generator
   can be set to it. Seen on a 2C72 with the test signal at 49 766 Hz:
   `100` once of five, and four times V/div and a time base from the
-  noise, 10 or 50 mV/div and 10 ns/div to 10 us/div.
-- Once in those fifteen, the first capture after `CHAN1:SCAL 5` and
+  noise, 10 or 50 mV/div and 10 ns/div to 10 us/div. On the 2D42 with
+  its generator at 49 766 Hz on CH2: of 0.2 Vpp `100` three times of
+  five, once found (50 mV/div, 10 us/div) and once 20 mV/div and
+  1 us/div from the noise; of 2 Vpp `100` five times of five.
+- Once in the fifteen runs of the 2C72 at 49.77 kS/s, the first
+  capture after `CHAN1:SCAL 5` and
   `AUT` sent at once was at the top of the ADC from end to end, at
   10 V/div: clipped at the coarsest V/div, the search took that as
   settled and ended with `100`. It looks like the input not settled
   after the change of V/div; not looked into.
+- With the generator's output off and the cable still at CH1, on a 2D42
+  (2026-12-18), it once gave `No signal found` and once took the 30 to
+  60 mVpp of noise for a signal, at 10 mV/div and 200 ns/div.
 
 With AC coupling, the test signal through a 10X probe was found at
 1 kHz (500 mV/div, 500 us/div) and at 100 kHz (500 mV/div, 5 us/div),
@@ -326,19 +396,21 @@ twice each, with the level at 0 V (2026-12-18, a 2C72). With the test
 signal on CH2 and CH1 on and open, from 5 V/div and 1 us/div: 1 kHz,
 100 kHz and 1 MHz found, CH2 at 1 V/div (2.1 Vpp at its input, where
 CH1 had 2.0 and got 500 mV/div), the trigger on CH2, CH1 as it was.
-Not tried: a small signal, a signal on both channels.
+On a 2D42 (2026-12-18): a sine of 100 mVpp gave 20 mV/div and 500
+us/div; with AC coupling and an offset of 1 V the coupling stayed AC,
+200 mV/div. With `AUT` over SCPI no message is shown: `100,"No signal
+found"` goes into the error queue. Not tried: a signal on both
+channels.
 
 The messages in a box over the traces. Seen on a device: `Searching
 for a signal...`, `No signal was found.` and that it is gone after
-3 s, `The zero calibration is done.`. Not tried:
-
-- The message of a zero calibration that runs. A key takes a message
-  away (`No signal was found.`, `Time`, which also did its own job),
-  and `The zero calibration failed.` comes with `Short the inputs to
-  ground first.`: seen on a 2C72 (2026-12-18).
-- `The battery is empty.` for 3 s before the device turns off, with
-  the settings list open too, which it closes. It needs a battery
-  that is empty.
+3 s, `The zero calibration is done.`. Seen on a 2C72 (2026-12-18): a
+key takes a message away (`No signal was found.`, `Time`, which also
+did its own job), and `The zero calibration failed.` comes with `Short
+the inputs to ground first.`. Seen on a 2D42 (2026-12-18): `The zero
+calibration is running.` while it runs. Not tried: `The battery is
+empty.` for 3 s before the device turns off, with the settings list
+open too, which it closes. It needs a battery that is empty.
 
 The battery icon in the status bar. Seen on a device: the outline with
 four segments at 4.15 V on external power, without a plus while PB7
@@ -383,7 +455,8 @@ Time base and trigger:
 The zero calibration (`Zero calibration` in the settings list,
 `CAL:ZERO`):
 
-- Both channels at once since the change of 2026-12-18 below.
+- Both channels at once, the two halves of the ADC measured too: on a
+  2D42 they were not, see below.
 - That a channel that failed keeps what it had of the two halves of
   the ADC (`CAL:ZERO:INT?`), with a level at its input that is a little
   more than 15 counts from the middle at 10 mV/div, about 6 mV to
@@ -409,6 +482,17 @@ stayed stopped. With the test signal on CH2 alone the run failed too,
 and CH2's zero was the same afterwards at every V/div from 50 mV/div to
 10 V/div.
 
+Seen on a 2D42 (2026-12-18, `76d651c`) with both channels on, the
+inputs shorted by a red and a black lead clipped together on each BNC:
+the zero of both channels was found at every V/div, alone and together,
+within 0.2 counts, and saved. The two halves of the ADC were not:
+"interleave of CH1: 79..166, not flat" and of CH2 18..221 at 10 mV/div
+and 200 ns/div, more than the 40 counts of `INTERLEAVE_FLAT`. So the
+run gave `-340` and `Short the inputs to ground first.`, with the inputs
+shorted. Whether the leads catch that much or a 2D42 has more noise
+there is not known: not tried with a shorting cap. `CAL:ZERO:INT?` was
+`NAN` before and after.
+
 The settings and the zero calibration in the flash (`src/storage.rs`):
 
 - The way back to the first page of a pair, which is the first time a
@@ -433,54 +517,55 @@ it after power-on. On a 2C72 (2026-12-18, `7f9ec17`), after the start
 of a flash: 6580 bytes of 9940 at the most, the multimeter with its
 menu deepest. The save at power off cannot be seen with `SYST:STAC?`.
 
-The screen (`src/ui/`):
-
-- The measurements of a signal that is not the test signal. The three
-  sets were seen of CH1 alone with the test signal at 1 kHz; the values
-  of `MEAS:ITEM?` at 10 us/div, 200 us/div and 100 ms/div too. With both
-  channels on and the test signal on CH2 (2026-12-18), the box had the
-  values of the channel that `F3` chose, in its colour: 2.13 Vpp,
-  1.000 kHz, 1.39 V RMS and 50.1 % of CH2, 68 mV of the open CH1.
-
-- Right after `*RST` with a channel turned on, one capture was drawn
-  with CH1 two divisions lower than it is and no CH2; the next ones
-  were right. Not seen again in 15 tries, of which the first four
-  frames were read with `WAV:FRAM?` each: CH1 was where it is in all.
-  The first frame may still be of CH1 alone, taken before the channel
-  was turned on, which is as it should be.
-
-- How it looks to the eye: whether anything flickers, whether the dots
-  of the grid can be seen and the two channels told apart. Only the
-  memory of the panel was read, with `DISP:DATA?`.
-- `DISP:DATA?` on a panel that is an ILI9341, and on a processor from
-  ST.
+The screen (`src/ui/`): not tried, `DISP:DATA?` on a panel that is an
+ILI9341. On a processor from ST, the STM32 of a 2D42, it gave every
+picture of 2026-12-18. The three sets of measurements were seen of CH1
+alone with the test signal at 1 kHz, the values of `MEAS:ITEM?` at
+10 us/div, 200 us/div and 100 ms/div too, and of the generator's sine
+and trapezoid on a 2D42, see "The measurements" below. With both
+channels on and the test signal on CH2 (2026-12-18), the box had the
+values of the channel that `F3` chose, in its colour: 2.13 Vpp,
+1.000 kHz, 1.39 V RMS and 50.1 % of CH2, 68 mV of the open CH1. To the
+eye, on a 2D42 (2026-12-18) with both channels on: nothing flickers,
+the dots of the grid are clear, and the two channels are easy to tell
+apart.
 
 Remote control (`docs/scpi.md`). What was run on a device is at the top
 of that file. Not tried:
 
 - A reply that comes whole, a frame with its 6144 bytes most of all,
-  on the other kind of processor than the one it was seen on (a clone
-  with `usb_driver.rs`, or one from ST).
+  on a clone with `usb_driver.rs` other than the one it was seen on.
+  On the STM32 of a 2D42: two hours of frames, all whole, see
+  `docs/scpi.md`.
 - That what was set is seen on the screen: the values were read back,
   and the screen looked at for a few only.
-- A program that does not set DTR, and one that opens the port while
-  another's reply waits.
 - That a program written for OpenOSC reads the preamble and a frame
   right: the forms are from its documents, not from a run against it.
-- `CAL:ZERO` and `CAL:ZERO:CLE` in this run; they were run before.
+- `CAL:ZERO:CLE` in this run; it was run before. `CAL:ZERO` was run on
+  a 2D42 (2026-12-18), see "The zero calibration" above.
+
+A key pressed by a finger in the remote mode: on a 2C72 (2026-12-18)
+with the port open, on the screen of the multimeter, `Menu` pressed
+twice did nothing, and the power key turned the device off, which saved
+its settings. On a 2D42 (2026-12-18) with a program that does not set
+DTR, so that the scope does not know of it, the remote mode ended at the
+first key, `Menu`, which did nothing else; the scope ran on.
 
 The measurements (`src/measure.rs`; the multi-function key,
 `WAV:MEAS?`, `MEAS:ITEM?`) were run with the test signal on CH1, 1 kHz
 to 1 MHz, duty cycles of 25 %, 50 % and 80 %, DC and AC coupling, with
 a position, with a part of the points, with a signal that leaves
 the range, and with a 10X probe (all values ten times those at 1X); the
-five sets were seen on the screen. Not tried:
-
-- A signal that is not a square wave: the RMS and the rise time of a
-  sine wave are in the tests on the computer only.
-- A rise time that is not that of the samples: the edges of the test
-  signal are faster than a sample at most time bases. At 5 us/div and
-  faster it gave 280 ns to 350 ns, which nothing else confirmed.
+five sets were seen on the screen. Seen on a 2D42 (2026-12-18) with a
+sine of 1 kHz and 2 Vpp from the generator: `VRMS` 0.702 V, `RTIM`
+297.7 us and `FTIM` 297.5 us (295 us for a sine, 10 % to 90 %), `PDUT`
+50.0 %. Rise and fall times slower than a sample, with the generator's
+trapezoid on CH2 of the 2D42, the rise and the fall each 10 % of the
+period: 80 us at 1 kHz, 8 us at 10 kHz, 800 ns at 100 kHz and 80 ns at
+1 MHz (10 % to 90 %) measured within 3 % (`RTIM`) and 6 % (`FTIM`);
+160 ns, 2 % at 100 kHz, 7 % short. The 280 ns to 350 ns of the edges of
+the test signal of a 2C72 at 5 us/div and faster were not checked
+against anything else.
 
 The bandwidth limit (`F4` after `Channel`, `CHAN<n>:BWL`) was run on
 CH1 with the test signal at 10 MHz, which it made 8 % smaller, see
@@ -489,16 +574,20 @@ was there again after the device was off, and the device started with
 the record of the settings of before this change in its flash, which
 is of another version. On CH2 (2026-12-18) it took the test signal of
 10 MHz from 0.70 to 0.53 Vpp, 25 % smaller, the mean of five captures
-each, twice. Not tried: a signal above 20 MHz. The status bar does not
-tell that it is on.
+each, twice. A signal above 20 MHz on a 2D42 (2026-12-18): see
+"Registers 00 and 01" in `docs/fpga.md`. The status bar does not tell
+that it is on.
 
 `TFOR`, `*OPC?` ended by a line, the model in `*IDN?` and
 `SYST:DMM:READ?` were run: one capture without a trigger in the normal
 and in the single sweep, `0` from `*OPC?` 9 ms after a `STOP`, `2C72`
 with a serial number that ends in `-70`, and the reading of eight
-functions with nothing at the inputs. Not tried: a device with a
-generator or without a serial number, a reading with a prefix other
-than m and n, and one that is held with something at the inputs.
+functions with nothing at the inputs; `2D42` on a 2D42, and with its
+generator at the inputs of the multimeter readings without a prefix
+(`999,3,0,V,DC AUTO`), one held at 1 V while the output went to -1 V
+(`1000,3,0,V,DC AUTO HOLD`), the relative mode (`499,3,0,V,DC AUTO
+REL`) and `SYST:DMM:STAT?`. Not tried: a device without a serial
+number.
 
 Frames and the remote mode (`WAV:FRAM?`, `WAV:SEQ?`, `WAV:SNAP`,
 `SYST:REM`) were run with a script, see "Frames" in `docs/scpi.md` for
@@ -519,10 +608,6 @@ base, no `NAN`, no error; the rates of the table in "Frames" of
 Releasing the lease before the block was sent made that 14.8: the task
 then read captures while the block went out. Not tried:
 
-- A key with a finger ending the remote mode when nobody has the port
-  open. Seen on a 2C72 (2026-12-18) with the port open in the remote mode
-  on the screen of the multimeter: `Menu` pressed twice did nothing, and
-  the power key turned the device off, which saved its settings.
 - Whether a key ever came between the reads of the two channels of a
   frame in the runs above, so that the next capture was read
   (`FRAME_TRIES`): nothing tells it from the host.
@@ -536,13 +621,13 @@ then read captures while the block went out. Not tried:
 - A read of the roll or of a slow acquisition that is dropped
   (`capture_to` gives `None`) leaves no capture held, since `samples`
   were written over; before, the one of before stayed held over them.
-- Frames for hours: the number of the capture going round, the stack.
-  5.1 KB of the stack were never used after these runs, 5.5 KB at
-  start. Before a release, with the signal at the input
-  changed meanwhile: on a 2C72 (2026-12-17) the stack in use went from
-  6588 to 6796 bytes with the scope running, no key and no command,
-  while the probe was moved from a short to the test signal, and what
-  used them is not known (`least` in `tools/size.sh`).
+- The number of the capture going round, after 2^32 captures; two hours
+  of frames on a 2D42 are in `docs/scpi.md`.
+- The stack before a release, with the signal at the input changed
+  meanwhile: on a 2C72 (2026-12-17) the stack in use went from 6588 to
+  6796 bytes with the scope running, no key and no command, while the
+  probe was moved from a short to the test signal, and what used them
+  is not known (`least` in `tools/size.sh`).
 
 From the review of 2026-12-15, built and not run:
 
@@ -722,8 +807,10 @@ Another window during a scan before its samples are there, on a 2C72
 spectrum of the capture of before was drawn with the new window and
 Hz/div gray, as after another time base while stopped, not the empty
 screen that was expected; the new spectrum came when the samples were
-there. The roll and the spectrum are two values of `TIM:MODE`: there is
-no roll with the spectrum.
+there. On a 2D42 (2026-12-18) at 500 ms/div, the time base left as it
+was, the rectangular window during a scan left the screen empty until
+the scan was done. The roll and the spectrum are two values of
+`TIM:MODE`: there is no roll with the spectrum.
 
 ## Before the first release
 
@@ -843,7 +930,6 @@ first review had already found is left out. In the order to be done.
 - The settings are saved by the power key and by an empty battery
   only: not when the supply goes away, and not by a hold of 3 s with a
   main executor that hangs.
-
 - A start that is not heard, without other writes before it, below
   1 ms/div, where a capture is shorter than the 20 ms after which it is
   looked for: the capture of before would be read once more. Not seen.
@@ -971,8 +1057,3 @@ Steps, each one commit, the firmware's steps tried on a device:
    and `hantek2xx2_lib/src/scpi/virtual_scope.rs`, and point its README
    to the virtual device here. A commit of that repository, not of
    this one.
-
-Put off: one runner for both architectures of macOS in the job `programs`
-of the CI. They have one each, and on 2026-12-17 two runs failed because
-GitHub found no macOS runner for the one of Intel within 15 minutes. One
-runner that builds both would ask for half as many, but take longer.
