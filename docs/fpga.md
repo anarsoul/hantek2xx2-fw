@@ -853,6 +853,54 @@ made only for that, see "Reading the configuration back" above. Writing
 it back needs the erase and program commands, which no firmware here
 has.
 
+### Programming an erased FPGA from the ARM
+
+Whether the ARM can program the FPGA after its configuration flash was
+erased, for instance by an update cut short. Not tried on a device; from
+FPGA-TN-02155-5.1 and from what the 2C72 gave above.
+
+- The slave SPI port works on an erased device. Only JTAG, SSPI and I2C
+  can program a blank or erased MachXO2 (section 5.3), and the SN pin,
+  PB4 here, is a chip select when the feature row is in its HW default
+  mode, and in user mode only if the design enables `SLAVE_SPI_PORT`
+  (sections 5.14.2 and 6.4). **[C]** from the guide.
+- The feature row of the 2C72 reads all zero (`e7` and `fb` above), as
+  erased flash of the MachXO2 does: the UFM reads so when blank, as
+  `src/ufm.rs` takes it. So it is in the HW default mode, in which the
+  SSPI port stays on (table 5.4, "SSPI Port Persistence: Enabled"); this
+  is why PB4 answers while Hantek's design runs. **[G]** that all zero
+  is the erased state of the feature row: the guide does not give its
+  bits.
+- An erase cannot turn the port off: an erased feature row is the HW
+  default mode. Only writing the feature row (`e4`, `f8`) can, and
+  nothing here sends it, nor does the stock update, whose erase is
+  `0e 04`, the configuration flash only.
+- Hantek's DFU bootloader runs on the ARM alone, so a firmware for the
+  ARM can always be written to a device whose FPGA is erased.
+
+Two ways, neither tried:
+
+- Hantek's: their ARM firmware, then their updater with "Force update
+  FPGA" and the file from their server, which is the 2C72's configuration
+  (above). The stock firmware reads the UFM at the start and polls busy
+  with no limit ("Reading the UFM" in `docs/calibration.md`): what an
+  erased FPGA answers there is not known, and it may hang before its USB
+  is up.
+- A firmware of its own, made only for that and never part of this one,
+  with the 34800 bytes in it. The sequence of the stock update (above)
+  and table 9.3: `74 08 00 00` (or `c6 00 00`, offline), wait for busy;
+  `0e 04 00 00`, wait for busy; `46 00 00 00`; 2175 times `70 00 00 01`
+  and 16 bytes, waiting for busy after each; read it back with `73` and
+  compare; `5e 00 00 00` (program DONE); `79 00 00` (refresh). No `ce`,
+  so that the flash can still be read.
+
+Not known: what the PROGRAMN pin of the FPGA is wired to on this board
+(in the HW default mode it is on, and held low it turns the SSPI port
+off, section 5.14.1; the FPGA starts, so it is not held low);
+whether the JTAG pins of the FPGA can be reached on the board, a way
+that does not need the ARM. The erase is the one step that cannot be
+undone, and there is no device to spare for trying it.
+
 ## Delays
 
 `0x0800c730` waits milliseconds and `0x0800c6fe` microseconds, with SysTick
