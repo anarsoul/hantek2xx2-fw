@@ -14,8 +14,9 @@ that build; the script warns if `*IDN?` gives another version.
 
 The settings that the steps change are read first and set back at the
 end: channels, time base, trigger, persistence, cursors, the set of
-measurements, the multimeter's function and the test signal. Not the
-mode the keys act on (the outline in the status bar).
+measurements, the multimeter's function, the test signal and the screen
+(`SYST:MODE`). Not the mode the keys act on (the outline in the status
+bar).
 
 `--zero` runs `CAL:ZERO`, which replaces the saved zero calibration:
 short the inputs of both channels to ground when the script asks.
@@ -115,6 +116,10 @@ def main():
               "may be another" % (device, build_version()), file=sys.stderr)
     print("Stack: %d bytes. Bytes used at the most since power-on, after:" % room)
 
+    # The steps begin on the scope; the device may have started on
+    # another screen, which is set back at the end.
+    screen = scope.query("SYST:MODE?")
+    scope.write("SYST:MODE SCOP")
     saved = [(name, scope.query(name + "?")) for name in SETTINGS]
     function = scope.query("FUNC?")
     has_awg = scope.query("SYST:AWG:PRES?") == "1"
@@ -201,6 +206,7 @@ def main():
         if not has_awg:
             scope.write("SOUR:FREQ " + test_signal[0])
             scope.write("SOUR:PULS:DCYC " + test_signal[1])
+        scope.write("SYST:MODE " + screen)
         w.sync()
 
     print("Deepest: %d bytes, %d left. tools/size.sh asks for %s." %
