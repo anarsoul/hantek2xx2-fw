@@ -92,11 +92,16 @@ first:
 | 2... | The contents, filled up to a word with 0. |
 | last | CRC-16 (CCITT, `0x1021`, start `0xffff`) of all words before it, each low byte first. |
 
-The last record with a good CRC of the newer page counts. A record is
-added after the last one, and not at all if it would be the same; when
-the page is full the other one is erased and taken into use. A page in
-which something follows the records that is not blank, as a write cut
-short leaves it, is taken for full.
+The last record with a good CRC of the newer page counts, or that of
+the older page if the newer has none. A record is added after the last
+one, and not at all if it would be the same; when the page is full, a
+page is erased and taken into use with a count one higher: the other
+one, or the newer page itself if it has no good record and the older
+one has. So the page that holds the record that counts is never erased,
+and a save cut short twice in a row, by the power or by the flash,
+leaves it (`record::place`). A page in which something follows the
+records that is not blank, as a write cut short leaves it, is taken for
+full. Seen on the computer only, with the tests of `src/record.rs`.
 
 The settings are one list of fields, which is only ever added to at its
 end (`Settings` in `src/record.rs`, with the rules), and the version

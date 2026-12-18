@@ -115,6 +115,98 @@ pub fn words(version: u8, bytes: &[u8]) -> impl Iterator<Item = u16> {
     contents().chain(core::iter::once_with(move || contents().fold(0xffff, crc)))
 }
 
+/// The two pages of a pair, 0 and 1: in the flash for `storage`, in RAM
+/// for the tests. `erase` and `program` say whether the flash took it.
+pub trait Pair {
+    fn read(&self, page: usize, offset: usize) -> u16;
+    fn erase(&mut self, page: usize) -> bool;
+    fn program(&mut self, page: usize, offset: usize, word: u16) -> bool;
+}
+
+/// The two pages of a pair, the one taken into use last first.
+pub fn order(pair: &impl Pair) -> [(usize, Page); 2] {
+    let pages = [0, 1].map(|page| (page, look(|offset| pair.read(page, offset))));
+    match (pages[0].1, pages[1].1) {
+        (Page::Ours { count: a, .. }, Page::Ours { count: b, .. })
+            if (b.wrapping_sub(a) as i16) > 0 =>
+        {
+            [pages[1], pages[0]]
+        }
+        (Page::Ours { .. }, _) => pages,
+        (_, Page::Ours { .. }) => [pages[1], pages[0]],
+        _ => pages,
+    }
+}
+
+/// The last record that was saved in a pair, and its page: that of the
+/// newer page, or of the older one if the newer has none that is good.
+pub fn newest(pages: &[(usize, Page); 2]) -> Option<(usize, Found)> {
+    pages.iter().find_map(|&(page, state)| match state {
+        Page::Ours { last, .. } => last.map(|found| (page, found)),
+        _ => None,
+    })
+}
+
+/// Where the next record of a pair goes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    /// After the records of a page.
+    After { page: usize, offset: usize },
+    /// At the start of a page, which is erased first unless it is blank,
+    /// and gets its signature and its count.
+    Start { page: usize, erase: bool, count: u16 },
+}
+
+/// Where a record of `size` bytes goes, of `pages` as `order` gives
+/// them: after the records of the newer page if there is room, or else
+/// at the start of a page that is erased. That is never the page of the
+/// record `newest` gives, which is the last one good until the new one
+/// is written whole. The newer page itself is erased when it has no
+/// good record and the older one has: a save cut short there leaves it
+/// so, and its count is written, which makes it the newer.
+pub fn place(pages: [(usize, Page); 2], size: usize) -> Place {
+    let start = |page: usize, count: u16| {
+        let state = if page == pages[0].0 { pages[0].1 } else { pages[1].1 };
+        Place::Start {
+            page,
+            erase: state != Page::Blank,
+            count,
+        }
+    };
+    match pages[0].1 {
+        Page::Ours { free, .. } if free + size <= PAGE => Place::After {
+            page: pages[0].0,
+            offset: free,
+        },
+        Page::Ours { count, .. } => {
+            let keep = newest(&pages).map_or(pages[0].0, |(page, _)| page);
+            start(1 - keep, count.wrapping_add(1))
+        }
+        // Neither is in use.
+        _ => start(pages[0].0, 0),
+    }
+}
+
+/// Adds a record to a pair of which neither page is `Page::Foreign`.
+/// False if the flash did not take a word, or a page did not get blank.
+pub fn add(pair: &mut impl Pair, version: u8, bytes: &[u8]) -> bool {
+    let (page, offset) = match place(order(pair), size(bytes.len())) {
+        Place::After { page, offset } => (page, offset),
+        Place::Start { page, erase, count } => {
+            if erase && !pair.erase(page) {
+                return false;
+            }
+            if !pair.program(page, 0, SIGNATURE) || !pair.program(page, 2, count) {
+                return false;
+            }
+            (page, HEADER)
+        }
+    };
+    words(version, bytes)
+        .enumerate()
+        .all(|(i, word)| pair.program(page, offset + 2 * i, word))
+}
+
 /// Something with a fixed number of bytes in a record.
 pub trait Field: Sized {
     const LEN: usize;
@@ -708,5 +800,164 @@ mod tests {
     fn blank_and_foreign() {
         assert_eq!(look(|_| 0xffff), Page::Blank);
         assert_eq!(look(|_| 0), Page::Foreign);
+    }
+
+    /// A pair of pages in RAM whose flash takes `budget` erases and
+    /// words, and then no more: a save cut short, by the power or by the
+    /// flash. With `garbage` the word that is not taken reads 0, as one
+    /// that was programmed in part may.
+    #[derive(Clone)]
+    struct Model {
+        pages: [Vec<u16>; 2],
+        budget: usize,
+        garbage: bool,
+    }
+
+    impl Pair for Model {
+        fn read(&self, page: usize, offset: usize) -> u16 {
+            self.pages[page][offset / 2]
+        }
+
+        fn erase(&mut self, page: usize) -> bool {
+            if self.budget == 0 {
+                return false;
+            }
+            self.budget -= 1;
+            self.pages[page].fill(0xffff);
+            true
+        }
+
+        fn program(&mut self, page: usize, offset: usize, word: u16) -> bool {
+            let at = &mut self.pages[page][offset / 2];
+            assert_eq!(*at, 0xffff, "page {page} offset {offset} written twice");
+            if self.budget == 0 {
+                if self.garbage {
+                    *at = 0;
+                }
+                return false;
+            }
+            self.budget -= 1;
+            *at = word;
+            true
+        }
+    }
+
+    impl Model {
+        fn new(garbage: bool) -> Self {
+            Self {
+                pages: [vec![0xffff; PAGE / 2], vec![0xffff; PAGE / 2]],
+                budget: usize::MAX,
+                garbage,
+            }
+        }
+
+        /// What `storage` reads at start.
+        fn last(&self) -> Option<Vec<u8>> {
+            newest(&order(self)).map(|(page, found)| {
+                (0..found.len)
+                    .map(|i| self.pages[page][(found.offset + i) / 2].to_le_bytes()[i % 2])
+                    .collect()
+            })
+        }
+
+        /// As `storage` saves: nothing if a page is foreign.
+        fn save(&mut self, budget: usize, bytes: &[u8]) -> Option<bool> {
+            if order(self).iter().any(|(_, page)| *page == Page::Foreign) {
+                return None;
+            }
+            self.budget = budget;
+            let done = add(self, 8, bytes);
+            self.budget = usize::MAX;
+            Some(done)
+        }
+    }
+
+    fn contents(n: usize, len: usize) -> Vec<u8> {
+        (0..len).map(|i| (n * 7 + i) as u8).collect()
+    }
+
+    /// As the review of 2026-12-18 found it: the first record of the
+    /// second page is cut short after its head, and the next save after
+    /// its erase. The record of the first page is to stay.
+    #[test]
+    fn cut_short_twice_after_a_full_page() {
+        let mut model = Model::new(false);
+        for n in 0..7 {
+            assert_eq!(model.save(usize::MAX, &contents(n, 256)), Some(true));
+        }
+        // The signature, the count and the head of the record.
+        assert_eq!(model.save(3, &contents(7, 256)), Some(false));
+        assert!(matches!(
+            order(&model)[0],
+            (1, Page::Ours { count: 1, free: PAGE, last: None })
+        ));
+        assert_eq!(model.last(), Some(contents(6, 256)));
+        assert_eq!(model.save(1, &contents(8, 256)), Some(false));
+        assert_eq!(model.last(), Some(contents(6, 256)));
+        assert_eq!(model.save(usize::MAX, &contents(9, 256)), Some(true));
+        assert_eq!(model.last(), Some(contents(9, 256)));
+        assert_eq!(order(&model)[0].0, 1);
+    }
+
+    /// Two saves in a row cut short at every kind of word (the erase, the
+    /// signature, the count, the head, the length, the bytes, the CRC),
+    /// before a page is changed, at the change and when a page is erased
+    /// for the second time: the last record saved whole is read after
+    /// each, and a third save that is not cut short is. Not at every word,
+    /// which takes minutes without optimization.
+    #[test]
+    fn cut_short_twice_anywhere() {
+        // Nine to a page.
+        let len = 200;
+        let most = 3 + size(len) / 2;
+        let cuts: Vec<usize> = (0..=6).chain([most / 2]).chain(most - 3..=most).collect();
+        for garbage in [false, true] {
+            for saved in [1, 8, 9, 18] {
+                let mut start = Model::new(garbage);
+                for n in 0..saved {
+                    assert_eq!(start.save(usize::MAX, &contents(n, len)), Some(true));
+                }
+                for &first in &cuts {
+                    for &second in &cuts {
+                        let mut model = start.clone();
+                        let mut good = saved - 1;
+                        for (n, budget) in [(saved, first), (saved + 1, second)] {
+                            if model.save(budget, &contents(n, len)) == Some(true) {
+                                good = n;
+                            }
+                            assert_eq!(
+                                model.last(),
+                                Some(contents(good, len)),
+                                "garbage {garbage}, {saved} saved, cut at {first} and {second}"
+                            );
+                        }
+                        match model.save(usize::MAX, &contents(saved + 2, len)) {
+                            Some(done) => {
+                                assert!(done);
+                                assert_eq!(model.last(), Some(contents(saved + 2, len)));
+                            }
+                            // A signature that was written in part.
+                            None => assert!(garbage),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Without a cut: records go to the newer page until it is full, and
+    /// then to the other one, which is erased, as before.
+    #[test]
+    fn pages_in_turn() {
+        let mut model = Model::new(false);
+        let mut pages = Vec::new();
+        for n in 0..40 {
+            assert_eq!(model.save(usize::MAX, &contents(n, 200)), Some(true));
+            assert_eq!(model.last(), Some(contents(n, 200)));
+            pages.push(order(&model)[0].0);
+        }
+        let changes: Vec<_> = (1..pages.len()).filter(|&i| pages[i] != pages[i - 1]).collect();
+        assert_eq!(changes, [9, 18, 27, 36]);
+        assert!(matches!(order(&model)[0].1, Page::Ours { count: 4, .. }));
     }
 }

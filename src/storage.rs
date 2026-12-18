@@ -22,7 +22,7 @@ use crate::cursors::{self, Cursors};
 use crate::flash::{self, PAGES};
 use crate::fpga::{self, Coupling, Input, RateLimit, Settings, Slope, Sweep, Trigger, View};
 use crate::println;
-use crate::record::{self, HEADER, Halves, LONGEST, NOT_MEASURED, PAGE, Page, RATES, SIGNATURE};
+use crate::record::{self, Halves, LONGEST, NOT_MEASURED, Page, RATES};
 use crate::timebase;
 use crate::{buzzer, dmm, ui};
 
@@ -63,26 +63,36 @@ fn look(page: usize) -> Page {
     record::look(|offset| flash::read(page, offset))
 }
 
-/// The two pages of a pair, the one taken into use last first.
-fn pair(which: usize) -> [(usize, Page); 2] {
-    let pages = [2 * which, 2 * which + 1].map(|page| (page, look(page)));
-    match (pages[0].1, pages[1].1) {
-        (Page::Ours { count: a, .. }, Page::Ours { count: b, .. })
-            if (b.wrapping_sub(a) as i16) > 0 =>
-        {
-            [pages[1], pages[0]]
-        }
-        (Page::Ours { .. }, _) => pages,
-        (_, Page::Ours { .. }) => [pages[1], pages[0]],
-        _ => pages,
+/// The pair of pages of the settings or of the zero calibration, as
+/// `record` has it: pages 0 and 1 of the pair.
+struct Pages(usize);
+
+impl Pages {
+    fn page(&self, page: usize) -> usize {
+        2 * self.0 + page
+    }
+}
+
+impl record::Pair for Pages {
+    fn read(&self, page: usize, offset: usize) -> u16 {
+        flash::read(self.page(page), offset)
+    }
+
+    fn erase(&mut self, page: usize) -> bool {
+        flash::erase(self.page(page))
+    }
+
+    fn program(&mut self, page: usize, offset: usize, word: u16) -> bool {
+        flash::program(self.page(page), offset, word)
     }
 }
 
 /// The last record that was saved in a pair of pages.
 fn newest(which: usize) -> Option<Record> {
-    pair(which).iter().find_map(|&(page, state)| match state {
-        Page::Ours { last, .. } => last.map(|found| Record { page, found }),
-        _ => None,
+    let pages = Pages(which);
+    record::newest(&record::order(&pages)).map(|(page, found)| Record {
+        page: pages.page(page),
+        found,
     })
 }
 
@@ -90,8 +100,8 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 
 /// Adds a record to a pair of pages, unless the last one is the same, or
 /// the same with more after it: a later build wrote that, and what it
-/// has there stays for it as long as nothing else changes. A page is
-/// erased only when the other one is full.
+/// has there stays for it as long as nothing else changes. Which page
+/// it goes to is `record::place`.
 fn save(which: usize, version: u8, bytes: &[u8]) -> Result<bool, Error> {
     if BUSY.swap(true, Ordering::Acquire) {
         return Err(Error::Busy);
@@ -103,8 +113,11 @@ fn save(which: usize, version: u8, bytes: &[u8]) -> Result<bool, Error> {
 
 fn save_locked(which: usize, version: u8, bytes: &[u8]) -> Result<bool, Error> {
     assert!(bytes.len() <= LONGEST);
-    let pages = pair(which);
-    if pages.iter().any(|(_, page)| matches!(page, Page::Foreign)) {
+    let mut pages = Pages(which);
+    if record::order(&pages)
+        .iter()
+        .any(|(_, page)| matches!(page, Page::Foreign))
+    {
         return Err(Error::Foreign);
     }
     if let Some(record) = newest(which) {
@@ -113,40 +126,10 @@ fn save_locked(which: usize, version: u8, bytes: &[u8]) -> Result<bool, Error> {
             return Ok(false);
         }
     }
-    let size = record::size(bytes.len());
-
     flash::unlock();
-    let result = (|| {
-        let (page, offset) = match pages[0] {
-            (page, Page::Ours { free, .. }) if free + size <= PAGE => (page, free),
-            (_, newest) => {
-                // The other one, or the first if none is in use.
-                let (page, state) = match newest {
-                    Page::Ours { .. } => pages[1],
-                    _ => pages[0],
-                };
-                if !matches!(state, Page::Blank) && !flash::erase(page) {
-                    return Err(Error::Flash);
-                }
-                let count = match newest {
-                    Page::Ours { count, .. } => count.wrapping_add(1),
-                    _ => 0,
-                };
-                if !flash::program(page, 0, SIGNATURE) || !flash::program(page, 2, count) {
-                    return Err(Error::Flash);
-                }
-                (page, HEADER)
-            }
-        };
-        for (i, word) in record::words(version, bytes).enumerate() {
-            if !flash::program(page, offset + 2 * i, word) {
-                return Err(Error::Flash);
-            }
-        }
-        Ok(true)
-    })();
+    let done = record::add(&mut pages, version, bytes);
     flash::lock();
-    result
+    if done { Ok(true) } else { Err(Error::Flash) }
 }
 
 /// The settings that are saved: those of the scope, and those of the
