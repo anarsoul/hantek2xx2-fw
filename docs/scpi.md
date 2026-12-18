@@ -336,7 +336,7 @@ to the nearest 1/25 of a division.
 | `WAV:ENV? [<buckets>]` | The minimum and the maximum of every part of the whole capture, for an overview. See "Fewer points" below. |
 | `WAV:SPEC?` | The spectrum that the screen shows (`TIM:MODE FFT`), also in the remote mode, as a block. See "Spectrum" below. |
 | `WAV:SEQ?` | The number of the capture that the scope holds. It counts up with every capture that is read. |
-| `WAV:SNAP` | Have the next query use a capture that is newer than this command. `WAV:SNAP` itself does not wait. The next `WAV:PRE?`, `WAV:DATA?`, `WAV:RAW?`, `WAV:FRAM?`, `WAV:ENV?`, `WAV:SPEC?`, `WAV:SEQ?`, `WAV:MEAS?` or `MEAS:ITEM?` waits for that capture as `WAV:FRAM?` does, see "Frames"; `WAV:SPEC?` waits for a spectrum of such a capture. While the scope is stopped there is no wait. |
+| `WAV:SNAP` | Have the next query use a capture that is newer than this command. `WAV:SNAP` itself does not wait. The next `WAV:PRE?`, `WAV:DATA?`, `WAV:RAW?`, `WAV:FRAM?`, `WAV:ENV?`, `WAV:SPEC?`, `WAV:SEQ?`, `WAV:MEAS?` or `MEAS:ITEM?` waits for that capture as `WAV:FRAM?` does, see "Frames"; `WAV:SPEC?` waits for a spectrum of such a capture. While the scope is stopped there is no wait. These changes start a new capture, so after one of them and `WAV:SNAP` the query gets a capture made with the new setting: a channel's settings, the time base, the sample-rate limit (`ACQ:SRAT:LIM`, `ACQ:SRAT:MAX`), interleaved sampling (`ACQ:INT`), the trigger, the trigger position, roll mode and the signal generator, including a new table loaded with `SOUR:ARB:DATA` while the arbitrary waveform plays. A setting that only changes how the capture is shown, such as the FFT window, does not start a new capture, so the capture after `WAV:SNAP` can have begun before the change. |
 
 In the preamble, format is always 0, count is 1, and type is 0 if every
 point is one byte. The other types are in "Fewer points". These types are
@@ -488,8 +488,11 @@ and with the averaging or max hold, in the format of OpenOSC. In the
 remote mode (`SYST:REM ON`) the screen does not draw it, but the
 spectrum is made as often as the screen would show it: from a capture
 at most every 33 ms. After `WAV:SNAP`, `WAV:SPEC?` waits for a spectrum
-of a capture that is newer than the `WAV:SNAP`. The spectrum takes time of
-the processor: with it, `WAV:FRAM?` of one channel in the remote mode
+of a capture that is newer than the `WAV:SNAP`. A change of the signal
+generator does not restart the averaging or max hold, so the spectrum
+still holds some of the old signal. Turn them off (`DISP:FFT:AVER OFF`)
+to see only the new signal. The spectrum takes time of the processor:
+with it, `WAV:FRAM?` of one channel in the remote mode
 gives 39 frames a second at 10 us/div, against 50 in Y-T (seen on a
 2C72). The reply
 is a block: `#9`, the number of bytes as 9 digits, the bytes, LF. The

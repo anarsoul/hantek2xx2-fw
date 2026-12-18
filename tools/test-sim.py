@@ -434,6 +434,53 @@ def arbitrary(program):
         check("no generator, points", d.scope.query("SOUR:ARB:POIN?"), "0")
 
 
+def generator_snap(program):
+    """`WAV:SNAP` after a change of the generator gives a capture of the
+    new signal. Without the fix, the capture that was under way when the
+    generator changed was taken, and its frequency could be the old one.
+    The same for a new table of the arbitrary wave that plays, which
+    changes the output and none of the settings.
+
+    On the virtual device only the `MEAS:ITEM? FREQ` half catches that:
+    3 to 5 of 10 wrong without the fix. The spectrum half was almost never
+    wrong here, though on a 2D42 it was wrong every time; it is kept to
+    catch new errors."""
+    with Device(program, "--ch1", "out") as d:
+        d.settle("*RST", "SOUR:FUNC SIN", "SOUR:FREQ 2000", "SOUR:VOLT 1", "OUTP ON",
+                 "TRIG:EDGE:LEV 0", "TIM:SCAL 1e-3")
+        frequencies = (3000, 2000) * 5
+        wrong = 0
+        for f in frequencies:
+            d.scope.write("SOUR:FREQ %d" % f)
+            d.scope.write("WAV:SNAP")
+            wrong += abs(float(d.measure("FREQ")) - f) > 20
+        check("MEAS:ITEM? FREQ after SOUR:FREQ and WAV:SNAP, wrong of %d" % len(frequencies),
+              wrong, 0)
+        d.settle("TIM:MODE FFT", "DISP:FFT:WIND HANN", "DISP:FFT:AVER OFF")
+        wrong = 0
+        for f in frequencies:
+            d.scope.write("SOUR:FREQ %d" % f)
+            d.scope.write("WAV:SNAP")
+            head = d.scope.block("WAV:SPEC?").partition(b"\n")[0].decode().split(",")
+            width, peak = float(head[3]), float(head[4])
+            wrong += abs(peak - f) > width
+        check("WAV:SPEC? peak after SOUR:FREQ and WAV:SNAP, wrong of %d" % len(frequencies),
+              wrong, 0)
+        # A new table while the arbitrary wave plays changes the output
+        # but none of the settings: one period of a square wave in the
+        # table, then two, at 2000 Hz.
+        tables = {2000: struct.pack("<2H", 0, 4095), 4000: struct.pack("<4H", 0, 4095, 0, 4095)}
+        d.scope.port.write(b"SOUR:ARB:DATA #14" + tables[2000] + b"\n")
+        d.settle("TIM:MODE MAIN", "SOUR:FREQ 2000", "SOUR:FUNC ARB")
+        wrong = 0
+        for f in (4000, 2000) * 5:
+            d.scope.port.write(b"SOUR:ARB:DATA #1%d" % len(tables[f]) + tables[f] + b"\n")
+            d.scope.write("WAV:SNAP")
+            wrong += abs(float(d.measure("FREQ")) - f) > 40
+        check("MEAS:ITEM? FREQ after SOUR:ARB:DATA and WAV:SNAP, wrong of 10", wrong, 0)
+        d.no_errors("WAV:SNAP after the generator")
+
+
 def connections(program):
     """A program that goes away while SCPI waits for a capture that does
     not come, with input left, does not keep the next one out."""
@@ -566,6 +613,7 @@ def main():
     auto_set(program)
     spectrum(program)
     arbitrary(program)
+    generator_snap(program)
     connections(program)
     web_pages(program)
     print("%d failed" % failed)

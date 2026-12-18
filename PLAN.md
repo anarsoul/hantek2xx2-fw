@@ -721,9 +721,10 @@ Not seen yet:
   counted up to 16 with `16`, and `WAV:SNAP` then `WAV:SPEC?` took 47
   to 53 ms. `WAV:FRAM?` of one channel in the remote mode, FFT against
   Y-T: 22.2 against 22.8 frames a second at 1 ms/div, 38.6 against 50.0
-  at 10 us/div. Not seen: that the spectrum after `WAV:SNAP` is of a
-  newer capture (its number is not sent), and the scan and the roll in
-  the remote mode.
+  at 10 us/div. The spectrum after `WAV:SNAP` was seen to be of a newer
+  capture on a 2D42 (2026-12-18), outside the remote mode: it had the new
+  frequency after each change of the generator. Not seen: the same in
+  the remote mode, and the scan and the roll in the remote mode.
 
 The fixes after the review of the spectrum, run on a 2C72 (2026-12-16,
 `9a8bbba`) with the test signal on CH1, over SCPI and with pictures of
