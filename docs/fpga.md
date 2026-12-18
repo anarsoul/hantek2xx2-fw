@@ -823,7 +823,9 @@ What can go wrong, and what a new firmware does about each:
   Have one function for the port, which reads the UFM and does nothing
   else, with its four commands as constants (`74 08 00 00`, `47 00 00
   00`, `ca 10 00 31`, `26 00 00`) and no way to pass an opcode in. No
-  `0e`, `70`, `c9`, `5e`, `ce`, `79` or `46` anywhere in the program.
+  `0e`, `70`, `c9`, `5e`, `ce`, `79` or `46` anywhere in the program; the
+  feature `fpga-readback` adds reads only, `46` among them, and none of
+  it is in the default build.
 - **Writing the calibration.** The stock firmware erases the whole UFM
   and writes it again (`0e 08 00 00`, then 48 pages): power lost in
   between loses the factory's part too, which nothing can make again. A
@@ -848,8 +850,8 @@ What can go wrong, and what a new firmware does about each:
 
 A copy of the configuration would make an erased FPGA repairable. The
 MachXO2 can read its configuration flash through the same port, unless
-that was locked when it was programmed: done on a 2C72 with a firmware
-made only for that, see "Reading the configuration back" above. Writing
+that was locked when it was programmed: done on a 2C72 with the feature
+`fpga-readback`, see "Reading the configuration back" above. Writing
 it back needs the erase and program commands, which no firmware here
 has.
 

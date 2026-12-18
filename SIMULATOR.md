@@ -97,7 +97,9 @@ with `--listen`.
 ## Remote control of the virtual scope
 
 The virtual scope accepts the same SCPI commands as a scope, on a TCP port
-instead of USB. One program can be connected at a time.
+instead of USB. One program can be connected at a time. It has no FPGA
+configuration port: built with the feature `fpga-readback`, it answers
+`DIAG:FPGA:ID?` with zeros and `DIAG:FPGA:CONF?` with error -230.
 
     tools/scpi.py -p socket://127.0.0.1:5025 '*IDN?' --screen screen.png
 

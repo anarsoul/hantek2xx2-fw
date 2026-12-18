@@ -13,6 +13,10 @@ window = ["dep:eframe", "dep:winit"]
 # instead of the fonts of embedded-graphics cut to their ink
 # (tools/mono-font.py). The image is 4.4 KB larger.
 dejavu = []
+# SCPI DIAG:FPGA:ID? and DIAG:FPGA:CONF?: the IDs of the FPGA and its
+# configuration flash read back through PB4 (src/ufm.rs, docs/fpga.md),
+# for a copy of it. Reads only. The image is 3.1 KB larger.
+fpga-readback = []
 
 [dependencies]
 embassy-sync = "0.9.0"

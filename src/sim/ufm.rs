@@ -3,6 +3,13 @@
 //! `signal.rs` is what this record describes, so that 0 V is at 0 V.
 
 pub const SIZE: usize = 768;
+/// As in `src/ufm.rs`, with the feature `fpga-readback`.
+#[cfg(feature = "fpga-readback")]
+pub const IDS: usize = 35;
+#[cfg(feature = "fpga-readback")]
+pub const CHUNK: usize = 1024;
+#[cfg(feature = "fpga-readback")]
+pub const CHUNKS: usize = 2175usize.div_ceil(CHUNK / 16);
 
 /// What can go wrong on the scope. Not here.
 #[derive(Clone, Copy, Debug)]

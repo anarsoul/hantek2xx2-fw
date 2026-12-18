@@ -32,4 +32,22 @@ impl Link {
         *record = ufm::record();
         Ok(())
     }
+
+    /// The model has no configuration port: all zeros.
+    #[cfg(feature = "fpga-readback")]
+    pub async fn read_ids(&mut self, ids: &mut [u8; ufm::IDS]) -> Result<(), ufm::Error> {
+        ids.fill(0);
+        Ok(())
+    }
+
+    /// Nothing to read: 0 bytes.
+    #[cfg(feature = "fpga-readback")]
+    pub async fn read_config(
+        &mut self,
+        _chunk: usize,
+        data: &mut [u8; ufm::CHUNK],
+    ) -> Result<usize, ufm::Error> {
+        data.fill(0);
+        Ok(0)
+    }
 }

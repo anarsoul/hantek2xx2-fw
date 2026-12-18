@@ -226,6 +226,12 @@ enum Cmd {
     /// The table of the arbitrary wave, and how many codes it has.
     ArbData,
     ArbPoints,
+    /// The IDs and the status of the FPGA's configuration port.
+    #[cfg(feature = "fpga-readback")]
+    FpgaIds,
+    /// A piece of the FPGA's configuration flash.
+    #[cfg(feature = "fpga-readback")]
+    FpgaConfig,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
@@ -456,9 +462,19 @@ fn keyword(pattern: &str, word: &str) -> Option<usize> {
     (word.eq_ignore_ascii_case(short) || word.eq_ignore_ascii_case(pattern)).then_some(number)
 }
 
+/// The headers of the feature `fpga-readback`.
+#[cfg(feature = "fpga-readback")]
+const DIAGNOSTICS: [(&str, Cmd); 2] = [
+    ("DIAGnostic:FPGA:ID", Cmd::FpgaIds),
+    ("DIAGnostic:FPGA:CONFig", Cmd::FpgaConfig),
+];
+#[cfg(not(feature = "fpga-readback"))]
+const DIAGNOSTICS: [(&str, Cmd); 0] = [];
+
 /// The command of a header, without its `?`, and the number in it.
 fn find(header: &str) -> Option<(Cmd, usize)> {
-    COMMANDS.iter().find_map(|&(pattern, cmd)| {
+    let mut commands = COMMANDS.iter().chain(&DIAGNOSTICS);
+    commands.find_map(|&(pattern, cmd)| {
         let mut words = header.split(':');
         let mut number = 0;
         for node in pattern.split(':') {
@@ -2315,6 +2331,47 @@ impl Scpi {
             (Cmd::Storage, true) => crate::storage::describe(&mut self.answer()),
             (Cmd::Stack, true) => {
                 let _ = write!(self.answer(), "{}", crate::stack::unused());
+            }
+            // Each field in hexadecimal as it came, high byte first:
+            // IDCODE, USERCODE, TraceID, the status before and after
+            // the enable, the feature row, FEABITS, the OTP fuses.
+            #[cfg(feature = "fpga-readback")]
+            (Cmd::FpgaIds, true) => {
+                remote(Remote::ConfigIds).await?;
+                let ids = fpga::WAVEFORM.lock().await;
+                let fields = [
+                    ("ID", 0..4),
+                    ("USER", 4..8),
+                    ("TRACE", 8..16),
+                    ("STAT", 16..20),
+                    ("STAT_EN", 20..24),
+                    ("FEAT", 24..32),
+                    ("FEABITS", 32..34),
+                    ("OTP", 34..35),
+                ];
+                let answer = self.answer();
+                let mut separator = "";
+                for (name, range) in fields {
+                    let _ = write!(answer, "{}{} ", separator, name);
+                    for byte in &ids.samples[range] {
+                        let _ = write!(answer, "{:02X}", byte);
+                    }
+                    separator = ",";
+                }
+            }
+            // A block of up to 1024 bytes: `ufm::CHUNK`.
+            #[cfg(feature = "fpga-readback")]
+            (Cmd::FpgaConfig, true) => {
+                let chunk = number(arg, &[], 0)?;
+                if !(0..crate::ufm::CHUNKS as i64).contains(&chunk) {
+                    return Err(OUT_OF_RANGE);
+                }
+                remote(Remote::ConfigRead(chunk as u8)).await?;
+                let data = fpga::WAVEFORM.lock().await;
+                let n = data.points;
+                let _ = write!(self.answer(), "#4{:04}", n);
+                self.out.flush().await;
+                port::reply_block(&data.samples[..n]).await;
             }
             (Cmd::Zero, false) => remote(Remote::ZeroCalibration).await?,
             (Cmd::ZeroClear, false) => remote(Remote::ZeroClear).await?,

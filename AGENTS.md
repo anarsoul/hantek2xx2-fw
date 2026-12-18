@@ -13,6 +13,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 - `cargo build --release`, `cargo clippy --release`.
 - `cargo run --release`: build and flash with `tools/flash.sh` (the flasher of `flasher/`, `hantek-flash flash`, `0483:df11`, to `0x08005000`; `HANTEK_FLASH` names a built one). The device has to be in DFU mode first: hold F1 while turning it on. Ask the user; never flash without them knowing.
 - `tools/build-dfu.sh`: pack `target/hantek2xx2-fw.dfu` (DfuSe format); its arguments go to `cargo build`, as `--features dejavu`.
+- `tools/fpga-readback.py`: the IDs of the FPGA and, with `--dump`, its configuration flash, from a device built with `--features fpga-readback`; reads only.
 - `tools/size.sh`: section sizes, the RAM left for the stack and the largest stack frame of a function; fails below `least`, or above `data` or `frame` in it.
 - `tools/stack.py`: goes through the screens of a running device and prints the stack used after each step, for `least` in `tools/size.sh`; turn the device on anew first.
 - `tools/scpi.py`: SCPI commands to a running device, a capture as CSV, the screen as PNG (needs pyserial). How to try a change on a device without the keys: [agents/scpi-testing.md](agents/scpi-testing.md).
@@ -20,11 +21,11 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 - `cargo sim`, `cargo sim -- --headless`: the virtual device, this firmware on the computer with a model of the FPGA, with and without a window; SCPI on `127.0.0.1:5025`, `tools/scpi.py -p socket://127.0.0.1:5025`. Try a change there before asking for a device: [agents/scpi-testing.md](agents/scpi-testing.md). Lint: `cargo clippy --target host-tuple --all-targets`, also with `--no-default-features`, which leaves the window out. All of it over SCPI: `tools/test-sim.py`.
 - Host tests: `cargo test --target host-tuple`, those of `src/sim/` too. Or one module without its dependencies (`cargo test` cannot build for this `no_std` target): `rustc --edition 2024 --test src/<m>.rs -o /tmp/<m> && /tmp/<m>` for `awg`, `cursors`, `fft`, `measure`, `record`, `reduce`.
 
-CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors, the build, `tools/size.sh` and `tools/build-dfu.sh`, once more with the feature `dejavu` for a second artifact; its job `programs` builds the flasher and the virtual device for Linux, Windows and macOS, to download, and runs `tools/test-sim.py` on each. Keep it in step when a module gets host tests or a build step is added.
+CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors (also with the feature `fpga-readback`), the build, `tools/size.sh` and `tools/build-dfu.sh`, once more with the feature `dejavu` for a second artifact; its job `programs` builds the flasher and the virtual device for Linux, Windows and macOS, to download, and runs `tools/test-sim.py` on each. Keep it in step when a module gets host tests or a build step is added.
 
 ## Things that can brick a device
 
-- **PB4 is the chip select of the FPGA's configuration port.** The same SPI port that reads the calibration out of the FPGA's user flash (UFM) can erase the FPGA's configuration, of which no copy exists anywhere. The firmware may have code for reading and writing the UFM on that port and for nothing else. The calibration and serial number live in that UFM, not in the processor's flash. See "Read this first" in `docs/README.md` and `docs/calibration.md`.
+- **PB4 is the chip select of the FPGA's configuration port.** The same SPI port that reads the calibration out of the FPGA's user flash (UFM) can erase the FPGA's configuration. Copies exist (Hantek's update file, what `fpga-readback` reads), but putting one back on an erased FPGA was never tried: treat an erase as the end of the device. The firmware may have code for reading the UFM on that port, and with the feature `fpga-readback` for the reads of `src/ufm.rs`'s `readback` (IDs, status, the configuration flash), and for nothing else: never an erase, a program or a refresh. The calibration and serial number live in that UFM, not in the processor's flash. See "Read this first" in `docs/README.md` and `docs/calibration.md`.
 - **Flash layout** (`memory.x`, which asserts these at link time; `tools/elf2bin.sh`, `tools/mkdfu.py` and the flasher in `flasher/` check them again):
   - `0x08000000..0x08005000`: Hantek's bootloader. Not write-protected; never in an image.
   - `0x08005000..0x0804b000`: this firmware.
@@ -35,7 +36,7 @@ CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as 
 
 ## Rules the code relies on
 
-- `src/ufm.rs` can only read the UFM, with the frames of the stock read as constants: no erase, program or refresh opcode there or anywhere, and no way to pass an opcode in.
+- `src/ufm.rs` can only read the UFM, with the frames of the stock read as constants: no erase, program or refresh opcode there or anywhere, and no way to pass an opcode in. The feature `fpga-readback` adds reads only, in its module `readback`, also as constants: nothing of it in the default build, which keeps `46` out too.
 - Pins are held by keeping their embassy `Output` alive: dropping one turns the pin into an input, which for PE1 means power off.
 - Only `ui` draws on the screen; other tasks send it an `Event` through `ui::EVENTS`. There is no frame buffer: the RAM (64 KB) does not have room for one.
 - A new setting goes at the end of `record::Settings` with its default in `Saved::START`; nothing there is removed, moved or given another meaning, and `SETTINGS_VERSION` stays.
@@ -64,7 +65,7 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
 - `keys.rs`: the keys; `matrix.rs`: their pins. `buzzer.rs`: key beep. `lcd.rs`: the LCD on the FSMC, DMA blits.
 - `ui/`: the drawing loop (`mod.rs`), status bar and labels (`bars.rs`), traces in strips (`scope.rs`, `strip.rs`), settings list (`menu.rs`), multimeter (`meter.rs`, `functions.rs`) and generator (`generator.rs`) screens, their large text (`large.rs`), `theme.rs`, the small text (`text.rs`).
 - `link.rs`: the SPI to the FPGA. `leds.rs`: the LEDs of `Run/Stop`. `fpga.rs`: the registers of the FPGA and the scope: settings, captures, auto set, zero calibration, generator. `timebase.rs`: the 34 time bases.
-- `ufm.rs`: read-only UFM access on PB4. `calibration.rs`: the calibration record from the UFM.
+- `ufm.rs`: read-only UFM access on PB4; with the feature `fpga-readback`, reading the FPGA's IDs and configuration flash back. `calibration.rs`: the calibration record from the UFM.
 - `measure.rs`: measurements of a channel. `fft.rs`: the spectrum of 1024 samples, in fixed point. `reduce.rs`: fewer points for `WAV:POIN` and `WAV:ENV?`. `cursors.rs`: cursors without the hardware.
 - `dmm.rs`: the multimeter (CS7721); `cs7721.rs`: its pins. `awg.rs`: the generator without the hardware. `arbitrary.rs`: the tables of its arbitrary waves.
 - `storage.rs`: settings and zero calibration in flash; `flash.rs`: the four pages, the only writes of the flash. `record.rs`: the form of those records.

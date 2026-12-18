@@ -93,7 +93,7 @@ How the code is put together, module by module. The rules that keep a device fro
 
 ## The FPGA and the scope
 
-- `src/ufm.rs`: `Port`, which owns PB4 and can do one thing with it: read the 768 bytes of the UFM, with the frames of the stock read as constants and no way to pass an opcode in. Keep it so: no erase, program or refresh opcode in this file or anywhere else. `link::Link` owns it and lends it the SPI once, when `fpga::task` reads the calibration at start, before the scope is set up.
+- `src/ufm.rs`: `Port`, which owns PB4 and can do one thing with it: read the 768 bytes of the UFM, with the frames of the stock read as constants and no way to pass an opcode in. Keep it so: no erase, program or refresh opcode in this file or anywhere else. `link::Link` owns it and lends it the SPI once, when `fpga::task` reads the calibration at start, before the scope is set up. With the feature `fpga-readback`, its module `readback` adds reads, again as constants (`e0`, `c0`, `19`, `e7`, `fb`, `fa`, and `46` with `73` for the configuration flash, 64 pages at a time from page 0 on so that no `b4` sets the address), for SCPI `DIAG:FPGA:ID?` and `DIAG:FPGA:CONF?` through `Remote::ConfigIds` and `Remote::ConfigRead`, which put what was read into `WAVEFORM`; `src/sim/link.rs` answers zeros and nothing.
 
 - `src/link.rs`: the wires to the FPGA, SPI1 with the chip select PA4, blocking, and `ufm::Port`. One call is one frame. `src/leds.rs`: the two LEDs of the `Run/Stop` key.
 

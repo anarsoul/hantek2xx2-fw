@@ -1480,6 +1480,15 @@ pub enum Remote {
     /// before the answer, so that `DISP:DATA?` after it has its traces.
     Redraw,
     Generator(GeneratorSet),
+    /// Puts the IDs and the status of the FPGA's configuration port into
+    /// `WAVEFORM`, see `ufm::IDS`.
+    #[cfg(feature = "fpga-readback")]
+    ConfigIds,
+    /// Puts a piece of the FPGA's configuration flash into `WAVEFORM`,
+    /// see `ufm::Port::config`; `NoData` past the end, and on the
+    /// computer.
+    #[cfg(feature = "fpga-readback")]
+    ConfigRead(u8),
 }
 
 /// Why a `Remote` was not done.
@@ -1805,6 +1814,35 @@ impl Fpga {
             }
         }
         result.map(|()| Calibration::new(*record))
+    }
+
+    /// `Remote::ConfigIds`.
+    #[cfg(feature = "fpga-readback")]
+    async fn config_ids(&mut self) -> Result<(), Refused> {
+        let mut waveform = WAVEFORM.try_lock().map_err(|_| Refused::Conflict)?;
+        waveform.points = 0;
+        let ids = waveform.samples.first_chunk_mut().unwrap();
+        self.link.read_ids(ids).await.map_err(|_| Refused::Failed)?;
+        waveform.points = ufm::IDS;
+        Ok(())
+    }
+
+    /// `Remote::ConfigRead`.
+    #[cfg(feature = "fpga-readback")]
+    async fn config_read(&mut self, chunk: u8) -> Result<(), Refused> {
+        let mut waveform = WAVEFORM.try_lock().map_err(|_| Refused::Conflict)?;
+        waveform.points = 0;
+        let data = waveform.samples.first_chunk_mut().unwrap();
+        let n = self
+            .link
+            .read_config(usize::from(chunk), data)
+            .await
+            .map_err(|_| Refused::Failed)?;
+        if n == 0 {
+            return Err(Refused::NoData);
+        }
+        waveform.points = n;
+        Ok(())
     }
 
     /// Of the calibration, for a channel as it is set: the offset DAC
@@ -3824,6 +3862,8 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
     // which no capture needs yet, and which is cleared again after.
     // Does not fail: the size is checked.
     const _: () = assert!(MEMORY >= ufm::SIZE);
+    #[cfg(feature = "fpga-readback")]
+    const _: () = assert!(DEPTH >= ufm::CHUNK && DEPTH >= ufm::IDS);
     let record = samples.first_chunk_mut().unwrap();
     let calibration = fpga.read_calibration(record).await;
     samples.fill(0);
@@ -4261,6 +4301,10 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                             fpga.waveform(&samples, held.as_ref(), sequence, channel, raw)
                         }
                         Remote::Spectrum => average.to_waveform(&old),
+                        #[cfg(feature = "fpga-readback")]
+                        Remote::ConfigIds => fpga.config_ids().await,
+                        #[cfg(feature = "fpga-readback")]
+                        Remote::ConfigRead(chunk) => fpga.config_read(chunk).await,
                         Remote::Lease(on) => {
                             leased = on.then(Instant::now);
                             Ok(())

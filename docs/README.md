@@ -94,11 +94,12 @@ and [uart-2c72.md](uart-2c72.md) tells what was done at each point of it.
 - **The FPGA can be erased from the processor.** The same SPI port that
   reads the UFM erases and programs the configuration of the FPGA. The
   stock firmware does that on three USB commands. There is no copy of the
-  FPGA's configuration anywhere in the processor or in Hantek's update
-  files that were looked at: an erased FPGA is a dead scope until someone reads the
-  configuration out of another unit with a programmer. A new firmware
-  needs exactly two things on that port, reading the UFM and writing the
-  UFM, and should have code for nothing else.
+  FPGA's configuration in the processor. Hantek's update server gives one,
+  the same as a 2C72's, and the feature `fpga-readback` reads it out of a
+  device ("Reading the configuration back" in [fpga.md](fpga.md)); putting
+  it back on an erased FPGA was not tried. A new firmware needs to read
+  the UFM on that port, and should have code for nothing that erases or
+  programs.
 - **Some units have a processor that is not from ST.** The stock firmware
   tells four kinds apart and treats them differently in three places. See
   [clones.md](clones.md).

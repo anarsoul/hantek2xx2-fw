@@ -80,4 +80,22 @@ impl Link {
         self.cs.set_high();
         self.config.read(&mut self.spi, record).await
     }
+
+    /// The IDs and the status of the configuration port, see `ufm::IDS`.
+    #[cfg(feature = "fpga-readback")]
+    pub async fn read_ids(&mut self, ids: &mut [u8; ufm::IDS]) -> Result<(), ufm::Error> {
+        self.cs.set_high();
+        self.config.ids(&mut self.spi, ids).await
+    }
+
+    /// Piece `chunk` of the configuration flash, see `ufm::Port::config`.
+    #[cfg(feature = "fpga-readback")]
+    pub async fn read_config(
+        &mut self,
+        chunk: usize,
+        data: &mut [u8; ufm::CHUNK],
+    ) -> Result<usize, ufm::Error> {
+        self.cs.set_high();
+        self.config.config(&mut self.spi, chunk, data).await
+    }
 }

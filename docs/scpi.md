@@ -212,6 +212,8 @@ a key is what a query answers afterwards.
 | `CAL:ZERO:INT?` | The corrections that the zero calibration measured for the interleaved sampling (below 1 us/div with one channel on), in ADC counts, at the present V/div of each channel: 16 numbers, what is added to the even and to the odd samples of CH1 at 250 MS/s, 200 MS/s, 142.9 MS/s and 76.9 MS/s, then the same of CH2. `NAN` is a channel that was not measured: the factory value is used for it. |
 | `SYST:STOR?` | The four flash pages that hold the settings (the first two) and the zero calibration: `blank`, `damaged` (a save was cut short there; the page is erased when the next record goes to it), `foreign` (not written by this firmware; nothing is saved to its pair), or the page's sequence number and the bytes used, as `3:412`. |
 | `SYST:STAC?` | The bytes of the stack that were never used since power-on: what is left of the RAM. |
+| `DIAG:FPGA:ID?` | With the feature `fpga-readback` only. The FPGA's configuration port, each field in hexadecimal as read, high byte first: `ID` IDCODE, `USER` USERCODE, `TRACE` TraceID, `STAT` the status before and `STAT_EN` after the enable, `FEAT` the feature row, `FEABITS`, `OTP`. All zeros on the virtual device. |
+| `DIAG:FPGA:CONF? <n>` | With the feature `fpga-readback` only. Block of the configuration flash from page `64 * n`, 1024 bytes (the last, `n` = 33, 1008); `n` from 0 to 33, 2175 pages in all. Error -230 on the virtual device. `tools/fpga-readback.py` reads them all. |
 
 The zero calibration sets every V/div, with the channel alone and with
 both channels on, and corrects the offset so that 0 V is at the channel's

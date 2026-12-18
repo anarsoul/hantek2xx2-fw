@@ -114,6 +114,13 @@ The image is then 4.4 KB larger:
 
     cargo build --release --features dejavu
 
+To read the configuration of the FPGA out of a scope, for a copy of it,
+build with the feature `fpga-readback` and run `tools/fpga-readback.py
+--dump FILE`. It only reads. See "Reading the configuration back" in
+[docs/fpga.md](docs/fpga.md).
+
+    cargo build --release --features fpga-readback
+
 To try the firmware on the computer first, see
 [Running without a scope](#running-without-a-scope).
 
