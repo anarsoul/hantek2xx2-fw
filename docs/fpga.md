@@ -93,7 +93,10 @@ signal at 10 MHz on channel 1, 500 mV/div, 20 ns/div, is 0.40 V and
 0.42 V peak to peak with the bit clear and 0.36 V with it set, in two
 captures of each, and its RMS without the mean 118 mV and 116 mV against
 108 mV. That is 8 % less, where one pole at 20 MHz takes 11 % off a sine
-wave of 10 MHz. At 1 MHz nothing differs.
+wave of 10 MHz. At 1 MHz nothing differs. On a 2D42 (2026-12-18), a
+sine wave of 25 MHz from the generator at 50 ns/div, the mean of five
+captures each: 2.42 V peak to peak with the bit clear and 1.66 V with it
+set, 0.69 of it, where one pole at 20 MHz gives 0.62.
 
 Seen on a device, a 2C72, with the open firmware: channel 1 alone, coupling
 1, 1 ms/div, the test signal of 0 V to 2 V on the input, and each scale set
@@ -873,7 +876,10 @@ in `src/fpga.rs`), with whole numbers: mV, Hz and percent. Its tables
 were compared on a computer with the arithmetic above: a sample in a
 few hundred differs, by one. It writes an amplitude of 0 whenever the
 output is off, at start too, and it has one step of the frequency that
-is chosen and not one that grows. Not run on a device with a generator.
+is chosen and not one that grows. Seen on a 2D42 (2026-12-18), the
+output on channel 1: with the output off 0.07 V and 0.08 V peak to peak
+of noise, also with an offset of 1 V set; with the output on again the
+sine came back with that offset, a mean of 1.06 V.
 
 Seen on a device, a 2C72, taken for one with a generator
 (`SYST:AWG:FORC ON`), its output on channel 1: the frequency is what
