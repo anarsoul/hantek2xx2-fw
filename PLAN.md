@@ -389,7 +389,11 @@ The zero calibration (`Zero calibration` in the settings list,
   more than 15 counts from the middle at 10 mV/div, about 6 mV to
   8 mV, or one that fails with both channels on only. The virtual
   device does not show it: its two halves are as far from the middle
-  either way, and such a level was refused there before too.
+  either way, and such a level was refused there before too. Seen on
+  a 2C72 (2026-12-18, `5baed89`) with the test signal on CH1: the run
+  failed at 10 mV/div, the two halves were not measured, `CAL:ZERO:INT?`
+  was the same afterwards and the record in the flash too (`as saved
+  before`).
 
 Seen on a 2C72 (2026-12-18) with CH1 alone: with the test signal at
 the input it fails, `-340`, with `The zero calibration failed.` and
