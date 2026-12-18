@@ -441,10 +441,11 @@ def generator_snap(program):
     The same for a new table of the arbitrary wave that plays, which
     changes the output and none of the settings.
 
-    On the virtual device only the `MEAS:ITEM? FREQ` half catches that:
-    3 to 5 of 10 wrong without the fix. The spectrum half was almost never
-    wrong here, though on a 2D42 it was wrong every time; it is kept to
-    catch new errors."""
+    On the virtual device only the `MEAS:ITEM? FREQ` halves catch that:
+    without the fix up to 5 of 10 are wrong, but not in every run: one run
+    of eight had none wrong. The spectrum half was almost never wrong
+    here, though on a 2D42 it was wrong every time; it is kept to catch
+    new errors."""
     with Device(program, "--ch1", "out") as d:
         d.settle("*RST", "SOUR:FUNC SIN", "SOUR:FREQ 2000", "SOUR:VOLT 1", "OUTP ON",
                  "TRIG:EDGE:LEV 0", "TIM:SCAL 1e-3")
@@ -473,11 +474,13 @@ def generator_snap(program):
         d.scope.port.write(b"SOUR:ARB:DATA #14" + tables[2000] + b"\n")
         d.settle("TIM:MODE MAIN", "SOUR:FREQ 2000", "SOUR:FUNC ARB")
         wrong = 0
-        for f in (4000, 2000) * 5:
+        frequencies = (4000, 2000) * 5
+        for f in frequencies:
             d.scope.port.write(b"SOUR:ARB:DATA #1%d" % len(tables[f]) + tables[f] + b"\n")
             d.scope.write("WAV:SNAP")
             wrong += abs(float(d.measure("FREQ")) - f) > 40
-        check("MEAS:ITEM? FREQ after SOUR:ARB:DATA and WAV:SNAP, wrong of 10", wrong, 0)
+        check("MEAS:ITEM? FREQ after SOUR:ARB:DATA and WAV:SNAP, wrong of %d" % len(frequencies),
+              wrong, 0)
         d.no_errors("WAV:SNAP after the generator")
 
 
