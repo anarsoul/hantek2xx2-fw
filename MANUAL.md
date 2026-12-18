@@ -1,0 +1,408 @@
+# User's manual
+
+How to use a Hantek 2C42, 2C72, 2D42 or 2D72 with this firmware. To
+install the firmware, see "Flashing" in [README.md](README.md). The
+commands for a computer are in [docs/scpi.md](docs/scpi.md).
+
+The pictures were taken on the virtual device (see "Running without a
+scope" in the README), as a 2D72, with the output of the generator
+connected to CH1. A scope shows the same screens.
+
+Read the disclaimer in the README first.
+
+Contents:
+
+- [Turning the scope on and off](#turning-the-scope-on-and-off)
+- [The front panel](#the-front-panel)
+- [The screen](#the-screen)
+- [Oscilloscope](#oscilloscope)
+- [Spectrum (FFT)](#spectrum-fft)
+- [Settings list](#settings-list)
+- [Multimeter](#multimeter)
+- [Signal generator and test signal](#signal-generator-and-test-signal)
+- [Remote control](#remote-control)
+- [Messages](#messages)
+
+## Turning the scope on and off
+
+Press the power key to turn the scope on. It starts with the settings it
+had when it was turned off.
+
+Press the power key again to turn the scope off. The scope beeps and saves
+its settings first. If the scope does not respond, hold the power key for
+3 s: the scope turns off without saving the settings.
+
+The scope turns itself off when the battery is empty. It shows
+`The battery is empty. Connect the charger.` first.
+
+To enter DFU mode, to write a new firmware, hold `F1` while turning the
+scope on. The screen stays dark in DFU mode.
+
+## The front panel
+
+| Key | Function |
+| --- | --- |
+| `Scope`, `DMM`, `AWG` | Show the oscilloscope, the multimeter or the generator. |
+| `Channel` | Select a channel: the arrow keys and `F1` to `F4` then act on it. Press again for the other channel. |
+| `Time` | Select the time base: the arrow keys and `F1` to `F4` then act on it. |
+| `Trig` | Select the trigger: the arrow keys and `F1` to `F4` then act on it. |
+| Multi-function key | Select the cursors and the measurements. Press again for the next set of measurements. |
+| `F1` to `F4` | Change the setting shown in the label above the key, at the bottom of the screen. |
+| Arrow keys, `Enter` | Change what is selected. Hold an arrow key to repeat it; it goes faster after 2 s. |
+| `Run/Stop` | Start or stop the captures. One LED of the key is on while the scope runs, the other while it is stopped. |
+| `Auto` | Find V/div, the vertical position, the time base and the trigger level for the signals at the inputs. |
+| `Menu` | Open or close the settings list. |
+
+The key beep can be turned off in the settings list.
+
+## The screen
+
+![The oscilloscope](screenshots/manual/scope.png)
+
+The status bar at the top shows, from the left:
+
+- The state of the scope: `Auto` (a capture without a trigger, in the auto
+  sweep), `Trig'd` (a capture with a trigger), `Wait` (no capture yet),
+  `Stop`, `Roll`, `Search` (during `Auto`) or `Cal` (during the zero
+  calibration).
+- V/div and the coupling of CH1 (yellow) and of CH2 (blue), or `Off`.
+- The time base, in time per division.
+- The trigger: the slope (`/` rising, `\` falling, `X` either) and the
+  level, in the color of the trigger channel.
+- The battery. It is red when the battery is almost empty.
+
+The field that the arrow keys act on has a frame. The labels at the
+bottom show what `F1` to `F4` do. A gray label only shows a value.
+
+The traces are in the middle, on a grid of 12 by 8 divisions. The marks
+at the left edge show the 0 V level of each channel, the mark at the top
+shows the trigger time, and the mark at the right edge shows the trigger
+level.
+
+## Oscilloscope
+
+Press `Scope` to show the oscilloscope.
+
+### Channels
+
+![The keys of a channel](screenshots/manual/channel.png)
+
+Press `Channel` to select a channel. Press it again to select the other
+one. The selected channel is drawn over the other.
+
+| Key | Function |
+| --- | --- |
+| `Left`, `Right` | V/div: smaller, larger. 10 mV/div to 10 V/div at the probe tip, times the probe attenuation. |
+| `Up`, `Down` | Move the trace up or down. |
+| `Enter` | Put the 0 V level in the middle of the screen. |
+| `F1` | Coupling: `DC`, `AC` or `GND`. |
+| `F2` | Turn the channel on or off. One channel is always on. |
+| `F3` | Probe attenuation: `1X`, `10X`, `100X` or `1000X`. Set the same as on the probe. |
+| `F4` | Bandwidth limit: `20 MHz` or `Off`. |
+
+### Time base
+
+Press `Time` to select the time base.
+
+| Key | Function |
+| --- | --- |
+| `Up`, `Down` | Time base: slower, faster. 5 ns/div to 500 s/div. |
+| `Left`, `Right` | Move the trigger point left or right on the screen. |
+| `Enter` | Put the trigger point in the middle of the screen. |
+| `F1` | Mode: `Y-T`, `Roll`, `X-Y` or `FFT`. |
+| `F4` | Shows the sample rate. |
+
+The sample rate is up to 200 MS/s with one channel on and 100 MS/s with
+two. Below 1 us/div a channel that is on alone is sampled by both halves
+of the ADC in turn, at twice the rate. See `Interleaved sampling` and
+`Max sample rate` in the [settings list](#settings-list).
+
+From 100 ms/div on, the scope draws the trace while it captures it.
+
+Modes:
+
+- `Y-T`: the voltage over time.
+- `Roll`: the trace moves from right to left without a trigger, as on a
+  chart recorder. It is offered from 100 ms/div on.
+- `X-Y`: CH2 (vertical) against CH1 (horizontal). Both channels are on.
+  To go back to Y-T, press `F1` until it shows `FFT`, then again.
+- `FFT`: the spectrum of one channel. See
+  [Spectrum (FFT)](#spectrum-fft).
+
+![The X-Y mode, a sine of 1 kHz on CH1 and of 2 kHz on CH2](screenshots/manual/xy.png)
+
+### Trigger
+
+![The keys of the trigger](screenshots/manual/trigger.png)
+
+Press `Trig` to select the trigger. The scope uses an edge trigger.
+
+| Key | Function |
+| --- | --- |
+| `Up`, `Down` | Raise or lower the trigger level. |
+| `Enter` | Set the trigger level half way between the highest and the lowest voltage of the last capture. |
+| `F1` | Trigger source: `CH1` or `CH2`. |
+| `F2` | Slope: `Rising`, `Falling` or `Either`. |
+| `F3` | Sweep: `Auto`, `Normal` or `Single`. |
+| `F4` | `Force`: `On` makes the scope capture without waiting for a trigger. |
+
+Sweeps:
+
+- `Auto`: the scope waits for a trigger, and captures without one when
+  none comes.
+- `Normal`: the scope captures only on a trigger.
+- `Single`: the scope captures once on a trigger and stops. Press
+  `Run/Stop` to wait for the next trigger.
+
+### Auto set
+
+Press `Auto` to set the scope up for the signals at the inputs. The
+scope shows `Searching for a signal...` and then sets V/div and the
+vertical position of each channel that is on, the time base (three
+periods on the screen), and the trigger level. A channel without a signal
+keeps its settings. If no channel has a signal, the scope shows
+`No signal was found.` and keeps all its settings.
+
+### Measurements and cursors
+
+![The cursors](screenshots/manual/cursors.png)
+
+Press the multi-function key to select the cursors and the measurements.
+Press it again for the next set of measurements:
+
+| Set | Measurements |
+| --- | --- |
+| `Vpp, Freq` | Peak-to-peak voltage, frequency |
+| `Max, Min` | Maximum, minimum |
+| `Mean, Period` | Mean, period |
+| `RMS, Duty` | RMS, duty cycle |
+| `Rise, Fall` | Rise time and fall time (10–90 %) |
+| `Off` | No measurements |
+
+The measurements are of the selected channel and are shown at the bottom
+left of the grid. They are the mean of the captures of half a second. A
+measurement that cannot be made shows `--`.
+
+With the multi-function key pressed:
+
+| Key | Function |
+| --- | --- |
+| `F1` | Cursors: `Off`, `Time`, `Voltage` or `Both`. |
+| `F2` | Which cursors the arrow keys move: `Move A`, `Move B` or `Move A+B`. The label shows where the cursor is. |
+| `F3` | The channel of the voltage cursors and of the measurements. |
+| `F4` | The next set of measurements. |
+| `Left`, `Right` | Move the time cursors. |
+| `Up`, `Down` | Move the voltage cursors. |
+| `Enter` | Put the cursors back, two divisions either side of the middle. |
+
+The box at the top right shows the time between the time cursors (ΔT), its
+frequency (1/ΔT), and the voltage between the voltage cursors (ΔV). The
+X-Y mode has no cursors, and the roll mode no time cursors.
+
+### Persistence
+
+`Persistence` in the settings list keeps the earlier traces of the
+selected channel on the screen, in a darker color: for `1 s`, `5 s`, or
+until a setting changes (`Infinite`).
+
+## Spectrum (FFT)
+
+![The spectrum of a square wave of 10 kHz](screenshots/manual/fft.png)
+
+Press `Time`, then `F1` until the label shows `FFT`. The scope shows the
+spectrum of the selected channel and turns the other channel off.
+
+- The spectrum has 1024 points and starts at 0 Hz. The level is in dBV,
+  the RMS of a sine.
+- The time base sets the sample rate. The screen shows up to half the
+  sample rate (Nyquist frequency). The status bar shows the frequency of
+  a division in place of the time base.
+- The field of the channel shows the level of the top grid line. The field
+  of the other channel shows dB/div. The field of the trigger shows the
+  sweep: use `Single` for the spectrum of a burst.
+- Hz/div is gray after a change of the time base, until a new spectrum is
+  on the screen.
+- When the signal is beyond the range of the ADC, the field of the channel
+  shows `Clipped` in red. The spectrum then has harmonics that the signal
+  does not have. Press `Channel` and `Right` for a larger V/div.
+
+After `Channel`:
+
+| Key | Function |
+| --- | --- |
+| `Up`, `Down` | Move the spectrum by a fifth of a division, at least 1 dB. |
+| `Enter` | Put the top grid line just above a sine of four divisions at the channel's V/div. |
+| `Left`, `Right` | V/div. It does not move the spectrum: it changes the noise floor and the level at which the signal is clipped. |
+| `F1` | Coupling. |
+| `F2` | The spectrum of the other channel. |
+| `F3` | Probe attenuation. |
+| `F4` | Scale: 10, 5 or 2 dB/div. |
+
+After `Time`:
+
+| Key | Function |
+| --- | --- |
+| `F2` | Frequency scale: `Linear` or `Log`. The logarithmic scale goes from the first FFT bin to the Nyquist frequency, 2.7 decades, with the frequency of each decade at the top of the grid. |
+| `F3` | Window: `Hann` for general use, `Flat top` for an accurate amplitude of a sine, `Rect` (rectangular) for the narrowest peak. |
+| `F4` | Average: `Off`, 4, 16 or 64 spectra, or `Max hold`. |
+
+Averaging makes the noise smoother and shows small signals in it. The
+average is of the levels in dB, so the noise floor is about 2.5 dB lower
+than without averaging; the level of a sine stays the same. With
+`Max hold`, each frequency shows the highest level since max hold began:
+use it for signals that come and go, such as a frequency sweep. A change
+of V/div, the time base or another setting that changes the signal starts
+the average or max hold again.
+
+After `Trig`, the trigger source is the channel of the spectrum. The label
+of `F1` shows the trigger level, which `Up` and `Down` change.
+
+### Cursors in the spectrum
+
+![The cursors in the spectrum](screenshots/manual/fft-cursors.png)
+
+Press the multi-function key, then `F1` for frequency cursors (`Time`),
+level cursors (`Voltage`) or both. The box at the top right shows the
+frequency of each frequency cursor and the level of the spectrum there,
+and the difference between them; ΔL is the difference between the level
+cursors.
+
+`F4` moves cursor A to the highest peak. Press it again for the next lower
+peak. After cursor A was moved with the arrow keys, `F4` starts again at
+the highest peak.
+
+## Settings list
+
+![The settings list](screenshots/manual/settings.png)
+
+Press `Menu` to open the list, and again to close it. `Up` and `Down`
+select a row; `Left`, `Right` and `Enter` change it.
+
+| Row | Function |
+| --- | --- |
+| `Backlight` | Brightness of the screen, 10 % to 100 %. |
+| `Sound` | The key beep, on or off. |
+| `Test signal` | Frequency of the test signal of a 2C42 or 2C72: 1 Hz, 1 kHz, 100 kHz or 1 MHz. A 2D42 or 2D72 shows `AWG`: set the output on the generator screen. |
+| `Persistence` | `Off`, `1 s`, `5 s` or `Infinite`. See [Persistence](#persistence). |
+| `Max sample rate` | The highest sample rate of the ADC. See below. |
+| `Interleaved sampling` | `Off` samples a channel that is on alone with one half of the ADC only. See below. |
+| `Zero calibration` | Measure the 0 V level of the inputs again. See below. |
+| `Reset settings` | Restore the default settings of the oscilloscope, the test signal, the cursors and the measurements. Press `Enter` twice to confirm. |
+
+Below these rows the list shows the version of the firmware, the kind of
+processor, the version of the FPGA, the serial number, the battery voltage
+(`USB` when the cable is connected, `charging` while it charges), and two
+counters of errors in the link to the FPGA, which should stay at 0.
+
+**Max sample rate.** The ADC, an AD9288, is made in grades of 100, 80 and
+40 MS/s for each channel. The default, `200 MS/s`, is right for the
+100 MS/s grade. `250 MS/s (over spec)` is the rate the stock firmware
+uses: it is above the rated speed of the ADC, and flat parts of a signal
+can show spikes of 2 or 3 counts. For a scope with a slower grade, choose
+`142.9 MS/s` (80 MS/s grade) or `76.9 MS/s` (40 MS/s grade). The rate
+with two channels on is half of this.
+
+**Interleaved sampling.** The two halves of the ADC differ a little in
+gain. In the spectrum this shows as an image of the signal, 36 to 45 dB
+below it at 200 MS/s, at half the sample rate less the frequency of the
+signal. Set `Interleaved sampling` to `Off` to sample at half the rate,
+without the image.
+
+**Zero calibration.** The calibration is of the channels that are on.
+Short their inputs to ground (connect the probe tip to its ground clip),
+select `Zero calibration` and press `Enter`. Keep the inputs shorted until
+the scope shows `The zero calibration is done.` If it shows
+`The zero calibration failed.`, check that the inputs are shorted and try
+again. The scope saves the zero calibration at once. The factory
+calibration is read from the scope and never changed.
+
+## Multimeter
+
+![The multimeter](screenshots/manual/multimeter.png)
+
+Press `DMM` to show the multimeter. The oscilloscope stops while the
+multimeter is on. Press `Scope` or `AWG` to leave it.
+
+The screen shows the function, `AUTO` when the range is chosen
+automatically, the reading, and the minimum and maximum since they were
+reset.
+
+| Key | Function |
+| --- | --- |
+| `F1`, `Up`, `Down` | Choose a function. |
+| `F2` | `AC/DC`: switch between AC and DC, for a voltage or a current. |
+| `F3` | `Relative`: show the reading less the reading when it was turned on. |
+| `F4` | Reset the minimum and the maximum. |
+| `Run/Stop` | Hold the reading. The status bar shows `Hold`. |
+
+![Choosing a function](screenshots/manual/meter-functions.png)
+
+To choose a function, press `F1`. Select it with the arrow keys and press
+`Enter` or `F1`. `F4` closes the window without a change. The window shows
+which input socket each function uses:
+
+- V/Ohm input: DC V, AC V, DC mV, resistance, continuity, the diode test,
+  capacitance.
+- mA input: DC mA, AC mA.
+- A input: DC A, AC A.
+
+It takes about a second to change the function.
+
+## Signal generator and test signal
+
+![The generator](screenshots/manual/generator.png)
+
+Press `AWG` to show the generator. Press `Scope` or `DMM` to leave it. The
+output stays as it is set when you leave the screen.
+
+On a 2D42 or 2D72:
+
+| Key | Function |
+| --- | --- |
+| `Up`, `Down` | Select a row. |
+| `Left`, `Right` | Change the value of the row. |
+| `F1`, `Run/Stop` | Turn the output on or off. The status bar shows `AWG On` or `AWG Off`. |
+| `F2` | Waveform: `Square`, `Ramp`, `Sine` or `Trapezoid`. |
+| `F3` | Frequency step: 1 Hz to 1 MHz, by ten. `Enter` does the same on the row `Frequency`. |
+
+| Row | Values |
+| --- | --- |
+| `Frequency` | From 1 Hz up to 10 MHz (square), 1 MHz (ramp), 25 MHz (sine) or 5 MHz (trapezoid). |
+| `Amplitude` | The peak voltage, in steps of 0.1 V. The peak-to-peak voltage is in brackets. |
+| `Offset` | In steps of 0.1 V. Amplitude and offset together are 2.5 V at most. |
+| `Duty cycle` | Square: the part of the period that is high, 0 % to 100 %. |
+| `Symmetry` | Ramp: the part of the period that rises; 50 % is a triangle. |
+| `Rise`, `High`, `Fall` | Trapezoid: the parts of the period that rise, stay high and fall; 100 % together at most. |
+
+The picture at the top shows one period of the wave as it is set. It does
+not show the frequency, the amplitude or the offset.
+
+A 2C42 or 2C72 has no generator. Its output has a test signal: a square
+wave from 0 V to 2 V. The same screen sets its `Frequency` and
+`Duty cycle`; the status bar shows `Signal`. Use the test signal to
+check a probe and its compensation.
+
+## Remote control
+
+The scope accepts SCPI commands on its USB serial port; see
+[docs/scpi.md](docs/scpi.md) for the commands and "Remote control" in
+the README for `tools/scpi.py`. While a program uses the remote mode, the
+screen shows `Remote control is active. The keys are locked.` The power
+key still works.
+
+The USB port is not isolated from the inputs: the probe ground is
+connected to the computer's ground through the cable.
+
+## Messages
+
+| Message | Meaning |
+| --- | --- |
+| `Searching for a signal...` | `Auto` is running. |
+| `No signal was found. Check the probe and the input.` | `Auto` found no signal and changed nothing. |
+| `The zero calibration is running. Keep the inputs shorted to ground.` | Wait for it to end. |
+| `The zero calibration is done.` | The new zero calibration is saved. |
+| `The zero calibration failed. Short the inputs to ground first.` | An input was not at 0 V, or no capture came. Short the inputs and try again. |
+| `The battery is empty. Connect the charger.` | The scope turns off. |
+| `Remote control is active. The keys are locked.` | A program controls the scope. Close the program, or disconnect the USB cable, to use the keys. |
+| `No FPGA` in the status bar | The FPGA did not answer. The scope cannot capture. Turn the scope off and on again. |
+| `Clipped` in the status bar | In the spectrum: the signal is beyond the range of the ADC. Choose a larger V/div. |

@@ -48,6 +48,7 @@ CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as 
 - A driver and the module of the same name in `src/sim/` have the same functions: change both. Nothing for the computer gets into the image of the firmware, and `src/sim/fpga.rs` is kept in step with `docs/fpga.md` and `docs/quirks.md`.
 - Keep the documents in step with the code, in the same commit as the change:
   - [README.md](README.md) when a feature is added, removed or changes what the user sees ("Features", "Remote control", "Building", "Flashing").
+  - [MANUAL.md](MANUAL.md), the user's manual, when a key, a label, a message, a row of the settings list or a screen changes what it does or says, or a feature that the user reaches from the front panel is added or removed. Take new screenshots for it with the virtual device when a screen it shows looks different.
   - [ARCHITECTURE.md](ARCHITECTURE.md) when a module is added or changes what it does.
   - [docs/scpi.md](docs/scpi.md) when a SCPI command is added, removed, or changes its arguments, reply or limits in `src/scpi.rs`.
 
