@@ -147,6 +147,9 @@ to go back to the stock firmware. In short:
 
        hantek-flash flash hantek2xx2-fw.dfu
 
+   Add `--erase-settings` to start from the default settings and the
+   factory calibration.
+
 To go back to the stock firmware, write the backup back in DFU mode:
 
     hantek-flash restore backup.bin

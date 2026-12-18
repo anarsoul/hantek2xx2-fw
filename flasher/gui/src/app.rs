@@ -20,7 +20,8 @@ enum Message {
 
 enum Work {
     Backup(PathBuf),
-    Flash(dfu::Image),
+    /// The firmware, and whether to erase the settings of this firmware.
+    Flash(dfu::Image, bool),
     /// The backup, and whether to write its copy of the calibration.
     Restore(Vec<u8>, bool),
     Start,
@@ -28,7 +29,10 @@ enum Work {
 
 /// What waits for the user to say yes.
 enum Asking {
-    Flash(PathBuf, dfu::Image),
+    /// The file, the firmware in it, and whether to erase the settings
+    /// and the zero calibration of this firmware: no unless the user
+    /// ticks it.
+    Flash(PathBuf, dfu::Image, bool),
     /// The file, its bytes, and whether to write its copy of the
     /// calibration: no unless the user ticks it.
     Restore(PathBuf, Vec<u8>, bool),
@@ -173,7 +177,7 @@ impl App {
             .map_err(|e| e.to_string())
             .and_then(|bytes| dfu::Image::parse(&bytes).map_err(|e| e.to_string()))
         {
-            Ok(image) => self.asking = Some(Asking::Flash(path, image)),
+            Ok(image) => self.asking = Some(Asking::Flash(path, image, false)),
             Err(text) => self.note(Kind::Error, format!("{}: {text}", name(&path))),
         }
     }
@@ -267,8 +271,8 @@ impl App {
         let Some(asking) = &mut self.asking else {
             return;
         };
-        let (title, text, button, calibration) = match asking {
-            Asking::Flash(path, image) => (
+        let (title, text, button, tick) = match asking {
+            Asking::Flash(path, image, erase) => (
                 format!("Write {}?", name(path)),
                 format!(
                     "{} bytes are written from {:#010x}. The firmware in the scope is replaced.",
@@ -276,7 +280,13 @@ impl App {
                     dfu::APP_START
                 ),
                 "Write",
-                None,
+                (
+                    erase,
+                    "Also erase the settings and the zero calibration",
+                    "Erase what this firmware saved at 0x0805e000: it then starts with the \
+                     default settings and the factory calibration. The stock firmware's \
+                     settings and the calibration are not touched.",
+                ),
             ),
             Asking::Restore(path, _, calibration) => (
                 format!("Restore {}?", name(path)),
@@ -289,7 +299,12 @@ impl App {
                     dfu::CALIBRATION_COPY
                 ),
                 "Restore",
-                Some(calibration),
+                (
+                    calibration,
+                    "Also write the copy of the calibration",
+                    "Only for a backup of this same scope. The copy in a backup of \
+                     another scope does not fit this one.",
+                ),
             ),
         };
         let mut answer = None;
@@ -298,14 +313,9 @@ impl App {
             ui.heading(title);
             ui.add_space(6.0);
             ui.label(text);
-            if let Some(calibration) = calibration {
-                ui.add_space(6.0);
-                ui.checkbox(calibration, "Also write the copy of the calibration")
-                    .on_hover_text(
-                        "Only for a backup of this same scope. The copy in a backup of \
-                         another scope does not fit this one.",
-                    );
-            }
+            let (value, label, hover) = tick;
+            ui.add_space(6.0);
+            ui.checkbox(value, label).on_hover_text(hover);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if ui.button(button).clicked() {
@@ -319,7 +329,7 @@ impl App {
         match answer {
             Some(true) => {
                 let work = match self.asking.take() {
-                    Some(Asking::Flash(_, image)) => Work::Flash(image),
+                    Some(Asking::Flash(_, image, erase)) => Work::Flash(image, erase),
                     Some(Asking::Restore(_, bytes, calibration)) => {
                         Work::Restore(bytes, calibration)
                     }
@@ -457,18 +467,20 @@ fn run(
                 took(),
             ])
         }
-        Work::Flash(image) => {
+        Work::Flash(image, erase) => {
             let done = dfu::write_image(&mut flash, &image, report).map_err(failed)?;
+            let mut lines = vec![done.summary()];
+            if erase {
+                let erased = dfu::erase_settings(&mut flash, report).map_err(failed)?;
+                lines.push(dfu::erased_summary(&erased));
+            }
             let took = took();
             if start_after {
                 dfu::start_firmware(&mut flash, report).map_err(failed)?;
-                Ok(vec![
-                    format!("{} The firmware was started.", done.summary()),
-                    took,
-                ])
-            } else {
-                Ok(vec![done.summary(), took])
+                lines.push("The firmware was started.".into());
             }
+            lines.push(took);
+            Ok(lines)
         }
         Work::Restore(bytes, calibration) => {
             let done = dfu::restore(&mut flash, &bytes, calibration, report).map_err(failed)?;

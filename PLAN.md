@@ -148,6 +148,9 @@ tried:
 
 - `restore` with `--calibration` (the box in the window); `leave` by
   itself and its refusal with no firmware.
+- `flash --erase-settings` (the box in the window's question before a
+  write): that it erases `0x0805e000..0x08060000` and nothing else, and
+  that the firmware then starts with the default settings.
 - Windows with WinUSB put on by Zadig; the builds of Windows and macOS
   in CI, and `Hantek Flasher.app`.
 - The window on Windows with Direct3D 12, and the software adapter.

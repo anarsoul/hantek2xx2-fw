@@ -57,6 +57,15 @@ about 50 s:
 
     hantek-flash flash hantek2xx2-fw.dfu
 
+The firmware keeps its settings and its zero calibration in
+`0x0805e000..0x08060000` across writes. To start from the default
+settings and the factory calibration, add `--erase-settings`: after the
+write, the flasher erases those four pages, and only those (in the
+window, tick the box in the question before the write). The stock
+firmware's settings and the calibration of the scope are not touched:
+
+    hantek-flash flash hantek2xx2-fw.dfu --erase-settings
+
 From the source, `cargo run --release` builds the firmware and writes
 it the same way (`tools/flash.sh`): it builds the flasher from
 `flasher/` on the first run, or takes the one that `HANTEK_FLASH` names.

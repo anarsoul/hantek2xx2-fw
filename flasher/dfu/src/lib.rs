@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 
 pub use device::{Description, Dfu, Found, list};
 pub use file::{Element, Image};
-pub use layout::{APP_END, APP_START, CALIBRATION_COPY, FLASH_START, Layout, PAGE};
+pub use layout::{
+    APP_END, APP_START, CALIBRATION_COPY, FLASH_START, Layout, PAGE, SETTINGS_END, SETTINGS_START,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -301,22 +303,35 @@ fn update(
         unchanged: pages - changed.len(),
         kept: 0,
     };
+    // Pages that are to be blank are only erased, as by `erase_settings`:
+    // the steps say so.
+    let erasing = blank(expected);
     if changed.is_empty() {
-        report(Event::Step(format!(
-            "{} already {} what is to be written",
-            match pages {
-                1 => "The page".to_owned(),
-                n => format!("All {n} pages"),
-            },
-            if pages == 1 { "holds" } else { "hold" }
-        )));
+        let what = match pages {
+            1 => "The page".to_owned(),
+            n => format!("All {n} pages"),
+        };
+        report(Event::Step(match (pages, erasing) {
+            (1, true) => format!("{what} is already blank"),
+            (_, true) => format!("{what} are already blank"),
+            (1, false) => format!("{what} already holds what is to be written"),
+            (_, false) => format!("{what} already hold what is to be written"),
+        }));
         return Ok(done);
     }
-    report(Event::Step(format!(
-        "Writing {} of {}, the others are the same",
-        changed.len(),
-        count(pages, "page", "pages")
-    )));
+    report(Event::Step(if erasing {
+        format!(
+            "Erasing {} of {}, the others are blank already",
+            changed.len(),
+            count(pages, "page", "pages")
+        )
+    } else {
+        format!(
+            "Writing {} of {}, the others are the same",
+            changed.len(),
+            count(pages, "page", "pages")
+        )
+    }));
     let block = flash.block().min(PAGE) as usize;
     let total = changed.len() as u32 * PAGE;
     timed(Phase::Write, report, |report| {
@@ -339,7 +354,14 @@ fn update(
         }
         Ok(())
     })?;
-    report(Event::Step("Checking what was written".into()));
+    report(Event::Step(
+        if erasing {
+            "Checking that the pages are blank"
+        } else {
+            "Checking what was written"
+        }
+        .into(),
+    ));
     timed(Phase::Verify, report, |report| {
         report(Event::Progress { done: 0, total });
         for (n, &address) in changed.iter().enumerate() {
@@ -454,6 +476,41 @@ pub fn restore(
     done.unchanged -= kept;
     done.kept = kept;
     Ok(done)
+}
+
+/// Erases the pages where this firmware saves its settings and its zero
+/// calibration, `0x0805e000..0x08060000`: it then starts with the
+/// defaults and the factory calibration. Pages that are blank already
+/// are not erased; the others are read back.
+pub fn erase_settings(
+    flash: &mut dyn Flash,
+    report: &mut dyn FnMut(Event),
+) -> Result<Written, Error> {
+    let length = SETTINGS_END - SETTINGS_START;
+    flash.layout().writable(SETTINGS_START, length)?;
+    report(Event::Step(
+        "Reading the settings and the zero calibration of this firmware".into(),
+    ));
+    let now = read_reporting(flash, SETTINGS_START, length, report)?;
+    update(
+        flash,
+        SETTINGS_START,
+        &now,
+        &vec![0xff; length as usize],
+        report,
+    )
+}
+
+/// What `erase_settings` did, for the user.
+pub fn erased_summary(done: &Written) -> String {
+    match done.written {
+        0 => "The settings and the zero calibration of this firmware were blank already.".into(),
+        n => format!(
+            "The settings and the zero calibration of this firmware were erased \
+             ({}). It starts with the default settings and the factory calibration.",
+            count(n, "page", "pages")
+        ),
+    }
 }
 
 /// Leaves DFU mode if there is a firmware the bootloader starts, as it
@@ -787,6 +844,64 @@ mod tests {
                 kept: 0
             }
         );
+        assert!(model.erased.is_empty());
+    }
+
+    #[test]
+    fn settings_erased() {
+        let mut model = Model::new();
+        let before = model.memory.clone();
+        let start = (SETTINGS_START - FLASH_START) as usize;
+        let end = (SETTINGS_END - FLASH_START) as usize;
+        // The second page is blank already: not erased.
+        model.memory[start + 2048..start + 4096].fill(0xff);
+        let mut events = Vec::new();
+        let done = erase_settings(&mut model, &mut |e| events.push(e)).unwrap();
+        let steps: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Step(step) => Some(step.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            steps[1..],
+            [
+                "Erasing 3 of 4 pages, the others are blank already",
+                "Checking that the pages are blank"
+            ]
+        );
+        assert_eq!(
+            done,
+            Written {
+                written: 3,
+                unchanged: 1,
+                kept: 0
+            }
+        );
+        assert_eq!(
+            model.erased,
+            vec![
+                SETTINGS_START,
+                SETTINGS_START + 2 * PAGE,
+                SETTINGS_START + 3 * PAGE
+            ]
+        );
+        assert_eq!(model.writes, 0);
+        assert!(blank(&model.memory[start..end]));
+        assert_eq!(model.memory[..start], before[..start]);
+        assert_eq!(model.memory[end..], before[end..]);
+
+        // Again, nothing to do.
+        model.erased.clear();
+        events.clear();
+        assert_eq!(
+            erase_settings(&mut model, &mut |e| events.push(e))
+                .unwrap()
+                .written,
+            0
+        );
+        assert!(events.contains(&Event::Step("All 4 pages are already blank".into())));
         assert!(model.erased.is_empty());
     }
 

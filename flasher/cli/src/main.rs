@@ -17,7 +17,8 @@ Commands:
   check FILE              tell what a firmware file would write, without
                           a device
   backup FILE             read the whole flash twice into FILE
-  flash FILE [--no-leave] write a firmware (.dfu or .bin) and start it
+  flash FILE [--erase-settings] [--no-leave]
+                          write a firmware (.dfu or .bin) and start it
   restore FILE [--calibration] [--no-leave]
                           write a backup back, all but the bootloader
                           and the copy of the calibration, and start
@@ -28,6 +29,10 @@ Options:
   --device BUS:ADDRESS    the device to use, as `list` shows it, when
                           more than one is in DFU mode
   --no-leave              stay in DFU mode after writing
+  --erase-settings        with `flash`, also erase the settings and the
+                          zero calibration that this firmware saved at
+                          0x0805e000. It then starts with the defaults
+                          and the factory calibration
   --calibration           with `restore`, write the backup's copy of the
                           calibration at 0x0806f000 too. Only for a
                           backup of this same scope
@@ -48,12 +53,14 @@ struct Arguments {
     device: Option<String>,
     leave: bool,
     calibration: bool,
+    erase_settings: bool,
 }
 
 fn parse() -> Result<Option<Arguments>, String> {
     let mut device = None;
     let mut leave = true;
     let mut calibration = false;
+    let mut erase_settings = false;
     let mut words = Vec::new();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -61,6 +68,7 @@ fn parse() -> Result<Option<Arguments>, String> {
             "--device" => device = Some(arguments.next().ok_or("--device needs BUS:ADDRESS")?),
             "--no-leave" => leave = false,
             "--calibration" => calibration = true,
+            "--erase-settings" => erase_settings = true,
             "--help" | "-h" => {
                 println!("{USAGE}");
                 return Ok(None);
@@ -94,11 +102,15 @@ fn parse() -> Result<Option<Arguments>, String> {
     if calibration && !matches!(command, Command::Restore(_)) {
         return Err("--calibration goes with `restore`".into());
     }
+    if erase_settings && !matches!(command, Command::Flash(_)) {
+        return Err("--erase-settings goes with `flash`".into());
+    }
     Ok(Some(Arguments {
         command,
         device,
         leave,
         calibration,
+        erase_settings,
     }))
 }
 
@@ -267,6 +279,12 @@ fn run(arguments: Arguments) -> Result<(), String> {
                 dfu::write_image(&mut flash, &image, &mut |e| reporter.event(e)).map_err(failed)?;
             reporter.end_line();
             eprintln!("{}", done.summary());
+            if arguments.erase_settings {
+                let erased =
+                    dfu::erase_settings(&mut flash, &mut |e| reporter.event(e)).map_err(failed)?;
+                reporter.end_line();
+                eprintln!("{}", dfu::erased_summary(&erased));
+            }
             reporter.times();
             if arguments.leave {
                 dfu::start_firmware(&mut flash, &mut |e| reporter.event(e)).map_err(failed)?;
