@@ -8,6 +8,13 @@ put what of it was not tried under "Not tried on a device".
 
 ## Not tried on a device
 
+The rows `Gain factors`, `Generator factors` and `Multimeter factors`
+of the page `Info` (2026-12-18), how many of the factors the UFM has:
+seen only in the virtual device, `UFM`, `None` and `None`, as its UFM
+has them. Not seen: a 2C72 (`UFM` for the gains, its other factors not
+known) and a D model, whose generator factors the UFM should have; `UFM,
+n of m` and `Not read`.
+
 The split of the drivers from what uses them (2026-12-17: `link`,
 `leds`, `flash`, `adc`, `matrix`, `cs7721`, `port`) was run on a 2C72
 over SCPI: the test signal from 1 Hz to 1 MHz on CH1 with a

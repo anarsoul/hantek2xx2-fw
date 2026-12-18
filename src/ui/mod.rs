@@ -39,7 +39,7 @@ use text::{Decibels, HertzPerDivision, Label, PerDivision, Si, Time, Volts};
 use theme::{CHANNEL_COLOURS, ERROR, GOOD, TEXT, TEXT_DIM, TRIGGER};
 
 use crate::buzzer;
-use crate::calibration::Serial;
+use crate::calibration::{Count, Found, Serial};
 use crate::cursors::{self, Cursors};
 use crate::dmm::{self, Function};
 use crate::fpga::{self, Command, GeneratorSet, TriggerChange};
@@ -62,11 +62,13 @@ pub enum Event {
         charging: bool,
     },
     /// The version the FPGA gave at start, `None` if it did not answer,
-    /// the serial number from its UFM, `None` if there is none, and
+    /// the serial number from its UFM, `None` if there is none, how many
+    /// of the factors the UFM has, `None` if it was not read, and
     /// whether a zero calibration was saved.
     Fpga {
         version: Option<[u8; 8]>,
         serial: Option<Serial>,
+        found: Option<Found>,
         calibrated: bool,
     },
     /// The status of the FPGA, `None` if it did not answer, and how the
@@ -1174,6 +1176,8 @@ struct Info {
     /// The outer `None` until the FPGA was asked.
     fpga: Option<Option<[u8; 8]>>,
     serial: Option<Serial>,
+    /// How many of the factors the UFM has, `None` if it was not read.
+    found: Option<Found>,
     /// Whether the FPGA answered the last time, and how its reads went.
     link: Option<(bool, fpga::Counters)>,
     /// How the last zero calibration went, and whether it ran on
@@ -1238,6 +1242,19 @@ fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; m
         (_, Some(serial)) => Label::of(format_args!("{}", serial.as_str())),
         (_, None) => Label::of(format_args!("None")),
     };
+    // Where the factors come from: the UFM, or none, and then this
+    // firmware uses 1. See `Calibration::found`.
+    if info.fpga.is_some() {
+        let source = |count: Option<Count>| match count {
+            None => Label::of(format_args!("Not read")),
+            Some(Count { found: 0, .. }) => Label::of(format_args!("None")),
+            Some(Count { found, of }) if found == of => Label::of(format_args!("UFM")),
+            Some(Count { found, of }) => Label::of(format_args!("UFM, {} of {}", found, of)),
+        };
+        values[menu::GAIN] = source(info.found.map(|f| f.gain));
+        values[menu::GENERATOR] = source(info.found.map(|f| f.generator));
+        values[menu::MULTIMETER] = source(info.found.map(|f| f.multimeter));
+    }
     if let Some((mv, external, charging)) = view.battery {
         values[menu::BATTERY] = Label::of(format_args!(
             "{}.{:03} V{}{}",
@@ -1702,6 +1719,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         mcu,
         fpga: None,
         serial: None,
+        found: None,
         link: None,
         zero: None,
     };
@@ -1979,10 +1997,12 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             Event::Fpga {
                 version,
                 serial,
+                found,
                 calibrated,
             } => {
                 info.fpga = Some(version);
                 info.serial = serial;
+                info.found = found;
                 if !calibrated && message.is_none() {
                     message = Some((UNCALIBRATED, Some(time::now() + UNCALIBRATED_TIME)));
                 }

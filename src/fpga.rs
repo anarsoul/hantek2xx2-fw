@@ -4546,7 +4546,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
     let record = samples.first_chunk_mut().unwrap();
     let calibration = fpga.read_calibration(record).await;
     samples.fill(0);
-    let serial = match calibration {
+    let (serial, found) = match calibration {
         Ok(calibration) => {
             let factors = calibration.current_factors();
             println!(
@@ -4555,12 +4555,22 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
             );
             crate::dmm::set_factors(factors);
             let serial = calibration.serial();
+            let found = calibration.found();
+            println!(
+                "calibration: factors in the UFM: gain {}/{}, generator {}/{}, multimeter {}/{}",
+                found.gain.found,
+                found.gain.of,
+                found.generator.found,
+                found.generator.of,
+                found.multimeter.found,
+                found.multimeter.of
+            );
             fpga.calibration = Some(calibration);
-            serial
+            (serial, Some(found))
         }
         Err(e) => {
             println!("calibration: not read from the UFM: {:?}", e);
-            None
+            (None, None)
         }
     };
     println!(
@@ -4579,6 +4589,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
         .send(Event::Fpga {
             version,
             serial,
+            found,
             calibrated,
         })
         .await;

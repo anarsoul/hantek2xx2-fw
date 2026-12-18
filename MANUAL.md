@@ -296,9 +296,27 @@ select a row, and `Left`, `Right` and `Enter` change it.
 ![The Info page](screenshots/manual/settings-info.png)
 
 The `Info` page shows the version of the firmware, the kind of
-processor, the version of the FPGA, the serial number, the battery
-voltage (`USB` when the cable is connected, `charging` while it
-charges), and two lines about the link to the FPGA:
+processor, the version of the FPGA, the serial number, where the
+calibration factors come from, the battery voltage (`USB` when the cable
+is connected, `charging` while it charges), and two lines about the link
+to the FPGA.
+
+The factory keeps the calibration factors in the flash of the FPGA, the
+UFM. Three rows show which of them the scope found there:
+
+- `Gain factors`: the gains of the channels, 40 factors, one for each
+  V/div, channel and number of channels on.
+- `Generator factors`: the amplitude and offset of the generator. A
+  2C42 or 2C72 has no generator and shows `None`.
+- `Multimeter factors`: the A range and the DC and AC mA ranges, 3
+  factors.
+
+`UFM` means all of them were found, and `None` means none were. A row
+such as `UFM, 2 of 3` means that some were missing. Where a factor is
+missing, the scope makes no correction with it. `Not read` means that
+the scope could not read the UFM.
+
+The two lines about the link to the FPGA:
 
 - `Link errors`: two counts, the reads that failed and the captures that
   were dropped, in that order. Both should stay at 0.

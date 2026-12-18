@@ -58,6 +58,22 @@ impl Serial {
     }
 }
 
+/// How many of a group of factors the UFM has, `found` of `of`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Count {
+    pub found: u8,
+    pub of: u8,
+}
+
+/// What `Calibration::found` tells: of the gains of the channels, of the
+/// generator and of the current ranges of the multimeter.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Found {
+    pub gain: Count,
+    pub generator: Count,
+    pub multimeter: Count,
+}
+
 /// A float with four decimals, without the float formatting of `core`.
 struct Fixed(f32);
 
@@ -135,13 +151,14 @@ impl Calibration {
     /// the UFM does not have, by its flag, or that is not within 0.8 to
     /// 1.2 is 1.
     pub fn current_factors(&self) -> [u16; 3] {
+        self.current().map(|factor| factor.unwrap_or(1024))
+    }
+
+    /// The factors of `current_factors`, `None` where the UFM has none.
+    fn current(&self) -> [Option<u16>; 3] {
         let factor = |has: bool, at: usize| {
             let factor = self.f32_at(at);
-            if has && (0.8..=1.2).contains(&factor) {
-                (factor * 1024.0 + 0.5) as u16
-            } else {
-                1024
-            }
+            (has && (0.8..=1.2).contains(&factor)).then_some((factor * 1024.0 + 0.5) as u16)
         };
         let current = self.has_current();
         [
@@ -159,18 +176,51 @@ impl Calibration {
     /// the UFM does not have them, by its flag; and here also if they
     /// are not within 0.5 to 2 and 2.5 V, which no generator needs.
     pub fn generator(&self) -> crate::awg::Correction {
-        let none = crate::awg::Correction::NONE;
+        self.generator_factors()
+            .unwrap_or(crate::awg::Correction::NONE)
+    }
+
+    /// The factors of `generator`, `None` if the UFM has none.
+    fn generator_factors(&self) -> Option<crate::awg::Correction> {
         if !self.has_param() || self.record[PARAM + DDS_FLAG] != 1 {
-            return none;
+            return None;
         }
         let gain = self.f32_at(PARAM + DDS);
         let offset = self.f32_at(PARAM + DDS_HORIZ);
         if !(0.5..=2.0).contains(&gain) || !(-2.5..=2.5).contains(&offset) {
-            return none;
+            return None;
         }
-        crate::awg::Correction {
+        Some(crate::awg::Correction {
             gain: (gain * 65536.0 + 0.5) as u32,
             offset: (offset * 1000.0 + if offset < 0.0 { -0.5 } else { 0.5 }) as i32,
+        })
+    }
+
+    /// How many of the factors this firmware uses the UFM has, for the
+    /// page `Info`: those of `gain`, `generator` and `current_factors`.
+    /// The others are 1, or 0 for the offset of the generator.
+    pub fn found(&self) -> Found {
+        let mut gain = 0;
+        for mode in 0..MODES {
+            for ch in 0..CHANNELS {
+                for scale in 0..SCALES {
+                    gain += u8::from(self.gain(mode, ch, scale).is_some());
+                }
+            }
+        }
+        Found {
+            gain: Count {
+                found: gain,
+                of: (MODES * CHANNELS * SCALES) as u8,
+            },
+            generator: Count {
+                found: u8::from(self.generator_factors().is_some()),
+                of: 1,
+            },
+            multimeter: Count {
+                found: self.current().iter().filter(|f| f.is_some()).count() as u8,
+                of: 3,
+            },
         }
     }
 

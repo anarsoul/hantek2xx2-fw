@@ -26,13 +26,18 @@ pub const FIRMWARE: usize = 8;
 pub const PROCESSOR: usize = 9;
 pub const FPGA: usize = 10;
 pub const SERIAL: usize = 11;
-pub const BATTERY: usize = 12;
+/// Where the factors of the gains, the generator and the multimeter
+/// come from.
+pub const GAIN: usize = 12;
+pub const GENERATOR: usize = 13;
+pub const MULTIMETER: usize = 14;
+pub const BATTERY: usize = 15;
 /// The counters of the FPGA link: reads given up and captures dropped,
 /// which should stay at 0.
-pub const LINK: usize = 13;
+pub const LINK: usize = 16;
 /// The share of the reads that were not answered and asked again.
-pub const RETRIED: usize = 14;
-pub const ROWS: usize = 15;
+pub const RETRIED: usize = 17;
+pub const ROWS: usize = 18;
 
 const NAMES: [&str; ROWS] = [
     "Backlight",
@@ -47,6 +52,9 @@ const NAMES: [&str; ROWS] = [
     "Processor",
     "FPGA",
     "Serial number",
+    "Gain factors",
+    "Generator factors",
+    "Multimeter factors",
     "Battery",
     "Link errors",
     "Retried reads",
@@ -67,7 +75,8 @@ struct Page {
 }
 
 /// How high a heading is, with the space above it, and a row, on both
-/// pages: eight rows and three headings nearly fill the area.
+/// pages: eight rows and three headings nearly fill the area, ten rows
+/// and two headings fill it to the last pixel.
 const HEADING_HEIGHT: i32 = 20;
 const ROW_HEIGHT: i32 = 16;
 
@@ -98,6 +107,9 @@ const PAGES: [Page; 2] = [
             Row(PROCESSOR),
             Row(FPGA),
             Row(SERIAL),
+            Row(GAIN),
+            Row(GENERATOR),
+            Row(MULTIMETER),
             Heading("Status"),
             Row(BATTERY),
             Row(LINK),
@@ -105,6 +117,22 @@ const PAGES: [Page; 2] = [
         ],
     },
 ];
+
+/// How high the lines of a page are together.
+const fn height(lines: &[Line]) -> i32 {
+    let mut height = 0;
+    let mut n = 0;
+    while n < lines.len() {
+        height += match lines[n] {
+            Heading(_) => HEADING_HEIGHT,
+            Row(_) => ROW_HEIGHT,
+        };
+        n += 1;
+    }
+    height
+}
+const _: () =
+    assert!(height(PAGES[0].lines) <= AREA_HEIGHT && height(PAGES[1].lines) <= AREA_HEIGHT);
 
 /// Where the names and the values begin. A value goes to 8 pixels
 /// before the right edge: the serial number is wider than half the
