@@ -170,6 +170,8 @@ How the code is put together, module by module. The rules that keep a device fro
 
 - `src/stack.rs`: fills the unused stack with a pattern at start and counts what is left of it, for `SYST:STAC?`: what something new may take of the RAM.
 
+- `src/time.rs`: `now()` and `after()`, embassy's `Instant::now` and `Timer::after` called from one place, not inlined into each caller: the read of the time driver is about 100 bytes, and there are 60 calls. The firmware uses these; the drivers of `sim/` use embassy's.
+
 - Timer use is constrained by the board: TIM1 (backlight, multimeter wave), TIM4 and TIM8 (buzzer) are taken, so embassy's time driver is on TIM2.
 
 ## The virtual device

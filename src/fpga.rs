@@ -27,7 +27,7 @@ use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, PanicRawMutex};
 use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex as AsyncMutex;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Duration, Instant};
 
 use crate::awg::{self, Generator, Parameter, Wave};
 use crate::calibration::{Calibration, Serial};
@@ -37,6 +37,7 @@ use crate::link::{self, Link};
 use crate::measure;
 use crate::record::{Halves, RATES};
 use crate::storage::Interleave;
+use crate::time;
 use crate::timebase;
 use crate::ufm;
 use crate::ui::{EVENTS, Event};
@@ -1757,7 +1758,7 @@ impl Fpga {
             counters: Counters::default(),
             settings: Settings::START,
             started: Settings::START,
-            began: Instant::now(),
+            began: time::now(),
             roll_at: 0,
             rolled: 0,
             wrote: false,
@@ -1828,16 +1829,16 @@ impl Fpga {
     /// came in a second more than its samples take.
     async fn single(&mut self, samples: &mut Memory) -> Option<Capture> {
         self.start();
-        Timer::after(START_HEARD).await;
+        time::after(START_HEARD).await;
         // A capture takes longer than that: one that is complete now is
         // the one of before, and the start was not heard.
         if self.status()? & STATUS_COMPLETE != 0 {
             self.start();
         }
         let patience = self.settings.capture_time() + Duration::from_secs(1);
-        let since = Instant::now();
+        let since = time::now();
         while since.elapsed() < patience {
-            Timer::after(START_HEARD).await;
+            time::after(START_HEARD).await;
             if self.status()? & STATUS_COMPLETE != 0 {
                 return self.capture(samples);
             }
@@ -1890,7 +1891,7 @@ impl Fpga {
         for _ in 0..AUTO_PASSES {
             self.settings = settings;
             self.set_up().await;
-            Timer::after(OFFSET_SETTLE).await;
+            time::after(OFFSET_SETTLE).await;
             let Some(capture) = self.single(samples).await else {
                 println!("scope: auto set: no capture");
                 self.settings = keep;
@@ -1985,7 +1986,7 @@ impl Fpga {
             self.settings = settings;
             if n == 0 {
                 self.set_up().await;
-                Timer::after(OFFSET_SETTLE).await;
+                time::after(OFFSET_SETTLE).await;
             } else {
                 self.set_timebase().await;
             }
@@ -2064,7 +2065,7 @@ impl Fpga {
                 // What is left of each channel, in tenths of a count.
                 let mut left = [None; 2];
                 for pass in 0..ZERO_PASSES {
-                    Timer::after(if pass == 0 {
+                    time::after(if pass == 0 {
                         SCALE_SETTLE
                     } else {
                         OFFSET_SETTLE
@@ -2155,7 +2156,7 @@ impl Fpga {
             self.settings.timebase = INTERLEAVE_TIMEBASE;
             self.settings.rate_limit = limit;
             self.set_timebase().await;
-            Timer::after(OFFSET_SETTLE).await;
+            time::after(OFFSET_SETTLE).await;
             let mut sum = [0; 2];
             for _ in 0..INTERLEAVE_CAPTURES {
                 if self.single(samples).await.is_none() {
@@ -2417,7 +2418,7 @@ impl Fpga {
     /// in the flash that say otherwise, see `docs/models.md`.
     async fn detect_generator(&mut self) -> bool {
         self.write(REG_TRIGGER, &[self.settings.trigger_register()]);
-        Timer::after(GENERATOR_SETTLE).await;
+        time::after(GENERATOR_SETTLE).await;
         self.status().is_some_and(|s| s & STATUS_GENERATOR != 0)
     }
 
@@ -2511,9 +2512,9 @@ impl Fpga {
     async fn input_stage(&mut self, ch: usize, reg: u8) {
         let (value, coil) = self.settings.channels[ch].stage();
         self.write(reg, &[value | coil]);
-        Timer::after(RELAY_PULSE).await;
+        time::after(RELAY_PULSE).await;
         self.write(reg, &[value]);
-        Timer::after(RELAY_REST).await;
+        time::after(RELAY_REST).await;
     }
 
     /// Sets the sample rate of the time base, as the stock firmware does:
@@ -2523,7 +2524,7 @@ impl Fpga {
     async fn set_timebase(&mut self) {
         let (clock, divider) = self.settings.clock();
         self.send_twice(&[CLOCK[0], CLOCK[1], clock]);
-        Timer::after(CLOCK_SETTLE).await;
+        time::after(CLOCK_SETTLE).await;
         self.write(REG_DIVIDER, &divider.to_le_bytes());
         self.write(REG_MODE, &[self.settings.mode_register()]);
         self.write_pre_post();
@@ -2719,7 +2720,7 @@ impl Fpga {
     /// that does it.
     fn start(&mut self) {
         self.started = self.settings;
-        self.began = Instant::now();
+        self.began = time::now();
         // The write address begins at 0 with every start.
         self.roll_at = 0;
         self.rolled = 0;
@@ -3570,7 +3571,7 @@ fn to_spectrum(
     shown: Shown,
     draw: bool,
 ) -> bool {
-    let started = Instant::now();
+    let started = time::now();
     let mut capture = *capture;
     capture.peak = None;
     let settings = capture.settings;
@@ -3610,7 +3611,7 @@ fn to_spectrum(
             return average.again(buf, &settings).then_some((ch, &*buf));
         }
         let correction = corrections[ch];
-        let begun = Instant::now();
+        let begun = time::now();
         fft::spectrum(buf, settings.fft_window, |n| {
             counts(raw(samples, layout, correction, first + n), correction)
         });
@@ -3853,11 +3854,11 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
     // scope are dropped.
     let mut stale = 0usize;
     // What the screen was told, and when.
-    let mut state_sent = (State::Stopped, Instant::now());
+    let mut state_sent = (State::Stopped, time::now());
     // When the last capture came, or a command.
-    let mut heard = Instant::now();
-    let mut shown = Instant::now();
-    let mut reported = Instant::now();
+    let mut heard = time::now();
+    let mut shown = time::now();
+    let mut reported = time::now();
     // Where the edge was in the captures since the last report: the
     // earliest, the latest, and how many had none.
     let mut edges = (i8::MAX, i8::MIN, 0u32);
@@ -3872,10 +3873,10 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
         //
         // A command ends the wait: the remote control waits for the
         // answer to each, and a frame takes four of them.
-        select(Timer::after(POLL), COMMANDS.ready_to_receive()).await;
+        select(time::after(POLL), COMMANDS.ready_to_receive()).await;
 
         while let Ok(command) = COMMANDS.try_receive() {
-            heard = Instant::now();
+            heard = time::now();
             if stale > 0 {
                 stale -= 1;
                 if command.scope_key() {
@@ -3977,7 +3978,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                     zero(&mut fpga, &mut samples, running).await;
                     stale = COMMANDS.len();
                     held = None;
-                    heard = Instant::now();
+                    heard = time::now();
                     state_sent.0 = State::Calibrating;
                 }
                 Command::AutoSet => {
@@ -3989,7 +3990,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                         State::Stopped
                     };
                     held = None;
-                    heard = Instant::now();
+                    heard = time::now();
                     state_sent.0 = State::Searching;
                 }
                 Command::Remote(_) | Command::Reset => {
@@ -4211,7 +4212,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                             let ok = zero(&mut fpga, &mut samples, running).await;
                             stale = COMMANDS.len();
                             held = None;
-                            heard = Instant::now();
+                            heard = time::now();
                             state_sent.0 = State::Calibrating;
                             if ok { Ok(()) } else { Err(Refused::Failed) }
                         }
@@ -4227,7 +4228,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                             // Set already, and told to the screen.
                             new = fpga.settings;
                             held = None;
-                            heard = Instant::now();
+                            heard = time::now();
                             state_sent.0 = State::Searching;
                             if ok { Ok(()) } else { Err(Refused::NoSignal) }
                         }
@@ -4767,7 +4768,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
             // waits in the FPGA.
         } else if running && fpga.started.roll() {
             if shown.elapsed() >= SCAN_PERIOD {
-                shown = Instant::now();
+                shown = time::now();
                 status = fpga.status();
                 let read = fpga.rolling(&mut samples);
                 if let Some(read) = read {
@@ -4777,7 +4778,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                 if let Some(capture) = read.flatten() {
                     sequence = sequence.wrapping_add(1);
                     last = Some(capture);
-                    heard = Instant::now();
+                    heard = time::now();
                     state = State::Roll;
                     if !remote {
                         to_trace(
@@ -4836,7 +4837,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                     fpga.counters.skipped += 1;
                     fpga.start();
                 }
-                heard = Instant::now();
+                heard = time::now();
                 state = if triggered {
                     State::Triggered
                 } else {
@@ -4869,7 +4870,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                 }
                 if let Some(capture) = capture {
                     last = Some(capture);
-                    heard = Instant::now();
+                    heard = time::now();
                     state = if done {
                         State::Stopped
                     } else if triggered {
@@ -4882,7 +4883,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                         None => edges.2 += 1,
                     }
                     if !remote && (done || shown.elapsed() >= SCREEN_PERIOD) {
-                        shown = Instant::now();
+                        shown = time::now();
                         to_trace(
                             &mut samples,
                             &capture,
@@ -4905,7 +4906,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                         // Not drawn, but `WAV:SPEC?` has it: as often
                         // as the screen would, not with every capture
                         // that is read.
-                        shown = Instant::now();
+                        shown = time::now();
                         to_spectrum(
                             &mut samples,
                             &capture,
@@ -4921,7 +4922,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                 // was triggered.
                 let state_now = status.map_or(0, |s| s >> 2 & 7);
                 if slow && state_now >= STATE_TRIGGERED && shown.elapsed() >= SCAN_PERIOD {
-                    shown = Instant::now();
+                    shown = time::now();
                     let read = fpga.partial(&mut samples);
                     if let Some(read) = read {
                         // As in the roll above.
@@ -4930,7 +4931,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                     if let Some(capture) = read.flatten() {
                         sequence = sequence.wrapping_add(1);
                         last = Some(capture);
-                        heard = Instant::now();
+                        heard = time::now();
                         state = if triggered {
                             State::Triggered
                         } else {
@@ -4985,11 +4986,11 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
             && (state == State::Stopped || state_sent.1.elapsed() >= SCREEN_PERIOD)
             && EVENTS.try_send(Event::State(state)).is_ok()
         {
-            state_sent = (state, Instant::now());
+            state_sent = (state, time::now());
         }
 
         if reported.elapsed() >= Duration::from_secs(1) {
-            reported = Instant::now();
+            reported = time::now();
             let c = fpga.counters;
             // Only while it runs: stopped, it is the same line again.
             if running {

@@ -25,6 +25,7 @@ mod record;
 mod reduce;
 mod scpi;
 mod storage;
+mod time;
 mod timebase;
 mod ui;
 

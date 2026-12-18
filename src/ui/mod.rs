@@ -45,6 +45,7 @@ use crate::mcu::{Kind, Mcu};
 use crate::port;
 use crate::println;
 use crate::storage;
+use crate::time;
 use crate::timebase;
 
 #[derive(Clone, Copy)]
@@ -1554,7 +1555,7 @@ struct Redraws {
 impl Redraws {
     fn new() -> Self {
         Self {
-            since: Instant::now(),
+            since: time::now(),
             count: 0,
             strips: 0,
             whole: None,
@@ -1647,7 +1648,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     // The captures since the measurements were made last, when that
     // was, and what they were made of: a capture with the means in it.
     let mut average = Average::new();
-    let mut measured_at = Instant::now();
+    let mut measured_at = time::now();
     // The channel of the spectrum, if its capture was clipped when the
     // status bar was drawn last.
     let mut clipped: Option<usize> = None;
@@ -1752,13 +1753,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             None => Some(EVENTS.receive().await),
         };
         let Some(event) = event else {
-            if until.is_some_and(|until| until <= Instant::now()) {
+            if until.is_some_and(|until| until <= time::now()) {
                 message = None;
             }
-            if held
-                .as_ref()
-                .is_some_and(|held| held.again > Instant::now())
-            {
+            if held.as_ref().is_some_and(|held| held.again > time::now()) {
                 continue;
             }
             // The held key again, and sooner the longer it is held.
@@ -1773,7 +1771,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     // Lost if four are waiting already.
                     let _ = fpga::COMMANDS.try_send(command);
                 }
-                held.again = Instant::now()
+                held.again = time::now()
                     + if held.since.elapsed() < REPEAT_FASTER_AFTER {
                         REPEAT_PERIOD
                     } else {
@@ -1880,10 +1878,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             Event::Calibrated(ok) => {
                 info.zero = Some(ok);
                 let text = if ok { CALIBRATED } else { NOT_CALIBRATED };
-                message = Some((text, Some(Instant::now() + MESSAGE_TIME)));
+                message = Some((text, Some(time::now() + MESSAGE_TIME)));
             }
             Event::AutoSet(ok) => {
-                message = (!ok).then(|| (NO_SIGNAL, Some(Instant::now() + MESSAGE_TIME)));
+                message = (!ok).then(|| (NO_SIGNAL, Some(time::now() + MESSAGE_TIME)));
             }
             // Over the traces: the list is closed for it.
             Event::BatteryEmpty | Event::Remote => {
@@ -1960,7 +1958,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     && awg.is_none()
                 {
                     measured_of = Some(mean);
-                    measured_at = Instant::now();
+                    measured_at = time::now();
                     let measured = measure(measure_set, channel, measured_of.as_ref(), &settings);
                     redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
                 }
@@ -1991,7 +1989,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     let measured = if measured_at.elapsed() >= MEASURE_PERIOD
                         || stopped && average.last.is_some()
                     {
-                        measured_at = Instant::now();
+                        measured_at = time::now();
                         measured_of = average.take();
                         if settings.fft() {
                             view.markers = Markers::take(&view.cursors, &settings);
@@ -2299,7 +2297,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     }
                     "Up" | "Down" | "Left" | "Right" | "Enter" if was == Focus::Measure => {
                         if name != "Enter" {
-                            let now = Instant::now();
+                            let now = time::now();
                             held = Some(Held {
                                 key,
                                 since: now,
@@ -2327,7 +2325,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                             .and_then(|(_, command)| command)
                     }
                     "Up" | "Down" | "Left" | "Right" => {
-                        let now = Instant::now();
+                        let now = time::now();
                         held = Some(Held {
                             key,
                             since: now,

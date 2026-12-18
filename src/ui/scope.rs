@@ -19,6 +19,7 @@ use super::theme::{
 use crate::fft::LogGrid;
 use crate::fpga;
 use crate::lcd::Lcd;
+use crate::time;
 
 const AREA_BOTTOM: i32 = AREA_TOP + AREA_HEIGHT;
 const GRID_RIGHT: i32 = GRID_LEFT + GRID_WIDTH;
@@ -848,7 +849,7 @@ impl Scope {
             {
                 continue;
             }
-            let start = Instant::now();
+            let start = time::now();
             if !settings.xy() {
                 for ch in 0..2 {
                     self.shown.trace_mut(ch)[columns.clone()]

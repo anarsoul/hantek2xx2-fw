@@ -6,12 +6,13 @@
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use embassy_time::{Duration, Ticker, Timer};
+use embassy_time::{Duration, Ticker};
 
 use crate::adc::{self, AVERAGE, Adc};
 use crate::mcu::Kind;
 use crate::power;
 use crate::println;
+use crate::time;
 use crate::ui::{EVENTS, Event};
 use crate::usb;
 
@@ -192,7 +193,7 @@ pub async fn task(pins: adc::Pins, kind: Kind) {
                 // Not waited for: the device turns off whether or not
                 // the screen takes the notice.
                 let _ = EVENTS.try_send(Event::BatteryEmpty);
-                Timer::after(EMPTY_NOTICE).await;
+                time::after(EMPTY_NOTICE).await;
                 crate::storage::save_settings();
                 power::off();
             }

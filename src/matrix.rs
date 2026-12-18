@@ -2,9 +2,10 @@
 
 use embassy_stm32::Peri;
 use embassy_stm32::gpio::{AnyPin, Input, Level, OutputOpenDrain, Pull, Speed};
-use embassy_time::{Duration, Timer};
+use embassy_time::Duration;
 
 use crate::keys::{COLUMNS, ROWS};
+use crate::time;
 
 /// Between driving a row and reading the columns, and after letting it
 /// go: the columns rise through a pull-up of some 40 kOhm only.
@@ -37,14 +38,14 @@ impl Matrix {
         let mut keys = 0;
         for (r, row) in self.rows.iter_mut().enumerate() {
             row.set_low();
-            Timer::after(SETTLE).await;
+            time::after(SETTLE).await;
             for (c, column) in self.columns.iter().enumerate() {
                 if column.is_low() {
                     keys |= 1 << (r * COLUMNS + c);
                 }
             }
             row.set_high();
-            Timer::after(SETTLE).await;
+            time::after(SETTLE).await;
         }
         keys
     }

@@ -43,6 +43,9 @@ impl Label {
         core::str::from_utf8(&self.text[..self.len]).unwrap_or("")
     }
 
+    /// Not inlined: the formatting in it is 700 bytes, and labels are
+    /// made in ten places.
+    #[inline(never)]
     pub fn of(args: fmt::Arguments) -> Self {
         let mut label = Self::new();
         let _ = label.write_fmt(args);

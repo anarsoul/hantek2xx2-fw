@@ -65,7 +65,7 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
 - `measure.rs`: measurements of a channel. `fft.rs`: the spectrum of 1024 samples, in fixed point. `reduce.rs`: fewer points for `WAV:POIN` and `WAV:ENV?`. `cursors.rs`: cursors without the hardware.
 - `dmm.rs`: the multimeter (CS7721); `cs7721.rs`: its pins. `awg.rs`: the generator without the hardware.
 - `storage.rs`: settings and zero calibration in flash; `flash.rs`: the four pages, the only writes of the flash. `record.rs`: the form of those records.
-- `mcu.rs`: which make of processor. `stack.rs`: stack use for `SYST:STAC?`.
+- `mcu.rs`: which make of processor. `stack.rs`: stack use for `SYST:STAC?`. `time.rs`: `Instant::now` and `Timer::after` in one place, to keep the image small.
 - `sim/`: the virtual device: the drivers of the computer, `sim/fpga.rs` the model of the FPGA, `sim/signal.rs` the inputs, `sim/window.rs` the window. `print.rs`: the macros `print!` and `println!`.
 - `flasher/`: the flasher on the computer, `dfu` (the library), `cli` and `gui`. Never anything below `0x08005000`: `Layout::writable` in `flasher/dfu/src/layout.rs`, asked by `Dfu::erase` and `Dfu::write`, the only places an erase or a write is sent.
 

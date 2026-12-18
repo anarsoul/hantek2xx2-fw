@@ -8,6 +8,11 @@ put what of it was not tried under "Not tried on a device".
 
 ## Not tried on a device
 
+`time::now`, `time::after`, and `Label::of` and `Scpi::answer` not
+inlined (2026-12-17): 9.8 KB less of the image. Seen on the virtual
+device only. To see on a device: the redraws a second of Y-T and of the
+spectrum as before, and the stack of `tools/stack.py`.
+
 The message of the remote mode after `AUT` and `CAL:ZERO` (2026-12-17):
 it is back when their own message is gone. Seen on the virtual device
 only.

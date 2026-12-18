@@ -16,13 +16,14 @@ use core::fmt::{self, Write};
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::{Mutex as AsyncMutex, MutexGuard};
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::Duration;
 
 use crate::awg::{Parameter, Wave};
 use crate::dmm::{self, Function};
 use crate::fpga::{self, Coupling, GeneratorSet, RateLimit, Refused, Remote, Slope, State, Sweep};
 use crate::record::RATES;
 use crate::reduce::{Mode, Reduction};
+use crate::time;
 use crate::ui;
 use crate::{buzzer, cursors, fft, keys, lcd, measure, port, timebase};
 
@@ -969,7 +970,9 @@ impl Scpi {
     }
 
     /// Where a reply is written: after a `;` if it is not the first of
-    /// its line.
+    /// its line. Not inlined: with `Out::write_char` in it, it is 600
+    /// bytes in each place.
+    #[inline(never)]
     fn answer(&mut self) -> &mut Out {
         if self.replied {
             let _ = self.out.write_char(';');
@@ -998,7 +1001,7 @@ impl Scpi {
             if port::session() != session || heard && sent {
                 return false;
             }
-            Timer::after(WAIT_PERIOD).await;
+            time::after(WAIT_PERIOD).await;
         }
     }
 
@@ -1046,7 +1049,7 @@ impl Scpi {
     /// has no other: the one it holds will do.
     async fn fresh(&self, than: Option<u32>) -> Result<(), i16> {
         let session = port::session();
-        let began = Instant::now();
+        let began = time::now();
         loop {
             let status = fpga::status();
             if status.held && Some(status.sequence) != than {
@@ -1059,7 +1062,7 @@ impl Scpi {
             if began.elapsed() >= patience || port::session() != session {
                 return Err(NO_DATA);
             }
-            Timer::after(FRESH_PERIOD).await;
+            time::after(FRESH_PERIOD).await;
         }
     }
 
@@ -1074,7 +1077,7 @@ impl Scpi {
             return Ok(());
         };
         let session = port::session();
-        let began = Instant::now();
+        let began = time::now();
         loop {
             let status = fpga::status();
             // After `snap`, which the numbers pass on wrapping.
@@ -1088,7 +1091,7 @@ impl Scpi {
             if began.elapsed() >= patience || port::session() != session {
                 return Err(NO_DATA);
             }
-            Timer::after(FRESH_PERIOD).await;
+            time::after(FRESH_PERIOD).await;
         }
     }
 
@@ -2079,7 +2082,7 @@ impl Scpi {
                     return Err(OUT_OF_RANGE);
                 }
                 ui::EVENTS.send(ui::Event::Key { key, down: true }).await;
-                Timer::after_millis(hold as u64).await;
+                time::after(Duration::from_millis(hold as u64)).await;
                 ui::EVENTS.send(ui::Event::Key { key, down: false }).await;
             }
             // A BMP file in a block as that of `WAV:DATA?`: the header
@@ -2341,12 +2344,12 @@ impl Scpi {
                 let mut meter = dmm::status();
                 if cmd == Cmd::Read {
                     let (session, frames) = (port::session(), meter.frames);
-                    let until = Instant::now() + READ_WAIT;
+                    let until = time::now() + READ_WAIT;
                     while meter.frames == frames
-                        && Instant::now() < until
+                        && time::now() < until
                         && port::session() == session
                     {
-                        Timer::after(WAIT_PERIOD).await;
+                        time::after(WAIT_PERIOD).await;
                         meter = dmm::status();
                     }
                     if meter.frames == frames {

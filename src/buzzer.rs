@@ -11,7 +11,9 @@ use embassy_stm32::timer::low_level::CountingMode;
 use embassy_stm32::timer::simple_pwm::{PwmPin, SimplePwm};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Timer};
+use embassy_time::Duration;
+
+use crate::time;
 
 /// 72 MHz / 720 / 33, as the stock firmware has it.
 const TONE: Hertz = Hertz(3030);
@@ -62,7 +64,7 @@ pub async fn task(timer: Peri<'static, TIM8>, pin: Peri<'static, PC7>) {
     loop {
         BEEP_NOW.wait().await;
         channel.enable();
-        Timer::after(BEEP).await;
+        time::after(BEEP).await;
         // The output is low while the channel is off.
         channel.disable();
     }

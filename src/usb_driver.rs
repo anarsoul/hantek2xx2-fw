@@ -49,13 +49,14 @@ use embassy_stm32::{Peri, rcc};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_sync::waitqueue::AtomicWaker;
-use embassy_time::{Duration, Timer};
+use embassy_time::Duration;
 use embassy_usb::driver::{
     self, Direction, EndpointAddress, EndpointAllocError, EndpointError, EndpointInfo,
     EndpointType, Event, Unsupported,
 };
 
 use crate::println;
+use crate::time;
 
 const EP_COUNT: usize = 8;
 /// Bytes of the packet memory, and what the endpoint table takes of it.
@@ -242,7 +243,7 @@ fn USB_LP_CAN1_RX0() {
 pub async fn reset_gate() -> ! {
     loop {
         RESET_MASKED.wait().await;
-        Timer::after(RESET_REST).await;
+        time::after(RESET_REST).await;
         cortex_m::interrupt::free(|_| {
             pac::USB.istr().write_value(Istr(CLEAR_RESET));
             pac::USB.cntr().modify(|w| w.set_resetm(true));

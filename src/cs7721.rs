@@ -15,9 +15,10 @@ use embassy_stm32::interrupt::{InterruptExt, Priority};
 use embassy_stm32::pac;
 use embassy_stm32::peripherals::{PA3, PB0, PB15, PC4, PE0, PE6, USART2};
 use embassy_stm32::usart::{Config, UartRx};
-use embassy_time::Timer;
+use embassy_time::Duration;
 
 use crate::dmm;
+use crate::time;
 
 /// The compare value of the stock firmware for the wave, of its period
 /// of 651.
@@ -75,9 +76,9 @@ fn wave(on: bool) {
 /// The pulse that has a register take what was shifted in.
 async fn latch(pin: &mut Output<'static>) {
     pin.set_low();
-    Timer::after_micros(200).await;
+    time::after(Duration::from_micros(200)).await;
     pin.set_high();
-    Timer::after_micros(200).await;
+    time::after(Duration::from_micros(200)).await;
     pin.set_low();
 }
 
@@ -127,9 +128,9 @@ impl Chip {
         for n in (0..8).rev() {
             self.data.set_level((value & 1 << n != 0).into());
             self.clock.set_low();
-            Timer::after_micros(100).await;
+            time::after(Duration::from_micros(100)).await;
             self.clock.set_high();
-            Timer::after_micros(100).await;
+            time::after(Duration::from_micros(100)).await;
         }
     }
 

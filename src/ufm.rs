@@ -20,7 +20,9 @@ use embassy_stm32::gpio::Output;
 use embassy_stm32::mode::Blocking;
 use embassy_stm32::spi::Spi;
 use embassy_stm32::spi::mode::Master;
-use embassy_time::{Duration, Timer};
+use embassy_time::Duration;
+
+use crate::time;
 
 /// Bytes read: 48 pages of 16. The record in them is 760 long, see
 /// `docs/calibration.md`.
@@ -106,7 +108,7 @@ impl Port {
                 ready = Err(Error::Busy);
             }
             self.frame(spi, &IDLE);
-            Timer::after(Duration::from_millis(1)).await;
+            time::after(Duration::from_millis(1)).await;
         }
 
         if ready.is_ok() {

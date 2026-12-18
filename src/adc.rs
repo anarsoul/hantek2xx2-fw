@@ -8,7 +8,9 @@ use embassy_stm32::pac::adc::vals::SampleTime;
 use embassy_stm32::pac::gpio::vals::{CnfIn, Mode};
 use embassy_stm32::peripherals::{ADC1, PB7, PC5};
 use embassy_stm32::{Peri, rcc};
-use embassy_time::Timer;
+use embassy_time::Duration;
+
+use crate::time;
 
 const BATTERY_CHANNEL: u8 = 15;
 const REFERENCE_CHANNEL: u8 = 17;
@@ -61,7 +63,7 @@ impl Adc {
         });
         // The ADC has to be on for two of its cycles before it is
         // calibrated, and the reference takes a while to start.
-        Timer::after_millis(10).await;
+        time::after(Duration::from_millis(10)).await;
 
         r.cr2().modify(|w| w.set_rstcal(true));
         while r.cr2().read().rstcal() {}

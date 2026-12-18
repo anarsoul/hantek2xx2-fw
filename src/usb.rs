@@ -30,13 +30,14 @@ use embassy_stm32::interrupt::{InterruptExt, Priority};
 use embassy_stm32::peripherals::{PA11, PA12, PC0, PC1, PC2, PC15, USB};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Instant, Ticker, Timer, with_deadline, with_timeout};
+use embassy_time::{Duration, Instant, Ticker, with_deadline, with_timeout};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, Sender, State};
 use embassy_usb::{Builder, Config, Handler};
 
 use crate::calibration::Serial;
 use crate::port::{self, BLOCK, BLOCK_SENT, LOG, OPENED, REPLIES, REPLY_PATIENCE, SENDING};
 use crate::println;
+use crate::time;
 use crate::usb_driver::{self, Driver};
 
 /// A test number of pid.codes, for devices that are not given away. To
@@ -215,7 +216,7 @@ async fn task(pins: Pins) {
     // strings are to say: a host reads them once, when the device
     // appears.
     let (_, identity) = join(
-        Timer::after(DETACH),
+        time::after(DETACH),
         with_timeout(IDENTITY_TIMEOUT, IDENTITY.wait()),
     )
     .await;
@@ -283,13 +284,13 @@ async fn task(pins: Pins) {
         let mut ticker = Ticker::every(CABLE_PERIOD);
         let mut storm_told = false;
         let mut resets = 0;
-        let mut told = Instant::now();
+        let mut told = time::now();
         loop {
             usb_driver::watch(&mut storm_told);
             let now = usb_driver::resets();
             if now != resets && told.elapsed() >= Duration::from_secs(1) {
                 resets = now;
-                told = Instant::now();
+                told = time::now();
                 usb_driver::print_state();
             }
 
@@ -357,7 +358,7 @@ async fn task(pins: Pins) {
                     Either3::Third(block) => {
                         // In the poll that took the block: see `Taken`.
                         SENDING.store(true, Ordering::Release);
-                        let deadline = Instant::now() + REPLY_PATIENCE;
+                        let deadline = time::now() + REPLY_PATIENCE;
                         let mut put_ = if block.session == port::session() {
                             Put::Sent
                         } else {
@@ -392,7 +393,7 @@ async fn task(pins: Pins) {
                 // have been opened only before they were, which emptied
                 // the pipes.
                 let session = port::session();
-                let deadline = Instant::now() + REPLY_PATIENCE;
+                let deadline = time::now() + REPLY_PATIENCE;
                 if put(&mut sender, &packet[..n], session, deadline).await == Put::Gone {
                     break;
                 }

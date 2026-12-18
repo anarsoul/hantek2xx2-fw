@@ -18,13 +18,14 @@ use embassy_stm32::pac;
 use embassy_stm32::peripherals::PA0;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Instant, Ticker, Timer};
+use embassy_time::{Duration, Instant, Ticker};
 
 use crate::buzzer;
 use crate::console;
 use crate::console::Emergency;
 use crate::println;
 use crate::storage;
+use crate::time;
 
 /// A press of the power key, as in the stock firmware: down for this
 /// long.
@@ -202,9 +203,9 @@ async fn off_task() {
     // turn the device on again. A key that stays down ends in the forced
     // power off of `key_task`.
     while KEY_DOWN.load(Ordering::Relaxed) {
-        Timer::after(POLL).await;
+        time::after(POLL).await;
     }
-    Timer::after(SETTLE).await;
+    time::after(SETTLE).await;
     off();
 }
 

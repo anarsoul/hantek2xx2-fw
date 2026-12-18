@@ -20,11 +20,12 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Instant, Timer, with_timeout};
+use embassy_time::{Duration, with_timeout};
 
 use crate::cs7721::{self, Chip};
 use crate::fpga;
 use crate::println;
+use crate::time;
 use crate::ui;
 
 /// Bytes of a frame. The high nibble of each is its number, from 1.
@@ -681,13 +682,13 @@ impl Dmm {
     async fn press(&mut self, key: u8, high: u64, low: u64) {
         self.a |= key;
         self.write_a().await;
-        Timer::after_millis(high).await;
+        time::after(Duration::from_millis(high)).await;
         self.a &= !key;
         self.write_a().await;
-        Timer::after_millis(low).await;
+        time::after(Duration::from_millis(low)).await;
         self.a |= key;
         self.write_a().await;
-        Timer::after_millis(high).await;
+        time::after(Duration::from_millis(high)).await;
     }
 
     /// A frame that began after this was called, if one comes.
@@ -710,7 +711,7 @@ impl Dmm {
                     self.b = self.b & !B_PATH | path;
                     self.write_b().await;
                 }
-                Step::Wait(ms) => Timer::after_millis(u64::from(ms)).await,
+                Step::Wait(ms) => time::after(Duration::from_millis(u64::from(ms))).await,
                 Step::Select => self.press(A_SELECT, 50, 100).await,
             }
         }
@@ -788,7 +789,7 @@ impl Dmm {
     /// function.
     async fn start(&mut self) {
         self.press(A_ENTER, 50, 50).await;
-        Timer::after_millis(300).await;
+        time::after(Duration::from_millis(300)).await;
         self.set_function().await;
     }
 
@@ -811,7 +812,7 @@ impl Dmm {
                 ui::EVENTS.send(ui::Event::Meter).await;
                 fpga::COMMANDS.send(fpga::Command::Suspend(true)).await;
                 self.chip.wave(true);
-                Timer::after_millis(300).await;
+                time::after(Duration::from_millis(300)).await;
                 self.start().await;
             }
             Command::On(false) if self.on => {
@@ -910,7 +911,7 @@ impl Dmm {
                 statistics: self.statistics,
                 frames: was.frames.wrapping_add(1),
                 sequence: was.sequence.wrapping_add(1),
-                time: Instant::now().as_micros(),
+                time: time::now().as_micros(),
                 ..was
             });
             let extremes = |s: Option<Statistics>| s.map(|s| (s.min, s.max));

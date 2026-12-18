@@ -16,12 +16,13 @@ use embassy_stm32::peripherals::{PA8, PB9, PD3, TIM1};
 use embassy_stm32::time::Hertz;
 use embassy_stm32::timer::low_level::CountingMode;
 use embassy_stm32::timer::simple_pwm::{PwmPin, SimplePwm};
-use embassy_time::Timer;
+use embassy_time::Duration;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 
 use crate::println;
+use crate::time;
 
 pub const WIDTH: u16 = 320;
 pub const HEIGHT: u16 = 240;
@@ -154,7 +155,7 @@ impl Lcd {
     /// Takes about 0.6 s, as it does in the stock firmware.
     pub async fn new(pins: Pins) -> Self {
         let supply = Output::new(pins.supply, Level::High, Speed::Low);
-        Timer::after_millis(100).await;
+        time::after(Duration::from_millis(100)).await;
 
         let bus = pins.bus.map(|pin| {
             let mut pin = Flex::new(pin);
@@ -221,7 +222,7 @@ impl Lcd {
             init = rest;
         }
         command(SLEEP_OUT);
-        Timer::after_millis(120).await;
+        time::after(Duration::from_millis(120)).await;
         command(DISPLAY_ON);
 
         lcd.fill(0, 0, WIDTH - 1, HEIGHT - 1, GREY);
@@ -231,9 +232,9 @@ impl Lcd {
 
     async fn reset_pulse(&mut self) {
         self.reset.set_low();
-        Timer::after_millis(100).await;
+        time::after(Duration::from_millis(100)).await;
         self.reset.set_high();
-        Timer::after_millis(100).await;
+        time::after(Duration::from_millis(100)).await;
     }
 
     /// The brightness, 0 to 651. The stock firmware uses 60 to 600, and
