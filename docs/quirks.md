@@ -129,8 +129,30 @@ Together 831 of 177640 writes that were sent once were lost, and 0 of
 other, some six of those would have been. **[G]** So whatever makes the
 FPGA miss a transfer does not last until the next one, which begins
 within microseconds. A lost write never took effect later either: it is
-lost, not late. Not measured: `00` and `01`, the input stages, `1c` and
-`1e` and the table of the generator.
+lost, not late.
+
+Seen with the open firmware on a 2D42 (2026-12-18), a build for this
+test alone on `76d651c`, the generator's output on channel 1, and on
+channel 2 for `01`: each
+change looked at in a capture after `WAV:SNAP`, up to four times, before
+it counts as lost. "With omissions" has every hundredth write left out
+on purpose, as many as in brackets, and the others written once. For
+the input stage the write with the bit of the relay coil is the one
+tested; the write after it, without the bit, is sent as often as the
+other.
+
+| Register | Values | With omissions, lost | Once, lost | Twice, lost |
+| --- | --- | --- | --- | --- |
+| `1c`, amplitude of the generator | 0.5 V, 1 V of a sine | 10 of 1000 (10) | 6 of 2000 | 0 of 2000 |
+| `1e`, offset of the generator | 0 V, 0.5 V | 11 of 1000 (10) | 5 of 2000 | 0 of 2000 |
+| The table of the generator (`SOUR:ARB:DATA`) | one and two periods of a sine | 12 of 1000 (10) | 6 of 2000 | 0 of 2000 |
+| `00`, input stage of channel 1 | 200 mV/div, 500 mV/div | 13 of 999 (9) | 3 of 1999 | 0 of 1999 |
+| `01`, input stage of channel 2 | 200 mV/div, 500 mV/div | 10 of 999 (9) | 4 of 1999 | 0 of 1999 |
+
+Together 32 of 14948 writes that were sent once were lost, one in 470,
+and 0 of 9998 sent twice; none was late. A lost write of the input
+stage left the relay as it was: the 1 Vpp of the generator read 5.1 V,
+clipped, or 0.03 V.
 
 So the open firmware sends every write twice (`Fpga::write`), but for
 register `17`, which starts an acquisition each time and has its own
