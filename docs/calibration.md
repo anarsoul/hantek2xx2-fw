@@ -113,6 +113,16 @@ position of the channel, `g = volt_cali_data[m][ch][v]`:
     one channel on:   y = (raw - pos - 128) * g + pos + 128
     both channels on: y = (raw - pos - 100) * g + pos + 100
 
+then, with one channel on and the time base index below 7 (interleaved
+sampling), `CaliResult[492 + 4 * ch]` is added to every second sample,
+after the gain and the conversion of `y` to a whole number: with the
+flag at `488 + ch` 1 to the samples at the even addresses, with 0 to the
+ones at the odd addresses, whether the start address is even or odd. The
+result is limited to 0..255. The same value is used at every time base
+below 7, at 250 MS/s and at 200 MS/s (500 ns/div), though it was measured
+at 250 MS/s. **[C]** The display path (`0x0801cf94`) was not read to the
+end; it uses the same tables.
+
 Seen on a device with both channels on at 500 mV/div, position 0: 0 V
 reads 128, as with one channel. Where the 100 comes from is not known.
 
@@ -167,12 +177,6 @@ at the most in its own last capture. Measured again afterwards as for
 the table above, the mean is within 0.2 counts of 128 on channel 1 at
 every V/div, alone and with both on, and within 0.4 on channel 2, but
 for 0.9 at 10 mV/div with both on.
-
-then, with one channel on and the time base index below 7 (interleaved
-sampling), `CaliResult[492 + 4 * ch]` is added to every second sample:
-which ones is told by the flag at `488 + ch` and by whether the start
-address is even. The result is limited to 0..255. **[C]** The display path
-(`0x0801cf94`) was not read to the end; it uses the same tables.
 
 Seen on a device, a 2C72 whose record has the flags 1 and 0 and the
 corrections -6 and 6, with the open firmware and channel 1 alone at
@@ -272,11 +276,18 @@ Started from the Utility menu (`0x08020f58`) and by USB scope setting `0x17`
    - Key code 3 at any time aborts and restores the settings.
 3. Both channels on, coupling GND, positions 0, 50 ms, one capture: the
    means of the two channels go to offsets 480 and 484.
-4. For each channel alone, time base index 5 (200 ns), coupling 0, 50 ms:
-   read 200 samples from address `2 * E - 1000` (`0x0801347c`,
-   `0x0801ce30`), take the mean of the even and of the odd ones, correct
-   both with the gain, and store the difference and which half is the
-   farther from the position. Then the valid byte at 500.
+4. For each channel alone, time base index 5 (200 ns, 250 MS/s), position
+   0, coupling 0, 50 ms (`0x0801775e`); the V/div is not set, so it is
+   the one step 2 left: 10 mV/div, its last scale **[G]**. One
+   capture: read 200 samples from address `2 * E - 1000`, which is even
+   (`0x0801347c`), and in `0x0801ce30` take the mean of the even and of
+   the odd ones, each a whole number (the sum divided by 100 and
+   truncated), and from each `(mean - 128) * g` as a whole number. The
+   half whose value is the farther from the position gets the
+   correction, the other one less it: the odd half with flag 0 if it is
+   as far or farther, the even half with flag 1 if not. So the far half
+   is brought to the near one, and the near one stays where it is. Then
+   the valid byte at 500.
 5. Write `CaliResult` to the UFM (`0x08015690` with 0) and to
    `0x0806f000`.
 6. `Calibration Completed`, `Press any key to exit`, unless started from
