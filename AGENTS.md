@@ -44,6 +44,7 @@ CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as 
 - No floats where whole numbers do: numbers are whole units of a power of ten.
 - The version string (`FW_VERSION`, from `build.rs`) has to fit into a `Label`, 20 characters.
 - Timers: TIM1 (backlight, multimeter wave), TIM4 and TIM8 (buzzer) are taken; embassy's time driver is on TIM2.
+- Raise `DEVICE_RELEASE` (`bcdDevice`) in `src/usb.rs` with every change of a USB descriptor or of the answer to a standard request: Windows keeps what it learnt of a device by its IDs and that number.
 - `src/usb_driver.rs` replaces embassy-stm32's USB driver, which does not work on some clones (`docs/clones.md`). Keep the counters it prints after a bus reset.
 - A driver and the module of the same name in `src/sim/` have the same functions: change both. Nothing for the computer gets into the image of the firmware, and `src/sim/fpga.rs` is kept in step with `docs/fpga.md` and `docs/quirks.md`.
 - Keep the documents in step with the code, in the same commit as the change:

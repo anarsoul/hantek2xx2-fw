@@ -44,6 +44,12 @@ use crate::usb_driver::{self, Driver};
 /// be replaced before this firmware is.
 const VENDOR_ID: u16 = 0x1209;
 const PRODUCT_ID: u16 = 0x0001;
+/// `bcdDevice`. Windows keeps what it learnt of a device by vendor ID,
+/// product ID and this number, and may use it again for descriptors that
+/// changed since. Raise it with every change of a descriptor or of the
+/// answer to a standard request. 0x0010, embassy-usb's, was given until
+/// `bMaxPower` became 100 mA.
+const DEVICE_RELEASE: u16 = 0x0100;
 
 /// Bytes of an endpoint packet at full speed.
 const PACKET: usize = 64;
@@ -246,11 +252,16 @@ async fn task(pins: Pins) {
         product.as_str(),
         config.serial_number.unwrap_or("none")
     );
-    // What a host gives without asking: the battery charges from it.
-    config.max_power = 500;
+    config.device_release = DEVICE_RELEASE;
+    // 100 mA, as the stock application. The charging draws more than any
+    // value here, whether the host configures the device or not, so a
+    // higher one protects nothing; it only lets a host refuse the
+    // configuration on a port with less to give. With 500 mA the scope
+    // did not start on one USB 3.0 port of Windows 11 (code 10); whether
+    // that was the reason is a guess.
+    config.max_power = 100;
     // The device has a battery, and the stock application says so too
-    // (`bmAttributes` 0xc0). A guess: Windows then starts it on a port
-    // that cannot give 500 mA, where it stopped it with code 10 before.
+    // (`bmAttributes` 0xc0).
     config.self_powered = true;
     // 2.0 as the stock application, not embassy's 2.1: there is nothing
     // in a BOS descriptor for a host to read.

@@ -140,9 +140,11 @@ that does not answer, where USB is to come up after 5 s without the
 serial number.
 
 That the device says it is self-powered (`config.self_powered` in
-`src/usb.rs`), after the scope did not start on one USB 3.0 port of
-Windows 11. Not tried: whether the scope now starts on that port of
-Windows 11.
+`src/usb.rs`) and asks for 100 mA (`config.max_power`, 500 mA before),
+with a new `bcdDevice` (`DEVICE_RELEASE`), after the scope did not start
+on one USB 3.0 port of Windows 11. Not tried: whether the scope now
+starts on that port of Windows 11, and whether Windows starts it on a
+port of a hub without its own power supply.
 
 Remote control (`docs/scpi.md`). What was run on a device is at the top
 of that file. Not tried:

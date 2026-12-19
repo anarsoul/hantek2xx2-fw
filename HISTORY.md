@@ -573,6 +573,12 @@ the 500 mA of `bMaxPower`, which the stock bootloader (64 mA) and
 application (100 mA) do not ask for. With the flag and `bcdUSB` 2.0 the
 port works on Windows 10 and on Linux (seen on a device, 2026-12-19).
 
+With `bMaxPower` 100 mA, as the stock application, and `bcdDevice`
+1.00 (`DEVICE_RELEASE`), on a 2C72 on Linux (2026-12-19): `lsusb` shows
+bcdUSB 2.00, bcdDevice 1.00, bmAttributes 0xc0 (Self Powered) and
+MaxPower 100mA; cdc_acm makes ttyACM0 and `*IDN?` answers over it. Not
+tried on Windows yet, see `UNTESTED.md`.
+
 A key pressed by a finger in the remote mode: on a 2C72 (2026-12-18)
 with the port open, on the screen of the multimeter, `Menu` pressed
 twice did nothing, and the power key turned the device off, which saved
