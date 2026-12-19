@@ -282,12 +282,14 @@ const ZERO_LEFT: i32 = 20;
 /// range of the ADC, or near enough to its end to be cut: the offset is
 /// moved by four divisions towards it.
 const ZERO_OUT: i32 = 1000;
-/// An offset DAC value for 0 V that is further than this from
-/// `OFFSET_MIDDLE`, in counts at the span found, is not that of an
-/// input at 0 V, but of a voltage there: a division. On the 2C72 whose
-/// self-calibration was read the values of both channels and both
-/// channel modes are within 7 counts of those of channel 1 alone.
-const ZERO_FAR: i32 = 25;
+/// The mean with coupling AC and that with coupling DC that are further
+/// apart than this, in tenths of a count at 10 mV/div, are not those of
+/// an input with nothing connected, but of one with a voltage there,
+/// which coupling AC leaves out: 2 mV. An input with nothing connected
+/// is at 0 V with both. The offset DAC value of 0 V is not held against
+/// a nominal one: how far those of other devices are from the one 2C72
+/// that `OFFSET_MIDDLE` is of is not known.
+const ZERO_DC: i32 = 50;
 /// A capture whose samples have a standard deviation above this, in
 /// counts, is not of an input with nothing connected, but of one with a
 /// probe on it, which may have a signal whose mean is 0 V. Open, at
@@ -420,7 +422,9 @@ const VERTICAL_STEP: i8 = 5;
 const GND_LEVEL: i32 = -116;
 /// How far from `GND_LEVEL` the level with coupling GND can be, in
 /// counts. Once on a 2C72 (2026-12-18) the samples of CH1 alone were flat
-/// at the middle, as if coupling GND had not switched yet.
+/// at the middle, as if coupling GND had not switched yet. Below, the
+/// end of the ADC's range, 12 counts under `GND_LEVEL`, is nearer than
+/// this: a level there is taken, as -127, the lowest that is saved.
 const GND_FAR: i32 = 30;
 /// A gain of 1, and the bits behind the point of a gain.
 const GAIN_BITS: u32 = 10;
@@ -2272,7 +2276,6 @@ impl Fpga {
     /// If the supply changes while it runs, nothing found is kept.
     async fn calibrate_zero(&mut self, samples: &mut Memory) -> Zeroed {
         let keep = self.settings;
-        let original = self.zero;
         let external = crate::usb::external_power();
         self.external = external;
         let was = self.zero.power;
@@ -2285,7 +2288,8 @@ impl Fpga {
             }
         }
         self.zero.power = Some(external);
-        let before = self.zero;
+        // What `measure_shift` needs of it.
+        let before = (self.zero.middle, self.zero.shift);
         println!("scope: zero calibration");
         let mut found = self.find_zero(samples).await;
         if found && crate::usb::external_power() != external {
@@ -2295,12 +2299,16 @@ impl Fpga {
         self.settings = keep;
         if !found {
             println!("scope: zero kept as it was");
-            self.zero = original;
+            // As it was saved, which is as it was: every change of it
+            // is saved at once. No copy of it is kept meanwhile.
+            if !self.load_zero() {
+                self.zero = Zero::NONE;
+            }
             return Zeroed::Failed;
         }
         if was == Some(!external) {
             for ch in 0..2 {
-                self.measure_shift(&before, ch, external);
+                self.measure_shift(&before.0[..], before.1[ch], ch, external);
             }
         }
         Zeroed::Done
@@ -2352,7 +2360,9 @@ impl Fpga {
             }
             let mode = usize::from(on == [true, true]);
             for ch in (0..2).filter(|&ch| on[ch]) {
-                self.fit_clocks(mode, ch, &means[ch], &mut clocks[mode][ch]);
+                if !self.fit_clocks(mode, ch, &means[ch], &mut clocks[mode][ch]) {
+                    return false;
+                }
             }
             if let Some(ch) = alone {
                 for of_rate in &mut halves {
@@ -2464,8 +2474,8 @@ impl Fpga {
 
     /// What brings a channel to the middle at each of the fast clocks, in
     /// a channel mode, from the means that `measure_clocks` found of it
-    /// at every V/div: into `found`, which keeps what it has for a clock
-    /// with no fit, as one with too few means. Not in the future of the
+    /// at every V/div: into `found`. False if a clock has no fit, as one
+    /// whose shift is out of what is saved. Not in the future of the
     /// zero calibration, to keep the image small.
     #[inline(never)]
     fn fit_clocks(
@@ -2474,18 +2484,21 @@ impl Fpga {
         ch: usize,
         means: &[[i16; SCALES]; CLOCKS],
         found: &mut [Shift; CLOCKS],
-    ) {
+    ) -> bool {
         for (clock, means) in means.iter().enumerate() {
             let points = (0..SCALES)
                 .filter(|&scale| means[scale] != NO_MEAN)
                 .map(|scale| (i32::from(means[scale]), self.bias_at(mode, ch, scale).1));
             match Shift::fit(points) {
                 Some(shift) => found[clock] = shift,
-                None => println!(
-                    "scope: zero of CH{}: no shift at clock {}",
-                    ch + 1,
-                    FAST_CLOCKS[clock]
-                ),
+                None => {
+                    println!(
+                        "scope: zero of CH{}: no shift at clock {}",
+                        ch + 1,
+                        FAST_CLOCKS[clock]
+                    );
+                    return false;
+                }
             }
         }
         print!(
@@ -2497,6 +2510,7 @@ impl Fpga {
             print!(" {} {}", shift.steps, shift.tenths);
         }
         println!();
+        true
     }
 
     /// The shift of the middle of a channel on external power, from what
@@ -2506,14 +2520,17 @@ impl Fpga {
     /// how finely the middle is found, which is to a part of a count, so
     /// by the inverse square of the span: 10 mV/div and 500 mV/div count
     /// the most. Into `zero`, unless it is out of what is saved.
-    fn measure_shift(&mut self, before: &Zero, ch: usize, external: bool) {
+    fn measure_shift(
+        &mut self,
+        before: &[[[u16; SCALES]; 2]],
+        used: Option<i8>,
+        ch: usize,
+        external: bool,
+    ) {
         let (mut sum, mut weights) = (0i64, 0i64);
         for mode in 0..2 {
             for scale in 0..SCALES {
-                let (new, old) = (
-                    self.zero.middle[mode][ch][scale],
-                    before.middle[mode][ch][scale],
-                );
+                let (new, old) = (self.zero.middle[mode][ch][scale], before[mode][ch][scale]);
                 if new == 0 || old == 0 {
                     continue;
                 }
@@ -2527,7 +2544,7 @@ impl Fpga {
             return;
         }
         let moved = (2 * sum + sum.signum() * weights) / (2 * weights);
-        let used = before.shift[ch].map_or(POWER_SHIFT, i32::from);
+        let used = used.map_or(POWER_SHIFT, i32::from);
         let shift = i64::from(used) + if external { moved } else { -moved };
         match i8::try_from(shift) {
             Ok(shift) if shift != NOT_MEASURED_8 => {
@@ -2581,7 +2598,8 @@ impl Fpga {
     /// then the middle again with that span. Into `zero`. False if a
     /// capture did not come, or an input does not look as one with
     /// nothing connected: by the standard deviation of its samples
-    /// (`ZERO_NOISE`), its middle (`ZERO_FAR`), its span (`SPAN_FAR`) or
+    /// (`ZERO_NOISE`), a voltage there, which is looked for at 10 mV/div
+    /// (`ZERO_DC`, `voltage`), its span (`SPAN_FAR`) or
     /// what is left of its mean (`ZERO_LEFT`).
     async fn find_offset(&mut self, samples: &mut Memory, measured: [bool; 2]) -> bool {
         let mode = self.settings.mode();
@@ -2667,19 +2685,21 @@ impl Fpga {
         let Some(means) = self.flat_means(samples, measured, " at the end").await else {
             return false;
         };
+        // At the finest V/div, where a voltage at the input shows the
+        // most, and which comes first.
+        if scale == 0 && self.voltage(samples, measured, means).await != Some(false) {
+            return false;
+        }
         for ch in chosen() {
             let mean = means[ch];
             left[ch] = Some(mean);
             if mean.abs() > ZERO_CLOSE {
                 self.move_middle(mode, ch, scale, mean);
             }
-            let (middle, span) = self.bias_at(mode, ch, scale);
-            let far = (middle - i32::from(OFFSET_MIDDLE[scale])) * i32::from(VERTICAL_LIMIT) / span;
-            if far.abs() > ZERO_FAR || mean.abs() > ZERO_LEFT {
+            if mean.abs() > ZERO_LEFT {
                 println!(
-                    "scope: zero of CH{}: {} counts from the nominal value, {} tenths left",
+                    "scope: zero of CH{}: {} tenths of a count left",
                     ch + 1,
-                    far,
                     mean
                 );
                 return false;
@@ -2695,6 +2715,47 @@ impl Fpga {
             [0, 1].map(|ch| self.bias_at(mode, ch, scale)),
         );
         true
+    }
+
+    /// Whether there is a voltage at the input of a channel that is
+    /// `measured`: its mean with coupling AC, which leaves a voltage out,
+    /// is further than `ZERO_DC` from `means`, those with coupling DC at
+    /// the same offsets. An input with nothing connected is at 0 V with
+    /// both. Coupling DC again afterwards, and settled. `None` if a
+    /// capture did not come or the samples are not flat.
+    async fn voltage(
+        &mut self,
+        samples: &mut Memory,
+        measured: [bool; 2],
+        means: [i32; 2],
+    ) -> Option<bool> {
+        let mut blocked = None;
+        for coupling in [Coupling::Ac, Coupling::Dc] {
+            for (ch, reg) in [REG_CH1, REG_CH2].into_iter().enumerate() {
+                self.settings.channels[ch].coupling = coupling;
+                self.input_stage(ch, reg).await;
+            }
+            time::after(SCALE_SETTLE).await;
+            if coupling == Coupling::Ac {
+                blocked = self
+                    .flat_means(samples, measured, " with coupling AC")
+                    .await;
+            }
+        }
+        let blocked = blocked?;
+        let mut voltage = false;
+        for ch in (0..2).filter(|&ch| measured[ch]) {
+            let apart = means[ch] - blocked[ch];
+            if apart.abs() > ZERO_DC {
+                println!(
+                    "scope: zero of CH{}: a voltage at the input, {} tenths of a count at 10 mV/div",
+                    ch + 1,
+                    apart
+                );
+                voltage = true;
+            }
+        }
+        Some(voltage)
     }
 
     /// `raw_means` of the channels that are `measured`, 0 for the others:
@@ -2763,8 +2824,8 @@ impl Fpga {
                 return false;
             };
             means = found;
-            let far = (0..2)
-                .any(|ch| on[ch] && matches!(means[ch], Some((mean, true)) if !near(mean)));
+            let far =
+                (0..2).any(|ch| on[ch] && matches!(means[ch], Some((mean, true)) if !near(mean)));
             if !far {
                 break;
             }
@@ -2773,6 +2834,7 @@ impl Fpga {
         for ch in (0..2).filter(|&ch| on[ch]) {
             match means[ch] {
                 Some((mean, true)) if near(mean) => {
+                    // -128, the end of the ADC's range, is `NOT_MEASURED_8`.
                     let level = (mean + 5 * mean.signum()) / 10;
                     self.zero.gnd[mode][ch] = level.clamp(-127, 127) as i8;
                 }
@@ -2984,7 +3046,7 @@ impl Fpga {
     }
 
     /// Takes the zero calibration that was saved, if there is one, and
-    /// tells whether there is. A function of its own, called once: the
+    /// tells whether there is. A function of its own: the
     /// record read is in its own stack frame, not in that of the task,
     /// nor in the memory of the task.
     #[inline(never)]
@@ -5034,6 +5096,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                             if running {
                                 fpga.write_offsets();
                             }
+                            EVENTS.send(Event::Uncalibrated).await;
                             Ok(())
                         }
                         Remote::ZeroCalibration => {

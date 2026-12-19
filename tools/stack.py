@@ -19,7 +19,7 @@ measurements, the multimeter's function, the test signal and the screen
 bar).
 
 `--zero` runs `CAL:ZERO`, which replaces the saved zero calibration:
-short the inputs of both channels to ground when the script asks.
+disconnect the probes from both inputs when the script asks.
 
 Needs pyserial, and arm-none-eabi-size for tools/size.sh.
 """
@@ -191,7 +191,7 @@ def main():
         w.report("%d frames, %d failed" % (frames, failed))
 
         if zero:
-            input("Short the inputs of both channels to ground, then press Enter. "
+            input("Disconnect the probes from both inputs, then press Enter. "
                   "The saved zero calibration is replaced. ")
             w.send("CHAN1:DISP ON", "CHAN2:DISP ON")
             scope.port.timeout = 120

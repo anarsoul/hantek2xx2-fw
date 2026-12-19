@@ -86,6 +86,8 @@ pub enum Event {
     State(fpga::State),
     /// The zero calibration is over, and how it went.
     Calibrated(fpga::Zeroed),
+    /// What the zero calibration found was discarded.
+    Uncalibrated,
     /// The auto set is over; whether it found a signal.
     AutoSet(bool),
     /// The battery is empty and the device is turned off in
@@ -1946,6 +1948,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 };
                 message = Some((text, Some(time::now() + MESSAGE_TIME)));
             }
+            Event::Uncalibrated => info.zero = None,
             Event::AutoSet(ok) => {
                 message = (!ok).then(|| (NO_SIGNAL, Some(time::now() + MESSAGE_TIME)));
             }

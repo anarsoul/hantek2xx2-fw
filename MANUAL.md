@@ -361,6 +361,8 @@ fails.
 
 If the scope shows `The zero calibration failed.`, an input had noise
 or a signal, or was not at 0 V. Disconnect the probes and run it again.
+Now and then the zero calibration fails with nothing connected: run it
+again then.
 After a failure both channels keep their zero calibration from before.
 The scope saves the zero calibration at once. The factory
 calibration is read from the scope and never changed; of it the scope

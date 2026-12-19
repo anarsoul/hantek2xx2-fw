@@ -219,12 +219,23 @@ made with the inputs open, nothing connected to them (since
 2026-12-18; before, shorted inputs were allowed, see "Noise of the
 leads" below), and it is all or nothing: a channel whose samples at
 some setting have a standard deviation of more than 4 counts
-(`ZERO_NOISE`), whose middle is more than a division from the nominal
-one (`ZERO_FAR`), whose span is more than half again or less than half
-of the nominal one, or whose mean is still 2 counts from 128 after the
+(`ZERO_NOISE`), whose mean at 10 mV/div with coupling AC is more than
+5 counts, 2 mV, from that with coupling DC (`ZERO_DC`,
+`Fpga::voltage`), whose span is more than half again or less than half
+of the nominal one, whose shift at a fast clock is out of what is
+saved, or whose mean is still 2 counts from 128 after the
 last capture ends the run, and both channels keep all that they had
 before: a signal small enough at the coarse V/div to pass for 0 V
-would be taken for the zero there. On the 2C72 above the middles of
+would be taken for the zero there. Coupling AC leaves a voltage at the
+input out, and an input with nothing connected is at 0 V with both, so
+the two means tell a voltage there on any device. Seen on a 2C72 on
+USB power (2026-12-19, over SCPI, 1 ms/div, two captures each): with
+nothing connected the means with coupling AC are 0.1 to 0.3 counts
+below those with coupling DC, CH1 and CH2, each alone and both on. Until 2026-12-19 a middle more than a
+division from the nominal one was refused instead (`ZERO_FAR`): that
+is 128 offset DAC steps at 10 mV/div, and how far the middles of other
+devices are from those of this 2C72 is not known, nor is there
+anything else to hold them against without `CaliResult`. On the 2C72 above the middles of
 both channels and both channel modes are within 7 counts of the
 nominal ones, and the spans within 6 % of them. On the virtual device, which has the offsets of that 2C72, it
 finds the middles within 8 of the values there and the spans within

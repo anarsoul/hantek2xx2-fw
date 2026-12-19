@@ -468,7 +468,8 @@ The zero calibration (`Zero calibration` in the settings list,
 - Since it does without the stock self-calibration (`CaliResult`,
   2026-12-18), on the virtual device only: the coarse steps of four
   divisions while the mean is out of the ADC's range, the checks that
-  refuse an input that is not at 0 V (`ZERO_NOISE`, `ZERO_FAR`,
+  refuse an input that is not at 0 V (`ZERO_NOISE`, `ZERO_FAR`, which
+  `ZERO_DC` took the place of, see below,
   `SPAN_FAR`, `ZERO_LEFT`), that coupling GND draws the line at 0 V with
   the level it found (`CAL:ZERO:GND?`), and how long a run takes. Seen
   on a 2C72 (`c55e5aa`): the start message, both channels calibrated
@@ -492,6 +493,55 @@ The zero calibration (`Zero calibration` in the settings list,
   calibrated.` Not seen: the 2D42 of issue 9, the message and the row
   `Done, halves failed` on a device. All of this until the change
   below, which took `101`, `102` and their messages out.
+- A voltage at an input by coupling AC, in place of the middle held
+  against the nominal one (`ZERO_DC` for `ZERO_FAR`, `Fpga::voltage`,
+  2026-12-19); a fast clock with no fit fails the run
+  (`Fpga::fit_clocks`); after a failure the record is read from the
+  flash again, no copy of it kept during the run; `CAL:ZERO:CLE` puts
+  the row `Zero calibration` back to `Probes off, Enter`. Seen on a
+  2C72 on USB power, the inputs open: with an older build, over SCPI,
+  the means with coupling AC 0.1 to 0.3 counts below those with
+  coupling DC at 10 mV/div, each channel alone and both; `CAL:ZERO`
+  passing in 68 s after a zero calibration and in 70 to 72 s after
+  `CAL:ZERO:CLE`, 0 V within 0.25 counts at 10 mV/div afterwards, each
+  channel alone and both; the row after `CAL:ZERO:CLE`; after a run
+  that failed, all of `CAL:ZERO:*` as before it, and `SYST:STAC?` 2736
+  in place of 3272. Not seen: 20 mV DC at an input (`-340`; on the
+  virtual device only), the battery, `tools/stack.py --zero`.
+- The zero calibration fails now and then with nothing connected
+  (2026-12-19, the 2C72 on USB power, the inputs open): 5 of 34 runs,
+  most of them after `CAL:ZERO:CLE`, with builds that differed in
+  what they print after a failure only. A run after one that failed
+  passed each time. What the console had of four of them, each at the
+  first captures of a V/div, which come after those at the fast clocks
+  of the V/div before:
+  - Both channels, 100 mV/div, CH1: `6220 DAC moved it 2550 tenths of
+    a count`, the trace at the top with the position 60
+    and at the bottom with -60.
+  - CH1 alone, 10 V/div: the middle two spans below the nominal one
+    after the eight passes, 23807, and every sample 0 there, also
+    500 ms later and after `set_up` once more (`12440 DAC moved it 0
+    tenths`). Right after the run, with the settings of before, the
+    trace was as it should be.
+  - CH1 alone, 50 mV/div: `too noisy` at the first capture.
+  - Both channels, 50 mV/div, CH1: `1270 tenths of a count left`,
+    every sample 255 in the last capture, after the middle and the
+    span were found.
+  The cause is not known. Not the time after a relay or an offset: 50
+  mV to 100 mV/div and 5 V to 10 V/div move no relay, and 500 ms more
+  changed nothing. A capture that is all 255 is read again four times
+  (`Fpga::samples`) and one that is all 0 is kept, and the zero
+  calibration takes either for a trace out of the ADC's range and moves
+  the middle by a span (`Fpga::move_middle`): so one capture that is
+  not of the input fails a run, and whether these were of the input is
+  not known. Whether it failed so before 2026-12-19 is not known
+  either: `daa7de6` was seen passing, how many times was not counted.
+  To find it: a build that prints, after a failure, the means over the
+  whole range of the offset DAC, the two halves of the samples, the
+  status and the first bytes, and the captures after it. One was
+  made, and the failure it caught was in a branch it did not print in;
+  the image has no room for more until the flash is divided anew
+  ("More flash for the image" below).
 - With the inputs open, all or nothing (2026-12-18): `ZERO_NOISE` 4
   counts in place of 16, the first failure ends the run and both
   channels keep everything they had, nothing saved; one capture for the
