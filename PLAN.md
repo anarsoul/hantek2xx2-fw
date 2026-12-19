@@ -115,7 +115,9 @@ In the order to be done.
   A second buffer, so that the next capture is read while the frame is sent, would take 3 KB of the 5 KB of RAM that are left.
   On the host, `hanteker_lib` talks the vendor protocol of the stock firmware; the program that reads frames is `hantek2xx2-gui`.
 - Linux says "not running at top speed; connect to a high speed hub" when the scope is plugged in (seen on a device).
-  The kernel asks for the device qualifier of a full-speed device whose `bcdUSB` is 2.0 or more, and takes an answer as a sign that it can do high speed. embassy-usb 0.6 sends `bcdUSB` 2.1 by default (`UsbVersion::TwoOne`) and answers `GET_DESCRIPTOR(DEVICE_QUALIFIER)` whatever the speed (`lib.rs`), where a full-speed-only device must stall it (USB 2.0, 9.6.2).
+  The kernel asks for the device qualifier of a full-speed device whose `bcdUSB` is 2.0 or more, and takes an answer as a sign that it can do high speed.
+  By default embassy-usb 0.6 sends `bcdUSB` 2.1 (`UsbVersion::TwoOne`) and answers `GET_DESCRIPTOR(DEVICE_QUALIFIER)` whatever the speed (`lib.rs`);
+  a full-speed-only device must stall it (USB 2.0, 9.6.2).
   Nothing else is wrong: the port works.
   `src/usb.rs` now sends 2.0 (`UsbVersion::Two`, as the stock application), which takes away the request for the BOS descriptor but not this one:
   embassy-usb 0.6 has no 1.1, and the kernel still says it with 2.0 (seen on a device, 2026-12-19).
@@ -162,7 +164,9 @@ Planned on 2026-12-18, not started.
 It has no tests of its own; `tools/test-sim.py` and the device are all there is.
 A split gives neither a smaller image nor a faster one (`lto = "fat"`, `codegen-units = 1`), so only what pays is planned, each when the code there is worked on anyway:
 
-1. `src/fpga/wire.rs`: the frames (`WRITE`, `READ`, `REG_*`) and `send`, `send_twice`, `write`, `write_start`, `receive`, `read` and the reads built on them, with `send` and `send_twice` private there, so that no other code can write a register once (the rule "every write twice but register `17`" checked by the compiler, not by a review).
+1. `src/fpga/wire.rs`: the frames (`WRITE`, `READ`, `REG_*`) and `send`, `send_twice`, `write`, `write_start`, `receive`, `read` and the reads built on them.
+   `send` and `send_twice` are private there, so that no other code can write a register once:
+   the compiler checks the rule "every write twice but register `17`", not a review.
    Before it, `git mv src/fpga.rs src/fpga/mod.rs` alone, as its own commit, for the history.
 2. `src/fpga/settings.rs`: `Settings`, `Input`, `Coupling`, `Slope`, `Sweep`, `Trigger`, `RateLimit`, `View`, `Layout` and their tables, with host tests (`cargo test --target host-tuple`) of `pre_post`, `clock`, `mode_register`, `stage`, and of `corrected` and `raw`.
 3. `src/fpga/task.rs` with the variables of the loop in a struct (`running`, `standby`, `held`, `last`, `leased`, `sequence`, `state_sent`, `was_remote` and the others) and the arms of the `match` as its methods:
@@ -170,7 +174,8 @@ A split gives neither a smaller image nor a faster one (`lto = "fat"`, `codegen-
    When the loop is changed next (Welch's method or the gain of the halves above).
    It is the one step that can change what the firmware does: `tools/test-sim.py`, then a device.
 
-Left for when they are touched, since they only move code: `zero.rs` (the zero calibration), `auto.rs`, `generator.rs`, `setup.rs` (from `Settings` to the registers), `capture.rs`, `picture.rs`, `spectrum.rs`, and the types of `Command`, `Remote`, `Status`, `Capture` in `mod.rs` or a file of their own.
+Left for when they are touched, since they only move code: `zero.rs` (the zero calibration), `auto.rs`, `generator.rs`, `setup.rs` (from `Settings` to the registers), `capture.rs`, `picture.rs` and `spectrum.rs`.
+Also left: the types of `Command`, `Remote`, `Status` and `Capture`, in `mod.rs` or a file of their own.
 Items stay at `crate::fpga::` by `pub use`, so `ui`, `scpi` and `storage` do not change.
 
 Each move its own commit, checked by `tools/size.sh`: the sections are to stay the size they were, or nearly.

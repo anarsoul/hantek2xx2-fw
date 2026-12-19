@@ -62,7 +62,9 @@ Keep it in step when a module gets host tests or a build step is added.
   - `0x08005000..0x08079000`: this firmware.
     It covers what the stock application saved (`0x0804b000..0x0805e000`) and its copy of `CaliResult` at `0x0806f000`:
     going back to the stock firmware is by a full backup (`FLASHING.md`).
-  - `0x08079000..0x08080000`: fourteen pages where this firmware saves its copy of the factory calibration (two pages), the tables of its four slots of arbitrary waves (a page each), its settings (four pages) and its zero calibration (four pages), of which the first two of each are used (`src/storage.rs`, `src/flash.rs`).
+  - `0x08079000..0x08080000`: fourteen pages where this firmware saves its data (`src/storage.rs`, `src/flash.rs`):
+    its copy of the factory calibration (two pages), the tables of its four slots of arbitrary waves (a page each), its settings (four pages) and its zero calibration (four pages).
+    Of the four pages of the settings and of the zero calibration, the first two are used.
     They are the only flash the firmware writes.
     The bootloader is in the same flash without write protection: `flash::address` is the one place an address for a write is made, from a page number, and it panics on any outside the fourteen pages.
     Keep it so, and give no function there an address to write to.

@@ -263,7 +263,8 @@ Seen on a device, a 2C72, 2026-12-17: the test signal at 1 MHz, a flat line at 2
 the rate itself was not measured.
 
 The divider leaves samples out; it does not average them.
-Seen on a device, a 2C72 with the open firmware, 2026-12-16: a PDM signal, a stream of bits at about 3 MHz between 0 V and 3.3 V, captured at 1 ms/div (100 kS/s, `c8 07` 49, register 0f 99) gave 3072 samples of which 3010 were within 0.1 V of the two levels of the stream, 0.8 V and 3.6 V as read, and the rest spread between them (edges).
+Seen on a device, a 2C72 with the open firmware, 2026-12-16: a PDM signal, a stream of bits at about 3 MHz between 0 V and 3.3 V, was captured at 1 ms/div (100 kS/s, `c8 07` 49, register 0f 99).
+Of the 3072 samples, 3010 were within 0.1 V of the two levels of the stream, 0.8 V and 3.6 V as read, and the rest spread between them (edges).
 A mean of 1000 samples of the stream would be nearly always between the two.
 So a signal above half the sample rate is folded (aliased) into a capture at a slow time base: there is no filter before the divider.
 
@@ -488,7 +489,8 @@ the captures were complete and the scan showed them from the trigger on.
 So the FPGA takes these counts as they are, and the open firmware writes, from 100 ms/div on, only as many samples before the trigger as the screen has left of it, which is the wait before the scan shows anything;
 that is 40 to 1532 by where the trigger is.
 
-With the trigger moved right in three steps a second apart, `pre` 732, 832 and 932, each a write of both registers and a start, every capture from then on, a dozen of them, had its edge at sample 832 of what was read as the capture, while the scan, which reckons from the address of the trigger, had shown it at 931:
+The trigger was moved right in three steps a second apart, `pre` 732, 832 and 932, each a write of both registers and a start.
+Every capture from then on, a dozen of them, had its edge at sample 832 of what was read as the capture, while the scan, which reckons from the address of the trigger, had shown it at 931:
 the end came 2240 samples after the trigger, not 2140.
 So the third write of register `08` was not heard, see [quirks.md](quirks.md), and no start put it right.
 The open firmware now takes the two addresses of a complete capture at these time bases, and if they are not `bak` apart it drops the capture and writes both registers again.

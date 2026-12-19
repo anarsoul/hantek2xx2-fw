@@ -19,7 +19,9 @@ Nothing here was tried on a device unless it says so.
 - **`0x2000cd15` is the make of the MCU**, from the ROM table, and the firmware behaves differently by it in flash writes, standby and the battery reading.
   [clones.md](clones.md) has all of it.
 - **Calibration has copies in MCU flash** (C): after the read of the FPGA's UFM (`0x080157e8`), main loads what the UFM did not give from MCU flash:
-  `CaliResult` (0x1f8 bytes, RAM `0x2000b8e0`) from `0x0806f000` if `[0x2000ccdc] != 1` (`0x0801766a`), `CaliParam` (0xec bytes, RAM `0x2000c5e4`) from `0x08059800` if `[0x2000ccdb] != 1` (`0x08014a60`), `CaliParam1` (0x10 bytes, RAM `0x2000cb9c`) from `0x0805c000` if `[0x2000ccdd] != 1` (`0x08014ac4`).
+  `CaliResult` (0x1f8 bytes, RAM `0x2000b8e0`) from `0x0806f000` if `[0x2000ccdc] != 1` (`0x0801766a`);
+  `CaliParam` (0xec bytes, RAM `0x2000c5e4`) from `0x08059800` if `[0x2000ccdb] != 1` (`0x08014a60`);
+  `CaliParam1` (0x10 bytes, RAM `0x2000cb9c`) from `0x0805c000` if `[0x2000ccdd] != 1` (`0x08014ac4`).
   In this dump `0x08059800` and `0x0805c000` are blank and `0x0806f000` holds data.
   So the unit data at `0x0806f000` is `CaliResult`.
   [calibration.md](calibration.md) has the layout and the meaning.
@@ -124,7 +126,9 @@ It did not grow as the supply fell (`ref` from 1110 to 1169).
 In the same run, from about 3.55 V by the formula (3.45 V shown) down, `adc` stayed at 3146..3158 while `ref` rose from 1058 to 1169:
 the 3.3 V supply falls with the battery there (G: its regulator out of regulation), and the reading falls almost only by `ref`.
 
-The same run from start to end: taken off USB at the end of a charge (`charging = 0`, the cells not measured; the first reading on battery 3.857 V shown, so about 4.1 V by the table above), with the scope capturing CH1 and the backlight at its brightest all the time, the device printed `battery empty, power off` 4 h 54 min later, showed the notice on the screen, saved its settings and turned off.
+The same run from start to end: the device was taken off USB at the end of a charge (`charging = 0`, the cells not measured; the first reading on battery 3.857 V shown, so about 4.1 V by the table above).
+The scope captured CH1 with the backlight at its brightest all the time.
+4 h 54 min later the device printed `battery empty, power off`, showed the notice on the screen, saved its settings and turned off.
 The last reading printed before was 3.106 V shown (`adc = 3143, ref = 1175`), about 3.36 V on the cells.
 The scope dropped no capture up to then.
 A few minutes after, turned off, a multimeter read 3.38 V on the cells:
@@ -392,11 +396,16 @@ All others are the default loop.
 
 ## Start-up order (main `0x080364ec`) and its delays (C)
 
-vector table to `0x08005000` → PA0/PE1 → priority grouping → SysTick → USART1 → LCD init (PB9 high, 100 ms; reset PD3 low 100 ms, high 100 ms, twice, the first to read the ID; 120 ms after sleep-out) → 100 ms → TIM1 → CCR3 off → LEDs → SPI1/FPGA pins → USB interrupts, clock → 200 ms → PC15/BKP → ADC → charger pins → TIM4 → TIM8 → charger pins again → key pins → MCU kind → `0x0805d000` record → calibration from the UFM, fallbacks from flash → snapshot → settings (`0x08014868(3)`; invalid → `Recall Default Setup`) → factors checked → generator presence → LED "running" → shift registers and USART2 → mode by `0x2000cb8c` (0 scope, 1 multimeter, 2 generator).
+The vector table to `0x08005000` → PA0/PE1 → priority grouping → SysTick → USART1 → LCD init (PB9 high, 100 ms; reset PD3 low 100 ms, high 100 ms, twice, the first to read the ID; 120 ms after sleep-out) → 100 ms → TIM1 → CCR3 off → LEDs → SPI1/FPGA pins → USB interrupts, clock → 200 ms.
+Then PC15/BKP → ADC → charger pins → TIM4 → TIM8 → charger pins again → key pins → MCU kind → `0x0805d000` record → calibration from the UFM, fallbacks from flash → snapshot.
+Then settings (`0x08014868(3)`; invalid → `Recall Default Setup`) → factors checked → generator presence → LED "running" → shift registers and USART2 → mode by `0x2000cb8c` (0 scope, 1 multimeter, 2 generator).
 
 ## USART1 debug output
 
 115200 8N1 on PA9, always on, blocking (`0x0802a268` waits for TC).
-The firmware prints a great deal: every calibration value at start, the function names of the multimeter (`DMM_Mea_DCV`...), `freq = %d`, `amp_value = %d`, `offset = %f`, `******BAT_Voltage = %f,ADC_ConvertedValue[0] = %d...` once a battery check, `start = %x,end = %x, page_num = %d` on each flash write, `FLASHStatus`, `MachXO2->BUSY`, `bad end address`, `restart`, `Recall Default Setup`, `Power Off After 5s`, `j_id`, `LCD_ID`.
+The firmware prints a great deal: every calibration value at start, the function names of the multimeter (`DMM_Mea_DCV`...), `freq = %d`, `amp_value = %d`, `offset = %f`;
+`******BAT_Voltage = %f,ADC_ConvertedValue[0] = %d...` once a battery check;
+`start = %x,end = %x, page_num = %d` on each flash write;
+`FLASHStatus`, `MachXO2->BUSY`, `bad end address`, `restart`, `Recall Default Setup`, `Power Off After 5s`, `j_id`, `LCD_ID`.
 All of them with addresses: they are easy to list with `strings`.
 A serial adapter on the debug pads shows what the stock firmware does while it runs, which is the cheapest way to check anything written here on a device.

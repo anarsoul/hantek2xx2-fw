@@ -89,7 +89,9 @@ Whether the UFM of this 2D72 has a `CaliParam` is not known.
 A device calibrated by the older application may have its gains, factors and serial number only at `0x08059800`.
 **[G]**
 
-This firmware does what the stock one does, once: at start, if the UFM has no `CaliParam` by its flag, or no factors of the current ranges, and no copy was made yet, it reads the part from `0x08059800` or from `0x0805c000`, checks it and saves it in pages of its own, at `0x08079000` ("This firmware" in [storage.md](storage.md)).
+This firmware does what the stock one does, once.
+At start, if the UFM has no `CaliParam` by its flag, or no factors of the current ranges, and no copy was made yet, it reads the part from `0x08059800` or from `0x0805c000`.
+It checks the part and saves it in pages of its own, at `0x08079000` ("This firmware" in [storage.md](storage.md)).
 A part of that copy that is good is used in place of that of the UFM, so that a copy sent with `CAL:FACT` can also hold a calibration that the user made.
 The two places are in the area of the image, which ends before them as long as it is shorter than 338 KB:
 a build that has grown over one of them does not read it.
@@ -181,9 +183,14 @@ Of the record it uses `CaliParam` alone: the gains, the factors of the generator
 Until it is run the nominal values are used.
 
 It calibrates both channels, whichever are on when it is started (until 2026-12-18 it did only those that were on, and turned one that was off on for the settings with both, without finding anything for it: that saved 25 s, but left the other channel's record as it was).
-It is made with the inputs open, nothing connected to them (since 2026-12-18; before, shorted inputs were allowed, see "Noise of the leads" below), and it is all or nothing:
-a channel whose samples at some setting have a standard deviation of more than 4 counts (`ZERO_NOISE`), whose mean at 10 mV/div with coupling AC is more than 5 counts, 2 mV, from that with coupling DC (`ZERO_DC`, `Fpga::voltage`), whose span is more than half again or less than half of the nominal one, whose shift at a fast clock is out of what is saved, or whose mean is still 2 counts from 128 after the last capture ends the run, and both channels keep all that they had before:
-a signal small enough at the coarse V/div to pass for 0 V would be taken for the zero there.
+It is made with the inputs open, nothing connected to them (since 2026-12-18; before, shorted inputs were allowed, see "Noise of the leads" below), and it is all or nothing.
+A channel that fails a check ends the run, and both channels keep all that they had before.
+A channel fails when its samples at some setting have a standard deviation of more than 4 counts (`ZERO_NOISE`);
+when its mean at 10 mV/div with coupling AC is more than 5 counts, 2 mV, from that with coupling DC (`ZERO_DC`, `Fpga::voltage`);
+when its span is more than half again or less than half of the nominal one;
+when its shift at a fast clock is out of what is saved;
+or when its mean is still 2 counts from 128 after the last capture.
+It is all or nothing because a signal small enough at the coarse V/div to pass for 0 V would be taken for the zero there.
 Coupling AC leaves a voltage at the input out, and an input with nothing connected is at 0 V with both, so the two means tell a voltage there on any device.
 Seen on a 2C72 on USB power (2026-12-19, over SCPI, 1 ms/div, two captures each):
 with nothing connected the means with coupling AC are 0.1 to 0.3 counts below those with coupling DC, CH1 and CH2, each alone and both on.
@@ -360,7 +367,8 @@ The 4.8 counts at 10 mV/div of the 2D42 are about 25 steps.
 
 What the firmware does with it (`Fpga::power_shift`): the record of the zero calibration says which supply it was made on (`record::Zero`'s `power`), and on the other supply the middle of each channel gets a shift, the same at every V/div:
 -23 steps on USB (`POWER_SHIFT`), or +23 on the battery, until the zero calibration was run on both.
-Run on the other supply, it takes what was found before over to its supply with the shift, finds everything anew, and then measures the shift of each channel from the differences of the middle, weighted by the inverse square of the span, so that 10 mV/div and 500 mV/div count the most (`Fpga::measure_shift`).
+Run on the other supply, it takes what was found before over to its supply with the shift, and finds everything anew.
+Then it measures the shift of each channel from the differences of the middle, weighted by the inverse square of the span, so that 10 mV/div and 500 mV/div count the most (`Fpga::measure_shift`).
 The supply is PC1 (`usb::external_power`); the task writes the offsets again when it changes.
 A record of an older build does not say its supply and gets no shift.
 
@@ -436,7 +444,8 @@ Seen on the 2C72 (2026-12-18), CH1 alone, coupling GND, 10 mV/div, the samples a
 The halves are 9 counts apart, as at the middle (8.6), so their correction takes the teeth away;
 but their mean is 3 to 3.5 counts above the level without the interleaved sampling, where with the input at the middle it is the same within 0.2 counts.
 Until then the trace with coupling GND was 3.5 counts above 0 V at 200 MS/s and 5 at 250 MS/s.
-The zero calibration measures, after the level of a channel alone, the mean of its samples with the interleaved sampling at the three rates of the halves, as the FPGA gives them (`measure_clocks` with `interleave`), and keeps what it is above the level without the interleaved sampling at the same clock (`gnd_interleave` of `record::Zero`).
+After the level of a channel alone, the zero calibration measures the mean of its samples with the interleaved sampling at the three rates of the halves, as the FPGA gives them (`measure_clocks` with `interleave`).
+It keeps what that mean is above the level without the interleaved sampling at the same clock (`gnd_interleave` of `record::Zero`).
 `Fpga::gnd_level` adds it to the level at that clock (`gnd_clock`), and the mean of the correction of the halves at the V/div that is set, which the samples get too.
 250 MS/s, not measured, gets the level at its clock, 125 MHz, and what 200 MS/s is above its own:
 with the values of the table, -112.9 + 3.5 = -109.4 for -110.0, where the value of 200 MS/s would be 1.5 counts off.
@@ -506,7 +515,11 @@ Started from the Utility menu (`0x08020f58`) and by USB scope setting `0x17` (`0
 6. `Calibration Completed`, `Press any key to exit`, unless started from USB.
    Restore scales and time base.
 
-Writing the UFM (`0x08015690`): read the whole record, replace the part, then `74 08 00 00` (enable), poll busy, `0e 08 00 00` (erase UFM), poll busy, 50 ms, enable again, `47` (address to UFM), 50 ms, 48 times `c9 00 00 01` plus 16 bytes with a poll of busy after each, `26 00 00` (disable), 8 times `ff`.
+Writing the UFM (`0x08015690`): read the whole record and replace the part.
+Then `74 08 00 00` (enable), poll busy, `0e 08 00 00` (erase UFM), poll busy, 50 ms;
+enable again, `47` (address to UFM), 50 ms;
+48 times `c9 00 00 01` plus 16 bytes with a poll of busy after each;
+`26 00 00` (disable), 8 times `ff`.
 
 ### Reading the UFM (`0x080157e8`)
 

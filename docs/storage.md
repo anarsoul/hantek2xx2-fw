@@ -157,12 +157,16 @@ Shorter and longer records were seen on the computer only, with the tests of `sr
 
 Builds before that had versions 1 to 8 and read their own only.
 The settings, version 3, 26 bytes: for each channel on, coupling (0 DC, 1 AC, 2 GND), V/div (0 to 9), position and probe (0 to 3);
-then the time base, the test signal, the mode (0 Y-T, 1 roll, 2 X-Y), the trigger's channel, slope (0 rising, 1 falling, 2 either), sweep (0 auto, 1 normal; single is saved as normal), level, the trigger's position on the screen (two bytes), the backlight (1 to 10), sound, the set of measurements, the channel the keys act on, the persistence (0 off, 1 for 1 s, 2 for 5 s, 3 infinite), whether the multimeter is on and its function (0 to 10: DC V, AC V, DC mV, resistance, continuity, diode, capacitance, DC A, AC A, DC mA, AC mA).
+then the time base, the test signal, the mode (0 Y-T, 1 roll, 2 X-Y);
+the trigger's channel, slope (0 rising, 1 falling, 2 either), sweep (0 auto, 1 normal; single is saved as normal), level, and the trigger's position on the screen (two bytes);
+the backlight (1 to 10), sound, the set of measurements, the channel the keys act on, the persistence (0 off, 1 for 1 s, 2 for 5 s, 3 infinite);
+whether the multimeter is on and its function (0 to 10: DC V, AC V, DC mV, resistance, continuity, diode, capacitance, DC A, AC A, DC mA, AC mA).
 Version 1 was without the persistence and version 2 without the multimeter; a record of them is not read.
 Version 7 has one byte more after the function of the multimeter:
 the limit of the sample rate (`Settings::rate_limit`), 0 for none, 1 for 200 MS/s, 2 for 142.9 MS/s, 3 for 76.9 MS/s.
 Builds before the grades read 2 and 3 as a byte that cannot be set and take the default, 200 MS/s.
-Version 8 has seven bytes more after that, for the cursors: which are on (0 none, 1 time, 2 voltage, 3 both), the columns of time cursors A and B from the middle of the grid (two bytes each) and the counts of voltage cursors A and B above it (one byte each), and is 51 bytes long with those of the generator after them.
+Version 8 has seven bytes more after that, for the cursors, and is 51 bytes long with those of the generator after them.
+The seven bytes are which cursors are on (0 none, 1 time, 2 voltage, 3 both), the columns of time cursors A and B from the middle of the grid (two bytes each) and the counts of voltage cursors A and B above it (one byte each).
 The order of all of them is that of `record::Settings`.
 
 The zero calibration, version 4, 253 bytes (`Zero` in `src/record.rs`, with the same rules as the settings), by channel mode (alone, both), channel and V/div where it says so:

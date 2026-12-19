@@ -80,7 +80,14 @@ For the rest see `HISTORY.md` and `UNTESTED.md`.
 - A setting that is `ON|OFF` also takes `1` and `0`, and its query answers `1` or `0`.
 - Replies give numbers in s, V, Hz and percent: `1.0e-03`.
   A number has seven significant digits at the most and is rounded to them; the sample rates of `ACQ:SRAT?` and `ACQ:SRAT:MAX?` have nine.
-- Some commands have a second name: `SYST:ERR:NEXT?` and `SYST:ERR:ALL?` for `SYST:ERR?` (both answer one error), `TIM:MAIN:SCAL` and `TIM:MAIN:OFFS` for `TIM:SCAL` and `TIM:OFFS`, `SOUR1:FREQ` and `FREQ` for `SOUR:FREQ`, `OUTP:STAT` for `OUTP`, `SYST:GEN:PRES?` and `SYST:GEN:FORC` for `SYST:AWG:PRES?` and `SYST:AWG:FORC`, `SYST:BEEP` for `SYST:BEEP:STAT`, `MEASurement:ITEM?` for `MEAS:ITEM?`, and `CONF:MVOL` for `CONF:MVOL:DC`.
+- Some commands have a second name: `SYST:ERR:NEXT?` and `SYST:ERR:ALL?` for `SYST:ERR?` (both answer one error);
+  `TIM:MAIN:SCAL` and `TIM:MAIN:OFFS` for `TIM:SCAL` and `TIM:OFFS`;
+  `SOUR1:FREQ` and `FREQ` for `SOUR:FREQ`;
+  `OUTP:STAT` for `OUTP`;
+  `SYST:GEN:PRES?` and `SYST:GEN:FORC` for `SYST:AWG:PRES?` and `SYST:AWG:FORC`;
+  `SYST:BEEP` for `SYST:BEEP:STAT`;
+  `MEASurement:ITEM?` for `MEAS:ITEM?`;
+  and `CONF:MVOL` for `CONF:MVOL:DC`.
 - A line can have 128 bytes, the CR of CR LF included: 127 characters with CR LF.
   A longer line is not executed and gives `-223`.
   The bytes of the block of `SOUR:ARB:DATA` do not count.

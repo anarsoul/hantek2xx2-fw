@@ -21,7 +21,10 @@ this device has `0xff` for the flag of the AC mA range, which the factory did no
 `0xff` is a flag now, of a part that is not there.
 
 The split of the drivers from what uses them (2026-12-17: `link`, `leds`, `flash`, `adc`, `matrix`, `cs7721`, `port`) was run on a 2C72 over SCPI:
-the test signal from 1 Hz to 1 MHz on CH1 with a 10X probe, both slopes, the normal and the single sweep, auto set, V/div and coupling, both channels, `SYST:KEY`, seven functions of the multimeter with nothing at its inputs, the saved settings and zero calibration read at the start, the port closed in the middle of a capture and opened anew.
+the test signal from 1 Hz to 1 MHz on CH1 with a 10X probe, both slopes, the normal and the single sweep, auto set, V/div and coupling, and both channels;
+`SYST:KEY` and seven functions of the multimeter with nothing at its inputs;
+the saved settings and zero calibration read at the start;
+the port closed in the middle of a capture and opened anew.
 48.5 frames a second at 10 us/div and 22.2 at 1 ms/div in the remote mode, as before; 5920 bytes of the stack never used.
 A program that opens the port at once after another left a block unread gets up to 128 bytes of it, two packets; 50 ms later none.
 The settings were there again after turning off and on, and `*IDN?` gave the model and the serial number 31 ms after the port appeared.
@@ -62,7 +65,9 @@ the fields clean after the spectrum and back, twice;
 No time base gives "100 kHz": Hz/div is the step of 1, 2 or 5 that puts 12 divisions within half the sample rate (`fft::division_mhz`), which for 100 kHz needs 2.4 to 4.8 MS/s, and the time bases give 2 MS/s at 50 us/div and 5 MS/s at 20 us/div.
 Seen on a 2D42 (2026-12-18): 20 kHz, 50 kHz, 200 kHz and 200 kHz at 100, 50, 20 and 10 us/div.
 
-The glyphs as tools/name-font.py places them: a box that one bit a pixel leaves a whole column or more wider than the outline's side bearings is that much narrower (W and w, the comma and the backtick in the small font, the asterisk in the large one), and blank columns that are all on one side are shared as those bearings are (F, b, p and w in the large font), so that "AWG" no longer reads "AW G".
+The glyphs as `tools/name-font.py` places them, so that "AWG" no longer reads "AW G".
+A box that one bit a pixel leaves a whole column or more wider than the outline's side bearings is that much narrower (W and w, the comma and the backtick in the small font, the asterisk in the large one).
+Blank columns that are all on one side are shared as those bearings are (F, b, p and w in the large font).
 Seen on the 2D42: "AWG On", "Test signal AWG" and "Waveform" without a gap at the W; "Amplitude", "1.0 V (2.0 Vpp)" and "Freq. step" evenly spaced.
 
 ## The generator and arbitrary waves
@@ -109,7 +114,10 @@ An amplitude of 2.6 V, or the amplitude and the offset above 2.5 V together, giv
 The frequency from 1 Hz to the limit of each type, the square 10 MHz, the ramp 1 MHz, the sine 25 MHz and the trapezoid 5 MHz, was within 1 %, 1 Hz as 0.99 Hz;
 1 Hz above the limit gives `-222`, and a type with a lower limit takes the frequency down to it.
 At 1 MHz the square was 2.64 Vpp with the bandwidth limit, at 10 MHz 3.22 Vpp without it; the sine 2.44 Vpp at 10 MHz and 2.38 Vpp at 25 MHz.
-With `SYST:KEY` on the generator screen: `F2` goes through the nine types, `F1` and `Run/Stop` turn the output off and on, `Right` on `Frequency` adds 100 Hz and after `F3` 1 kHz, `Left` on `Amplitude` takes 0.1 V off, `Right` on `Offset` adds 0.1 V, `Left` on `Duty cycle` takes 1 % off, and `Scope` leaves the screen with the output on.
+With `SYST:KEY` on the generator screen, `F2` goes through the nine types, and `F1` and `Run/Stop` turn the output off and on.
+`Right` on `Frequency` adds 100 Hz, and after `F3` 1 kHz;
+`Left` on `Amplitude` takes 0.1 V off, `Right` on `Offset` adds 0.1 V, and `Left` on `Duty cycle` takes 1 % off.
+`Scope` leaves the screen with the output on.
 The LED of `Run/Stop` on the generator screen was green with the output on and red with it off, and the screen of the generator, its settings and the output on were there again after the device was off.
 
 ## The flasher
@@ -161,7 +169,10 @@ The multimeter with resistance was there again after the device was off (2026-12
 
 The cursors (`src/cursors.rs`, `Overlay` in `src/ui/scope.rs`; the multi-function key, `CURS:...`) were run on a 2C72 with `SYST:KEY` and pictures of the screen:
 with the test signal of 1 kHz and cursors on two rising edges and on the top and the base, the box says 1.000 ms, 1.000 kHz and 2.00 V, as the measurements do.
-Seen too: every key of the focus, a step of a pixel, a held arrow up to the edge, A and B together keeping their distance at the edge, `Enter`, the values after another time base, probe and position, no cursors in the X-Y mode and those of the voltage alone in the roll, the range errors of `CURS:...`.
+Seen too: every key of the focus, a step of a pixel, a held arrow up to the edge, A and B together keeping their distance at the edge, and `Enter`.
+Also seen: the values after another time base, probe and position;
+no cursors in the X-Y mode, and those of the voltage alone in the roll;
+the range errors of `CURS:...`.
 A redraw of all strips takes 15.4 ms with all four cursors and 14.1 ms without.
 `SYST:STAC?` said 3848 after these runs; what it said before the cursors is not known.
 They were there again after the device was off and on.
@@ -216,7 +227,8 @@ To the eye, on a 2D42 (2026-12-18) with both channels on: nothing flickers, the 
 Right after `*RST` with a channel turned on, one capture was once drawn with CH1 two divisions lower than it is and no CH2, and not again in 15 tries.
 On a 2D42 (2026-12-19, `76d651c`), thirty times `*RST` and `CHAN2:DISP ON` with the screen read 0.15 s after, CH1 open: CH1 was where it is every time.
 
-The measurements (`src/measure.rs`; the multi-function key, `WAV:MEAS?`, `MEAS:ITEM?`) were run with the test signal on CH1, 1 kHz to 1 MHz, duty cycles of 25 %, 50 % and 80 %, DC and AC coupling, with a position, with a part of the points, with a signal that leaves the range, and with a 10X probe (all values ten times those at 1X);
+The measurements (`src/measure.rs`; the multi-function key, `WAV:MEAS?`, `MEAS:ITEM?`) were run with the test signal on CH1, from 1 kHz to 1 MHz.
+They were run with duty cycles of 25 %, 50 % and 80 %, with DC and AC coupling, with a position, with a part of the points, with a signal that leaves the range, and with a 10X probe (all values ten times those at 1X);
 the five sets were seen on the screen.
 Seen on a 2D42 (2026-12-18) with a sine of 1 kHz and 2 Vpp from the generator:
 `VRMS` 0.702 V, `RTIM` 297.7 us and `FTIM` 297.5 us (295 us for a sine, 10 % to 90 %), `PDUT` 50.0 %.
@@ -301,7 +313,9 @@ The zero calibration (`Zero calibration` in the settings list, `CAL:ZERO`):
 - With the inputs open, all or nothing (2026-12-18): `ZERO_NOISE` 4 counts in place of 16, the first failure ends the run and both channels keep everything they had, nothing saved;
   one capture for the halves of the ADC, whose `INTERLEAVE_AGREE` is now `CLOCK_AGREE` in `measure_clocks`, which fails the run, as samples that are not flat at a fast clock do (they gave no value for that clock before);
   `101` and `102` gone, every failure `-340`, the row `Failed`.
-  Seen on a 2C72 on USB, inputs open: the run passes in 64 s, no channel refused by `ZERO_NOISE` or `CLOCK_AGREE` at any V/div or fast clock, the halves within 0.2 counts of the run before, and the mean at 10 mV/div within 0.7 counts of 0 V at 1 ms/div and at 200 ns/div, each channel alone (interleaved) and both.
+  Seen on a 2C72 on USB, inputs open: the run passes in 64 s, and no channel is refused by `ZERO_NOISE` or `CLOCK_AGREE` at any V/div or fast clock.
+  The halves are within 0.2 counts of the run before.
+  The mean at 10 mV/div is within 0.7 counts of 0 V at 1 ms/div and at 200 ns/div, each channel alone (interleaved) and both.
   A first build failed at coupling GND with the interleaved sampling, by the standard deviation of all samples, which the 8 counts between the halves make 4 (now that of each half, `raw_means`):
   `-340`, and all five `CAL:ZERO:*` queries the same afterwards.
 - The correction of 0 V on external power ("On external power" in `docs/calibration.md`, `Fpga::power_shift`, 2026-12-18).

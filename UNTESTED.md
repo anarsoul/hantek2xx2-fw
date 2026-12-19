@@ -38,7 +38,10 @@ Run on the computer only: the tests of `src/record.rs` (`cut_short_twice_anywher
 The copy of the calibration of the factory (2026-12-19): the read of `0x08059800` and `0x0805c000` at start on a device whose UFM has no `CaliParam`, and the copy that it makes of them.
 Seen on the computer only, with the tests of `src/calibration.rs` and `tools/test-sim.py` (`--stock-flash`):
 the 2C72 that the rest was run on has both parts in the UFM and nothing at the two places.
-Not on a scope either: a `CaliParam` as an older stock firmware wrote it, of which only the one of the 2D72 of `docs/calibration.md` was looked at, a copy with other factors than those of the UFM, the place of a part covered by the image (`storage:` on the console says it), and a reading taken after `CAL:FACT:CLE` and before the next start, when no factor is used, also with a copy saved after it (`Calibration::retire`).
+Not on a scope either: a `CaliParam` as an older stock firmware wrote it, of which only the one of the 2D72 of `docs/calibration.md` was looked at;
+a copy with other factors than those of the UFM;
+the place of a part covered by the image (`storage:` on the console says it);
+and a reading taken after `CAL:FACT:CLE` and before the next start, when no factor is used, also with a copy saved after it (`Calibration::retire`).
 
 ## The screen and the keys
 
@@ -204,11 +207,18 @@ From the review of 2026-12-15, built and not run:
 The zero calibration (`Zero calibration` in the settings list, `CAL:ZERO`):
 
 - Since it does without the stock self-calibration (`CaliResult`, 2026-12-18), on the virtual device only:
-  the coarse steps of four divisions while the mean is out of the ADC's range, the checks that refuse an input that is not at 0 V (`ZERO_NOISE`, `ZERO_FAR`, which `ZERO_DC` took the place of, see below, `SPAN_FAR`, `ZERO_LEFT`), that coupling GND draws the line at 0 V with the level it found (`CAL:ZERO:GND?`), and how long a run takes.
+  the coarse steps of four divisions while the mean is out of the ADC's range;
+  the checks that refuse an input that is not at 0 V (`ZERO_NOISE`, `ZERO_FAR`, which `ZERO_DC` took the place of, see below, `SPAN_FAR`, `ZERO_LEFT`);
+  that coupling GND draws the line at 0 V with the level it found (`CAL:ZERO:GND?`);
+  and how long a run takes.
 - A voltage at an input by coupling AC, in place of the middle held against the nominal one (`ZERO_DC` for `ZERO_FAR`, `Fpga::voltage`, 2026-12-19) and what came with it.
   Not seen: 20 mV DC at an input (`-340`; on the virtual device only), the battery, `tools/stack.py --zero`.
 - With the inputs open, all or nothing (2026-12-18).
-  To see on a device: that open inputs pass on a 2D42 powered by the USB of a laptop (a failure by `ZERO_NOISE` prints `too noisy` on the console), that a probe shorted with its clip fails, the halves the same as with two captures, that no fast clock is refused by `CLOCK_AGREE` with nothing connected (the console prints `the captures differ`), and the row `Failed`.
+  To see on a device: that open inputs pass on a 2D42 powered by the USB of a laptop (a failure by `ZERO_NOISE` prints `too noisy` on the console);
+  that a probe shorted with its clip fails;
+  the halves the same as with two captures;
+  that no fast clock is refused by `CLOCK_AGREE` with nothing connected (the console prints `the captures differ`);
+  and the row `Failed`.
 - On a 2D42: both channels at once, the two halves of the ADC measured too.
   The zero calibration before this one did not measure them there, see `HISTORY.md`.
 - The correction of 0 V on external power ("On external power" in `docs/calibration.md`, `Fpga::power_shift`, 2026-12-18).

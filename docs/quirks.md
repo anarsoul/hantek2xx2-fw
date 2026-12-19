@@ -143,7 +143,8 @@ Two things seen on the device with the stock application would be explained by l
   The stock firmware writes `0e` anew at every restart.
 
 - **Seen with the open firmware, on a 2C72: a start that is not heard.**
-  Register `17` written right after a capture was read, with no other write before it, left the status at "complete" and the memory as it was, about once in two hundred starts at every time base that was tried, 5 ns/div to 1 ms/div.
+  Register `17` written right after a capture was read, with no other write before it, left the status at "complete" and the memory as it was.
+  This happened about once in two hundred starts, at every time base that was tried, 5 ns/div to 1 ms/div.
   The capture was then read once more and taken for a new one: 16 of 4000 frames of `WAV:FRAM?` were, byte for byte, the frame before.
   A start that was heard takes the "complete" bit away before the status can be read, also at 5 ns/div, where a capture takes 12 us.
   So the firmware reads the status after every start and writes the start again if the bit is still there (`Fpga::start`, counted as `starts unheard` on the console):
@@ -239,7 +240,8 @@ The image is what a difference of gain makes, (1 - g) / (1 + g) of the signal: 0
 It is not on the trace to the eye, but it is in a spectrum, as a mirror of the signal about a quarter of the sample rate of the pair.
 The offsets of the halves differed by 8 mV, about a fifth of a count at that V/div.
 
-Measured again on the same device, 2026-12-16, channel 1 alone, the test signal through a 10X probe at 500 mV/div, `WAV:RAW?`, the amplitude of each half from a fit of a sine at the signal's frequency to its samples (the even over the odd), and the image at Fs/2 - f in a DFT with the Hann window, of three captures:
+Measured again on the same device, 2026-12-16, with channel 1 alone and the test signal through a 10X probe at 500 mV/div (`WAV:RAW?`), of three captures.
+The table has the amplitude of each half from a fit of a sine at the signal's frequency to its samples (the even over the odd), and the image at Fs/2 - f in a DFT with the Hann window:
 
 | Frequency | Even over odd, 200 MS/s | Image, 200 MS/s | Even over odd, 250 MS/s | Image, 250 MS/s |
 | --- | --- | --- | --- | --- |
@@ -301,7 +303,8 @@ The same run had all four limits give the rates they should, and 1 MHz within 0.
 For the -40 it has one more limit, 76.9 MS/s: each half at 500 MHz / 13, 38.5 MS/s, the fastest at or below 40 MS/s that whole dividers of 500 MHz give (`c8 07` 12, register `0f` 0).
 Every time base whose clock is faster, 2 us/div and below, gets that clock then.
 Seen on a 2D42 with a sine of 1 MHz from its generator on CH1, at every time base from 5 ns/div to 10 us/div with one channel and with two:
-`ACQ:SRAT?` says 76.9 MS/s (one channel, below 1 us/div), 38.5 MS/s (two channels, and one from 1 us/div to 2 us/div) and 20 MS/s and 10 MS/s at 5 us/div and 10 us/div as without the limit, and the frequency measured from the captures is 1000.0 kHz within 0.3 kHz at all of them, so `c8 07` 12 is taken and the period is right.
+`ACQ:SRAT?` says 76.9 MS/s (one channel, below 1 us/div), 38.5 MS/s (two channels, and one from 1 us/div to 2 us/div), and 20 MS/s and 10 MS/s at 5 us/div and 10 us/div as without the limit.
+The frequency measured from the captures is 1000.0 kHz within 0.3 kHz at all of them, so `c8 07` 12 is taken and the period is right.
 The keys of the settings list step through the three limits as meant.
 That 2D42 has single samples 3 counts above a flat level, about one in a thousand, at 5 MS/s as at every rate and with the stock firmware too:
 the limit does not take them away (4.3 in a thousand at 38.5 MS/s, 2.5 at 100 MS/s, on one level at 1 us/div).

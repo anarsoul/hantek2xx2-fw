@@ -10,7 +10,9 @@ Addresses are of the stock application; those that start with `0x2000` are its v
 ## Start
 
 `main` is `0x080364ec`.
-Roughly in order **[C]**: vector table to `0x08005000`, power latch, `SysTick` set-up, USART1, LCD init, 100 ms, TIM1 (backlight), SPI and FPGA set-up, key matrix pins, 200 ms, USB, ADC, TIM4, TIM8, settings loaded from flash (defaults if there are none: `Recall Default Setup!!!!` on USART1), calibration checks, mode-dependent set-up, backlight to the saved level.
+Roughly in order **[C]**: vector table to `0x08005000`, power latch, `SysTick` set-up, USART1, LCD init, 100 ms, TIM1 (backlight), SPI and FPGA set-up, key matrix pins, 200 ms;
+USB, ADC, TIM4, TIM8;
+settings loaded from flash (defaults if there are none: `Recall Default Setup!!!!` on USART1), calibration checks, mode-dependent set-up, backlight to the saved level.
 Then the loop at `0x080368bc`.
 
 ## State
@@ -126,7 +128,12 @@ After 300 passes without a key the menu is hidden by itself (`0x08036d32` on).
 
 **Multimeter**, `0x08027270` **[C]**: F1 to F3 choose the function of the cell, F4 the next page, the arrows 10, 11, 14, 15 are handled (range, not looked at), 17 toggles `Hold` (in the main loop, `0x08036d86`), any of F1, F2, Left, Right, or F3 ends a hold.
 
-**Generator**, `0x0801bc6c` **[C]**: F1 the next wave type (which changes the menu among 9, 10, 11), F2 and F3 select the numeric item of the cell (it turns blue), F4 the next page, the arrows change the selected value (in the emulation Up and Right both raised the frequency, by 10 Hz at 1 kHz), Enter (9) is handled, 17 switches the output.
+**Generator**, `0x0801bc6c` **[C]**: F1 the next wave type (which changes the menu among 9, 10, 11);
+F2 and F3 select the numeric item of the cell (it turns blue);
+F4 the next page;
+the arrows change the selected value (in the emulation Up and Right both raised the frequency, by 10 Hz at 1 kHz);
+Enter (9) is handled;
+17 switches the output.
 
 ## Languages and messages
 
