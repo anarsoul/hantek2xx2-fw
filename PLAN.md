@@ -1104,11 +1104,12 @@ virtual device with such pages in the file of `--flash`.
 - The virtual device's signals run on the clock of the computer
   (`origin.elapsed()` in `src/sim/fpga.rs`), not on the captures: the
   test of the zero calibration with a hum of 50 Hz in
-  `tools/test-sim.py` (`zero_noisy`) fails now and then, when the two
-  captures of the halves fall at the same phase of the hum and the
-  halves are measured from it. To do: the time of the model from the
-  captures and the time bases, so that a test gives the same result
-  every time.
+  `tools/test-sim.py` (`zero_noisy`) gave a different result from run
+  to run, and since `ZERO_DC` took the place of `ZERO_FAR` the run
+  mostly passed with it, so the hum was taken out of the test. To do:
+  the time of the model from the captures and the time bases, so that
+  a test gives the same result every time, then the hum back in the
+  test, and whether the zero calibration should refuse it.
 
 - The shift of 0 V at the fast clocks of the FPGA is not kept by
   supply: with a channel alone it was 0.5 to 0.9 counts larger on the
