@@ -13,6 +13,26 @@ The new layout of the flash (2026-12-19): the settings at `0x0807c000`
 and the zero calibration at `0x0807e000` were saved and read again after
 a restart on a device.
 
+The copy of the calibration of the factory on a 2C72 (2026-12-19), with
+the image ending at `0x08079000` and the two new pages below the twelve:
+the settings and the zero calibration of before were read at the start
+(`SYST:STOR?` gave `0:260,blank,0:264,blank`). The UFM has all three
+flags set, so no copy was made at the start: `CAL:FACT?` gave `-230`,
+and `CAL:FACT:STOC?` 252 bytes of `0xff`, nothing of the stock firmware
+being left at `0x08059800` and `0x0805c000`. `tools/scpi.py
+--factory-load` with the record of `DIAG:UFM?` saved 252 bytes, which
+`CAL:FACT?` sent back the same, also after a restart and after the
+firmware was written anew; a copy with a flag of 2 gave `-222` and
+changed nothing. After the restart the console had `from the copy in the
+flash: CaliParam true, current ranges true`, the factors of the current
+ranges as from the UFM (1125/1024, 1024/1024, 1024/1024), the serial
+number in `*IDN?`, and the page `Info` had `Flash` and `Flash, 2 of 3`.
+After `CAL:FACT:CLE` and a restart, `UFM` and `UFM, 2 of 3` again and
+`CAL:FACT?` `-230`. The first build took a flag of 0 or 1 only and did
+not use the current ranges of the copy: this device has `0xff` for the
+flag of the AC mA range, which the factory did not measure, next to 1
+for the DC one. `0xff` is a flag now, of a part that is not there.
+
 The split of the drivers from what uses them (2026-12-17: `link`,
 `leds`, `flash`, `adc`, `matrix`, `cs7721`, `port`) was run on a 2C72
 over SCPI: the test signal from 1 Hz to 1 MHz on CH1 with a 10X probe,

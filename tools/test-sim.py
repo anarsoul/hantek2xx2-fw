@@ -721,6 +721,104 @@ def slots(program, folder):
         d.no_errors("the slots")
 
 
+def factory(program, folder):
+    """The copy of the factory calibration in the flash: sent, kept,
+    used in place of that of the UFM after a restart, erased; and made
+    at the start of a device that has the calibration where an older
+    stock firmware kept it, not in the UFM."""
+    flash = os.path.join(folder, "factory.bin")
+    shutil.copyfile(CALIBRATED, flash)
+    signal = ("--ch1", "square,1000,2,0", "--ch2", "dc,0")
+    blank = bytes([0xff]) * 16
+
+    def errors(d, line):
+        d.scope.port.write(line + b"\n")
+        return [e.split(",")[0] for e in d.scope.errors()]
+
+    def send(copy):
+        return b"CAL:FACT #3%d" % len(copy) + copy
+
+    def no_block(d, query):
+        try:
+            d.scope.block(query)
+        except ValueError:
+            return [e.split(",")[0] for e in d.scope.errors()]
+        return "a block"
+
+    with Device(program, *signal, "--flash", flash) as d:
+        d.settle("*RST")
+        vpp = float(d.measure("VPP"))
+        check("Vpp with the gains of the UFM", vpp, 2, 0.1)
+        ufm = d.scope.block("DIAG:UFM?")
+        check("no copy", no_block(d, "CAL:FACT?"), ["-230"])
+        check("nothing of the stock firmware", d.scope.block("CAL:FACT:STOC?"),
+              bytes([0xff]) * 252)
+        # The gains of the UFM, 1.05, made 1.155: the samples are taken
+        # to be 1.1 times as large.
+        param = bytearray(ufm[504:740])
+        for n in range(40):
+            gain, = struct.unpack_from("<f", param, 4 + 4 * n)
+            struct.pack_into("<f", param, 4 + 4 * n, gain * 1.1)
+        copy = bytes(param) + blank
+        for what, line, expected in (
+                ("no block", b"CAL:FACT", ["-104"]),
+                ("too short", send(copy[:-2]), ["-161"]),
+                ("too long", send(copy + b"\0\0"), ["-161"]),
+                ("blank", send(bytes([0xff]) * 252), ["-222"]),
+                ("zeros", send(bytes(252)), ["-222"]),
+                ("a gain of 1.5", send(copy[:8] + struct.pack("<f", 1.5) + copy[12:]), ["-222"]),
+                ("a table for the copy", b"CAL:FACT #14" + bytes(4), ["-161"]),
+                # A block is left for the command of its kind.
+                ("a copy for the table", b"SOUR:ARB:DATA;" + send(bytes(252)), ["-104", "-222"]),
+        ):
+            check("CAL:FACT, " + what, errors(d, line), expected)
+        check("no copy after those", no_block(d, "CAL:FACT?"), ["-230"])
+        codes = struct.pack("<4H", 0, 1000, 2000, 3000)
+        check("CAL:FACT without a block before a table",
+              errors(d, b"CAL:FACT;SOUR:ARB:DATA #18" + codes), ["-104"])
+        check("the table after it", d.scope.block("SOUR:ARB:DATA?"), codes)
+        check("CAL:FACT", errors(d, send(copy)), [])
+        check("the copy read back", d.scope.block("CAL:FACT?"), copy)
+        check("the UFM as it was", d.scope.block("DIAG:UFM?"), ufm)
+        d.settle()
+        check("Vpp before a restart", float(d.measure("VPP")), vpp, 0.02)
+    with Device(program, *signal, "--flash", flash) as d:
+        d.settle("*RST")
+        check("Vpp with the gains of the copy", float(d.measure("VPP")), vpp * 1.1, 0.03)
+        check("the copy after a restart", d.scope.block("CAL:FACT?"), copy)
+        check("CAL:FACT:CLE", errors(d, b"CAL:FACT:CLE"), [])
+        check("no copy after CAL:FACT:CLE", no_block(d, "CAL:FACT?"), ["-230"])
+        check("CAL:FACT:CLE again", errors(d, b"CAL:FACT:CLE"), [])
+        # Until a restart no factory calibration is used: not the copy
+        # that was erased, and not one saved to its place after it.
+        d.settle()
+        check("Vpp after CAL:FACT:CLE", float(d.measure("VPP")), vpp / 1.05, 0.02)
+        check("CAL:FACT after CAL:FACT:CLE", errors(d, send(copy)), [])
+        d.settle()
+        check("Vpp with a copy saved after CAL:FACT:CLE", float(d.measure("VPP")), vpp / 1.05, 0.02)
+        check("CAL:FACT:CLE of that copy", errors(d, b"CAL:FACT:CLE"), [])
+    with Device(program, *signal, "--flash", flash) as d:
+        d.settle("*RST")
+        check("Vpp without the copy", float(d.measure("VPP")), vpp, 0.02)
+        d.no_errors("the copy of the factory calibration")
+
+    # The calibration where an older stock firmware kept it.
+    shutil.copyfile(CALIBRATED, flash)
+    for start in ("first", "second"):
+        with Device(program, *signal, "--flash", flash, "--stock-flash") as d:
+            d.settle("*RST")
+            check("stock flash, %s start: no CaliParam in the UFM" % start,
+                  d.scope.block("DIAG:UFM?")[756], 0)
+            check("stock flash, %s start: the copy" % start,
+                  d.scope.block("CAL:FACT?"), ufm[504:740] + blank)
+            check("stock flash, %s start: what the stock firmware left" % start,
+                  d.scope.block("CAL:FACT:STOC?"), ufm[504:740] + blank)
+            check("stock flash, %s start: serial number" % start,
+                  d.scope.query("*IDN?").split(",")[2], "VIRTUAL0001-70")
+            check("stock flash, %s start: Vpp" % start, float(d.measure("VPP")), vpp, 0.02)
+            d.no_errors("the stock flash")
+
+
 def generator_snap(program):
     """`WAV:SNAP` after a change of the generator gives a capture of the
     new signal. Without the fix, the capture that was under way when the
@@ -960,6 +1058,7 @@ def main():
     after_spectrum(program)
     arbitrary(program)
     slots(program, folder.name)
+    factory(program, folder.name)
     generator_snap(program)
     connections(program)
     web_pages(program)

@@ -96,7 +96,7 @@ first review had already found is left out. In the order to be done.
   whole range of the offset DAC, the two halves of the samples, the
   status and the first bytes, and the captures after it. One was
   made, and the failure it caught was in a branch it did not print in;
-  since 2026-12-19 the image has room for more (up to `0x0807a000`).
+  since 2026-12-19 the image has room for more (up to `0x08079000`).
 - After the zero calibration, the trace at 10 mV/div is 1.2 to 1.5
   counts low at 125 MHz for CH2 and up to 1.4 counts high at 38.5 MHz,
   steadily; the cause is not known (see "At the fast clocks" in

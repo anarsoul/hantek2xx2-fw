@@ -3,6 +3,8 @@
 # the RAM for the stack, as a table in Markdown: the workflow puts it
 # into the summary of the run. Ends with 1 if the stack is too small,
 # if .data is too large or if one function has too large a stack frame.
+# Tells, without failing, when the image has grown over the places where
+# an older stock firmware kept the calibration of the factory.
 #
 # Usage: tools/size.sh [ELF]
 set -eu
@@ -11,7 +13,7 @@ elf=${1:-$(dirname "$0")/../target/thumbv7m-none-eabi/release/hantek2xx2-fw}
 
 # The RAM and the area of the application, of memory.x.
 ram=65536
-flash=479232
+flash=475136
 # The deepest use of the stack that was seen on a device and 1 KB more.
 # The use is what is printed here as left for the stack, less what
 # `SYST:STAC?` answers after every screen was opened and after the
@@ -61,6 +63,36 @@ arm-none-eabi-size -A "$elf" | awk -v ram=$ram -v flash=$flash -v least=$least -
             exit 1
         }
     }'
+
+# Where the image ends, as `flash::image_end` has it, and what is left
+# before the two places where an older stock firmware kept the
+# calibration of the factory: the firmware takes it from there for a
+# device that has none in the UFM, as long as its image does not reach
+# them (`flash::stock`). Not an error when it does: a notice, in the
+# table and for the run.
+symbol() {
+    arm-none-eabi-nm "$elf" | awk -v name="$1" '$3 == name { print $1 }'
+}
+sidata=$(symbol __sidata)
+sdata=$(symbol __sdata)
+edata=$(symbol __edata)
+if [ -z "$sidata" ] || [ -z "$sdata" ] || [ -z "$edata" ]; then
+    echo "no symbols found" >&2
+    exit 1
+fi
+end=$((0x$sidata + 0x$edata - 0x$sdata))
+printf '| Image ends at | 0x%08x |\n' "$end"
+stock() {
+    if [ "$end" -le "$(($2))" ]; then
+        printf '| Left before the stock %s at %s | %d |\n' "$1" "$2" "$(($2 - end))"
+    else
+        printf '| Left before the stock %s at %s | none: no longer read |\n' "$1" "$2"
+        printf '::warning title=Stock calibration::The image ends at 0x%08x, past the stock %s at %s: this build no longer reads it from the flash of the processor.\n' \
+            "$end" "$1" "$2" >&2
+    fi
+}
+stock CaliParam 0x08059800
+stock "current ranges" 0x0805c000
 
 # The largest stack frame of one function, which the prologue makes
 # room for with `sub sp`. The deepest use above is of the build that ran

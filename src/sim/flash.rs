@@ -1,6 +1,8 @@
-//! The twelve pages at the end of the flash of the virtual device: in
+//! The fourteen pages at the end of the flash of the virtual device: in
 //! memory, and in a file if there is one for them (`Files::flash`).
-//! Blank at first.
+//! Blank at first. And the two places where an older stock firmware
+//! kept the calibration of the factory: blank, or with `--stock-flash`
+//! what the UFM has otherwise.
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -10,9 +12,12 @@ use std::sync::{LazyLock, Mutex};
 use crate::record::PAGE;
 use crate::sim::files;
 
-pub const PAGES: usize = 12;
+pub const PAGES: usize = 14;
 /// Where they are on the scope, for the messages.
-const BASE: u32 = 0x0807_a000;
+const BASE: u32 = 0x0807_9000;
+/// The pages of the builds without the copy of the calibration of the
+/// factory, at `0x0807a000`: the last twelve, which are the same.
+const NO_FACTORY: usize = 12;
 /// The pages of the builds before, at `0x0805e000`. What they saved is
 /// not read, as on the scope.
 const OLD_PAGES: usize = 4;
@@ -51,9 +56,12 @@ fn load(path: &Path) -> io::Result<Vec<u8>> {
     match fs::read(path) {
         Ok(bytes) if bytes.is_empty() => Ok(blank()),
         Ok(bytes) if bytes.len() == PAGES * PAGE => Ok(bytes),
-        Ok(bytes) if bytes.len() == NO_TABLES * PAGE => {
+        Ok(bytes)
+            if [NO_FACTORY, NO_TABLES].contains(&(bytes.len() / PAGE))
+                && bytes.len() % PAGE == 0 =>
+        {
             let mut all = blank();
-            all[(PAGES - NO_TABLES) * PAGE..].copy_from_slice(&bytes);
+            all[PAGES * PAGE - bytes.len()..].copy_from_slice(&bytes);
             Ok(all)
         }
         Ok(bytes) if bytes.len() == OLD_PAGES * PAGE => {
@@ -86,6 +94,43 @@ pub fn read(page: usize, offset: usize) -> u16 {
     let at = index(page, offset);
     let memory = &MEMORY.lock().unwrap().bytes;
     u16::from_le_bytes([memory[at], memory[at + 1]])
+}
+
+/// As in `src/flash.rs`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stock {
+    Param,
+    Current,
+}
+
+/// The image of the firmware is not in the flash of the virtual device.
+pub fn image_end() -> u32 {
+    0x0800_5000
+}
+
+pub fn covered(_part: Stock) -> bool {
+    false
+}
+
+/// What the stock firmware kept at `part`: blank, or with
+/// `--stock-flash` the part as the UFM has it without that option.
+pub fn stock(part: Stock, to: &mut [u8]) -> bool {
+    to.fill(0xff);
+    if part == Stock::Param && crate::sim::options().stock_flash {
+        let param = &crate::ufm::whole()[crate::ufm::PARAM..];
+        let len = to.len().min(crate::calibration::PARAM_SIZE);
+        to[..len].copy_from_slice(&param[..len]);
+    }
+    true
+}
+
+/// `len` bytes of a page from `offset` on. Not where they are, as on
+/// the scope: a copy of what they are now, which is kept for good.
+pub fn bytes(page: usize, offset: usize, len: usize) -> &'static [u8] {
+    assert!(offset + len <= PAGE);
+    let at = index(page, offset);
+    let memory = &MEMORY.lock().unwrap().bytes;
+    Vec::leak(memory[at..at + len].to_vec())
 }
 
 /// The virtual device has the whole flash.
@@ -147,7 +192,12 @@ mod tests {
         // Of a build without the tables: the settings kept.
         fs::write(&path, vec![0; NO_TABLES * PAGE]).unwrap();
         let mut bytes = blank();
-        bytes[4 * PAGE..].fill(0);
+        bytes[6 * PAGE..].fill(0);
+        assert_eq!(load(&path).unwrap(), bytes);
+        // Of a build without the copy of the calibration of the factory.
+        fs::write(&path, vec![0; NO_FACTORY * PAGE]).unwrap();
+        let mut bytes = blank();
+        bytes[2 * PAGE..].fill(0);
         assert_eq!(load(&path).unwrap(), bytes);
         // Of something else.
         fs::write(&path, "notes").unwrap();

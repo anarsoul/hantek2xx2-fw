@@ -75,10 +75,12 @@ used, a record of 198 bytes went to the second one (`0:1962,1:202`),
 and was the one read at the next start.
 The erase of a page that is full was not seen.
 
-The open firmware does not use any of the above, and its image may
-cover all of it up to `0x0807a000`. It keeps its own in the last twelve
-pages of the flash (`src/storage.rs`, `src/flash.rs`): one for each of
-the four slots of the arbitrary waves, `0x0807a000` to `0x0807c000`;
+The open firmware does not use any of the above but the two parts of
+the calibration of the factory (below), and its image may cover all of
+it up to `0x08079000`. It keeps its own in the last fourteen pages of
+the flash (`src/storage.rs`, `src/flash.rs`): two for its copy of the
+calibration of the factory, `0x08079000` to `0x0807a000`; one for each
+of the four slots of the arbitrary waves, `0x0807a000` to `0x0807c000`;
 four for the settings, `0x0807c000` to `0x0807e000`, and four for what
 its zero calibration found, `0x0807e000` to `0x08080000`, of which it
 uses the first two of each; the other two are kept for later. Before it
@@ -90,6 +92,56 @@ which are not read any more: the settings start from the defaults and
 the zero calibration is run again. Seen on a device: after the build of
 the new layout was written, the zero calibration and the settings were
 saved at the new place and read again after a restart.
+
+The copy of the calibration of the factory (2026-12-19) is a record as
+those of the settings, in a pair of pages of its own, of 252 bytes:
+`CaliParam`, 236 bytes, and the factors of the current ranges, 16
+bytes, as the stock firmware has them at `0x08059800` and `0x0805c000`
+("The copies in the flash of the MCU" in
+[calibration.md](calibration.md)). It is there for two things: a
+device calibrated by an older stock firmware, which has them only in
+those two places and not in the UFM, and a calibration that the user
+makes. How it comes to be:
+
+- At start, if no copy is saved and the UFM has not both parts by its
+  flags, the parts that it has not are read from the two places of the
+  stock firmware (`storage::import_factory`, `flash::stock`). What is
+  read is saved as the copy if it is good (`Factory::of` in
+  `src/calibration.rs`): each flag 0, 1 or `0xff` (as erased, which
+  is 0), the factors of a flag of 1
+  within their limits, all 40 gains at once, and gains or a serial
+  number there. A blank page is not, nor is a part of a program. A part
+  that the UFM has is `0xff` in the copy. Nothing is read there once a
+  copy is saved.
+- The places are read only while the image of this firmware ends before
+  them: `flash::covered` compares the end of the image, from the
+  symbols of the linker, with `0x08059800` and with `0x0805c000`. A
+  build that has grown past one of them reads nothing there, since what
+  is there is a part of itself; `tools/size.sh` prints what is left
+  before them, and a warning for the run in CI when nothing is. A
+  smaller image flashed after a larger one finds what the larger one
+  left there, which the check of the bytes refuses.
+- `CAL:FACT` saves the 252 bytes that it is sent, checked the same way;
+  `CAL:FACT?` sends the copy, `CAL:FACT:CLE` erases both pages, and
+  `CAL:FACT:STOC?` sends what is at the two places of the stock
+  firmware.
+
+A part of the copy that is good is used in place of that of the UFM
+(`Calibration::param`, `Calibration::current_part`). The copy is not
+kept in RAM: `Calibration` has the place of the record in the flash
+(`flash::bytes`) and reads the factors there. A copy in RAM would take
+256 bytes for good, a quarter of what the stack has to spare over the
+deepest use seen (`least` in `tools/size.sh`), for bytes that are in
+the flash in any case. The price is that a copy saved or erased while
+the device is on is for the next start: a new record is not looked at
+until then, and after `CAL:FACT:CLE`, or after so many saves that a
+page of the copy is erased for a later one (eight or more), what is
+read at the place of the record in use is blank, or a later copy that
+was written there. `storage` therefore tells `Calibration` before it
+erases a page of the copy (`Calibration::retire`), and no part of the
+copy is used from then until the next start. Seen on the computer
+only, with the tests of `src/calibration.rs` and with the virtual
+device (`--stock-flash`): see `UNTESTED.md`.
 
 The page of a slot holds one table, written whole after an erase by
 `SOUR:ARB:SAVE`, and is erased by `SOUR:ARB:CLE` (`record::table_words`),

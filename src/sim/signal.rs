@@ -357,7 +357,7 @@ impl Input {
 
         // How this unit is, as `ufm` has it; the gain as the record of
         // its UFM has it, which the firmware uses.
-        let calibration = Calibration::new(ufm::record());
+        let calibration = Calibration::new(ufm::whole(), None);
         let mode = usize::from(stage.both);
         let gnd = 128.0
             + f64::from(ufm::GND[ch])

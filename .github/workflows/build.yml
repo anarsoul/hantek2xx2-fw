@@ -66,7 +66,10 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
-      # Fails if too little of the RAM is left for the stack.
+      # Fails if too little of the RAM is left for the stack. Tells in
+      # the table, and with a warning for the run, when the image has
+      # grown over the stock firmware's copies of the factory
+      # calibration, which the firmware then no longer reads.
       - name: Sizes
         run: |
           result=0

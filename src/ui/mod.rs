@@ -1244,14 +1244,21 @@ fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; m
         (_, Some(serial)) => Label::of(format_args!("{}", serial.as_str())),
         (_, None) => Label::of(format_args!("None")),
     };
-    // Where the factors come from: the UFM, or none, and then this
-    // firmware uses 1. See `Calibration::found`.
+    // Where the factors come from: the UFM, the copy in the flash of
+    // the processor, or none, and then this firmware uses 1. See
+    // `Calibration::found`.
     if info.fpga.is_some() {
         let source = |count: Option<Count>| match count {
             None => Label::of(format_args!("Not read")),
             Some(Count { found: 0, .. }) => Label::of(format_args!("None")),
-            Some(Count { found, of }) if found == of => Label::of(format_args!("UFM")),
-            Some(Count { found, of }) => Label::of(format_args!("UFM, {} of {}", found, of)),
+            Some(Count { found, of, flash }) => {
+                let from = if flash { "Flash" } else { "UFM" };
+                if found == of {
+                    Label::of(format_args!("{}", from))
+                } else {
+                    Label::of(format_args!("{}, {} of {}", from, found, of))
+                }
+            }
         };
         values[menu::GAIN] = source(info.found.map(|f| f.gain));
         values[menu::GENERATOR] = source(info.found.map(|f| f.generator));

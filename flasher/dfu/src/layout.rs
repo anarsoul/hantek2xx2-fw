@@ -10,9 +10,10 @@ pub const FLASH_START: u32 = 0x0800_0000;
 /// Nothing below it is ever erased or written.
 pub const APP_START: u32 = 0x0800_5000;
 /// The end of the application: from here this firmware keeps the pages
-/// of its arbitrary waves, its settings and its zero calibration, which
-/// a firmware image does not reach.
-pub const APP_END: u32 = 0x0807_a000;
+/// of its copy of the factory calibration, its arbitrary waves, its
+/// settings and its zero calibration, which a firmware image does not
+/// reach.
+pub const APP_END: u32 = 0x0807_9000;
 /// The eight pages at the end of the flash where this firmware saves its
 /// settings and its zero calibration (`src/flash.rs`). Erased, they give
 /// the defaults and no zero calibration.

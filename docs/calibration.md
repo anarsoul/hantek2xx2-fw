@@ -106,9 +106,21 @@ flash. So nothing moves an older `CaliParam` into the UFM, and the read
 of `0x08059800` when the UFM's flag is not 1 is what keeps such a device
 working after an update. Whether the UFM of this 2D72 has a `CaliParam`
 is not known. A device calibrated by the older application may have its
-gains, factors and serial number only at `0x08059800`. This firmware
-reads the UFM only, and its image may cover that page: on such a device
-a backup of the MCU's flash is their only copy. **[G]**
+gains, factors and serial number only at `0x08059800`. **[G]**
+
+This firmware does what the stock one does, once: at start, if the UFM
+has no `CaliParam` by its flag, or no factors of the current ranges,
+and no copy was made yet, it reads the part from `0x08059800` or from
+`0x0805c000`, checks it and saves it in pages of its own, at
+`0x08079000` ("This firmware" in [storage.md](storage.md)). A part of
+that copy that is good is used in place of that of the UFM, so that a
+copy sent with `CAL:FACT` can also hold a calibration that the user
+made. The two places are in the area of the image, which ends
+before them as long as it is shorter than 338 KB: a build that has
+grown over one of them does not read it. On such a device a backup of
+the MCU's flash made before this firmware was written is then their
+only other copy, and `CAL:FACT` takes them from it. Not tried on a
+device: none that has the calibration there was at hand.
 
 ### What `bias_up` and `bias_dn` are worth
 

@@ -10,7 +10,7 @@ import sys
 import zlib
 
 APP_BASE = 0x08005000
-APP_LIMIT = 0x0807A000
+APP_LIMIT = 0x08079000
 PAGE = 0x800
 
 

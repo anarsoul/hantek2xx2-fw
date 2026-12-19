@@ -77,14 +77,16 @@ about 50 s:
 
     hantek-flash flash hantek2xx2-fw.dfu
 
-The firmware keeps the arbitrary waveforms saved in its slots
-(`0x0807a000..0x0807c000`), its settings and its zero calibration
-(`0x0807c000..0x08080000`) at the end of the flash, across writes. To
+The firmware keeps its copy of the factory calibration
+(`0x08079000..0x0807a000`, see below), the arbitrary waveforms saved in
+its slots (`0x0807a000..0x0807c000`), its settings and its zero
+calibration (`0x0807c000..0x08080000`) at the end of the flash, across
+writes. To
 start from the default settings and without a zero calibration, add
 `--erase-settings`: after the write, the flasher erases those last
 eight pages, and only those (in the window, tick the box in the
-question before the write). The saved waveforms stay; `SOUR:ARB:CLE`
-erases them. The calibration of the scope is in the FPGA, not in this
+question before the write). The saved waveforms and the copy of the
+factory calibration stay; `SOUR:ARB:CLE` and `CAL:FACT:CLE` erase them. The calibration of the scope is in the FPGA, not in this
 flash, and is not touched:
 
     hantek-flash flash hantek2xx2-fw.dfu --erase-settings
@@ -94,7 +96,7 @@ it the same way (`tools/flash.sh`): it builds the flasher from
 `flasher/` on the first run, or takes the one that `HANTEK_FLASH` names.
 
 It takes the `.dfu` file or the plain `.bin` image, and refuses one that
-reaches outside `0x08005000..0x0807a000`. A flasher of a build before
+reaches outside `0x08005000..0x08079000`. A flasher of a build before
 this layout refuses an image past `0x0804b000`: update the flasher too. `hantek-flash check FILE` says
 what a file would write without a device, `hantek-flash leave` starts the
 firmware without writing, and `hantek-flash list` shows the devices in DFU
@@ -134,11 +136,11 @@ for the flasher, for ST's DfuSe Demo on Windows or for
 
 The bootloader checks F1 before it looks at the application, so DFU mode
 works whatever this firmware does. This firmware may take all of
-`0x08005000..0x0807a000`, which includes the pages where the stock
+`0x08005000..0x08079000`, which includes the pages where the stock
 application saves its settings, captures and arbitrary waveforms
 (`0x0804b000..0x0805e000`) and its copy of a part of the calibration
-(`0x0806f000`). It saves its own waveforms, settings and zero
-calibration in `0x0807a000..0x08080000`. The calibration of the scope that the stock
+(`0x0806f000`). It saves its copy of the factory calibration, its own
+waveforms, settings and zero calibration in `0x08079000..0x08080000`. The calibration of the scope that the stock
 firmware uses first is in the FPGA and is not touched.
 
 In DFU mode, with the flasher: write the backup made above back. This
@@ -164,8 +166,14 @@ only if there is no backup. What is lost without a backup:
   factory calibration and the serial number may be only at `0x08059800`
   and not in the FPGA. The stock firmware reads them there when the FPGA
   has none. On such a scope, the backup is their only copy: nothing
-  makes them again. With this firmware, such a scope has no serial
-  number in `*IDN?` and on USB (see [docs/scpi.md](docs/scpi.md)).
+  makes them again. This firmware copies them to its own pages at the
+  first start and uses the copy, as long as its image is small enough
+  not to cover them: `0x08059800` is 338 KB into the image area. A later
+  version that is larger cannot do this on a scope that did not run a
+  smaller one before. Then send them from the backup:
+  `tools/scpi.py --factory-load backup.bin` (`CAL:FACT` in
+  [docs/scpi.md](docs/scpi.md)). Without them, such a scope has no
+  serial number in `*IDN?` and on USB.
 
     hantek-flash flash HantekHTX2021090901.dfu
 

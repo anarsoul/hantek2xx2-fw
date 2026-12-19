@@ -59,6 +59,9 @@ Options:
   --battery           start on the battery, not on USB power. The zero of
                       the inputs moves a little on USB power, as on a
                       scope
+  --stock-flash       a scope calibrated by an older stock firmware: the
+                      factory calibration and the serial number are in
+                      the flash of the processor, not in the FPGA
   --flash FILE        keep the settings and the zero calibration in FILE,
                       and do not keep the signals.
                       Default: all of them are kept in a folder of the
@@ -80,6 +83,8 @@ pub struct Options {
     pub generator: bool,
     /// `--battery`: not on external power at start.
     pub battery: bool,
+    /// `--stock-flash`: `CaliParam` at `0x08059800`, not in the UFM.
+    pub stock_flash: bool,
     pub files: Files,
     /// The signals of `--ch1` and `--ch2`.
     signals: [Option<Signal>; 2],
@@ -161,6 +166,7 @@ fn parse(
         origins: Vec::new(),
         generator: true,
         battery: false,
+        stock_flash: false,
         files: Files::default(),
         signals: [None; 2],
         headless: !cfg!(feature = "window"),
@@ -180,6 +186,7 @@ fn parse(
             "--ch2" => options.signals[1] = Some(value()?.parse().map_err(Err)?),
             "--no-generator" => options.generator = false,
             "--battery" => options.battery = true,
+            "--stock-flash" => options.stock_flash = true,
             "--flash" => options.files.flash = Some(value()?.into()),
             "--no-flash" => keep = false,
             "--headless" => options.headless = true,

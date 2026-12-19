@@ -62,7 +62,10 @@ Oscilloscope:
   0 V level is corrected for USB power and for the time bases of 5 us/div
   and faster, which move it a little. Of
   the factory calibration only the gains are used; it is read and never
-  written.
+  written. A scope whose factory calibration is where an older stock
+  firmware kept it, in the flash of the processor, has it copied at the
+  first start; `CAL:FACT` saves such a copy over the remote control,
+  also one with factors of your own.
 
 Multimeter: DC and AC voltage, DC and AC current, resistance, continuity,
 the diode test and capacitance, with hold, the relative mode, and the
@@ -172,13 +175,15 @@ To go back to the stock firmware, write the backup back in DFU mode:
 The scope accepts SCPI commands on its USB serial port. See
 [docs/scpi.md](docs/scpi.md) for the commands. `tools/scpi.py` (needs
 pyserial) sends them from the command line, saves a capture as CSV,
-saves the screen as a PNG file, and saves a copy of the calibration record
-that is kept in the FPGA:
+saves the screen as a PNG file, saves a copy of the calibration record
+that is kept in the FPGA, and sends the factory calibration of a backup
+of the flash for the scope to keep:
 
     tools/scpi.py '*IDN?'
     tools/scpi.py SING '*OPC?' --csv capture.csv
     tools/scpi.py --screen screen.png
     tools/scpi.py --ufm ufm.bin
+    tools/scpi.py --factory-load backup.bin
 
 While the battery charges, the scope can draw up to 1 A from the USB
 port, more than many ports give. Such a port can turn itself off, and

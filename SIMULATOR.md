@@ -79,6 +79,7 @@ Options follow the name of the program, or `--` after `cargo sim`:
 | `--ch1 SIGNAL`, `--ch2 SIGNAL` | Set the signal at an input. |
 | `--no-generator` | Simulate a 2C72, which has no signal generator. Without this option it is a 2D72. |
 | `--battery` | Start on the battery, not on USB power. |
+| `--stock-flash` | A scope calibrated by an older stock firmware: the factory calibration and the serial number are in the flash of the processor and not in the FPGA. The firmware copies them at the first start; the page `Info` then shows `Flash`. |
 | `--flash FILE` | Keep the settings and the zero calibration in this file and not in the usual folder. The signals at the inputs are not saved then. |
 | `--no-flash` | Start with the default settings and signals, and do not save them. |
 | `--headless` | Run without a window. Press Ctrl-C to end the program. Without `--flash`, the program starts with the default settings and saves nothing. With `--flash`, it reads the settings from the file, but saves only the zero calibration. |

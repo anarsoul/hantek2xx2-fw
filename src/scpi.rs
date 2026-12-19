@@ -19,6 +19,7 @@ use embassy_sync::mutex::{Mutex as AsyncMutex, MutexGuard};
 use embassy_time::Duration;
 
 use crate::awg::{Parameter, Wave};
+use crate::calibration::Factory;
 use crate::dmm::{self, Function};
 use crate::fpga::{self, Coupling, GeneratorSet, RateLimit, Refused, Remote, Slope, State, Sweep};
 use crate::record::RATES;
@@ -186,6 +187,11 @@ enum Cmd {
     /// The screen stands still for `WAV:FRAM?`.
     RemoteMode,
     Zero,
+    /// The copy of the calibration of the factory in the flash.
+    Factory,
+    FactoryClear,
+    /// What an older stock firmware left of it in the flash.
+    FactoryStock,
     ZeroClear,
     ZeroInterleave,
     ZeroOffset,
@@ -250,7 +256,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 137] = [
+const COMMANDS: [(&str, Cmd); 140] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -339,6 +345,9 @@ const COMMANDS: [(&str, Cmd); 137] = [
     ("SYSTem:STORage", Cmd::Storage),
     ("SYSTem:STACk", Cmd::Stack),
     ("DIAGnostic:UFM", Cmd::Ufm),
+    ("CALibrate:FACTory", Cmd::Factory),
+    ("CALibrate:FACTory:CLEar", Cmd::FactoryClear),
+    ("CALibrate:FACTory:STOCk", Cmd::FactoryStock),
     ("CALibrate:ZERO:CLEar", Cmd::ZeroClear),
     ("CALibrate:ZERO:INTerleave", Cmd::ZeroInterleave),
     ("CALibrate:ZERO:OFFSet", Cmd::ZeroOffset),
@@ -967,6 +976,7 @@ async fn send(samples: &[u8], points: &Reduction) {
 /// `Scpi::frame`.
 static FIRST: AsyncMutex<CriticalSectionRawMutex, [u8; fpga::DEPTH]> =
     AsyncMutex::new([0; fpga::DEPTH]);
+const _: () = assert!(fpga::DEPTH >= Factory::SIZE);
 
 /// All channels of one capture, read and not sent yet.
 struct Frame {
@@ -1025,7 +1035,7 @@ struct Scpi {
     snapped: Option<u32>,
     /// How the block of the line that is executed went, if it has one:
     /// it is read before the line is, see `task`.
-    block: Option<Result<usize, arbitrary::Refused>>,
+    block: Option<(Kind, Result<usize, arbitrary::Refused>)>,
 }
 
 impl Scpi {
@@ -1371,6 +1381,13 @@ impl Scpi {
                 return;
             }
         }
+    }
+
+    /// A copy of the calibration of the factory as a block.
+    async fn send_factory(&mut self, bytes: &[u8; Factory::SIZE]) {
+        let _ = write!(self.answer(), "#3{}", bytes.len());
+        self.out.flush().await;
+        port::reply_block(bytes).await;
     }
 
     /// The table of the arbitrary wave as a block of codes of 16 bits,
@@ -2358,6 +2375,29 @@ impl Scpi {
             (Cmd::Stack, true) => {
                 let _ = write!(self.answer(), "{}", crate::stack::unused());
             }
+            // The copy came before the line, see `task`. It is used from
+            // the next start.
+            (Cmd::Factory, false) => {
+                let (_, block) = self
+                    .block
+                    .take_if(|(kind, _)| *kind == Kind::Factory)
+                    .ok_or(DATA_TYPE)?;
+                block.map_err(|_| INVALID_BLOCK)?;
+                let first = FIRST.try_lock().map_err(|_| OUT_OF_RANGE)?;
+                let factory = Factory::of(&first[..Factory::SIZE]).ok_or(OUT_OF_RANGE)?;
+                crate::storage::save_factory(&factory).map_err(|_| MASS_STORAGE)?;
+            }
+            (Cmd::Factory, true) => {
+                let factory = crate::storage::factory().ok_or(NO_DATA)?;
+                self.send_factory(factory.bytes()).await;
+            }
+            (Cmd::FactoryStock, true) => {
+                let bytes = crate::storage::stock_factory().ok_or(NO_DATA)?;
+                self.send_factory(&bytes).await;
+            }
+            (Cmd::FactoryClear, false) => {
+                crate::storage::clear_factory().map_err(|_| MASS_STORAGE)?;
+            }
             // The copy in RAM: nothing goes to the UFM again.
             (Cmd::Ufm, true) => {
                 let record = fpga::CALIBRATION.try_get().ok_or(NO_DATA)?.bytes();
@@ -2522,7 +2562,10 @@ impl Scpi {
             }
             // The table came before the line, see `task`.
             (Cmd::ArbData, false) => {
-                let block = self.block.take().ok_or(DATA_TYPE)?;
+                let (_, block) = self
+                    .block
+                    .take_if(|(kind, _)| *kind == Kind::Table)
+                    .ok_or(DATA_TYPE)?;
                 // A model without a generator keeps no table.
                 remote(Remote::Generator(GeneratorSet::Table(Wave::Arbitrary)))
                     .await
@@ -2786,6 +2829,74 @@ impl Scpi {
 /// lines after it taken for the table.
 const BLOCK_PATIENCE: Duration = Duration::from_secs(2);
 
+/// What a block is: the table of `SOUR:ARB:DATA`, the copy of the
+/// calibration of the factory of `CAL:FACT`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Table,
+    Factory,
+}
+
+/// Where the bytes of a block go.
+enum Loader {
+    Table(arbitrary::Loader),
+    /// Into the start of `FIRST`, which nothing else needs between the
+    /// lines: the bytes of the block and those that came. A query of a
+    /// frame in the same line, before `CAL:FACT`, writes over them, and
+    /// what is there then is no calibration: `Factory::of` refuses it.
+    Factory {
+        bytes: usize,
+        received: usize,
+    },
+}
+
+impl Loader {
+    fn new(kind: Kind, bytes: usize) -> Self {
+        match kind {
+            Kind::Table => Loader::Table(arbitrary::Loader::new(bytes)),
+            Kind::Factory => Loader::Factory { bytes, received: 0 },
+        }
+    }
+
+    fn complete(&self) -> bool {
+        match self {
+            Loader::Table(loader) => loader.complete(),
+            Loader::Factory { bytes, received } => received == bytes,
+        }
+    }
+
+    fn push(&mut self, byte: u8) {
+        match self {
+            Loader::Table(loader) => loader.push(byte),
+            Loader::Factory { received, .. } => {
+                if *received < Factory::SIZE
+                    && let Ok(mut first) = FIRST.try_lock()
+                {
+                    first[*received] = byte;
+                }
+                *received += 1;
+            }
+        }
+    }
+
+    /// How the block went, for `Scpi::block`.
+    fn finish(self) -> (Kind, Result<usize, arbitrary::Refused>) {
+        match self {
+            Loader::Table(loader) => (Kind::Table, loader.finish()),
+            Loader::Factory { bytes, received } => (
+                Kind::Factory,
+                if received != bytes {
+                    Err(arbitrary::Refused::Short)
+                } else if bytes != Factory::SIZE {
+                    Err(arbitrary::Refused::Length)
+                } else {
+                    Ok(bytes)
+                },
+            ),
+        }
+    }
+}
+
 /// Where the reader of the lines is in a definite-length block of IEEE
 /// 488.2, `#<digits><length><bytes>`, as `SOUR:ARB:DATA` takes it. Its
 /// bytes do not go into the line, which is executed when its LF comes
@@ -2799,8 +2910,8 @@ enum Input {
         left: u32,
         bytes: usize,
     },
-    /// The bytes, into the table.
-    Data(arbitrary::Loader),
+    /// The bytes, into the table or the copy of the calibration.
+    Data(Loader),
 }
 
 /// Empties the table of a block that is refused where no command of the
@@ -2859,18 +2970,21 @@ impl Header {
         }
     }
 
-    /// Whether a `#` now begins a block: the unit is the header of
-    /// `SOUR:ARB:DATA` and the spaces after it. SCPI has a space between
-    /// a header and its value, so `SOUR:ARB:DATA#` takes no block.
-    fn takes_block(&self) -> bool {
+    /// Whether a `#` now begins a block, and of which kind: the unit is
+    /// the header of `SOUR:ARB:DATA` or of `CAL:FACT` and the spaces
+    /// after it. SCPI has a space between a header and its value, so
+    /// `SOUR:ARB:DATA#` takes no block.
+    fn takes_block(&self) -> Option<Kind> {
         if !self.ended || self.more {
-            return false;
+            return None;
         }
-        let Ok(word) = core::str::from_utf8(&self.word[..self.len]) else {
-            return false;
-        };
+        let word = core::str::from_utf8(&self.word[..self.len]).ok()?;
         let header = word.strip_prefix(':').unwrap_or(word);
-        matches!(find(header), Some((Cmd::ArbData, _)))
+        match find(header) {
+            Some((Cmd::ArbData, _)) => Some(Kind::Table),
+            Some((Cmd::Factory, _)) => Some(Kind::Factory),
+            _ => None,
+        }
     }
 }
 
@@ -2885,6 +2999,11 @@ pub async fn task() {
     // The blocks begun in the line; more than one refuses it, and so
     // does one whose length cannot be read: `u8::MAX` then.
     let mut blocks = 0u8;
+    // The kind of the block begun last, and whether one of them was a
+    // table: only then has the table of the generator to be emptied
+    // when the line is not executed.
+    let mut kind = Kind::Table;
+    let mut table = false;
     let mut header = Header::NEW;
     // The queries of the line so far, answered with `NAN` if it is not
     // executed.
@@ -2902,7 +3021,10 @@ pub async fn task() {
                     if let Input::Data(loader) = core::mem::replace(&mut input, Input::Text) {
                         let _ = loader.finish();
                     }
-                    refuse_table().await;
+                    if table {
+                        refuse_table().await;
+                    }
+                    table = false;
                     scpi.error(INVALID_BLOCK);
                     // The queries before the block; what the line has
                     // after it never came.
@@ -2928,9 +3050,10 @@ pub async fn task() {
             if let Input::Data(loader) = core::mem::replace(&mut input, Input::Text) {
                 let _ = loader.finish();
             }
-            if blocks > 0 {
+            if blocks > 0 && table {
                 refuse_table().await;
             }
+            table = false;
             scpi.block = None;
             blocks = 0;
             header = Header::NEW;
@@ -2966,8 +3089,10 @@ pub async fn task() {
                         // taken for a command. The table is emptied as
                         // by any refused block.
                         _ => {
-                            arbitrary::clear();
-                            scpi.block = Some(Err(arbitrary::Refused::Short));
+                            if table {
+                                arbitrary::clear();
+                            }
+                            scpi.block = Some((kind, Err(arbitrary::Refused::Short)));
                             blocks = u8::MAX;
                             Input::Text
                         }
@@ -2979,7 +3104,7 @@ pub async fn task() {
                         .saturating_add(usize::from(b - b'0'));
                     *left -= 1;
                     if *left == 0 {
-                        let loader = arbitrary::Loader::new(*bytes);
+                        let loader = Loader::new(kind, *bytes);
                         input = if loader.complete() {
                             scpi.block = Some(loader.finish());
                             Input::Text
@@ -2989,14 +3114,20 @@ pub async fn task() {
                     }
                 }
                 Input::Length { .. } => {
-                    arbitrary::clear();
-                    scpi.block = Some(Err(arbitrary::Refused::Short));
+                    if table {
+                        arbitrary::clear();
+                    }
+                    scpi.block = Some((kind, Err(arbitrary::Refused::Short)));
                     blocks = u8::MAX;
                     input = Input::Text;
                 }
-                Input::Text if b == b'#' && header.takes_block() => {
-                    blocks = blocks.saturating_add(1);
-                    input = Input::Digits;
+                Input::Text if b == b'#' => {
+                    if let Some(taken) = header.takes_block() {
+                        kind = taken;
+                        table |= taken == Kind::Table;
+                        blocks = blocks.saturating_add(1);
+                        input = Input::Digits;
+                    }
                 }
                 Input::Text => {}
             }
@@ -3037,9 +3168,10 @@ pub async fn task() {
             // A block that no command took, as the line was not executed:
             // its table, loaded or refused, is not what the generator
             // plays, so none is.
-            if scpi.block.take().is_some() {
+            if scpi.block.take().is_some() && table {
                 refuse_table().await;
             }
+            table = false;
             blocks = 0;
             len = 0;
             too_long = false;
@@ -3153,7 +3285,26 @@ mod tests {
         for &b in before {
             header.push(b);
         }
-        header.takes_block()
+        header.takes_block() == Some(super::Kind::Table)
+    }
+
+    /// `CAL:FACT` takes a block of its own kind, its query and the
+    /// commands under it none.
+    #[test]
+    fn header_of_the_factory_copy() {
+        let kind = |before: &[u8]| {
+            let mut header = Header::NEW;
+            for &b in before {
+                header.push(b);
+            }
+            header.takes_block()
+        };
+        assert_eq!(kind(b"CAL:FACT "), Some(super::Kind::Factory));
+        assert_eq!(kind(b":CALibrate:FACTory  "), Some(super::Kind::Factory));
+        assert_eq!(kind(b"CAL:FACT? "), None);
+        assert_eq!(kind(b"CAL:FACT:CLE "), None);
+        assert_eq!(kind(b"CAL:FACT:STOC "), None);
+        assert_eq!(kind(b"CAL:FACT"), None);
     }
 
     #[test]

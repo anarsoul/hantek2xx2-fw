@@ -16,7 +16,7 @@ pub const CHUNKS: usize = 2175usize.div_ceil(CHUNK / 16);
 pub enum Error {}
 
 const RESULT: usize = 0;
-const PARAM: usize = 504;
+pub const PARAM: usize = 504;
 
 /// How the inputs of the virtual device are, which `signal.rs` models:
 /// those of the 2C72 whose self-calibration was read, see
@@ -120,7 +120,21 @@ pub fn offset(mode: usize, ch: usize, scale: usize) -> (i32, i32) {
     (middle, BIAS_UP[mode][ch][scale] - middle)
 }
 
+/// The record as the UFM gives it: with `--stock-flash` without the
+/// flag of `CaliParam`, as on a device calibrated by an older stock
+/// firmware, which has it in the flash of the processor
+/// (`sim/flash.rs`).
 pub fn record() -> [u8; SIZE] {
+    let mut record = whole();
+    if crate::sim::options().stock_flash {
+        record[756] = 0;
+    }
+    record
+}
+
+/// The record with all that the factory wrote, which is how the inputs
+/// of the virtual device are.
+pub fn whole() -> [u8; SIZE] {
     let mut record = [0; SIZE];
     let mut put = |at: usize, bytes: &[u8]| record[at..at + bytes.len()].copy_from_slice(bytes);
     for n in 0..40 {

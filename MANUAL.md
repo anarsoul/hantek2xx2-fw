@@ -302,7 +302,7 @@ is connected, `charging` while it charges), and two lines about the link
 to the FPGA.
 
 The factory keeps the calibration factors in the flash of the FPGA, the
-UFM. Three rows show which of them the scope found there:
+UFM. Three rows show which of them the scope found:
 
 - `Gain factors`: the gains of the channels, 40 factors, one for each
   V/div, channel and number of channels on.
@@ -315,6 +315,13 @@ UFM. Three rows show which of them the scope found there:
 such as `UFM, 2 of 3` means that some were missing. Where a factor is
 missing, the scope makes no correction with it. `Not read` means that
 the scope could not read the UFM.
+
+`Flash` in place of `UFM` means that the factors come from a copy in the
+flash of the processor. The scope makes this copy by itself when the
+factory calibration is not in the UFM but where an older stock firmware
+kept it. The command `CAL:FACT` of the remote control also saves one
+([docs/scpi.md](docs/scpi.md)). A copy is used in place of the factors
+in the UFM.
 
 The two lines about the link to the FPGA:
 

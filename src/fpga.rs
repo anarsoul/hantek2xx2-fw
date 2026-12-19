@@ -1757,6 +1757,20 @@ impl Waveform {
 /// sends these bytes.
 pub static CALIBRATION: OnceLock<Calibration> = OnceLock::new();
 
+/// Makes `CALIBRATION` of the record of the UFM and of the copy in the
+/// flash; for a device that has no copy and whose UFM has not all of
+/// what the factory wrote, of what an older stock firmware left in the
+/// flash, which is made the copy. Not inlined: the 1 KB of it and what
+/// the reads of the flash need are on the stack only for as long as it
+/// runs, not in the frame of the task.
+#[inline(never)]
+fn keep_calibration(record: &[u8; ufm::SIZE]) -> &'static Calibration {
+    let (param, current) = Calibration::parts(record);
+    let factory =
+        crate::storage::factory().or_else(|| crate::storage::import_factory(!param, !current));
+    CALIBRATION.get_or_init(|| Calibration::new(*record, factory))
+}
+
 /// Filled by `Remote::Waveform`, which is refused while it is locked.
 pub static WAVEFORM: AsyncMutex<CriticalSectionRawMutex, Waveform> = AsyncMutex::new(Waveform {
     samples: [0; DEPTH],
@@ -1959,7 +1973,7 @@ impl Fpga {
     async fn read_calibration(
         &mut self,
         record: &mut [u8; ufm::SIZE],
-    ) -> Result<Calibration, ufm::Error> {
+    ) -> Result<&'static Calibration, ufm::Error> {
         let mut result = Ok(());
         for _ in 0..ATTEMPTS {
             result = self.link.read_ufm(record).await;
@@ -1967,7 +1981,7 @@ impl Fpga {
                 break;
             }
         }
-        result.map(|()| Calibration::new(*record))
+        result.map(|()| keep_calibration(record))
     }
 
     /// `Remote::ConfigIds`.
@@ -4626,16 +4640,18 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
             crate::dmm::set_factors(factors);
             let serial = calibration.serial();
             let found = calibration.found();
+            let (param, current) = calibration.flash_parts();
             println!(
-                "calibration: factors in the UFM: gain {}/{}, generator {}/{}, multimeter {}/{}",
+                "calibration: factors found: gain {}/{}, generator {}/{}, multimeter {}/{}; from the copy in the flash: CaliParam {}, current ranges {}",
                 found.gain.found,
                 found.gain.of,
                 found.generator.found,
                 found.generator.of,
                 found.multimeter.found,
-                found.multimeter.of
+                found.multimeter.of,
+                param,
+                current
             );
-            let _ = CALIBRATION.init(calibration);
             (serial, Some(found))
         }
         Err(e) => {

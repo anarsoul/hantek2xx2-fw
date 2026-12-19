@@ -1,15 +1,18 @@
 //! What is kept in the processor's flash while the device is off: the
 //! settings, written when the device is turned off, what the zero
-//! calibration found, written after it, and the tables of the arbitrary
-//! waves saved over the remote control. See `docs/storage.md`.
+//! calibration found, written after it, the tables of the arbitrary
+//! waves saved over the remote control, and a copy of the calibration
+//! of the factory for a device that has none in the UFM. See
+//! `docs/storage.md`.
 //!
-//! It is in the last twelve pages of the flash: one for each of the four
-//! tables, then four for the settings and four for the zero calibration,
-//! of which the first two of each are used and the others kept for
-//! later. The bootloader is in the same flash and is not write-protected:
-//! a write to a wrong address can brick the device. So nothing here
-//! takes an address: a page is a number, 0 to 11, and `flash.rs` alone
-//! writes, to those twelve.
+//! It is in the last fourteen pages of the flash: two for the copy of
+//! the calibration of the factory, one for each of the four tables,
+//! then four for the settings and four for the zero calibration, of
+//! which the first two of each are used and the others kept for later.
+//! The bootloader is in the same flash and is not write-protected: a
+//! write to a wrong address can brick the device. So nothing here takes
+//! an address: a page is a number, 0 to 13, and `flash.rs` alone writes,
+//! to those fourteen.
 //!
 //! Which bytes are what is in `record.rs`, with the rules for adding a
 //! setting.
@@ -21,8 +24,9 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
 use crate::awg::{Generator, Wave};
+use crate::calibration::{Factory, PARAM_SIZE};
 use crate::cursors::{self, Cursors};
-use crate::flash::{self, PAGES};
+use crate::flash::{self, PAGES, Stock};
 use crate::fpga::{self, Coupling, Input, RateLimit, Settings, Slope, Sweep, Trigger, View};
 use crate::println;
 use crate::record::{
@@ -38,9 +42,19 @@ use crate::{buzzer, dmm, ui};
 const SETTINGS: usize = 0;
 const ZERO: usize = 1;
 const EACH: usize = 4;
-/// The tables of the arbitrary waves, a page each, pages 0 to 3.
+/// The pair of the copy of the calibration of the factory, which is
+/// not one of those of four: pages 0 and 1.
+const FACTORY: usize = 2;
+const COPY: usize = 2;
+/// The tables of the arbitrary waves, a page each, pages 2 to 5.
 pub const TABLES: usize = 4;
-const _: () = assert!(PAGES == TABLES + 2 * EACH);
+const _: () = assert!(PAGES == COPY + TABLES + 2 * EACH);
+
+/// The page of the table of `slot`, 0 to 3.
+fn table(slot: usize) -> usize {
+    assert!(slot < TABLES);
+    COPY + slot
+}
 /// The pages in use, as `SYST:STOR?` lists them.
 const USED: usize = 4;
 
@@ -75,13 +89,18 @@ impl Record {
     }
 }
 
-/// The pair of pages of the settings or of the zero calibration, as
-/// `record` has it: pages 0 and 1 of the pair, the first two of the four.
+/// The pair of pages of the settings, of the zero calibration or of the
+/// copy of the calibration of the factory, as `record` has it: pages 0
+/// and 1 of the pair, the first two of the four.
 struct Pages(usize);
 
 impl Pages {
     fn page(&self, page: usize) -> usize {
-        TABLES + EACH * self.0 + page
+        assert!(page < 2);
+        match self.0 {
+            FACTORY => page,
+            which => COPY + TABLES + EACH * which + page,
+        }
     }
 }
 
@@ -91,6 +110,9 @@ impl record::Pair for Pages {
     }
 
     fn erase(&mut self, page: usize) -> bool {
+        if self.0 == FACTORY {
+            retire_factory();
+        }
         flash::erase(self.page(page))
     }
 
@@ -127,6 +149,17 @@ fn newest(which: usize) -> Option<Record> {
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 
+/// Before a page of the copy of the calibration of the factory is
+/// erased: the copy in use, which is read where it is in the flash, may
+/// be in it, and a later one may be written to its place. Whichever of
+/// the two pages it is: a copy saved or erased is for the next start in
+/// any case.
+fn retire_factory() {
+    if let Some(calibration) = fpga::CALIBRATION.try_get() {
+        calibration.retire();
+    }
+}
+
 /// Adds a record to a pair of pages, unless the last one is the same, or
 /// the same with more after it: a later build wrote that, and what it
 /// has there stays for it as long as nothing else changes. Which page
@@ -152,13 +185,13 @@ pub fn table_points(slot: usize) -> usize {
     if !flash::present() {
         return 0;
     }
-    record::table_points(|offset| flash::read(slot, offset)).unwrap_or(0)
+    record::table_points(|offset| flash::read(table(slot), offset)).unwrap_or(0)
 }
 
 /// The code `n` of the table saved in `slot`, which `table_points` found.
 pub fn table_code(slot: usize, n: usize) -> u16 {
     assert!(slot < TABLES);
-    record::table_code(|offset| flash::read(slot, offset), n)
+    record::table_code(|offset| flash::read(table(slot), offset), n)
 }
 
 /// Saves a table of `points` codes, which `code` gives, in `slot`, 0 to
@@ -174,10 +207,10 @@ pub fn save_table(
             return Err(Error::Small);
         }
         flash::unlock();
-        let done = flash::erase(slot)
+        let done = flash::erase(table(slot))
             && record::table_words(code, points)
                 .enumerate()
-                .all(|(w, word)| flash::program(slot, 2 * w, word));
+                .all(|(w, word)| flash::program(table(slot), 2 * w, word));
         flash::lock();
         if done && table_points(slot) == points {
             Ok(())
@@ -196,11 +229,14 @@ pub fn clear_table(slot: usize) -> Result<(), Error> {
         if !flash::present() {
             return Err(Error::Small);
         }
-        if (0..PAGE).step_by(2).all(|o| flash::read(slot, o) == 0xffff) {
+        if (0..PAGE)
+            .step_by(2)
+            .all(|o| flash::read(table(slot), o) == 0xffff)
+        {
             return Ok(());
         }
         flash::unlock();
-        let done = flash::erase(slot);
+        let done = flash::erase(table(slot));
         flash::lock();
         if done { Ok(()) } else { Err(Error::Flash) }
     });
@@ -230,6 +266,114 @@ fn save_locked(which: usize, version: u8, bytes: &[u8]) -> Result<bool, Error> {
     let done = record::add(&mut pages, version, bytes);
     flash::lock();
     if done { Ok(true) } else { Err(Error::Flash) }
+}
+
+const FACTORY_VERSION: u8 = 1;
+const _: () = assert!(Factory::SIZE <= LONGEST);
+
+/// The copy of the calibration of the factory that is saved, if it is
+/// one that is good, with its bytes where they are in the flash.
+pub fn factory() -> Option<Factory<'static>> {
+    newest(FACTORY)
+        .filter(|record| record.found.version == FACTORY_VERSION)
+        .and_then(|record| {
+            Factory::of(flash::bytes(
+                record.page,
+                record.found.offset,
+                record.found.len,
+            ))
+        })
+}
+
+/// Saves a copy of the calibration of the factory. It is used from the
+/// next start.
+pub fn save_factory(factory: &Factory) -> Result<bool, Error> {
+    // The record is read where it is in the flash, byte by byte.
+    const _: () = assert!(record::HEADER.is_multiple_of(2));
+    let result = save(FACTORY, FACTORY_VERSION, factory.bytes());
+    report("factory calibration", result);
+    result
+}
+
+/// Erases the two pages of the copy, whatever they hold, unless they
+/// are blank.
+pub fn clear_factory() -> Result<(), Error> {
+    let result = alone(|| {
+        if !flash::present() {
+            return Err(Error::Small);
+        }
+        let pages = Pages(FACTORY);
+        let used = |page: usize| {
+            (0..PAGE)
+                .step_by(2)
+                .any(|o| flash::read(pages.page(page), o) != 0xffff)
+        };
+        retire_factory();
+        flash::unlock();
+        let done = (0..2).all(|page| !used(page) || flash::erase(pages.page(page)));
+        flash::lock();
+        if done { Ok(()) } else { Err(Error::Flash) }
+    });
+    println!("storage: factory calibration cleared, {:?}", result);
+    result
+}
+
+/// What an older stock firmware left of the calibration of the factory
+/// in the flash of the processor, as it is there and not checked:
+/// `CaliParam` and the part of the current ranges after it. A part that
+/// the image of this firmware has grown over is blank; `None` if both
+/// are. See `flash::stock`.
+pub fn stock_factory() -> Option<[u8; Factory::SIZE]> {
+    let mut bytes = [0xff; Factory::SIZE];
+    let (param, current) = bytes.split_at_mut(PARAM_SIZE);
+    let read = [
+        flash::stock(Stock::Param, param),
+        flash::stock(Stock::Current, current),
+    ];
+    read.contains(&true).then_some(bytes)
+}
+
+/// For a device that has no copy saved and whose UFM has not all of the
+/// calibration of the factory: takes the parts that it has not,
+/// `CaliParam` or the current ranges, of what an older stock firmware
+/// left in the flash of the processor, if they are there and good, and
+/// saves them as the copy. A part that the UFM has is left blank in it.
+/// What was saved is what is given: nothing if the flash did not take
+/// it.
+pub fn import_factory(param: bool, current: bool) -> Option<Factory<'static>> {
+    if !param && !current {
+        return None;
+    }
+    let wanted = [
+        (param, Stock::Param, "CaliParam"),
+        (current, Stock::Current, "the current ranges"),
+    ];
+    for (_, part, name) in wanted.into_iter().filter(|(wanted, ..)| *wanted) {
+        if flash::covered(part) {
+            println!(
+                "storage: the image ends at {:#010x}, over the place of {} of the stock firmware: not read",
+                flash::image_end(),
+                name
+            );
+        }
+    }
+    let mut bytes = stock_factory()?;
+    if !param {
+        bytes[..PARAM_SIZE].fill(0xff);
+    }
+    if !current {
+        bytes[PARAM_SIZE..].fill(0xff);
+    }
+    let Some(found) = Factory::of(&bytes) else {
+        println!("storage: no factory calibration of the stock firmware in the flash");
+        return None;
+    };
+    println!(
+        "storage: factory calibration of the stock firmware found in the flash: CaliParam {}, current ranges {}",
+        found.has_param(),
+        found.has_current()
+    );
+    save_factory(&found).ok().and_then(|_| factory())
 }
 
 /// The settings that are saved: those of the scope, and those of the

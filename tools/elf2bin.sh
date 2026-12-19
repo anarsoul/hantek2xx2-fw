@@ -7,7 +7,7 @@ set -eu
 elf=$1
 bin=$2
 base=$((0x08005000))
-limit=$((0x0807a000))
+limit=$((0x08079000))
 
 if command -v arm-none-eabi-objcopy >/dev/null; then
     objcopy=arm-none-eabi-objcopy

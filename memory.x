@@ -4,9 +4,11 @@
  * docs/bootloader.md.
  *
  *   0x08000000 .. 0x08005000  Hantek's DFU bootloader. Never touched.
- *   0x08005000 .. 0x0807a000  The application: this firmware. It covers
+ *   0x08005000 .. 0x08079000  The application: this firmware. It covers
  *                             what the stock application saves, which
  *                             is lost when this firmware is flashed.
+ *   0x08079000 .. 0x0807a000  The copy of the calibration of the factory
+ *                             (src/flash.rs).
  *   0x0807a000 .. 0x0807c000  The tables of the arbitrary waves
  *                             (src/flash.rs).
  *   0x0807c000 .. 0x0807e000  The settings (src/flash.rs).
@@ -18,7 +20,7 @@
  */
 MEMORY
 {
-    FLASH : ORIGIN = 0x08005000, LENGTH = 0x75000
+    FLASH : ORIGIN = 0x08005000, LENGTH = 0x74000
     RAM   : ORIGIN = 0x20000000, LENGTH = 64K
 }
 
@@ -30,5 +32,5 @@ ASSERT(((ORIGIN(RAM) + LENGTH(RAM)) & 0x2ffe0000) == 0x20000000,
 ASSERT((ORIGIN(FLASH) & 0x7ff) == 0, "FLASH does not start on a 2 KB page");
 
 /* The image must not reach the pages that this firmware saves to. */
-ASSERT(ORIGIN(FLASH) + LENGTH(FLASH) <= 0x0807a000,
+ASSERT(ORIGIN(FLASH) + LENGTH(FLASH) <= 0x08079000,
        "FLASH reaches into the pages that this firmware saves to");

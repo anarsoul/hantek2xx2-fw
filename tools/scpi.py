@@ -159,11 +159,45 @@ def write_screen(scope, path):
     print("%s: %d by %d" % (path, width, height))
 
 
-def write_ufm(scope, path):
-    """Saves the calibration record that the device read from the UFM
-    at start-up, 768 bytes; see docs/calibration.md."""
+# The copy of the factory calibration of CAL:FACT: `CaliParam` and the
+# factors of the current ranges after it. Where they are in the record
+# of the UFM, and in a backup of the whole flash, which starts at
+# 0x08000000; see docs/calibration.md.
+PARAM_SIZE, CURRENT_SIZE = 236, 16
+UFM_SIZE, UFM_PARAM, UFM_CURRENT = 768, 504, 740
+FLASH_SIZE, FLASH_PARAM, FLASH_CURRENT = 0x80000, 0x59800, 0x5c000
+
+
+def factory_copy(data):
+    """The 252 bytes for CAL:FACT of a file: such a copy, a record of
+    the UFM (--ufm) or a backup of the whole flash."""
+    places = {UFM_SIZE: (UFM_PARAM, UFM_CURRENT), FLASH_SIZE: (FLASH_PARAM, FLASH_CURRENT)}
+    if len(data) == PARAM_SIZE + CURRENT_SIZE:
+        return data
+    if len(data) not in places:
+        return None
+    param, current = places[len(data)]
+    return data[param:param + PARAM_SIZE] + data[current:current + CURRENT_SIZE]
+
+
+def load_factory(scope, path):
+    """Sends a copy of the factory calibration for the device to save;
+    it is used after the device is turned off and on."""
+    with open(path, "rb") as file:
+        copy = factory_copy(file.read())
+    if copy is None:
+        sys.exit("%s: not a copy of 252 bytes, a record of the UFM of 768 bytes "
+                 "or a backup of the flash of 524288 bytes" % path)
+    scope.port.write(b"CAL:FACT #3%d" % len(copy) + copy + b"\n")
+    print("%s: %d bytes sent" % (path, len(copy)))
+
+
+def write_block(scope, query, path):
+    """Saves the block that the device answers `query` with: DIAG:UFM?,
+    the calibration record read from the UFM at start-up, 768 bytes;
+    CAL:FACT? and CAL:FACT:STOC?, 252 bytes; see docs/calibration.md."""
     try:
-        record = scope.block("DIAG:UFM?")
+        record = scope.block(query)
     except ValueError:
         # The reason is in the error queue, printed at the end.
         print("%s: not saved" % path, file=sys.stderr)
@@ -187,7 +221,8 @@ def log(scope):
         scope.write("SYST:LOG OFF")
 
 
-USAGE = """usage: scpi.py [-p PORT] [-t SECONDS] [--log] [LINE | --csv FILE | --screen FILE | --ufm FILE]...
+USAGE = """usage: scpi.py [-p PORT] [-t SECONDS] [--log] [LINE | --csv FILE | --screen FILE | --ufm FILE
+                | --factory FILE | --factory-stock FILE | --factory-load FILE]...
 
   LINE          a line to send; its reply is printed if it has a query in it
   --csv FILE    save the capture of the channels that are on; - is the
@@ -196,12 +231,23 @@ USAGE = """usage: scpi.py [-p PORT] [-t SECONDS] [--log] [LINE | --csv FILE | --
                 ends in .bmp, a PNG otherwise
   --ufm FILE    save the calibration record that the device read from
                 the FPGA's UFM at start-up, 768 bytes
+  --factory FILE
+                save the copy of the factory calibration that the device
+                keeps in its flash, 252 bytes
+  --factory-stock FILE
+                save what an older stock firmware left of the factory
+                calibration in the flash, 252 bytes
+  --factory-load FILE
+                send a copy of the factory calibration for the device to
+                keep and use in place of that of the FPGA, after it is
+                turned off and on. FILE is such a copy, a record saved
+                with --ufm, or a backup of the whole flash
   -p PORT       the serial port; found by its USB IDs if not given.
                 socket://127.0.0.1:5025 is the virtual device (cargo sim)
   -t SECONDS    how long to wait for a reply (5)
   --log         after everything else, print the console output until Ctrl-C
 
-Lines, --csv, --screen and --ufm are done in the order given.
+Lines and the options with a FILE are done in the order given.
 """
 
 
@@ -212,13 +258,14 @@ def main():
         arg = args.pop(0)
         if arg in ("-h", "--help"):
             sys.exit(USAGE)
-        elif arg in ("-p", "--port", "-t", "--timeout", "--csv", "--screen", "--ufm"):
+        elif arg in ("-p", "--port", "-t", "--timeout", "--csv", "--screen", "--ufm",
+                     "--factory", "--factory-stock", "--factory-load"):
             if not args:
                 sys.exit("%s needs a value.\n\n%s" % (arg, USAGE))
             value = args.pop(0)
             if arg in ("-p", "--port"):
                 port = value
-            elif arg in ("--csv", "--screen", "--ufm"):
+            elif arg not in ("-t", "--timeout"):
                 steps.append((arg[2:], value))
             else:
                 timeout = float(value)
@@ -234,7 +281,13 @@ def main():
         elif kind == "screen":
             write_screen(scope, value)
         elif kind == "ufm":
-            write_ufm(scope, value)
+            write_block(scope, "DIAG:UFM?", value)
+        elif kind == "factory":
+            write_block(scope, "CAL:FACT?", value)
+        elif kind == "factory-stock":
+            write_block(scope, "CAL:FACT:STOC?", value)
+        elif kind == "factory-load":
+            load_factory(scope, value)
         elif "?" in value:
             print(scope.query(value))
         else:

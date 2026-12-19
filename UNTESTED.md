@@ -55,6 +55,19 @@ as `damaged`. Run on the computer only: the tests of `src/record.rs`
 every case, `damaged_or_foreign`, `first_signature_cut_short`) and the
 virtual device with such pages in the file of `--flash`.
 
+The copy of the calibration of the factory (2026-12-19): the read of
+`0x08059800` and `0x0805c000` at start on a device whose UFM has no
+`CaliParam`, and the copy that it makes of them. Seen on the computer
+only, with the tests of `src/calibration.rs` and `tools/test-sim.py`
+(`--stock-flash`): the 2C72 that the rest was run on has both parts in
+the UFM and nothing at the two places. Not on a scope either: a
+`CaliParam` as an older stock firmware wrote it, of which only the one
+of the 2D72 of `docs/calibration.md` was looked at, a copy with other
+factors than those of the UFM, the place of a part covered by the image
+(`storage:` on the console says it), and a reading taken after
+`CAL:FACT:CLE` and before the next start, when no factor is used, also
+with a copy saved after it (`Calibration::retire`).
+
 ## The screen and the keys
 
 The rows `Gain factors`, `Generator factors` and `Multimeter factors`

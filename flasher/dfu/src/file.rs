@@ -145,7 +145,7 @@ impl Image {
     }
 
     /// The rules of `tools/mkdfu.py` and more: each element between
-    /// `0x08005000` and `0x0807a000`, starting on a page, no two of them
+    /// `0x08005000` and `0x08079000`, starting on a page, no two of them
     /// on one page (the erase of the second would take the first), and
     /// one at `0x08005000` with a first word the bootloader starts.
     pub fn check(&self) -> Result<(), Error> {

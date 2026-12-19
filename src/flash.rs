@@ -3,9 +3,13 @@
 //!
 //! The bootloader is in the same flash and is not write-protected: a
 //! write to a wrong address can brick the device. So nothing here takes
-//! an address. A page is a number, 0 to 11, `address` makes the address of
-//! it and refuses any that is not in the twelve pages, and nothing but
+//! an address. A page is a number, 0 to 13, `address` makes the address of
+//! it and refuses any that is not in the fourteen pages, and nothing but
 //! `erase` and `program` writes, both by way of `address`. Keep it so.
+//!
+//! `stock` reads, and only reads, the two places where an older stock
+//! firmware kept the calibration of the factory, as long as the image of
+//! this firmware does not reach them.
 //!
 //! On the computer `src/sim/flash.rs` takes the place of this file, with
 //! the pages in a file.
@@ -14,16 +18,16 @@ use embassy_stm32::pac;
 
 use crate::record::PAGE;
 
-/// The first of the pages: four for the tables of the arbitrary waves,
-/// four for the settings and four for the zero calibration, to the end
-/// of the flash.
-const BASE: u32 = 0x0807_a000;
-pub const PAGES: usize = 12;
+/// The first of the pages: two for the copy of the calibration of the
+/// factory, four for the tables of the arbitrary waves, four for the
+/// settings and four for the zero calibration, to the end of the flash.
+const BASE: u32 = 0x0807_9000;
+pub const PAGES: usize = 14;
 const END: u32 = BASE + (PAGE * PAGES) as u32;
 
-// The last twelve pages of the 512 KB of "Flash layout" in `AGENTS.md`,
-// after the image, on whole pages.
-const _: () = assert!(BASE >= 0x0807_a000 && END == 0x0808_0000);
+// The last fourteen pages of the 512 KB of "Flash layout" in
+// `AGENTS.md`, after the image, on whole pages.
+const _: () = assert!(BASE >= 0x0807_9000 && END == 0x0808_0000);
 const _: () = assert!(BASE.is_multiple_of(PAGE as u32));
 
 /// The size of the flash in KB, as the processor has it at
@@ -45,6 +49,63 @@ pub fn present() -> bool {
     size_kb() >= LEAST_KB
 }
 
+/// What an older stock firmware kept in the flash of the processor and
+/// the stock firmware still reads there if the UFM has none: see "The
+/// copies in the flash of the MCU" in `docs/calibration.md`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stock {
+    /// `CaliParam`, at `0x08059800`.
+    Param,
+    /// The factors of the current ranges, at `0x0805c000`.
+    Current,
+}
+
+impl Stock {
+    const fn at(self) -> u32 {
+        match self {
+            Stock::Param => 0x0805_9800,
+            Stock::Current => 0x0805_c000,
+        }
+    }
+}
+
+/// The address after the last byte of the image of this firmware: the
+/// end of the initial values of `.data`, which are the last of it
+/// (`link.x` of cortex-m-rt).
+pub fn image_end() -> u32 {
+    unsafe extern "C" {
+        static __sidata: u8;
+        static __sdata: u8;
+        static __edata: u8;
+    }
+    // Symbols of the linker script, of which only the addresses are
+    // taken.
+    (&raw const __sidata) as u32 + ((&raw const __edata) as u32 - (&raw const __sdata) as u32)
+}
+
+/// Whether the image of this firmware has grown over a place of the
+/// stock firmware, which then holds a part of this program.
+pub fn covered(part: Stock) -> bool {
+    image_end() > part.at()
+}
+
+/// Reads what the stock firmware kept at `part` into `to`, which is no
+/// longer than what is left of its page. `false`, with nothing read, if
+/// the image of this firmware reaches that place or the flash is too
+/// small. Only a read, of the two addresses of `Stock`.
+pub fn stock(part: Stock, to: &mut [u8]) -> bool {
+    assert!(to.len() <= PAGE - part.at() as usize % PAGE);
+    if covered(part) || !present() {
+        return false;
+    }
+    for (n, byte) in to.iter_mut().enumerate() {
+        // SAFETY: a byte of the flash, which is always readable, and
+        // within the flash, as `present` told.
+        *byte = unsafe { core::ptr::read_volatile((part.at() + n as u32) as *const u8) };
+    }
+    true
+}
+
 /// After each word, with interrupts off. The stock firmware waits 1 ms,
 /// for no reason that is known ("Flash" in `docs/clones.md`); the word
 /// is read back here, which tells more.
@@ -64,6 +125,14 @@ pub fn address(page: usize, offset: usize) -> u32 {
 pub fn read(page: usize, offset: usize) -> u16 {
     // SAFETY: an aligned word of the flash, which is always readable.
     unsafe { core::ptr::read_volatile(address(page, offset) as *const u16) }
+}
+
+/// `len` bytes of a page from `offset` on, where they are. What is read
+/// there changes when the page is written or erased.
+pub fn bytes(page: usize, offset: usize, len: usize) -> &'static [u8] {
+    assert!(offset + len <= PAGE);
+    // SAFETY: within a page of the flash, which is always readable.
+    unsafe { core::slice::from_raw_parts(address(page, offset) as *const u8, len) }
 }
 
 /// Waits for the flash to be done and tells whether it went well.
@@ -118,7 +187,7 @@ pub fn program(page: usize, offset: usize, word: u16) -> bool {
     let flash = pac::FLASH;
     let ok = cortex_m::interrupt::free(|_| {
         flash.cr().modify(|w| w.set_pg(true));
-        // SAFETY: `address` gave it, so it is in the twelve pages.
+        // SAFETY: `address` gave it, so it is in the fourteen pages.
         unsafe { core::ptr::write_volatile(at as *mut u16, word) };
         let ok = done();
         flash.cr().modify(|w| w.set_pg(false));
