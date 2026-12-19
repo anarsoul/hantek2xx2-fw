@@ -4,6 +4,16 @@ How to write this firmware to a Hantek 2C42, 2C72, 2D42 or 2D72, and
 how to go back to the stock firmware. Read the disclaimer in
 [README.md](README.md) first.
 
+> [!CAUTION]
+> **Back up the whole flash before you write this firmware for the first
+> time, and keep the file in a safe place.** This firmware overwrites the
+> pages where the stock firmware keeps its settings and its copy of a
+> part of the calibration (`0x0804b000..0x0805e000`, `0x0806f000`). The
+> backup is the only way to put them back: Hantek's `.dfu` update file
+> restores the stock application only. A backup fits only the scope it
+> was made on. How to make it: [with the flasher](#with-the-flasher) or
+> [with dfu-util](#with-dfu-util).
+
 The firmware is written through Hantek's bootloader, which stays on the
 device. Put the device in DFU mode first: hold `F1` while turning it on.
 It then shows up on USB as `0483:df11`, and the screen stays dark.
