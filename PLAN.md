@@ -1384,3 +1384,47 @@ parallel:
   others'.
 - CI (`.github/workflows/build.yml`) keeps calling it the same way; the
   time it takes there is what to compare.
+
+### No keys while the zero calibration runs
+
+Planned on 2026-12-19, not started. The task of `fpga` does not read
+its commands while the zero calibration runs, about 67 s, and the
+screen goes on taking the keys. `DMM` puts the multimeter on the screen
+at once, and it measures next to the calibration: whether that disturbs
+the means is not known. `AWG` does nothing until the calibration is
+over and then puts the generator on the screen; it is sent with
+`try_send` and is lost if four commands wait already. The keys of the
+scope are dropped afterwards (`Command::scope_key`), and those that
+`ui` does itself (the settings list, the cursors, the set of
+measurements) work. Read from the code, not seen on a device.
+
+While the zero calibration runs, the settings list is closed, the
+message `The zero calibration is running.` is over the traces, and no
+key does anything, except the power key:
+
+- `src/ui/mod.rs`: `Event::State(Calibrating)` closes the list as
+  `Event::BatteryEmpty` and `Event::Remote` do, forgets the key that is
+  held and sets a flag, also for a `CAL:ZERO` of a program. While it is
+  set, a key that goes down in `Event::Key` is left out;
+  `Event::Calibrated` takes it away. The keys are locked already while
+  a program has the port open: use that if it fits.
+- The value `Running` of the row `Zero calibration` goes: the list is
+  not seen then.
+- The power key has to work meanwhile. It seems not to go through
+  `ui`: look before the change.
+- `src/fpga.rs` stays as it is but for its comments: the keys that came
+  meanwhile are still dropped after the auto set.
+- `MANUAL.md` (the paragraph of the zero calibration, and the row of the
+  message: the keys are locked, except the power key),
+  `ARCHITECTURE.md`, and an entry in "Not tried on a device".
+- `tools/test-sim.py`: the zero calibration started with `SYST:KEY`,
+  then `DMM` and `AWG`, after which the screen is still that of the
+  scope, during the run and after it.
+
+Open: the same for the auto set (`Auto`), which has the same gap for
+`DMM` and `AWG`, for a shorter time. One more condition where the keys
+are left out.
+
+Put off: a key that ends the zero calibration. `Fpga::calibrate_zero`
+would look for it between its steps, which costs flash; what a failure
+does already puts everything back (`Fpga::load_zero`).
