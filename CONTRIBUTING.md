@@ -38,8 +38,8 @@ firmware and was never run. Many of these scopes have a clone of the
 STM32F103 that behaves differently in places (see
 [docs/clones.md](docs/clones.md)). A report that one of them works, with
 what the settings list says of the processor, is as welcome as a report
-that it does not. [PLAN.md](PLAN.md) lists what else waits to be
-tried on a device.
+that it does not. [UNTESTED.md](UNTESTED.md) lists what else waits to
+be tried on a device.
 
 ## Things that can brick a device
 
@@ -99,7 +99,7 @@ change on a device from the command line, without anyone at the keys.
   message: on which model and which processor. What talks to the hardware
   can only be checked with one. A change that was not tried is not
   refused for it, but it has to be said, and it gets an entry in
-  `PLAN.md`. An entry there goes once it was seen to work.
+  `UNTESTED.md`. An entry there goes once it was seen to work.
 - A SCPI command for every new setting, so that it can be tested without
   the keys, and `docs/scpi.md` kept in step with `src/scpi.rs`.
 - `README.md`, `MANUAL.md`, `FLASHING.md` and `SIMULATOR.md` kept true,

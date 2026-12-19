@@ -19,7 +19,8 @@ lists the signals. The console output is on the standard output.
 It tells whether the firmware does what we think the FPGA needs, not
 whether the FPGA does what we think; nor anything of the timing, the
 stack, USB or the drivers of `src/`. What was tried there only was not
-run on a device: say so in the commit message and leave it in `PLAN.md`.
+run on a device: say so in the commit message and leave it in
+`UNTESTED.md`.
 
 The rest of this file is about a scope, but all of it that needs no
 person works with the virtual device, with `-p`.
@@ -36,7 +37,7 @@ Ask the user for these; none can be done from the computer.
   off (battery below 3.1 V, a panic, a hard fault).
 - **The signal.** Ask what is connected to CH1 and CH2 (the test
   signal, something else, nothing) before reading anything into a
-  capture. `PLAN.md` says CH2 had nothing connected in the runs so
+  capture. `HISTORY.md` says CH2 had nothing connected in the runs so
   far.
 - **How it looks to the eye.** `--screen` gives what is in the memory
   of the panel, not its brightness, its flicker or how fast it is
@@ -185,7 +186,8 @@ user for a log if it is needed.
 
 - Say in the commit message what was run on the device and what was
   only built.
-- Take out of `PLAN.md` what was seen to work, and write what was
-  seen where it belongs in `docs/`, marked "seen on a device".
+- Take out of `UNTESTED.md` what was seen to work, and write what was
+  seen in `HISTORY.md` and where it belongs in `docs/`, marked "seen on
+  a device".
 - A new setting gets a command in `src/scpi.rs` and a line in
   `docs/scpi.md`, so that the next change to it can be tried this way.

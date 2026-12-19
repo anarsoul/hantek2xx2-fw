@@ -1,0 +1,329 @@
+# Not tried on a device
+
+What is in the code and was not run on a device, or not far enough to
+say that it works. Add an entry when something is committed untried.
+Take an entry out when it was seen on a device, and write what was seen
+in [HISTORY.md](HISTORY.md) and where it belongs in `docs/`. What was
+seen already of the entries here is in `HISTORY.md`; what is to be done
+is in [PLAN.md](PLAN.md).
+
+## The flash and the saved records
+
+The new layout of the flash (2026-12-19). Not seen: what a processor of
+another make answers at `0x1ffff7e0` (below 512 KB nothing is saved),
+the change to the second page and the erase at the new addresses, the
+four shapes of `Arb 1` to `Arb 4` on the output of a D model, and an
+image past `0x0804b000` written by the flasher.
+
+The slots of `ARB1` to `ARB4` (2026-12-19): `SOUR:ARB:SAVE`, `LOAD`,
+`CLE` and `CAT?`, the tables in the pages at `0x0807a000`. Seen on the
+computer only, with the tests of `src/record.rs` and
+`tools/test-sim.py`: not the write of a page of 771 words on a scope,
+how long it holds the remote control, nor a saved table on the output
+of a D model.
+
+The settings and the zero calibration in the flash (`src/storage.rs`):
+
+- The way back to the first page of a pair, which is the first time a
+  page is erased. The change to the second page was seen for both pairs.
+- That a build from before, given a record of version 3, uses the stock
+  self-calibration as it did without one.
+- A page with something else in it, a record cut short, and a record
+  that is shorter or longer than that of the build: on the computer
+  only, with the tests of `src/record.rs`.
+- The save by an empty battery.
+
+
+A save that is cut short twice in a row no longer loses the last good
+record of a pair of pages (2026-12-18, `record::place`): when the newer
+page is full, the page erased is never that of the record that is read,
+and the newer page itself is erased and written again if it has no good
+record and the older one has. Run on the computer only, with the tests
+of `src/record.rs` (`cut_short_twice_after_a_full_page`,
+`cut_short_twice_anywhere`, which fail with the rule before). On a
+device it cannot be tried without cutting the power during a save; what
+can be seen there is that the settings still go from page to page as
+before (`SYST:STOR?`, "This firmware" in `docs/storage.md`).
+
+A page that a save cut short left without its signature, while it was
+erased or while the signature was written, no longer stops the saves of
+its pair (2026-12-18, `record::pages`): it is `Page::Damaged` when the
+other page of the pair is in use, or when only its first word is
+written, and is erased when a record goes there. `SYST:STOR?` shows it
+as `damaged`. Run on the computer only: the tests of `src/record.rs`
+(`cut_short_twice_anywhere` now asks that the third save is made in
+every case, `damaged_or_foreign`, `first_signature_cut_short`) and the
+virtual device with such pages in the file of `--flash`.
+
+## The screen and the keys
+
+The rows `Gain factors`, `Generator factors` and `Multimeter factors`
+of the page `Info` (2026-12-18), how many of the factors the UFM has:
+seen only in the virtual device, `UFM`, `None` and `None`, as its UFM
+has them. Not seen: a 2C72 (`UFM` for the gains, its other factors not
+known) and a D model, whose generator factors the UFM should have; `UFM,
+n of m` and `Not read`.
+
+The split of the drivers from what uses them (2026-12-17). Not tried on
+a D model: the other keys by hand.
+
+The text in DejaVu Sans (2026-12-17). Not seen yet: "No FPGA"; the
+generator screen of a model without a generator (2C42 and 2C72), with
+its note; and how long the generator screen takes to draw.
+
+Smooth text (2026-12-17): both fonts have two bits a pixel, made with
+full hinting, and are drawn in 4 colours from the background to that
+of the text (`shades` in `src/ui/text.rs`); the strokes over a box are
+given the colour of the box. "*", "K" and "k" of the large font and
+"w" and "y" of the small one are a pixel wider than before. Seen on
+the virtual device: the scope, the settings, the generator and the
+multimeter. Not seen on a device: how the two colours between look on
+the panel, and whether a redraw of all strips still takes 14 ms.
+
+The screen (`src/ui/`): not tried, `DISP:DATA?` on a panel that is an
+ILI9341.
+
+The messages in a box over the traces. Not tried: `The battery is
+empty.` for 3 s before the device turns off, with the settings list open
+too, which it closes. It needs a battery that is empty.
+
+## The flasher
+
+The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`). Not
+tried:
+
+- `leave` by itself and its refusal with no firmware. (`restore` with
+  `--calibration` was taken out with the layout of 2026-12-19.)
+- `flash --erase-settings` (the box in the window's question before a
+  write): that it erases `0x0807c000..0x08080000` and nothing else, and
+  that the firmware then starts with the default settings.
+- Windows with WinUSB put on by Zadig; the builds of Windows and macOS
+  in CI, and `Hantek Flasher.app`.
+- The window on Windows with Direct3D 12, and the software adapter.
+
+## The multimeter
+
+The commands for zoyi_gui (`*ESE`, `SYST:CAP?`, `SYST:DMM:RES?`,
+`SYST:DMM:STAT?`). Not tried: a change of the range in the statistics
+(tried on the computer only), a frame without a number (14), a D model,
+and zoyi_gui itself.
+
+The multimeter (`src/dmm.rs`). Not tried: a current, in A or mA, DC or
+AC; whether frames come without the pulse of bit 7 of register A; what
+PB15 is at while the multimeter is off; a chip that stops sending, which
+is started anew; a current with a factor other than 1, which is drawn
+from its number and not from the segments of the frame.
+
+The Ω on the screen of the multimeter (`src/ui/meter.rs`), a row lower
+than it was at first. Not seen: the µ there.
+
+The window in which a function of the multimeter is chosen
+(`src/ui/functions.rs`). Not seen: a message over it. Which input each
+function is measured at (V/Ohm, mA, A, the rows of the window) is a
+guess from the front panel, not seen.
+
+A message over the multimeter (`Meter::set_message`), which `The
+battery is empty.` is for the 3 s before the device turns off: not
+run. It needs a battery that is empty.
+
+The relative mode of the multimeter (`F3`, `SYST:DMM:REL`). Seen then:
+the digits stayed as they were when the relative mode came on with the
+same frame; the screen is told of every change of the reading since,
+which was not run. Not tried: `F3` right after a function was set does
+nothing while there is no reading, which is not told on the screen.
+
+## USB and the remote control
+
+The strings of the USB device descriptor (`usb::identify`): not tried
+are a host with Windows, a scope without a serial number, and an FPGA
+that does not answer, where USB is to come up after 5 s without the
+serial number.
+
+That the device says it is self-powered (`config.self_powered` in
+`src/usb.rs`), after the scope did not start on one USB 3.0 port of
+Windows 11. Not tried: whether the scope now starts on that port of
+Windows 11.
+
+Remote control (`docs/scpi.md`). What was run on a device is at the top
+of that file. Not tried:
+
+- A reply that comes whole, a frame with its 6144 bytes most of all,
+  on a clone with `usb_driver.rs` other than the one it was seen on.
+  On the STM32 of a 2D42: two hours of frames, all whole, see
+  `docs/scpi.md`.
+- That what was set is seen on the screen: the values were read back,
+  and the screen looked at for a few only.
+- The data toggle after `CLEAR_FEATURE(ENDPOINT_HALT)` and after a
+  `SET_CONFIGURATION` that no bus reset came before (2026-12-18,
+  `data0` in `src/usb_driver.rs`), which the USB specification (9.4.5)
+  has at DATA0. Seen for `CLEAR_FEATURE` on a 2C72 of kind 3, see
+  "Seen on a device" in `docs/clones.md`. Not tried: a processor from
+  ST, and the `SET_CONFIGURATION` without a bus reset. The virtual
+  device cannot stand in for it. To try: after an odd number of
+  packets each way, `CLEAR_FEATURE(ENDPOINT_HALT)` as a plain control
+  transfer to the IN and to the OUT endpoint, then `*IDN?`, which has
+  to be answered; not `libusb_clear_halt`, which loses packets of its
+  own on a Linux host with xHCI.
+- That a program written for OpenOSC reads the preamble and a frame
+  right: the forms are from its documents, not from a run against it.
+- `CAL:ZERO:CLE` in this run; it was run before. `CAL:ZERO` was run on
+  a 2D42 (2026-12-18), see "The zero calibration" in
+  `HISTORY.md`.
+
+The model and the serial number in `*IDN?`. Not tried: a device without
+a serial number.
+
+Frames and the remote mode (`WAV:FRAM?`, `WAV:SEQ?`, `WAV:SNAP`,
+`SYST:REM`). Not tried:
+
+- Whether a key ever came between the reads of the two channels of a
+  frame in the runs of `HISTORY.md`, so that the next capture was read
+  (`FRAME_TRIES`): nothing tells it from the host.
+- A packet that the host never takes: `put` in `src/usb.rs` gives up
+  the write after `REPLY_PATIENCE`, but the packet that was put into the
+  endpoint before stays VALID, and every packet after it waits for it.
+  Seen when IN stopped for good (the hang of the SCPI task, see
+  "Seen on a device" in `docs/clones.md`, since fixed). Putting the
+  endpoint to NAK when a packet is given up would let the next ones
+  through; not done, nothing makes it happen now.
+- A read of the roll or of a slow acquisition that is dropped
+  (`capture_to` gives `None`) leaves no capture held, since `samples`
+  were written over; before, the one of before stayed held over them.
+- The number of the capture going round, after 2^32 captures; two hours
+  of frames on a 2D42 are in `docs/scpi.md`.
+- The stack before a release, with the signal at the input changed
+  meanwhile: on a 2C72 (2026-12-17) the stack in use went from 6588 to
+  6796 bytes with the scope running, no key and no command, while the
+  probe was moved from a short to the test signal, and what used them
+  is not known (`least` in `tools/size.sh`).
+
+What a program left of its line is not executed for the next one that
+opens the port (2026-12-18, `Scpi::line` and `scpi::task`): run on the
+virtual device only (`tools/test-sim.py`, `connections`). To see on a
+device: after `*RST;TRIG:SWE NORM;TRIG:EDGE:LEV 1` with no signal, send
+`SING;*WAI;CHAN1:SCAL 2;OUTP ON`, close the port and open it anew;
+`CHAN1:SCAL?` is to answer `5.0e-01` and `OUTP?` `0`, with no error.
+And `NONE`, then `SYST:KEY Time,10000`, close and open: `*IDN?` is to
+answer at once, `*ESR?` `0` and `SYST:ERR?` no error.
+
+## The scope
+
+The RAM that was freed (`fpga::Picture`, `fpga::shown()`, the rows of a
+screen picture in a strip). Not tried: the zero calibration.
+
+The vertical position of a channel (`Up` and `Down` after `Channel`,
+`CHAN<n>:OFFS`):
+
+- A device without `bias_up` and `bias_dn`: `OFFSET_SPAN` is from one
+  2C72, and its second half a guess. The record's own are no better,
+  see "What `bias_up` and `bias_dn` are worth" in `docs/calibration.md`.
+
+The X-Y mode (`Mode` on `F1` after `Time`, `TIM:MODE XY`). Not tried: a
+figure of two sine waves.
+
+The auto set (`Auto`, `AUT`). Not tried: a signal on both channels.
+
+Time base and trigger:
+
+- The check of `bak` at the slow time bases (`Fpga::wrong_post`): a
+  capture whose end is not `bak` after its trigger is dropped and `pre`
+  and `bak` are written again. Move the trigger left and right a few
+  times at 200 ms/div; the console says `written again` when it acts,
+  and the capture after that has to have its edge at the mark. On a
+  2C72 (2026-12-18) 16 moves in the normal sweep at 200 ms/div, the test
+  signal at 1 Hz, gave no `written again`: it did not act.
+- The second start, 20 ms after one that came after other writes: that
+  it is heard is a guess.
+
+The measurements (`src/measure.rs`). The 280 ns to 350 ns of the edges
+of the test signal of a 2C72 at 5 us/div and faster were not checked
+against anything else.
+
+## The battery and the power off
+
+The battery icon in the status bar. Not seen:
+
+- Fewer segments, at the steps of 3.45, 3.52, 3.61 and 3.82 V taken
+  from one discharge on kind 3 (`docs/power.md`).
+- The red icon below 3.42 V, which needs a battery that is nearly
+  empty.
+- The icon on processors other than kind 3, which has steps of its own:
+  3.4, 3.6, 3.75 and 3.9 V, red below 3.3 V (`STOCK_STEPS`). Their
+  reading is the stock one and was not compared with a multimeter:
+  "Measuring the battery of another device" in `docs/power.md` says how
+  to take the numbers for them.
+- The corrected reading of kind 3 (`battery_mv`): the line is from the
+  points of one device. Seen on that device with the scope running:
+  within 0.01 V of a multimeter from 4.10 V down to 3.36 V, and the power
+  off at 3.3 V; with the multimeter on the screen 0.08 V high at six
+  voltages (`docs/power.md`). Not seen: the 0.08 V taken off with the
+  multimeter (`METER_LESS_DROP_MV`), the power off at 3.35 V, and the
+  scope stopped by `Run/Stop` or the generator's screen, taken as the
+  scope running and not measured.
+- The first reading after a start dropped, and a reading the screen did
+  not take sent again.
+- Without a battery the charger's status toggles, so the plus is
+  expected to blink then.
+
+From the review of 2026-12-15, built and not run:
+
+- `console::flush` giving up after about 250 ms: what was printed
+  before the power off still comes out whole on the console.
+
+## The zero calibration
+
+The zero calibration (`Zero calibration` in the settings list,
+`CAL:ZERO`):
+
+- Since it does without the stock self-calibration (`CaliResult`,
+  2026-12-18), on the virtual device only: the coarse steps of four
+  divisions while the mean is out of the ADC's range, the checks that
+  refuse an input that is not at 0 V (`ZERO_NOISE`, `ZERO_FAR`, which
+  `ZERO_DC` took the place of, see below, `SPAN_FAR`, `ZERO_LEFT`), that
+  coupling GND draws the line at 0 V with the level it found
+  (`CAL:ZERO:GND?`), and how long a run takes.
+- A voltage at an input by coupling AC, in place of the middle held
+  against the nominal one (`ZERO_DC` for `ZERO_FAR`, `Fpga::voltage`,
+  2026-12-19) and what came with it. Not seen: 20 mV DC at an input
+  (`-340`; on the virtual device only), the battery, `tools/stack.py
+  --zero`.
+- With the inputs open, all or nothing (2026-12-18). To see on a device:
+  that open inputs pass on a 2D42 powered by the USB of a laptop (a
+  failure by `ZERO_NOISE` prints `too noisy` on the console), that a
+  probe shorted with its clip fails, the halves the same as with two
+  captures, that no fast clock is refused by `CLOCK_AGREE` with nothing
+  connected (the console prints `the captures differ`), and the row
+  `Failed`.
+- On a 2D42: both channels at once, the two halves of the ADC measured
+  too. The zero calibration before this one did not measure them there,
+  see `HISTORY.md`.
+- The correction of 0 V on external power ("On external power" in
+  `docs/calibration.md`, `Fpga::power_shift`, 2026-12-18). Not seen: a
+  run during which the cable is put in or pulled out (`-340`, the zero
+  kept), a channel calibrated alone (`Done: CH2`), the means on the
+  battery better than the console's whole counts, a 2D42 or other
+  devices, for which -23 is not known to be right.
+- The level with coupling GND by channel mode ("The level with coupling
+  GND by channel mode" in `docs/calibration.md`, 2026-12-18). Not seen:
+  a zero calibration of one channel alone, a record of the build before.
+- The correction of 0 V at the fast clocks of the FPGA ("At the fast
+  clocks" in `docs/calibration.md`, `Fpga::measure_clocks`,
+  `Fpga::clock_shift`, 2026-12-18). Not seen: a noisy input at a fast
+  clock (the clock keeps what it had), other devices.
+- The level with coupling GND with the interleaved sampling
+  (`gnd_interleave`, 2026-12-18). Not seen on a device: a level with
+  coupling GND far from -116 measured again (`GND_FAR`, once seen at 0
+  for CH1 alone).
+
+## The virtual device
+
+The virtual device ("The virtual device" in `ARCHITECTURE.md`). Not in
+it: a frame the FPGA does not hear (1 in 214), an FPGA that does not
+answer.
+
+The window of the virtual device (`src/sim/window.rs`). Tried under X11
+only, not under Wayland, Windows or macOS. The same goes for the folders
+of the saved settings on Windows and macOS (`src/sim/files.rs`), which
+are from the documentation of these systems. The CI builds the program
+for all of them and runs the tests and `tools/test-sim.py`, but opens no
+window; `Hantek Virtual Scope.app` was not opened either.

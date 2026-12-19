@@ -99,7 +99,7 @@ host on macOS:
   as often as a capture taken while stopped without the remote mode.
   The spectrum, turned on in the remote mode, was drawn too.
 
-For the rest see `PLAN.md`.
+For the rest see `HISTORY.md` and `UNTESTED.md`.
 
 > **The USB port is not isolated from the inputs.** The probe ground is
 > connected to the computer's ground through the cable. Do not measure a

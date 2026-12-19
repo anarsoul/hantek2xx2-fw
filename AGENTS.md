@@ -83,7 +83,9 @@ SCPI over the CDC ACM port of `src/usb.rs`, not the vendor protocol of the stock
 - Statements in the docs come from disassembly and emulation, untested on hardware unless the text says "seen on a device". Tables mark C (read from the code) and G (guessed). Keep that distinction, and say in commit messages whether something was run on a device.
 - The docs were written in another repository (`../hanteker`). Links to `../README.md`, `FIRMWARE.md`, `firmware/`, `flash.py`, `dfu.py` and `hanteker_lib/` point there.
 - Source comments refer to the docs by file and section name; keep those references in step when either side moves.
-- `PLAN.md` lists what is in the code and was not run on a device, and what was put off. Add to it when something is committed untried; take an entry out when it was seen.
+- `UNTESTED.md` lists what is in the code and was not run on a device. Add to it when something is committed untried; take an entry out when it was seen, and write what was seen in `HISTORY.md`.
+- `HISTORY.md` has what was run on a device and what was seen there, by subject, the reviews that are closed and the plans that were carried out.
+- `PLAN.md` lists what is to be done: before the first release, what the reviews found, what is known and was put off, and what is planned. Take an entry out when it is in the code.
 
 ## Writing user-facing text
 

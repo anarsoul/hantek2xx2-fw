@@ -469,7 +469,7 @@ Do not leave the cells empty afterwards: charge them.
 Then the kind gets its own arm in `battery_mv` and `empty_mv` and its
 own steps in `battery_steps`, and the tables go into "Charging" above
 with the kind, the model and the cells named, as the ones of kind 3 are.
-`MANUAL.md` names the voltage of the power off, and `PLAN.md` lists what
+`MANUAL.md` names the voltage of the power off, and `UNTESTED.md` lists what
 was not seen of the battery: change both with it. Two devices of one
 kind that give different lines would mean that the kind of processor is
 not what decides it (G: the board or the cells); say so there if it
