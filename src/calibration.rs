@@ -97,6 +97,11 @@ impl Calibration {
         Self { record }
     }
 
+    /// The record as read from the UFM.
+    pub fn bytes(&self) -> &[u8; ufm::SIZE] {
+        &self.record
+    }
+
     fn i32_at(&self, at: usize) -> i32 {
         i32::from_le_bytes([
             self.record[at],

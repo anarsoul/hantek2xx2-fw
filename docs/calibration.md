@@ -777,6 +777,12 @@ all of it:
 `src/ufm.rs` does the same, with a limit of 100 status reads 1 ms apart,
 and keeps all 768 bytes.
 
+This firmware reads them once, at start-up, and keeps them in RAM
+(`fpga::CALIBRATION`). They are printed on the console then, and the query
+`DIAG:UFM?` sends them as they were read, without reading the UFM again:
+`tools/scpi.py --ufm ufm.bin` saves them to a file. The virtual device
+answers with the record it makes up (`src/sim/ufm.rs`).
+
 Seen on a device, a 2C72, with `src/ufm.rs`: three starts gave the same
 768 bytes, the status was not busy, and the record decodes with the
 layout above:

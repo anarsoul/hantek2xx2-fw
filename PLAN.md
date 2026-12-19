@@ -294,23 +294,6 @@ to stay the size they were, or nearly. With each, the references to
 `src/sim/` and `tools/test-sim.py`, and the commits of the moves in
 `.git-blame-ignore-revs`.
 
-### Reading the calibration record over SCPI
-
-Planned on 2026-12-18, not started. The 768 bytes of the calibration
-record that the start-up reads from the UFM are printed only on the
-console (`Calibration::print`), once, before `SYST:LOG ON` can be sent:
-without a wire on USART1 there is no way to keep a copy. A query, as
-`DIAG:UFM?`, answers them as a block, `#3768` and the bytes, as
-`DIAG:FPGA:CONF?` does.
-
-- It copies the record kept in RAM (`fpga.calibration`); it does not
-  read the UFM again, so nothing new goes over PB4.
-- In every build, not only with the feature `fpga-readback`.
-- An error if the record was not read at start-up; on the virtual
-  device, which has none, the same `-230` as `DIAG:FPGA:CONF?`.
-- `docs/scpi.md`, `docs/calibration.md`, and a way to save it to a file
-  with `tools/scpi.py`.
-
 ### Splitting `tools/test-sim.py` into separate tests
 
 Planned on 2026-12-18, not started. `tools/test-sim.py` runs its checks

@@ -629,6 +629,12 @@ no `NAN`, no error; the rates of the table in "Frames" of `docs/scpi.md`
 lease before the block was sent made that 14.8: the task then read
 captures while the block went out.
 
+`DIAG:UFM?` on a 2C72 (2026-12-19), with `tools/scpi.py --ufm`: 768
+bytes, the same as the hex dump (`ufm 000` to `ufm 2f0`) that the
+console printed at that start. The serial number at 688, the three
+flags at 756 to 758 set, and `9c c6 00 20` twice at 760, as in
+"Reading the UFM" in `docs/calibration.md`.
+
 ## The stack
 
 The margin of the stack in `tools/size.sh` is from a run through the
@@ -868,3 +874,13 @@ Steps, each one commit, the firmware's steps tried on a device:
    flash in a file, CI. "The virtual device" in `ARCHITECTURE.md`.
 3. Done: the window (`src/sim/window.rs`).
 4. Left, see `PLAN.md`: hantek2xx2-gui without its own simulation.
+
+### Reading the calibration record over SCPI
+
+Planned on 2026-12-18, done on 2026-12-19. The record that the start-up
+reads from the UFM was printed only on the console, before `SYST:LOG ON`
+can be sent. `DIAG:UFM?` sends the copy in RAM (`fpga::CALIBRATION`) as a
+block, in every build, without reading the UFM again; `-230` if it was
+not read. The virtual device answers with its made-up record, not with
+`-230` as planned. `tools/scpi.py --ufm FILE` saves it. Seen on a
+device, see "USB and the remote control" above.

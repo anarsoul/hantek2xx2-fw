@@ -171,12 +171,14 @@ To go back to the stock firmware, write the backup back in DFU mode:
 
 The scope accepts SCPI commands on its USB serial port. See
 [docs/scpi.md](docs/scpi.md) for the commands. `tools/scpi.py` (needs
-pyserial) sends them from the command line, saves a capture as CSV and
-saves the screen as a PNG file:
+pyserial) sends them from the command line, saves a capture as CSV,
+saves the screen as a PNG file, and saves a copy of the calibration record
+that is kept in the FPGA:
 
     tools/scpi.py '*IDN?'
     tools/scpi.py SING '*OPC?' --csv capture.csv
     tools/scpi.py --screen screen.png
+    tools/scpi.py --ufm ufm.bin
 
 While the battery charges, the scope can draw up to 1 A from the USB
 port, more than many ports give. Such a port can turn itself off, and

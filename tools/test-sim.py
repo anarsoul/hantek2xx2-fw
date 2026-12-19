@@ -243,6 +243,13 @@ def middle(d):
 def scope_mode(program):
     with Device(program, "--ch1", "sine,1000,2", "--ch2", "square,5000,1,0.5") as d:
         check("model", d.scope.query("*IDN?").split(",")[:2], ["hantek2xx2-fw", "2D72"])
+        # The made-up record of src/sim/ufm.rs: the serial number in
+        # CaliParam, and the flags of CaliParam, CaliResult and the
+        # current factors.
+        record = d.scope.block("DIAG:UFM?")
+        check("calibration record, size", len(record), 768)
+        check("calibration record, serial", record[688:702], b"VIRTUAL0001-70")
+        check("calibration record, flags", list(record[756:759]), [1, 1, 0])
         d.settle("*RST", "CHAN2:DISP ON", "TRIG:EDGE:LEV 0")
         check("status", d.scope.query("TRIG:STAT?"), "TD")
         check("CH1 frequency", d.measure("FREQ"), 1000, 5)

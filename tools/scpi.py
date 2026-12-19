@@ -6,6 +6,7 @@
     tools/scpi.py STOP --csv capture.csv RUN   # commands first, in order
     tools/scpi.py --screen screen.png          # the picture on the screen
     tools/scpi.py 'SYST:KEY Trig' --screen screen.png
+    tools/scpi.py --ufm ufm.bin                # the calibration record
     tools/scpi.py --log                        # console output, until Ctrl-C
 
 Every argument is one line. The reply of a line with a query in it is
@@ -158,6 +159,20 @@ def write_screen(scope, path):
     print("%s: %d by %d" % (path, width, height))
 
 
+def write_ufm(scope, path):
+    """Saves the calibration record that the device read from the UFM
+    at start-up, 768 bytes; see docs/calibration.md."""
+    try:
+        record = scope.block("DIAG:UFM?")
+    except ValueError:
+        # The reason is in the error queue, printed at the end.
+        print("%s: not saved" % path, file=sys.stderr)
+        return
+    with open(path, "wb") as out:
+        out.write(record)
+    print("%s: %d bytes" % (path, len(record)))
+
+
 def log(scope):
     scope.write("SYST:LOG ON")
     scope.port.timeout = 0.2
@@ -172,19 +187,21 @@ def log(scope):
         scope.write("SYST:LOG OFF")
 
 
-USAGE = """usage: scpi.py [-p PORT] [-t SECONDS] [--log] [LINE | --csv FILE | --screen FILE]...
+USAGE = """usage: scpi.py [-p PORT] [-t SECONDS] [--log] [LINE | --csv FILE | --screen FILE | --ufm FILE]...
 
   LINE          a line to send; its reply is printed if it has a query in it
   --csv FILE    save the capture of the channels that are on; - is the
                 standard output
   --screen FILE save the picture on the screen: a BMP file if the name
                 ends in .bmp, a PNG otherwise
+  --ufm FILE    save the calibration record that the device read from
+                the FPGA's UFM at start-up, 768 bytes
   -p PORT       the serial port; found by its USB IDs if not given.
                 socket://127.0.0.1:5025 is the virtual device (cargo sim)
   -t SECONDS    how long to wait for a reply (5)
   --log         after everything else, print the console output until Ctrl-C
 
-Lines, --csv and --screen are done in the order given.
+Lines, --csv, --screen and --ufm are done in the order given.
 """
 
 
@@ -195,13 +212,13 @@ def main():
         arg = args.pop(0)
         if arg in ("-h", "--help"):
             sys.exit(USAGE)
-        elif arg in ("-p", "--port", "-t", "--timeout", "--csv", "--screen"):
+        elif arg in ("-p", "--port", "-t", "--timeout", "--csv", "--screen", "--ufm"):
             if not args:
                 sys.exit("%s needs a value.\n\n%s" % (arg, USAGE))
             value = args.pop(0)
             if arg in ("-p", "--port"):
                 port = value
-            elif arg in ("--csv", "--screen"):
+            elif arg in ("--csv", "--screen", "--ufm"):
                 steps.append((arg[2:], value))
             else:
                 timeout = float(value)
@@ -216,6 +233,8 @@ def main():
             write_csv(scope, value)
         elif kind == "screen":
             write_screen(scope, value)
+        elif kind == "ufm":
+            write_ufm(scope, value)
         elif "?" in value:
             print(scope.query(value))
         else:

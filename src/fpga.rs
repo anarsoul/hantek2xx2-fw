@@ -26,6 +26,7 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, PanicRawMutex};
 use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex as AsyncMutex;
+use embassy_sync::once_lock::OnceLock;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant};
 
@@ -1751,6 +1752,11 @@ impl Waveform {
     }
 }
 
+/// The calibration record as the start-up read it from the UFM; not set
+/// if it could not be read. Never read again, nor changed: `DIAG:UFM?`
+/// sends these bytes.
+pub static CALIBRATION: OnceLock<Calibration> = OnceLock::new();
+
 /// Filled by `Remote::Waveform`, which is refused while it is locked.
 pub static WAVEFORM: AsyncMutex<CriticalSectionRawMutex, Waveform> = AsyncMutex::new(Waveform {
     samples: [0; DEPTH],
@@ -1908,8 +1914,6 @@ struct Fpga {
     /// The last start came after other writes and may not have been
     /// heard.
     unsure: bool,
-    /// `None` if the UFM could not be read.
-    calibration: Option<Calibration>,
     /// What the zero calibration found: the offset DAC values by
     /// channel mode, channel and V/div, the level with coupling GND, and
     /// the interleaved sampling by channel and sample rate
@@ -1940,7 +1944,6 @@ impl Fpga {
             rolled: 0,
             wrote: false,
             unsure: false,
-            calibration: None,
             zero: Zero::NONE,
             external: false,
             generator: Generator::START,
@@ -2966,8 +2969,8 @@ impl Fpga {
     /// writes. `GAIN_ONE` if the device has none.
     fn gain(&self, settings: &Settings, ch: usize) -> i32 {
         let scale = usize::from(settings.channels[ch].scale);
-        self.calibration
-            .as_ref()
+        CALIBRATION
+            .try_get()
             .and_then(|c| c.gain(settings.mode(), ch, scale))
             .map_or(GAIN_ONE, |g| (g * GAIN_ONE as f32 + 0.5) as i32)
     }
@@ -3295,8 +3298,8 @@ impl Fpga {
 
     /// The factors of the generator from the calibration.
     fn generator_correction(&self) -> awg::Correction {
-        self.calibration
-            .as_ref()
+        CALIBRATION
+            .try_get()
             .map_or(awg::Correction::NONE, |c| c.generator())
     }
 
@@ -4632,7 +4635,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                 found.multimeter.found,
                 found.multimeter.of
             );
-            fpga.calibration = Some(calibration);
+            let _ = CALIBRATION.init(calibration);
             (serial, Some(found))
         }
         Err(e) => {
@@ -4686,7 +4689,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
     crate::usb::identify(serial, fpga.has_generator);
     // After it: the 5 KB take the console 0.4 s, which USB would wait
     // for too (seen on a device).
-    if let Some(calibration) = &fpga.calibration {
+    if let Some(calibration) = CALIBRATION.try_get() {
         calibration.print();
     }
 

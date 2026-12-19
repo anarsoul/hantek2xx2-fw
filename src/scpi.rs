@@ -238,6 +238,8 @@ enum Cmd {
     ArbLoad,
     ArbClear,
     ArbCatalog,
+    /// The calibration record that the start-up read from the UFM.
+    Ufm,
     /// The IDs and the status of the FPGA's configuration port.
     #[cfg(feature = "fpga-readback")]
     FpgaIds,
@@ -248,7 +250,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 136] = [
+const COMMANDS: [(&str, Cmd); 137] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -336,6 +338,7 @@ const COMMANDS: [(&str, Cmd); 136] = [
     ("CALibrate:ZERO", Cmd::Zero),
     ("SYSTem:STORage", Cmd::Storage),
     ("SYSTem:STACk", Cmd::Stack),
+    ("DIAGnostic:UFM", Cmd::Ufm),
     ("CALibrate:ZERO:CLEar", Cmd::ZeroClear),
     ("CALibrate:ZERO:INTerleave", Cmd::ZeroInterleave),
     ("CALibrate:ZERO:OFFSet", Cmd::ZeroOffset),
@@ -2354,6 +2357,13 @@ impl Scpi {
             (Cmd::Storage, true) => crate::storage::describe(&mut self.answer()),
             (Cmd::Stack, true) => {
                 let _ = write!(self.answer(), "{}", crate::stack::unused());
+            }
+            // The copy in RAM: nothing goes to the UFM again.
+            (Cmd::Ufm, true) => {
+                let record = fpga::CALIBRATION.try_get().ok_or(NO_DATA)?.bytes();
+                let _ = write!(self.answer(), "#3{}", record.len());
+                self.out.flush().await;
+                port::reply_block(record).await;
             }
             // Each field in hexadecimal as it came, high byte first:
             // IDCODE, USERCODE, TraceID, the status before and after
