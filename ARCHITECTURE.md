@@ -69,7 +69,9 @@ Keep this file in step with the code when a module is added or changes what it d
 
 - `src/usb_driver.rs`: the driver of the USB peripheral for embassy-usb, in place of the one of embassy-stm32, which does not work on a processor of kind 3 (most likely an HK32F103):
   see "Seen on a device" in `docs/clones.md`.
-  It sets the status bits of the endpoint registers from what they hold, does a bus reset in the interrupt, puts endpoint 0 to NAK at every SETUP packet, gives every other endpoint one direction (two directions in one register stopped IN on a device), sets the data toggle of such an endpoint to DATA0 when it is enabled or its halt is cleared (`data0`), never suspends, and copes with a packet the chip sends by itself.
+  It sets the status bits of the endpoint registers from what they hold, does a bus reset in the interrupt, and puts endpoint 0 to NAK at every SETUP packet.
+  It gives every other endpoint one direction (two directions in one register stopped IN on a device), and sets the data toggle of such an endpoint to DATA0 when it is enabled or its halt is cleared (`data0`).
+  It never suspends, and copes with a packet the chip sends by itself.
   It works on a processor from ST too (seen on a device); the data toggle of `data0` was seen on kind 3 only.
   Keep the counters it prints after a bus reset: they are how the next oddity will be found.
 
@@ -104,8 +106,10 @@ Keep this file in step with the code when a module is added or changes what it d
   When it ends the task draws the capture it holds, since none comes while stopped:
   `SYST:REM OFF` has it do so and waits (`fpga::Remote::Redraw`), so that `DISP:DATA?` after it has the new traces, and for the other ends the task sees it by itself.
   `WAV:MEAS?` and `MEAS:ITEM?` measure the points in `fpga::WAVEFORM` with `measure::measure`.
-  `WAV:SPEC?` has the task copy the levels of the spectrum that is shown, from `SpectrumAverage`, which the remote mode keeps making without drawing it (`to_spectrum` without `draw`, at most every `SCREEN_PERIOD`), with the number of the capture that went in last (`SpectrumAverage::sequence`, `Status::spectrum`, for which `WAV:SPEC?` waits after `WAV:SNAP`), into `fpga::WAVEFORM` in place of the samples (`fpga::Remote::Spectrum`, `Waveform::spectrum`, `Waveform::spectra`), refused if the spectrum is not shown and without one of the settings of now, and sends them as OpenOSC does:
-  a line with the bin width, the peak (`fft::peak_of`), volts to a count, the window and the number averaged, then each level as the amplitude in counts in float32, made with whole numbers while it is sent (`fft::amplitude_f32_bits`: the exponent from `log2` of the level, the mantissa between two values of `EXP2`).
+  `WAV:SPEC?` sends the levels of the spectrum that is shown, from `SpectrumAverage`, which the remote mode keeps making without drawing it (`to_spectrum` without `draw`, at most every `SCREEN_PERIOD`).
+  The task copies them into `fpga::WAVEFORM` in place of the samples (`fpga::Remote::Spectrum`, `Waveform::spectrum`, `Waveform::spectra`), with the number of the capture that went in last (`SpectrumAverage::sequence`, `Status::spectrum`, for which `WAV:SPEC?` waits after `WAV:SNAP`).
+  It is refused if the spectrum is not shown, or if none was made with the settings of now.
+  It sends them as OpenOSC does: a line with the bin width, the peak (`fft::peak_of`), volts to a count, the window and the number averaged, then each level as the amplitude in counts in float32, made with whole numbers while it is sent (`fft::amplitude_f32_bits`: the exponent from `log2` of the level, the mantissa between two values of `EXP2`).
 
   `SOUR:...`, `OUTP` and `SYST:AWG:...` are the generator, `fpga::Remote::Generator`, and without one `SOUR:FREQ` and `SOUR:PULS:DCYC` are the test signal and the rest gives `-241`.
   `SYST:MODE` and `CONF:...` go to `dmm::task` as `dmm::Command`s marked as remote (`dmm::Request`), the only ones it answers in `dmm::ANSWER`, so that one of the keys does not end the wait, and `MEAS?`, `READ?`, `SYST:DMM:PACK?` and `SYST:DMM:READ?`, the reading as the screen has it, read `dmm::status()`;
@@ -153,10 +157,20 @@ Keep this file in step with the code when a module is added or changes what it d
   in a strip only the characters that are in its columns are drawn (`draw_strokes_within`, `text` in `scope.rs`).
   Seen on a device, a redraw of all strips is up to 3 ms faster than with the font of 6 by 12 of embedded-graphics, which is not in the image.
   The places that are as wide as the text in them are counted in pixels with `text_width` and `draw_label_in`:
-  the fields of the status bar (`bars::PLACES`, `Bars::fits`, and `Bars::squeezed`, which leaves out spaces, the first first, until the text fits: "500mV GND", "-60dBV DC", "/-600mV"; a level of the spectrum that does not fit even so leaves out the coupling), the border between the time base and the trigger, which the spectrum moves for its wider Hz/div (`Bars::spectrum`, `SPECTRUM_PLACES`), the state over the fields of the channels on the screens of the multimeter and the generator and without an FPGA (`Bars::wide_state`), the boxes of messages, the letters of the cursors (`LETTER_WIDTH`), the names of the window of the functions, in the middle of their cells, the values of the settings list, up to 8 pixels before the right edge (`VALUE_WIDTH`), and the box of the readout of the cursors, as wide as its longest line (`Overlay::place`).
+  the fields of the status bar (`bars::PLACES`, `Bars::fits`, and `Bars::squeezed`, which leaves out spaces, the first first, until the text fits: "500mV GND", "-60dBV DC", "/-600mV"; a level of the spectrum that does not fit even so leaves out the coupling);
+  the border between the time base and the trigger, which the spectrum moves for its wider Hz/div (`Bars::spectrum`, `SPECTRUM_PLACES`);
+  the state over the fields of the channels on the screens of the multimeter and the generator and without an FPGA (`Bars::wide_state`);
+  the boxes of messages, the letters of the cursors (`LETTER_WIDTH`), and the names of the window of the functions, in the middle of their cells;
+  the values of the settings list, up to 8 pixels before the right edge (`VALUE_WIDTH`);
+  and the box of the readout of the cursors, as wide as its longest line (`Overlay::place`).
 
-  The status bar has what the scope is doing (`Trig'd`, `Auto`, `Wait`, `Roll`, `Stop`, which `fpga::task` sends as `Event::State`), V/div and coupling of each channel (with the spectrum, the level of the top of the grid in dBV in place of V/div, and `Clipped` in red in its place while the capture on the screen has a byte of 0 or 255 in the spectrum's channel, `spectrum_clipped`, looked at after each `Event::Capture`), with the spectrum, dB/div in white in the field of the channel that is off, the time base (with the spectrum, Hz/div, dim while the spectrum on the screen has the frequencies of another time base), the slope and the level of the trigger in the colour of its channel (with the spectrum, which draws neither, the sweep, and the level in the label of `F1` after `Trig` in place of the source, which is the spectrum's channel), and the battery as an icon (`Bars::battery`):
-  an outline with four segments, one more from 3.45, 3.52, 3.61 and 3.82 V on kind 3 (`CORRECTED_STEPS`, a quarter of the time on battery each) and from 3.4, 3.6, 3.75 and 3.9 V on the others (`STOCK_STEPS`, for the stock reading), with 30 mV to go over before a segment is added, red on battery power below 3.42 V on kind 3 and 3.3 V on the others, with a yellow plus over it while PB7 says that the battery is charged;
+  The status bar has what the scope is doing (`Trig'd`, `Auto`, `Wait`, `Roll`, `Stop`, which `fpga::task` sends as `Event::State`), and V/div and coupling of each channel.
+  With the spectrum, the field of its channel has the level of the top of the grid in dBV in place of V/div, and `Clipped` in red in its place while the capture on the screen has a byte of 0 or 255 in the spectrum's channel (`spectrum_clipped`, looked at after each `Event::Capture`);
+  the field of the channel that is off has dB/div in white.
+  The status bar also has the time base (with the spectrum, Hz/div, dim while the spectrum on the screen has the frequencies of another time base), and the slope and the level of the trigger in the colour of its channel.
+  With the spectrum, which draws neither, it has the sweep there, and the level is in the label of `F1` after `Trig`, in place of the source, which is the spectrum's channel.
+  Last, it has the battery as an icon (`Bars::battery`): an outline with four segments, one more from 3.45, 3.52, 3.61 and 3.82 V on kind 3 (`CORRECTED_STEPS`, a quarter of the time on battery each) and from 3.4, 3.6, 3.75 and 3.9 V on the others (`STOCK_STEPS`, for the stock reading), with 30 mV to go over before a segment is added;
+  red on battery power below 3.42 V on kind 3 and 3.3 V on the others, with a yellow plus over it while PB7 says that the battery is charged;
   the voltage is in the settings list;
   the field the arrows act on has an outline.
 
@@ -169,9 +183,17 @@ Keep this file in step with the code when a module is added or changes what it d
   the labels of `F1` to `F4` are drawn from `Menu::cells` while it is open, not by `draw_bars`.
   The first page has the settings: under `Screen and sound` the backlight, the persistence and the sound;
   under `Sampling` the limit of the sample rate (`Max sample rate`: 250 MS/s, 200 MS/s, 142.9 MS/s or 76.9 MS/s, by the grades of the AD9288; `Left` steps to a lower rate and `Right` to a higher one, `Enter` goes round upwards), `Interleaved sampling` (`Settings::interleave`, on or off with `Left`, `Right` or `Enter`) and the zero calibration, which `Enter` starts;
-  under `Other` the test signal, whose frequency the same keys step in the same way, and `Reset settings`, which `Enter` pressed twice does (`fpga::Command::Reset`: the scope and the generator as `*RST` sets them, and with `ui::Event::Reset` the cursors, the set of measurements and the persistence; not the backlight, the sound, the zero calibration nor the multimeter; any other key between takes it back), which `Up` and `Down` choose in the order of the page, round at the ends, and `Left`, `Right` and `Enter` change.
-  The second page has, under `Device` and `Status`, the firmware version, the processor, the FPGA version, the serial number, how many of the gains, of the factors of the generator and of the multimeter the UFM has (`Gain factors`, `Generator factors`, `Multimeter factors`: `UFM`, `UFM, n of m`, `None`, or `Not read`, from `calibration::Found` in `ui::Event::Fpga`; the page fills the area to the last pixel, which a `const` assertion in `menu.rs` checks for both pages), the battery and the counters of the FPGA link (`Link errors`: reads given up and dropped captures, which should stay at 0; `Retried reads`: the share of the transfers without an answer, about one in two hundred, `(OK)` up to 2 % and `(high)` above (`RETRIED_LIMIT`) once there were 1000 (`RETRIED_TRANSFERS`), "One transfer in two hundred is not answered" in `docs/quirks.md`);
-  the arrow keys do nothing there.
+  under `Other` the test signal, whose frequency the same keys step in the same way, and `Reset settings`, which `Enter` pressed twice does.
+  `Up` and `Down` choose a row in the order of the page, round at the ends, and `Left`, `Right` and `Enter` change it.
+  `Reset settings` (`fpga::Command::Reset`) sets the scope and the generator as `*RST` does, and with `ui::Event::Reset` the cursors, the set of measurements and the persistence;
+  not the backlight, the sound, the zero calibration nor the multimeter.
+  Any other key between the two presses of `Enter` takes it back.
+  The second page has, under `Device` and `Status`, the firmware version, the processor, the FPGA version and the serial number.
+  It has how many of the gains, of the factors of the generator and of the multimeter the UFM has (`Gain factors`, `Generator factors`, `Multimeter factors`: `UFM`, `UFM, n of m`, `None`, or `Not read`, from `calibration::Found` in `ui::Event::Fpga`).
+  It has the battery and the counters of the FPGA link: `Link errors`, reads given up and dropped captures, which should stay at 0;
+  and `Retried reads`, the share of the transfers without an answer, about one in two hundred ("One transfer in two hundred is not answered" in `docs/quirks.md`), `(OK)` up to 2 % and `(high)` above (`RETRIED_LIMIT`) once there were 1000 (`RETRIED_TRANSFERS`).
+  The arrow keys do nothing on that page.
+  The page fills the area to the last pixel, which a `const` assertion in `menu.rs` checks for both pages.
   A page is drawn from the top down over the one before (`Menu::fresh`), each pixel once.
   When the bar moves, a row is filled only around its name and value, which are drawn whole with their background, so that nothing shows empty for a moment;
   the traces are not drawn while it is open.
@@ -197,7 +219,10 @@ Keep this file in step with the code when a module is added or changes what it d
   A strip is sent whole with `Lcd::blit`, so nothing half drawn is seen; only strips in which something changed are drawn, and the other tasks run after each.
   A count of a sample is a pixel, 25 to a division.
 
-  The persistence (`Persistence` in the settings list: off, 1 s, 5 s, infinite; `DISP:PERS`) keeps the points where the traces of the channel the keys act on were, or of the other channel while that one is off, a bit for each (`Afterglow` in `scope.rs`, 7500 bytes in a static of its own, so that `Scope::new` is not made on the stack: one channel only, the RAM has no room for two), and draws them dimmer under the traces;
+  The persistence (`Persistence` in the settings list: off, 1 s, 5 s, infinite; `DISP:PERS`) keeps the points where the traces of the channel the keys act on were, or of the other channel while that one is off, a bit for each.
+  They are in `Afterglow` in `scope.rs`, 7500 bytes in a static of its own, so that `Scope::new` is not made on the stack, for one channel only:
+  the RAM has no room for two.
+  The persistence draws them dimmer under the traces;
   they all go when the time is over, a setting or the channel changes or a new run begins;
   not in the X-Y mode nor in the roll.
 
@@ -272,10 +297,17 @@ Keep this file in step with the code when a module is added or changes what it d
 - `src/fpga.rs`: the registers of the FPGA, over `link::Link`, and the scope on them.
 
   What can be set is in `Settings`:
-  - which channels are on (`F2`), and V/div (`Left` and `Right`), coupling (`F1`), the bandwidth limit of 20 MHz (`F4`, bit 2 of the register of the input stage; `CHAN<n>:BWL`), the attenuation of the probe (`F3`: 1X, 10X, 100X, 1000X as in the stock firmware; `Input::division_mv` is V/div at the tip, which every voltage shown or sent is made with, and nothing is written to the FPGA for it: `Capture::show_as` gives every capture the probes, and the settings of how a spectrum is shown, as they are now and not as they were at its start, also the capture held while stopped) and vertical position (`Up` and `Down`, `Enter` puts it back to the middle; the offset DAC value of the middle plus the span of four divisions times the position, both as the zero calibration found them or nominal (`Fpga::offset`), the gain correction about where 0 V is then) of each, for the channel that `Channel` chose;
+  - which channels are on (`F2`), and V/div (`Left` and `Right`), coupling (`F1`), the bandwidth limit of 20 MHz (`F4`, bit 2 of the register of the input stage; `CHAN<n>:BWL`), the attenuation of the probe (`F3`) and vertical position (`Up` and `Down`) of each, for the channel that `Channel` chose.
+    The attenuation is 1X, 10X, 100X or 1000X, as in the stock firmware.
+    `Input::division_mv` is V/div at the tip, which every voltage shown or sent is made with, and nothing is written to the FPGA for it:
+    `Capture::show_as` gives every capture the probes, and the settings of how a spectrum is shown, as they are now and not as they were at its start, also the capture held while stopped.
+    `Enter` puts the vertical position back to the middle.
+    The offset DAC value is that of the middle plus the span of four divisions times the position, both as the zero calibration found them or nominal (`Fpga::offset`), and the gain correction is about where 0 V is then;
   - the time base, 5 ns/div to 500 s/div (`Up` and `Down` after `Time`);
     from 100 ms/div on, where a capture takes 3 s and more, what there is of it is read and shown four times a second once it was triggered (`Fpga::partial`; the scan of the stock firmware, done from the address of the trigger and the write address, see "Scan and roll" in `docs/fpga.md`);
-  - the X-Y mode (`F1` after `Time`, which goes through Y-T, the roll where there is one, X-Y and the spectrum; `Settings::view`, a `View`), which turns both channels on, writes nothing else to the FPGA and has `to_trace` put the samples that are on the screen in time, 600 at the most, into the `Picture` as points in place of the columns of the traces, whose memory they share, channel 1 along x, which `scope.rs` joins with lines, a count a pixel both ways, in the colour of the channel the keys act on, with 0 V of channel 1 marked at the top and no marks of the trigger;
+  - the X-Y mode (`F1` after `Time`, which goes through Y-T, the roll where there is one, X-Y and the spectrum; `Settings::view`, a `View`), which turns both channels on and writes nothing else to the FPGA.
+    `to_trace` puts the samples that are on the screen in time, 600 at the most, into the `Picture` as points in place of the columns of the traces, whose memory they share, channel 1 along x.
+    `scope.rs` joins them with lines, a count a pixel both ways, in the colour of the channel the keys act on, with 0 V of channel 1 marked at the top and no marks of the trigger;
     turning a channel off ends it;
   - the spectrum (`F1` after `Time` after X-Y, `View::Fft`, `TIM:MODE FFT`) of the one channel that is on:
     it keeps the channel the keys act on (`ui::keys_channel()`), or the other if that one is off, turns the other off, and turning that on again ends it;
@@ -306,8 +338,15 @@ Keep this file in step with the code when a module is added or changes what it d
     the acquisition is started anew if another fits in before the screen is due, and the capture waits in the FPGA if not (`skipped` in the line on the console);
     a capture is not taken for complete before the time its samples need, and the start is written again if the status says so 20 ms after it, as is, once, every start that came after other writes, which is not always heard;
     nor is a start with nothing written before it, about once in two hundred, so `Fpga::start` reads the status after the write and writes again while it still says complete (`starts unheard` on the console), without which the capture of before was read and sent once more as a new one;
-  - below 1 us/div one channel that is on alone is sampled by both halves of the ADC in turn (register `0e`, and `pre` and `bak` halved), the even and the odd samples get a correction each, those of the zero calibration if it measured the channel, and none if not (`Fpga::interleave`), and below 200 ns/div, where the samples are fewer than the columns of the screen, the trace is the straight lines between them;
-  - `Settings::rate_limit` (`RateLimit`: `Max sample rate` in the settings list, `ACQ:SRAT:LIM`, `ACQ:SRAT:MAX`; `Grade100` unless it is changed, since 125 MS/s is beyond the rating of every AD9288) has the time bases below 500 ns/div take the clock of that one (`Settings::clock`, the two dividers), 200 MS/s with one channel and 100 MS/s with two, `Grade80`, for an AD9288-80, every time base of 1 us/div and faster the clock of 500 MHz / 7, 71.4 MS/s for each half, 142.9 MS/s with one channel, and `Grade40`, for an AD9288-40, every time base of 2 us/div and faster the clock of 500 MHz / 13, 38.5 MS/s for each half, 76.9 MS/s with one channel, since at 125 MS/s a half of the ADC leaves codes out ("At 125 MS/s a half of the ADC leaves codes out" in `docs/quirks.md`), and the columns are made of the samples by their real period;
+  - below 1 us/div one channel that is on alone is sampled by both halves of the ADC in turn (register `0e`, and `pre` and `bak` halved);
+    the even and the odd samples get a correction each, those of the zero calibration if it measured the channel, and none if not (`Fpga::interleave`);
+    below 200 ns/div, where the samples are fewer than the columns of the screen, the trace is the straight lines between them;
+  - `Settings::rate_limit` (`RateLimit`: `Max sample rate` in the settings list, `ACQ:SRAT:LIM`, `ACQ:SRAT:MAX`) chooses the clock of the fast time bases, and the columns are made of the samples by their real period.
+    `Grade100`, the default since 125 MS/s is beyond the rating of every AD9288, has the time bases below 500 ns/div take the clock of 500 ns/div (`Settings::clock`, the two dividers):
+    200 MS/s with one channel and 100 MS/s with two.
+    `Grade80`, for an AD9288-80, gives every time base of 1 us/div and faster the clock of 500 MHz / 7: 71.4 MS/s for each half, 142.9 MS/s with one channel.
+    `Grade40`, for an AD9288-40, gives every time base of 2 us/div and faster the clock of 500 MHz / 13: 38.5 MS/s for each half, 76.9 MS/s with one channel.
+    The limit is there because at 125 MS/s a half of the ADC leaves codes out ("At 125 MS/s a half of the ADC leaves codes out" in `docs/quirks.md`);
   - `Settings::interleave` (`Interleaved sampling` in the settings list, `ACQ:INT`; on unless it is changed) is what `Settings::interleaved` asks besides one channel and a time base below 1 us/div:
     off, the one channel is sampled by one half of the ADC, at the rate of two channels, and its samples get no correction of the halves;
     for a spectrum without the image that the gains of the halves make ("7.
@@ -340,8 +379,14 @@ Keep this file in step with the code when a module is added or changes what it d
   and with each channel alone after its pass alone, since it is higher then (1.5 counts for CH1 on a 2C72) (`Zero::gnd` by channel mode, `Fpga::gnd_level`, which takes the one with both on for a channel not measured alone).
   All of it is in `Fpga::zero` (`storage::Zero`), saved in the flash, and the UFM is not written;
   until it is run the nominal values of `fpga.rs` are used, and the screen says so at start (`Event::Fpga`).
-  All or nothing (`Fpga::find_zero` does the steps): a capture of a channel with a standard deviation above `ZERO_NOISE` (`Sums::quiet`, 4 counts, which an open input is well within and a probe on it, shorted or with a signal, is not), a mean at 10 mV/div that coupling AC moves by more than `ZERO_DC` (`Fpga::voltage`: a voltage at the input, which coupling AC leaves out; the middle is not held against the nominal one), a span out of what is saved (`SPAN_FAR`), a shift at a fast clock with no fit (`Fpga::fit_clocks`), a mean left more than `ZERO_LEFT` from the middle, a level with coupling GND not near `GND_LEVEL`, two captures at a fast clock whose means are more than `CLOCK_AGREE` apart (a hum, which looks flat at 200 ns/div), halves of the ADC too noisy or further than `INTERLEAVE_FAR`, or a capture that did not come, ends the run at once with `Zeroed::Failed` (`CAL:ZERO` error `-340`), and both channels keep all that they had before, nothing saved:
-  a signal that is small at the coarse V/div would pass there for 0 V.
+  All or nothing (`Fpga::find_zero` does the steps): any of the following ends the run at once with `Zeroed::Failed` (`CAL:ZERO` error `-340`), and both channels keep all that they had before, nothing saved.
+  A capture of a channel with a standard deviation above `ZERO_NOISE` (`Sums::quiet`, 4 counts, which an open input is well within and a probe on it, shorted or with a signal, is not);
+  a mean at 10 mV/div that coupling AC moves by more than `ZERO_DC` (`Fpga::voltage`: a voltage at the input, which coupling AC leaves out; the middle is not held against the nominal one);
+  a span out of what is saved (`SPAN_FAR`), a shift at a fast clock with no fit (`Fpga::fit_clocks`), a mean left more than `ZERO_LEFT` from the middle, or a level with coupling GND not near `GND_LEVEL`;
+  two captures at a fast clock whose means are more than `CLOCK_AGREE` apart (a hum, which looks flat at 200 ns/div);
+  halves of the ADC too noisy or further than `INTERLEAVE_FAR`;
+  or a capture that did not come.
+  It is all or nothing because a signal that is small at the coarse V/div would pass there for 0 V.
   With a channel on alone it also measures, at every V/div, where the two halves of the ADC are with the interleaved sampling at each of the sample rates of `RateLimit` but 250 MS/s:
   what brings the even samples to the middle and what the odd ones, from one capture (`Fpga::measure_interleave`; `CAL:ZERO:INT?`).
   250 MS/s, over every grade of the ADC, whose halves jump from one capture to the next, gets what was found at 200 MS/s (`INTERLEAVE_UNMEASURED`, `INTERLEAVE_LIKE`).
@@ -391,7 +436,11 @@ Keep this file in step with the code when a module is added or changes what it d
   `fpga` runs it over every capture as the FPGA gave it, for the screen, and `scpi` over the points it sends.
   Its tests run on the computer: `rustc --edition 2024 --test src/measure.rs -o /tmp/measure && /tmp/measure`.
 
-- `src/fft.rs`: the spectrum of 1024 samples: a real FFT as a complex one of 512 points, radix 2, in place, in values of 24 bits (3 bytes each, so that the 3072 bytes the other channel leaves free hold them; with 16 the FFT's own rounding was as loud as the noise of the 8-bit ADC) with a block exponent, after the mean is taken off and a window (`Window`: rectangular, Hann, or the flat top of MATLAB's `flattopwin` made from the same table of cosines), and the level of each bin as 20 log10 of the amplitude in counts, in hundredths of a dB, by an integer `log2`, corrected by the sum of the weights so that a sine has the same level with every window.
+- `src/fft.rs`: the spectrum of 1024 samples: a real FFT as a complex one of 512 points, radix 2, in place, with a block exponent.
+  Its values have 24 bits, 3 bytes each, so that the 3072 bytes the other channel leaves free hold them;
+  with 16 the FFT's own rounding was as loud as the noise of the 8-bit ADC.
+  Before it the mean is taken off and a window applied (`Window`: rectangular, Hann, or the flat top of MATLAB's `flattopwin` made from the same table of cosines).
+  The level of each bin is 20 log10 of the amplitude in counts, in hundredths of a dB, by an integer `log2`, corrected by the sum of the weights so that a sine has the same level with every window.
   Also the scales of the screen in dBV and Hz/div (`Axis`, columns to bins and to frequencies) and the peak from three bins, no more than half a bin from the highest:
   with the Hann window placed by their amplitudes (`2 (c - a) / (a + 2 b + c)`, exact for a sine), with the other windows by a parabola through their levels;
   the level is the top of the parabola, or the parabola at the place if its top is more than half a bin away, and with the flat top that of the highest bin.
@@ -427,7 +476,11 @@ Keep this file in step with the code when a module is added or changes what it d
   It sends `ui::Event::Meter` when `status()` is another, and `ui` shows it (`src/ui/meter.rs`).
 
 - `src/awg.rs`: the signal generator of the D models without the hardware:
-  what can be set (`Generator`: wave type, frequency, amplitude, offset, duty cycle, symmetry, the parts of the trapezoid; mV, Hz and percent, no floats), the limits and the steps of the stock firmware, the 512 samples of a period (`Generator::sample`; for an arbitrary wave `table_sample` of the codes of a table of 2 to 1024, each held for 512 / points samples as OpenOSC plays them, and `slot_sample` of the four shapes of `Arb 1` to `Arb 4`, by formula: the sine of `SINE` and a decay in fixed point) and the values of the three registers, with the factors of the calibration.
+  what can be set (`Generator`: wave type, frequency, amplitude, offset, duty cycle, symmetry, the parts of the trapezoid; mV, Hz and percent, no floats), the limits and the steps of the stock firmware;
+  the 512 samples of a period (`Generator::sample`);
+  and the values of the three registers, with the factors of the calibration.
+  For an arbitrary wave the samples are `table_sample` of the codes of a table of 2 to 1024, each held for 512 / points samples as OpenOSC plays them, and `slot_sample` of the four shapes of `Arb 1` to `Arb 4`, by formula:
+  the sine of `SINE` and a decay in fixed point.
   See "The generator" in `docs/fpga.md`.
   Its tests run on the computer: `rustc --edition 2024 --test src/awg.rs -o /tmp/awg && /tmp/awg`.
   `fpga::task` asks the FPGA at start whether there is a generator (bit 6 of the status, as the stock firmware does).
@@ -456,7 +509,10 @@ Keep this file in step with the code when a module is added or changes what it d
 ## Storage
 
 - `src/storage.rs`: what is kept in the processor's flash, see "This firmware" in `docs/storage.md`:
-  the settings (those of `fpga::Settings`, the backlight, the sound, the set of measurements, the channel the keys act on, the cursors, the persistence, whether the multimeter is on and its function, the limit of the sample rate, and the generator: what it is set to and whether its screen is on), which `power`'s `off_task` and the empty battery save before `power::off`, and what the zero calibration found (the offsets, the level with coupling GND, the corrections of the interleaved samples, the supply it ran on, the shift of the offsets on external power, and the shifts at the fast clocks of the FPGA), saved after it and dropped by `CAL:ZERO:CLE`.
+  the settings, which `power`'s `off_task` and the empty battery save before `power::off`, and what the zero calibration found, saved after it and dropped by `CAL:ZERO:CLE`.
+  The settings are those of `fpga::Settings`, the backlight, the sound, the set of measurements, the channel the keys act on, the cursors, the persistence, whether the multimeter is on and its function, the limit of the sample rate, and the generator:
+  what it is set to and whether its screen is on.
+  What the zero calibration found is the offsets, the level with coupling GND, the corrections of the interleaved samples, the supply it ran on, the shift of the offsets on external power, and the shifts at the fast clocks of the FPGA.
   Each has a pair of pages and is a record with a version, a length and a CRC, added after the last one;
   a page is erased only when the newer one is full, and never the page of the record that is read (`record::place`), and a record that is the same as the last is not written.
   `init` reads both at start, before the tasks, and keeps the settings for `storage::settings()`;
@@ -464,7 +520,9 @@ Keep this file in step with the code when a module is added or changes what it d
   a value that cannot be set is replaced by its default (`Saved::START`).
   A page that is neither blank nor of this firmware is not written, nor is the other page of its pair, unless a save cut short left it so (`Page::Damaged`, `record::pages`: the other page is in use, or only its first word is written);
   such a page is erased when a record goes there.
-  It also writes the table of a slot to a page of its own (`save_table`, `clear_table`, in the form of `record::table_words`), erased first and read back, and keeps the copy of the calibration of the factory in a pair of pages, as a record (`factory`, `save_factory`, `clear_factory`; `import_factory` and `stock_factory` for what an older stock firmware left, see `src/calibration.rs` above and "This firmware" in `docs/storage.md`).
+  It also writes the table of a slot to a page of its own (`save_table`, `clear_table`, in the form of `record::table_words`), erased first and read back.
+  It keeps the copy of the calibration of the factory in a pair of pages, as a record (`factory`, `save_factory`, `clear_factory`);
+  `import_factory` and `stock_factory` are for what an older stock firmware left, see `src/calibration.rs` above and "This firmware" in `docs/storage.md`.
   The flash itself is in `src/flash.rs`, a few lines of driver that know the last fourteen pages of the flash, two for the copy of the calibration of the factory, one for each of the four slots, four for the settings and four for the zero calibration, of which `storage` uses the first two of each;
   `flash::stock` reads, and only reads, the two places of the stock firmware, and only while `flash::image_end`, from the symbols of the linker, is not past them (`flash::covered`);
   with interrupts off for a word or a page erase, and every word read back.
@@ -473,7 +531,10 @@ Keep this file in step with the code when a module is added or changes what it d
   nothing there is removed, moved or given another meaning, and `SETTINGS_VERSION` stays, so that every build reads the record of every other.
 
 - `src/record.rs`: the form of what `storage` saves, without the flash:
-  how the records are in a page (`look`, `words`), and in a pair of pages (`Pair`, which `storage` has for the flash and the tests for RAM: which page is the newer, `order`, the record that counts, `newest`, and where the next one goes and its writing, `place` and `add`) and the lists of the bytes of the settings and of the zero calibration (`Settings` and `Zero`, by the macro `layout`), with the rules for adding to them, what the two halves of the ADC get added (`Halves`), and what the middle gets at a fast clock of the FPGA, with its fit (`Shift`);
+  how the records are in a page (`look`, `words`), and in a pair of pages (`Pair`, which `storage` has for the flash and the tests for RAM);
+  `Pair` tells which page is the newer (`order`), the record that counts (`newest`), and where the next one goes and its writing (`place` and `add`);
+  the lists of the bytes of the settings and of the zero calibration (`Settings` and `Zero`, by the macro `layout`), with the rules for adding to them;
+  what the two halves of the ADC get added (`Halves`), and what the middle gets at a fast clock of the FPGA, with its fit (`Shift`);
   and the page of a table of a slot (`table_words`, `table_points`, `table_code`: the codes packed to 12 bits, with their number and a CRC).
   The record of the zero calibration is of version 4, 247 bytes; one of another version is not read, and the scope is not calibrated then.
   Its tests run on the computer: `rustc --edition 2024 --test src/record.rs -o /tmp/record && /tmp/record`.
