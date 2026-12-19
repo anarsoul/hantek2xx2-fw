@@ -6,3 +6,6 @@
 
 # Break the Markdown files into a sentence to a line
 46121527983be7e0c02deec39f0500f1d1a5efcc
+
+# Break after a sentence that ends in bold, a quote or a parenthesis
+cd46ed09173596db11a564895d5da4c7f32b39d9
