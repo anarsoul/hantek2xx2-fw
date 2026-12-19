@@ -93,6 +93,23 @@ What the dumps show:
   firmware with another layout and is not used any more if the UFM has a
   `CaliResult`. **[G]**
 
+The older application in `../Hantek-2D72/27D72_dump.bin` (the same 2D72,
+the same pages, an application that ends at `0x0803182b`) does not read
+the calibration from the UFM. **[C]** It reads `CaliParam` from
+`0x08059800` at every start (`0x0802e054` calls `0x080131b2`), and writes
+it there from the handler of the factory's data from USB (`0x0802bf9a`
+calls `0x08013198`). Its `0x0806f000` is an array of 500 words, which
+explains the other layout above. The application `2021090901` writes the
+UFM only from its self-calibration (`0x08017c24`) and from the handlers
+of the data from USB (`0x08033564` and after), never from the MCU's
+flash. So nothing moves an older `CaliParam` into the UFM, and the read
+of `0x08059800` when the UFM's flag is not 1 is what keeps such a device
+working after an update. Whether the UFM of this 2D72 has a `CaliParam`
+is not known. A device calibrated by the older application may have its
+gains, factors and serial number only at `0x08059800`. This firmware
+reads the UFM only, and its image may cover that page: on such a device
+a backup of the MCU's flash is their only copy. **[G]**
+
 ### What `bias_up` and `bias_dn` are worth
 
 The open firmware does not use them, and they are not worth using. Of

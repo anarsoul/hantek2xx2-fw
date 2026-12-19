@@ -160,6 +160,12 @@ only if there is no backup. What is lost without a backup:
 - On a 2D42 or 2D72, the four arbitrary waveforms of the generator. They
   are the same on every device: they can be taken from a backup of
   another one, from `0x0805a000..0x0805b000`.
+- On a scope calibrated at the factory by an older stock firmware, the
+  factory calibration and the serial number may be only at `0x08059800`
+  and not in the FPGA. The stock firmware reads them there when the FPGA
+  has none. On such a scope, the backup is their only copy: nothing
+  makes them again. With this firmware, such a scope has no serial
+  number in `*IDN?` and on USB (see [docs/scpi.md](docs/scpi.md)).
 
     hantek-flash flash HantekHTX2021090901.dfu
 
