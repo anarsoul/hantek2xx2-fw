@@ -4,15 +4,16 @@ How to write this firmware to a Hantek 2C42, 2C72, 2D42 or 2D72, and
 how to go back to the stock firmware. Read the disclaimer in
 [README.md](README.md) first.
 
-> [!CAUTION]
-> **Back up the whole flash before you write this firmware for the first
-> time, and keep the file in a safe place.** This firmware overwrites the
-> pages where the stock firmware keeps its settings and its copy of a
-> part of the calibration (`0x0804b000..0x0805e000`, `0x0806f000`). The
-> backup is the only way to put them back: Hantek's `.dfu` update file
-> restores the stock application only. A backup fits only the scope it
-> was made on. How to make it: [with the flasher](#with-the-flasher) or
-> [with dfu-util](#with-dfu-util).
+> [!TIP]
+> Back up the whole flash before you write this firmware for the first
+> time, and keep the file. This firmware overwrites the pages where the
+> stock firmware keeps its settings and saved waveforms
+> (`0x0804b000..0x0805e000`), and its copy of the self-calibration
+> (`0x0806f000`). The backup brings the stock firmware back with all of
+> it. Without one, only the settings and saved waveforms are lost: see
+> [Going back to the stock firmware](#going-back-to-the-stock-firmware).
+> A backup fits only the scope it was made on. How to make it:
+> [with the flasher](#with-the-flasher) or [with dfu-util](#with-dfu-util).
 
 The firmware is written through Hantek's bootloader, which stays on the
 device. Put the device in DFU mode first: hold `F1` while turning it on.
@@ -149,7 +150,16 @@ bootloader as it is. This is the way back:
 A `.dfu` file from Hantek puts back the stock application only. The
 pages where it saves its settings may then hold a part of this
 firmware, which the stock application reads as its settings: use it
-only if there is no backup.
+only if there is no backup. What is lost without a backup:
+
+- The stock firmware's settings, its saved waveforms and its kept
+  capture.
+- Its copy of the self-calibration at `0x0806f000`. The stock firmware
+  reads the first copy from the FPGA, which this firmware does not
+  touch, and its self-calibration makes the copy again.
+- On a 2D42 or 2D72, the four arbitrary waveforms of the generator. They
+  are the same on every device: they can be taken from a backup of
+  another one, from `0x0805a000..0x0805b000`.
 
     hantek-flash flash HantekHTX2021090901.dfu
 

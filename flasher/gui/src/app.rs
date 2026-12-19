@@ -263,8 +263,9 @@ impl App {
         if !self.config.backup_made {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
-                "No backup of the flash was made with this program. Use \"Back up the flash\" \
-                 before the first write of this firmware, and keep the file.",
+                "No backup of the flash was made with this program. A backup brings the stock \
+                 firmware back with its settings: use \"Back up the flash\" before the first \
+                 write of this firmware, and keep the file.",
             );
         }
     }
@@ -322,9 +323,9 @@ impl App {
                 ),
                 if warn {
                     warning = Some(
-                        "No backup of the flash was made. Without a backup, the stock firmware's \
-                         settings and its copy of a part of the calibration cannot be put back. \
-                         Cancel, and use \"Back up the flash\" first.",
+                        "No backup of the flash was made. Without a backup, the stock firmware \
+                         comes back without its settings and saved waveforms. To keep them, \
+                         cancel, and use \"Back up the flash\" first.",
                     );
                     "Write without a backup"
                 } else {

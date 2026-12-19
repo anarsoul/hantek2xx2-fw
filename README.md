@@ -17,11 +17,10 @@ tried on a device and [PLAN.md](PLAN.md) what is not done.
   computer.
 - [docs/scpi.md](docs/scpi.md): the commands of the remote control.
 
-> [!CAUTION]
-> **Back up the whole flash of the scope before you write this firmware
-> for the first time, and keep the file.** Without the backup, the stock
-> firmware cannot be put back with its settings. See
-> [Flashing](#flashing).
+> [!TIP]
+> Back up the whole flash of the scope before you write this firmware
+> for the first time, and keep the file. With the backup, the stock
+> firmware comes back with its settings. See [Flashing](#flashing).
 
 ## Disclaimer
 
@@ -139,14 +138,6 @@ To try the firmware on the computer first, see
 
 ## Flashing
 
-> [!CAUTION]
-> **Make a backup of the whole flash before the first write, in step 4
-> below, and keep the file in a safe place.** This firmware overwrites
-> the pages where the stock firmware keeps its settings and its copy of
-> a part of the calibration. The backup is the only way to put them
-> back: Hantek's `.dfu` update file restores the stock application only.
-> A backup fits only the scope it was made on.
-
 [FLASHING.md](FLASHING.md) has the details, the use of dfu-util, and how
 to go back to the stock firmware. In short:
 
@@ -160,8 +151,8 @@ to go back to the stock firmware. In short:
    [FLASHING.md](FLASHING.md#with-the-flasher).
 3. Put the device in DFU mode: hold `F1` while turning it on. The screen
    stays dark.
-4. **Back up the whole flash, and keep the file.** It is the only way
-   back to the stock firmware with its settings:
+4. Back up the whole flash, and keep the file. It brings the stock
+   firmware back with its settings:
 
        hantek-flash backup backup.bin
 
