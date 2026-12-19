@@ -2844,9 +2844,13 @@ enum Loader {
     /// lines: the bytes of the block and those that came. A query of a
     /// frame in the same line, before `CAL:FACT`, writes over them, and
     /// what is there then is no calibration: `Factory::of` refuses it.
+    /// `lost` is a byte that `FIRST` did not take, as something else
+    /// had it: the block is refused then, since what `FIRST` has is not
+    /// what was sent.
     Factory {
         bytes: usize,
         received: usize,
+        lost: bool,
     },
 }
 
@@ -2854,25 +2858,32 @@ impl Loader {
     fn new(kind: Kind, bytes: usize) -> Self {
         match kind {
             Kind::Table => Loader::Table(arbitrary::Loader::new(bytes)),
-            Kind::Factory => Loader::Factory { bytes, received: 0 },
+            Kind::Factory => Loader::Factory {
+                bytes,
+                received: 0,
+                lost: false,
+            },
         }
     }
 
     fn complete(&self) -> bool {
         match self {
             Loader::Table(loader) => loader.complete(),
-            Loader::Factory { bytes, received } => received == bytes,
+            Loader::Factory {
+                bytes, received, ..
+            } => received == bytes,
         }
     }
 
     fn push(&mut self, byte: u8) {
         match self {
             Loader::Table(loader) => loader.push(byte),
-            Loader::Factory { received, .. } => {
-                if *received < Factory::SIZE
-                    && let Ok(mut first) = FIRST.try_lock()
-                {
-                    first[*received] = byte;
+            Loader::Factory { received, lost, .. } => {
+                if *received < Factory::SIZE {
+                    match FIRST.try_lock() {
+                        Ok(mut first) => first[*received] = byte,
+                        Err(_) => *lost = true,
+                    }
                 }
                 *received += 1;
             }
@@ -2883,9 +2894,13 @@ impl Loader {
     fn finish(self) -> (Kind, Result<usize, arbitrary::Refused>) {
         match self {
             Loader::Table(loader) => (Kind::Table, loader.finish()),
-            Loader::Factory { bytes, received } => (
+            Loader::Factory {
+                bytes,
+                received,
+                lost,
+            } => (
                 Kind::Factory,
-                if received != bytes {
+                if received != bytes || lost {
                     Err(arbitrary::Refused::Short)
                 } else if bytes != Factory::SIZE {
                     Err(arbitrary::Refused::Length)

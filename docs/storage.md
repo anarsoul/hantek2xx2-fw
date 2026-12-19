@@ -143,6 +143,14 @@ copy is used from then until the next start. Seen on the computer
 only, with the tests of `src/calibration.rs` and with the virtual
 device (`--stock-flash`): see `UNTESTED.md`.
 
+If the two pages of the copy held something that this firmware did not
+write, nothing would be saved to them (`foreign`, as for the settings):
+no copy would be made at start, and `CAL:FACT` would answer `-250`.
+`CAL:FACT:CLE` erases them whatever they hold. No dump at hand has
+anything there: `0x08079000` to `0x0807a000` is blank in all six of the
+whole flash, of the 2C72 and of the 2D72, also the one with the older
+application, so the stock firmware is not known to write there.
+
 The page of a slot holds one table, written whole after an erase by
 `SOUR:ARB:SAVE`, and is erased by `SOUR:ARB:CLE` (`record::table_words`),
 in words, low byte first: `0x5441`; the number of codes, 2 to 1024; the

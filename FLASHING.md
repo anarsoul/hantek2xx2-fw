@@ -81,13 +81,14 @@ The firmware keeps its copy of the factory calibration
 (`0x08079000..0x0807a000`, see below), the arbitrary waveforms saved in
 its slots (`0x0807a000..0x0807c000`), its settings and its zero
 calibration (`0x0807c000..0x08080000`) at the end of the flash, across
-writes. To
-start from the default settings and without a zero calibration, add
+writes. To start from the default settings and without a zero
+calibration, add
 `--erase-settings`: after the write, the flasher erases those last
 eight pages, and only those (in the window, tick the box in the
 question before the write). The saved waveforms and the copy of the
-factory calibration stay; `SOUR:ARB:CLE` and `CAL:FACT:CLE` erase them. The calibration of the scope is in the FPGA, not in this
-flash, and is not touched:
+factory calibration stay; `SOUR:ARB:CLE` and `CAL:FACT:CLE` erase them.
+The calibration of the scope is in the FPGA, not in this flash, and is
+not touched:
 
     hantek-flash flash hantek2xx2-fw.dfu --erase-settings
 
@@ -97,8 +98,8 @@ it the same way (`tools/flash.sh`): it builds the flasher from
 
 It takes the `.dfu` file or the plain `.bin` image, and refuses one that
 reaches outside `0x08005000..0x08079000`. A flasher of a build before
-this layout refuses an image past `0x0804b000`: update the flasher too. `hantek-flash check FILE` says
-what a file would write without a device, `hantek-flash leave` starts the
+this layout refuses an image past `0x0804b000`: update the flasher too.
+`hantek-flash check FILE` says what a file would write without a device, `hantek-flash leave` starts the
 firmware without writing, and `hantek-flash list` shows the devices in DFU
 mode. In the window, the buttons `Back up the flash`, `Write firmware`,
 `Restore a backup` and `Start the firmware` do the same.
@@ -140,8 +141,9 @@ works whatever this firmware does. This firmware may take all of
 application saves its settings, captures and arbitrary waveforms
 (`0x0804b000..0x0805e000`) and its copy of a part of the calibration
 (`0x0806f000`). It saves its copy of the factory calibration, its own
-waveforms, settings and zero calibration in `0x08079000..0x08080000`. The calibration of the scope that the stock
-firmware uses first is in the FPGA and is not touched.
+waveforms, settings and zero calibration in `0x08079000..0x08080000`.
+The calibration of the scope that the stock firmware uses first is in
+the FPGA and is not touched.
 
 In DFU mode, with the flasher: write the backup made above back. This
 puts back the stock application with its saved settings, and leaves the
