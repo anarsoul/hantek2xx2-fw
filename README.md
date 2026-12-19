@@ -173,6 +173,15 @@ saves the screen as a PNG file:
     tools/scpi.py SING '*OPC?' --csv capture.csv
     tools/scpi.py --screen screen.png
 
+The scope asks the computer for 500 mA, the most a USB 2.0 device can
+ask for. A port of a hub without its own power supply, such as a hub in
+a keyboard or a small unpowered hub, gives only 100 mA. On such a port
+the operating system does not start the driver, and the scope's serial
+port does not appear. While the battery charges, the scope can also draw
+up to 1 A, more than many ports give: such a port can turn itself off,
+and the scope disconnects. In both cases, connect the scope to a port at
+the back of the computer or to a hub with its own power supply.
+
 The USB port is not isolated from the inputs: the probe ground is
 connected to the computer's ground through the cable.
 
