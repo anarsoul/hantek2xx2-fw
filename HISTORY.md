@@ -895,6 +895,22 @@ Steps, each one commit, the firmware's steps tried on a device:
 3. Done: the window (`src/sim/window.rs`).
 4. Left, see `PLAN.md`: hantek2xx2-gui without its own simulation.
 
+### Splitting `tools/test-sim.py` into separate tests
+
+Planned on 2026-12-18, done on 2026-12-19. Each test runs in a process
+of its own (`--child`), with its own virtual devices, each on a free
+port (`--listen 127.0.0.1:0`, the port read from `SCPI on`): `calibrate`
+first, whose flash the others copy, then the others, `-j N` at a time;
+test names choose some, `--list` prints them, and the log of a test is
+printed whole when it fails. Parallel alone it took 142 s, not about
+160 s: `calibrate` and then `zero_power`, each with a zero calibration
+of about a minute, were nearly all of it, waiting with the processor
+idle. Most of that minute was the waits for the inputs to settle and
+for the start of a capture to be heard, which the model does not need:
+the virtual device leaves them out with `--no-waits`
+(`fpga::model_wait`; the image is the same size). With it the run takes
+23 s with 12 processors, 36 s with 3.
+
 ### Reading the calibration record over SCPI
 
 Planned on 2026-12-18, done on 2026-12-19. The record that the start-up

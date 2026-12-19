@@ -83,9 +83,10 @@ Options follow the name of the program, or `--` after `cargo sim`:
 | `--flash FILE` | Keep the settings and the zero calibration in this file and not in the usual folder. The signals at the inputs are not saved then. |
 | `--no-flash` | Start with the default settings and signals, and do not save them. |
 | `--headless` | Run without a window. Press Ctrl-C to end the program. Without `--flash`, the program starts with the default settings and saves nothing. With `--flash`, it reads the settings from the file, but saves only the zero calibration. |
-| `--listen ADDRESS` | Set the address and port for the remote control. The default is `127.0.0.1:5025`. |
+| `--listen ADDRESS` | Set the address and port for the remote control. The default is `127.0.0.1:5025`. With port `0` the program takes a free port and prints it in the line `SCPI on 127.0.0.1:PORT`. |
 | `--origin URL` | Let web pages from this address connect, for example `https://example.com`, or `null` for a page opened from a file. Give the option once for each address. |
 | `--quiet` | Do not print the debug output of the firmware. |
+| `--no-waits` | Leave out the waits that the model of the FPGA does not need: for the inputs, the relays and the clock to settle, and for the start of a capture to be heard. The zero calibration then takes seconds, not a minute. `tools/test-sim.py` uses it. |
 | `--help` | List all options. |
 
 Without `--flash`, the files are in the folder `hantek2xx2-fw` in

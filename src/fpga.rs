@@ -262,6 +262,29 @@ const OFFSET_SPAN: [u16; SCALES] = [512, 1024, 2560, 5184, 10368, 520, 1040, 208
 /// See "On external power" in `docs/calibration.md`.
 const POWER_SHIFT: i32 = -23;
 
+/// A wait for what was just set to settle: a relay, the clock, the
+/// input after another offset or V/div. The virtual device started with
+/// `--no-waits` does not wait, as its model has nothing that settles
+/// (`src/sim/fpga.rs`): `tools/test-sim.py` runs its zero calibrations
+/// so.
+fn settle(duration: Duration) -> embassy_time::Timer {
+    model_wait(duration, Duration::from_ticks(0))
+}
+
+/// `duration` on a device; `quick` on the virtual device started with
+/// `--no-waits`, for a wait that its model does not need.
+fn model_wait(duration: Duration, quick: Duration) -> embassy_time::Timer {
+    #[cfg(not(target_os = "none"))]
+    let duration = if crate::sim::options().no_waits {
+        quick
+    } else {
+        duration
+    };
+    #[cfg(target_os = "none")]
+    let _ = quick;
+    time::after(duration)
+}
+
 /// The zero calibration: after each new offset DAC value, before the
 /// capture that tells what it did, as the stock firmware waits in its
 /// self-calibration.
@@ -2079,8 +2102,11 @@ impl Fpga {
     /// One acquisition with what is set, and its capture. `None` if none
     /// came in a second more than its samples take.
     async fn single(&mut self, samples: &mut Memory) -> Option<Capture> {
+        // The model hears every start, and the virtual device with
+        // `--no-waits` asks for the end of the capture every 1 ms.
+        let poll = || model_wait(START_HEARD, Duration::from_millis(1));
         self.start();
-        time::after(START_HEARD).await;
+        poll().await;
         // A capture takes longer than that: one that is complete now is
         // the one of before, and the start was not heard.
         if self.status()? & STATUS_COMPLETE != 0 {
@@ -2089,7 +2115,7 @@ impl Fpga {
         let patience = self.settings.capture_time() + Duration::from_secs(1);
         let since = time::now();
         while since.elapsed() < patience {
-            time::after(START_HEARD).await;
+            poll().await;
             if self.status()? & STATUS_COMPLETE != 0 {
                 return self.capture(samples);
             }
@@ -2146,7 +2172,7 @@ impl Fpga {
             // period of `AUTO_LEVELS_AT`, 0.5 % less than it is: only
             // the levels are taken from this capture, no time.
             self.write_clock(AUTO_LEVELS_CLOCK).await;
-            time::after(OFFSET_SETTLE).await;
+            settle(OFFSET_SETTLE).await;
             let Some(capture) = self.single(samples).await else {
                 println!("scope: auto set: no capture");
                 self.settings = keep;
@@ -2241,7 +2267,7 @@ impl Fpga {
             self.settings = settings;
             if n == 0 {
                 self.set_up().await;
-                time::after(OFFSET_SETTLE).await;
+                settle(OFFSET_SETTLE).await;
             } else {
                 self.set_timebase().await;
             }
@@ -2632,7 +2658,7 @@ impl Fpga {
             self.zero.middle[mode][ch][scale] = self.bias_at(mode, ch, scale).0 as u16;
         }
         self.set_up().await;
-        time::after(SCALE_SETTLE).await;
+        settle(SCALE_SETTLE).await;
         // What is left of each channel at the middle, in tenths of a
         // count.
         let mut left = [None; 2];
@@ -2641,7 +2667,7 @@ impl Fpga {
         for pass in 0..ZERO_PASSES {
             if pass > 0 {
                 self.write_offsets();
-                time::after(OFFSET_SETTLE).await;
+                settle(OFFSET_SETTLE).await;
             }
             let Some(means) = self.flat_means(samples, measured, "").await else {
                 return false;
@@ -2666,7 +2692,7 @@ impl Fpga {
                 input.position = position;
             }
             self.write_offsets();
-            time::after(OFFSET_SETTLE).await;
+            settle(OFFSET_SETTLE).await;
             let Some(means) = self.flat_means(samples, measured, " off the middle").await else {
                 return false;
             };
@@ -2703,7 +2729,7 @@ impl Fpga {
         }
         // The middle again, with the span found.
         self.write_offsets();
-        time::after(OFFSET_SETTLE).await;
+        settle(OFFSET_SETTLE).await;
         let Some(means) = self.flat_means(samples, measured, " at the end").await else {
             return false;
         };
@@ -2757,7 +2783,7 @@ impl Fpga {
                 self.settings.channels[ch].coupling = coupling;
                 self.input_stage(ch, reg).await;
             }
-            time::after(SCALE_SETTLE).await;
+            settle(SCALE_SETTLE).await;
             if coupling == Coupling::Ac {
                 blocked = self
                     .flat_means(samples, measured, " with coupling AC")
@@ -2841,7 +2867,7 @@ impl Fpga {
         let near = |mean: i32| (mean / 10 - GND_LEVEL).abs() <= GND_FAR;
         let mut means = [None; 2];
         for _ in 0..2 {
-            time::after(SCALE_SETTLE).await;
+            settle(SCALE_SETTLE).await;
             let Some(found) = self.raw_means(samples).await else {
                 return false;
             };
@@ -2944,7 +2970,7 @@ impl Fpga {
             self.settings.timebase = INTERLEAVE_TIMEBASE;
             self.settings.rate_limit = limit;
             self.set_timebase().await;
-            time::after(OFFSET_SETTLE).await;
+            settle(OFFSET_SETTLE).await;
             if self.single(samples).await.is_none() {
                 return false;
             }
@@ -3349,9 +3375,9 @@ impl Fpga {
     async fn input_stage(&mut self, ch: usize, reg: u8) {
         let (value, coil) = self.settings.channels[ch].stage();
         self.write(reg, &[value | coil]);
-        time::after(RELAY_PULSE).await;
+        settle(RELAY_PULSE).await;
         self.write(reg, &[value]);
-        time::after(RELAY_REST).await;
+        settle(RELAY_REST).await;
     }
 
     /// Sets the sample rate of the time base, as the stock firmware does:
@@ -3371,7 +3397,7 @@ impl Fpga {
     /// with the wait between them.
     async fn write_clock(&mut self, (clock, divider): (u8, u32)) {
         self.send_twice(&[CLOCK[0], CLOCK[1], clock]);
-        time::after(CLOCK_SETTLE).await;
+        settle(CLOCK_SETTLE).await;
         self.write(REG_DIVIDER, &divider.to_le_bytes());
     }
 

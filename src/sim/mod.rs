@@ -69,6 +69,10 @@ Options:
                       --headless nothing is kept
   --no-flash          start with the default settings and signals, and do
                       not save them
+  --no-waits          leave out the waits that the model does not need:
+                      for the inputs, relays and clock to settle, and for
+                      the start of a capture to be heard. A zero
+                      calibration takes seconds, not a minute
   --headless          no window
   --quiet             do not print the console output of the firmware
   -h, --help          print this help
@@ -90,6 +94,8 @@ pub struct Options {
     signals: [Option<Signal>; 2],
     pub headless: bool,
     pub quiet: bool,
+    /// `--no-waits`: see `fpga::model_wait`.
+    pub no_waits: bool,
 }
 
 static OPTIONS: OnceLock<Options> = OnceLock::new();
@@ -171,6 +177,7 @@ fn parse(
         signals: [None; 2],
         headless: !cfg!(feature = "window"),
         quiet: false,
+        no_waits: false,
     };
     let mut keep = true;
     while let Some(argument) = arguments.next() {
@@ -191,6 +198,7 @@ fn parse(
             "--no-flash" => keep = false,
             "--headless" => options.headless = true,
             "--quiet" => options.quiet = true,
+            "--no-waits" => options.no_waits = true,
             "-h" | "--help" => return Err(Ok(USAGE.into())),
             "-V" | "--version" => return Err(Ok(format!("hantek2xx2-fw {VERSION}"))),
             _ => return Err(Err(format!("{argument}: not an option, see --help"))),
@@ -233,7 +241,12 @@ pub fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    eprintln!("SCPI on {}", options.listen);
+    // The port that was taken, also for `:0`: `tools/test-sim.py` reads
+    // it here.
+    match listener.local_addr() {
+        Ok(address) => eprintln!("SCPI on {address}"),
+        Err(_) => eprintln!("SCPI on {}", options.listen),
+    }
     usb::listen(listener);
 
     // A panic of the firmware ends the program, as it turns the scope

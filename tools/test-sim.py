@@ -3,15 +3,24 @@
 measures against the signals at its inputs.
 
     cargo build --profile sim --target host-tuple
-    tools/test-sim.py [PROGRAM]
+    tools/test-sim.py [-j N] [-v] [PROGRAM] [TEST...]
+    tools/test-sim.py --list
 
-PROGRAM is the one cargo built, if it is not given. Takes about 160 s.
-Needs pyserial. The exit status is 1 if a check failed.
+PROGRAM is the one cargo built, if it is not given. Each test runs in a
+process of its own with virtual devices of its own, each on a free port;
+`calibrate` first, whose flash every device after it starts with, then
+the others, N at a time (the number of processors if not given). A
+line for each test, and its whole log when it failed or with -v. TEST
+names the tests to run, all if none. Needs pyserial. The exit status is
+1 if a check failed.
 """
 
+import argparse
 import base64
+import concurrent.futures
 import hashlib
 import os
+import re
 import shutil
 import socket
 import struct
@@ -22,12 +31,13 @@ import time
 
 import scpi
 
-ADDRESS = "127.0.0.1:5026"
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# The checks that failed in this process, which runs one test.
 failed = 0
 # The flash of a virtual device whose zero calibration was done, which
-# every device starts with: `calibrate`.
+# every device starts with: made by `calibrate`, in the folder that all
+# the tests of a run share.
 CALIBRATED = None
 
 
@@ -53,38 +63,50 @@ class Device:
     """The program, and a connection to it."""
 
     def __init__(self, program, *options):
-        self.log = tempfile.TemporaryFile("w+")
         self.folder = tempfile.TemporaryDirectory()
         if CALIBRATED and "--flash" not in options and "--no-flash" not in options:
             flash = os.path.join(self.folder.name, "flash.bin")
             shutil.copyfile(CALIBRATED, flash)
             options += ("--flash", flash)
-        self.process = subprocess.Popen(
-            [program, "--headless", "--listen", ADDRESS, *options],
-            stdout=self.log, stderr=subprocess.STDOUT)
-        for _ in range(50):
-            try:
-                # CAL:ZERO takes about 60 s here, past 120 s on the
-                # runners of macOS in CI.
-                self.scope = scpi.Scope("socket://" + ADDRESS, 300)
-                return
-            except OSError:
-                time.sleep(0.1)
-        self.close()
-        sys.exit("The program does not listen.")
+        self.log = os.path.join(self.folder.name, "log.txt")
+        with open(self.log, "w") as log:
+            self.process = subprocess.Popen(
+                [program, "--headless", "--no-waits", "--listen", "127.0.0.1:0", *options],
+                stdout=log, stderr=subprocess.STDOUT)
+        # The port it took: `SCPI on 127.0.0.1:PORT`.
+        self.address = None
+        for _ in range(200):
+            found = re.search(r"^SCPI on (\S+)$", self.read_log(), re.MULTILINE)
+            if found:
+                self.address = found.group(1)
+                break
+            if self.process.poll() is not None:
+                break
+            time.sleep(0.05)
+        try:
+            # CAL:ZERO took about 60 s here before --no-waits, past
+            # 120 s on the runners of macOS in CI.
+            self.scope = scpi.Scope("socket://%s" % self.address, 300)
+        except (OSError, TypeError):
+            log = self.read_log()
+            self.close()
+            raise RuntimeError("The program does not listen:\n" + log[-4000:])
 
     def __enter__(self):
         return self
 
     def __exit__(self, kind, *_):
-        self.close()
-        if kind:
-            self.log.seek(0)
-            sys.stderr.write(self.log.read()[-4000:])
+        self.close(kind is not None)
 
-    def close(self):
+    def read_log(self):
+        with open(self.log, errors="replace") as log:
+            return log.read()
+
+    def close(self, show_log=False):
         self.process.kill()
         self.process.wait()
+        if show_log:
+            sys.stderr.write(self.read_log()[-4000:])
         self.folder.cleanup()
 
     def settle(self, *lines):
@@ -106,7 +128,7 @@ class Device:
         check("errors of " + what, self.scope.errors(), [])
 
 
-def help_text(program):
+def help_text(program, folder):
     for option, start in (("--help", "Usage:"), ("--version", "hantek2xx2-fw ")):
         done = subprocess.run([program, option], capture_output=True, text=True)
         check(option, (done.returncode, done.stdout.startswith(start)), (0, True))
@@ -189,7 +211,7 @@ def calibrate(program, folder):
                       % (rate, scale), d.measure("VAVG"), 0, count / 2)
         d.settle("CHAN1:COUP DC", "CHAN1:SCAL 0.01")
         d.settle("ACQ:SRAT:MAX 2e8", "TIM:SCAL 1e-3", "ACQ:INT ON")
-    CALIBRATED = flash
+    shutil.copyfile(flash, CALIBRATED)
 
 
 def zero_power(program, folder):
@@ -240,7 +262,7 @@ def middle(d):
     return [rows[2 * (320 * y + 90):2 * (320 * y + 230)] for y in range(112, 136)]
 
 
-def scope_mode(program):
+def scope_mode(program, folder):
     with Device(program, "--ch1", "sine,1000,2", "--ch2", "square,5000,1,0.5") as d:
         check("model", d.scope.query("*IDN?").split(",")[:2], ["hantek2xx2-fw", "2D72"])
         # The made-up record of src/sim/ufm.rs: the serial number in
@@ -335,7 +357,7 @@ def crossings(d):
     return count
 
 
-def remote_stopped(program):
+def remote_stopped(program, folder):
     """When the remote mode ends while the scope is stopped, the capture
     it holds is drawn, not the traces of before the remote mode."""
     with Device(program, "--ch1", "sine,1000,2") as d:
@@ -362,7 +384,7 @@ def measurements(d):
     return [rows[2 * (320 * y + 16):2 * (320 * y + 112)] for y in range(28, 50)]
 
 
-def remote_measurements(program):
+def remote_measurements(program, folder):
     """The measurements on the screen are those of the capture that is
     drawn when the remote mode ends, not of those of before it, also if
     the scope was stopped just before."""
@@ -387,7 +409,7 @@ def remote_measurements(program):
         d.no_errors("the measurements after the remote mode")
 
 
-def time_bases(program):
+def time_bases(program, folder):
     with Device(program, "--ch1", "sine,1e6,2", "--ch2", "pdm") as d:
         d.settle("*RST", "TRIG:EDGE:LEV 0")
         for scale in ("5e-9", "2e-7", "1e-6", "1e-5"):
@@ -398,7 +420,7 @@ def time_bases(program):
         d.no_errors("the time bases")
 
 
-def sample_rates(program):
+def sample_rates(program, folder):
     """The replies of ACQ:SRAT? and ACQ:SRAT:MAX? with nine digits, and
     the limit that a rate sets: a reply sent back sets the same one."""
     with Device(program, "--ch1", "sine,1e6,2") as d:
@@ -432,7 +454,7 @@ def sample_rates(program):
         d.no_errors("the sample rates")
 
 
-def generator(program):
+def generator(program, folder):
     with Device(program, "--ch1", "out") as d:
         d.settle("*RST", "SOUR:FUNC SIN", "SOUR:FREQ 10000", "SOUR:VOLT 1", "OUTP ON",
                  "TRIG:EDGE:LEV 0", "TIM:SCAL 1e-4")
@@ -447,7 +469,7 @@ def generator(program):
         d.no_errors("the multimeter")
 
 
-def auto_set(program):
+def auto_set(program, folder):
     """Signals at a multiple of 50 kHz, the sample rate of 2 ms/div,
     where a capture of them is a flat line: the auto set looks for the
     levels at another rate, see `AUTO_LEVELS_CLOCK` in src/fpga.rs."""
@@ -476,7 +498,7 @@ def zero_kept(d, what):
         check("%s after it %s" % (query, what), d.scope.query(query), was)
 
 
-def zero_failed(program):
+def zero_failed(program, folder):
     """A zero calibration with a signal at an input fails, and leaves the
     zero of both channels as it was, also at the V/div where the signal is
     small enough to pass for 0 V: seen on a device, which kept its mean
@@ -503,7 +525,7 @@ def zero_failed(program):
         d.no_errors("the zero calibration with 20 mV")
 
 
-def zero_noisy(program):
+def zero_noisy(program, folder):
     """The zero calibration is made with the probes off. An input at 0 V
     but noisy, as one shorted with clip leads (issue 9): at 10 mV/div
     this noise has a standard deviation of 13 counts, an open input less
@@ -528,7 +550,7 @@ def ch2_pixels(d):
     return sum(1 for i in range(0, len(rows), 2) if rows[i:i + 2] == b"\x9f\x44")
 
 
-def after_spectrum(program):
+def after_spectrum(program, folder):
     """The trace of the channel that the spectrum turned off is drawn
     again in Y-T: its columns held the levels of the spectrum, and were
     taken for those still. Seen on a 2C72 after tools/stack.py."""
@@ -542,7 +564,7 @@ def after_spectrum(program):
         d.no_errors("Y-T after the spectrum")
 
 
-def spectrum(program):
+def spectrum(program, folder):
     """The peak of the Hann window between two bins, at 20.3 bins: from
     the amplitudes of three bins, where a parabola through their levels
     in dB is 0.016 bins off. The noise of the ADC moves it up to 0.003
@@ -558,7 +580,7 @@ def spectrum(program):
         d.no_errors("the spectrum")
 
 
-def arbitrary(program):
+def arbitrary(program, folder):
     """A table loaded over SCPI, put out at CH1, refused without one;
     the four built-in waves."""
     def load(raw):
@@ -640,7 +662,7 @@ def arbitrary(program):
             d.scope.port.write(b"SOUR:ARB:DATA " + raw)
             time.sleep(0.3)
             d.scope.port.close()
-            d.scope = scpi.Scope("socket://" + ADDRESS, 60)
+            d.scope = scpi.Scope("socket://" + d.address, 60)
             check("%s, then another program, points" % what,
                   d.scope.query("SOUR:ARB:POIN?"), "0")
             d.settle()
@@ -819,7 +841,7 @@ def factory(program, folder):
             d.no_errors("the stock flash")
 
 
-def generator_snap(program):
+def generator_snap(program, folder):
     """`WAV:SNAP` after a change of the generator gives a capture of the
     new signal. Without the fix, the capture that was under way when the
     generator changed was taken, and its frequency could be the old one.
@@ -869,11 +891,11 @@ def generator_snap(program):
         d.no_errors("WAV:SNAP after the generator")
 
 
-def connections(program):
+def connections(program, folder):
     """A program that goes away while SCPI waits for a capture that does
     not come, with input left, does not keep the next one out."""
-    host, port = ADDRESS.split(":")
     with Device(program, "--ch1", "off") as d:
+        host, port = d.address.split(":")
         d.scope.port.close()
         # Few lines fit into the buffer of the port, many do not.
         for lines in (1, 40, 5000):
@@ -881,7 +903,7 @@ def connections(program):
                 s.sendall(b"*RST\nTRIG:SWE NORM\nTRIG:EDGE:LEV 1\nSING\n*WAI\n"
                           + b"TIM:SCAL 1e-3\n" * lines)
                 time.sleep(0.5)
-            d.scope = scpi.Scope("socket://" + ADDRESS, 5)
+            d.scope = scpi.Scope("socket://" + d.address, 5)
             try:
                 reply = d.scope.query("*IDN?").split(",")[0]
             except TimeoutError as e:
@@ -901,7 +923,7 @@ def connections(program):
                 time.sleep(0.3)
                 s.sendall(left)
                 time.sleep(0.5)
-            d.scope = scpi.Scope("socket://" + ADDRESS, 5)
+            d.scope = scpi.Scope("socket://" + d.address, 5)
             what = "rest of the %s of a program that went away" % what
             check(what + ", scale", float(d.scope.query("CHAN1:SCAL?")), 0.5)
             check(what + ", output", d.scope.query("OUTP?"), "0")
@@ -917,7 +939,7 @@ def connections(program):
             time.sleep(0.3)
             s.sendall(b"SING;*WAI\nSOUR:ARB:DATA #14\x00\x00\x00\x00\n")
             time.sleep(0.5)
-        d.scope = scpi.Scope("socket://" + ADDRESS, 5)
+        d.scope = scpi.Scope("socket://" + d.address, 5)
         d.scope.port.write(b"SOUR:ARB:DATA?\n")
         check("table after a block of a program that went away",
               d.scope.port.read(8), b"#14" + table + b"\n")
@@ -929,7 +951,7 @@ def connections(program):
         with socket.create_connection((host, int(port)), 5) as s:
             s.sendall(b"*RST\nNONE\nSYST:KEY Time,10000\n")
             time.sleep(0.5)
-        d.scope = scpi.Scope("socket://" + ADDRESS, 5)
+        d.scope = scpi.Scope("socket://" + d.address, 5)
         try:
             reply = d.scope.query("*IDN?").split(",")[0]
         except TimeoutError as e:
@@ -943,15 +965,15 @@ def connections(program):
 class WebSocket:
     """The same port as a web page uses it."""
 
-    def __init__(self, origin):
-        host, port = ADDRESS.split(":")
+    def __init__(self, address, origin):
+        host, port = address.split(":")
         self.socket = socket.create_connection((host, int(port)), 10)
         self.stream = self.socket.makefile("rb")
         key = base64.b64encode(os.urandom(16)).decode()
         self.socket.sendall((
             "GET /scpi HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
             "Origin: %s\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\n\r\n"
-            % (ADDRESS, origin, key)).encode())
+            % (address, origin, key)).encode())
         self.status = int(self.stream.readline().split()[1])
         headers = iter(lambda: self.stream.readline().strip(), b"")
         headers = dict(line.split(b": ", 1) for line in headers)
@@ -983,10 +1005,10 @@ class WebSocket:
         return data
 
 
-def post(wait):
+def post(address, wait):
     """What a page gets that sends a command without a WebSocket, as it
     can to any address. `wait` is the time from the connection to it."""
-    host, port = ADDRESS.split(":")
+    host, port = address.split(":")
     reply = b""
     with socket.create_connection((host, int(port)), 5) as s:
         time.sleep(wait)
@@ -1002,22 +1024,22 @@ def post(wait):
     return reply
 
 
-def web_pages(program):
+def web_pages(program, folder):
     with Device(program, "--origin", "https://example.com") as d:
         d.scope.port.close()
         for origin, status in (("http://localhost:5173", 101), ("https://fyfar.github.io", 101),
                                ("https://example.com", 101), ("https://example.org", 403),
                                ("null", 403)):
-            web = WebSocket(origin)
+            web = WebSocket(d.address, origin)
             check("page from " + origin, (web.status, web.accepted), (status, status == 101))
             web.close()
 
-        reply = post(0)
+        reply = post(d.address, 0)
         check("POST from a page", (reply[:13], b"2D72" in reply), (b"HTTP/1.1 426 ", False))
-        reply = post(0.5)
+        reply = post(d.address, 0.5)
         check("late POST from a page", b"2D72" in reply or b"not closed" in reply, False)
 
-        web = WebSocket("http://localhost:5173")
+        web = WebSocket(d.address, "http://localhost:5173")
         # A line in two messages, as the bytes may be divided anywhere.
         web.send(2, b"*ID")
         web.send(2, b"N?\n")
@@ -1035,35 +1057,104 @@ def web_pages(program):
         check("close", web.receive(), (8, struct.pack(">H", 1000)))
         web.close()
 
-        d.scope = scpi.Scope("socket://" + ADDRESS, 5)
+        d.scope = scpi.Scope("socket://" + d.address, 5)
         check("a program after a page", d.scope.query("*IDN?").split(",")[0], "hantek2xx2-fw")
 
 
-def main():
-    program = sys.argv[1] if len(sys.argv) > 1 else find_program()
-    help_text(program)
-    folder = tempfile.TemporaryDirectory()
-    calibrate(program, folder.name)
-    zero_power(program, folder.name)
-    scope_mode(program)
-    remote_stopped(program)
-    remote_measurements(program)
-    time_bases(program)
-    sample_rates(program)
-    generator(program)
-    auto_set(program)
-    zero_failed(program)
-    zero_noisy(program)
-    spectrum(program)
-    after_spectrum(program)
-    arbitrary(program)
-    slots(program, folder.name)
-    factory(program, folder.name)
-    generator_snap(program)
-    connections(program)
-    web_pages(program)
+# In the order of the runs of before, which the lines follow when one
+# test runs at a time. `calibrate` makes the flash of the others, and
+# `help_text` starts no device.
+TESTS = (help_text, calibrate, zero_power, scope_mode, remote_stopped, remote_measurements,
+         time_bases, sample_rates, generator, auto_set, zero_failed, zero_noisy, spectrum,
+         after_spectrum, arbitrary, slots, factory, generator_snap, connections, web_pages)
+NAMES = {test.__name__: test for test in TESTS}
+ALONE = ("help_text", "calibrate")
+
+
+def child(name, program, shared):
+    """Runs one test, in a process of its own: what it prints is its
+    log, and the last line the number of checks that failed."""
+    global CALIBRATED
+    CALIBRATED = os.path.join(shared, "calibrated.bin")
+    if name != "calibrate" and not os.path.exists(CALIBRATED):
+        CALIBRATED = None
+    folder = os.path.join(shared, name)
+    os.mkdir(folder)
+    NAMES[name](program, folder)
     print("%d failed" % failed)
     sys.exit(1 if failed else 0)
 
 
-main()
+def run(name, program, shared):
+    """Runs a test in a process of its own: its number of failed checks,
+    taken as 1 if it ended before it counted them, its log and the time
+    it took."""
+    start = time.monotonic()
+    done = subprocess.run(
+        [sys.executable, "-u", os.path.abspath(__file__), "--child", name, "--shared", shared,
+         program], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        env=dict(os.environ, PYTHONIOENCODING="utf-8"), encoding="utf-8", errors="replace")
+    found = re.search(r"^(\d+) failed\s*\Z", done.stdout, re.MULTILINE)
+    count = int(found.group(1)) if found else 1
+    if done.returncode and not count:
+        count = 1
+    return count, done.stdout, time.monotonic() - start
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Tests of the virtual device over SCPI.")
+    parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1,
+                        help="tests run at the same time, default the number of processors")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="print the log of every test, not only of those that failed")
+    parser.add_argument("--list", action="store_true", help="print the names of the tests")
+    parser.add_argument("--child", help=argparse.SUPPRESS)
+    parser.add_argument("--shared", help=argparse.SUPPRESS)
+    parser.add_argument("arguments", nargs="*", metavar="PROGRAM|TEST",
+                        help="the program, if not the one cargo built, and the tests to run")
+    options = parser.parse_args()
+    if options.list:
+        print("\n".join(NAMES))
+        return
+    names = [a for a in options.arguments if a in NAMES]
+    programs = [a for a in options.arguments if a not in NAMES]
+    if len(programs) > 1:
+        parser.error("one program, and tests of %s" % ", ".join(NAMES))
+    program = os.path.abspath(programs[0]) if programs else find_program()
+    if options.child:
+        child(options.child, program, options.shared)
+    names = names or list(NAMES)
+    # The others start with the flash that it makes.
+    if any(n not in ALONE for n in names) and "calibrate" not in names:
+        names.insert(0, "calibrate")
+
+    shared = tempfile.TemporaryDirectory()
+    total, start = 0, time.monotonic()
+
+    def report(name, result):
+        nonlocal total
+        count, log, seconds = result
+        total += count
+        print("%s  %s, %.1f s" % ("ok  " if not count else "FAIL", name, seconds), flush=True)
+        if count or options.verbose:
+            print("    " + log.rstrip().replace("\n", "\n    "), flush=True)
+
+    with concurrent.futures.ThreadPoolExecutor(max(1, options.jobs)) as pool:
+        first = [n for n in names if n in ALONE]
+        for name, result in zip(first, pool.map(lambda n: run(n, program, shared.name), first)):
+            report(name, result)
+        rest = [n for n in names if n not in ALONE]
+        if rest and not os.path.exists(os.path.join(shared.name, "calibrated.bin")):
+            print("No calibrated flash: the other tests are not run.")
+            total += len(rest)
+            rest = []
+        running = {pool.submit(run, n, program, shared.name): n for n in rest}
+        for done in concurrent.futures.as_completed(running):
+            report(running[done], done.result())
+    shared.cleanup()
+    print("%d failed, %.0f s" % (total, time.monotonic() - start))
+    sys.exit(1 if total else 0)
+
+
+if __name__ == "__main__":
+    main()
