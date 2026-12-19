@@ -1478,3 +1478,99 @@ are left out.
 Put off: a key that ends the zero calibration. `Fpga::calibrate_zero`
 would look for it between its steps, which costs flash; what a failure
 does already puts everything back (`Fpga::load_zero`).
+
+### DFU mode from the firmware, without `F1`
+
+Planned on 2026-12-19, not started. Hantek's bootloader enters DFU mode
+only when `F1` is held: it keeps no flag, and its `main` (`0x080024e0`
+in the 2C72 dump) has no other way in. It sets PB12 up as an input with
+pull-up through `GPIO_Init` and reads bit 12 of `GPIOB->IDR`
+(`0x08001aa8`, `0x0800216e`); it never resets a GPIO port
+(no `RCC_APB2RSTR` in it). Two things of the STM32F1 (RM0008) make it
+see `F1` held:
+
+- A pin in analog mode reads 0 in `IDR`: its Schmitt trigger is off.
+- `GPIOx_LCKR` locks the mode of a pin until the next reset, so the
+  write of `GPIO_Init` to `CRH` leaves PB12 analog.
+
+Every way out of DFU mode is a reset (`NVIC_SystemReset` on leaving,
+standby on the power key), which takes the lock away: the firmware
+starts with PB12 as usual. Only the reset vector of the bootloader is
+used, no address inside it, so it does not depend on which build of
+the bootloader the device has (the 2D72's differs).
+
+Undoing what embassy set up (USB, DMA, timers, NVIC, clocks) before a
+jump is avoided by going through a reset, a trampoline at the start of
+the firmware:
+
+1. A command (below) answers, sets PC15 low (the pull-up of D+ off)
+   for 200 ms so that the host sees the device go, writes a magic
+   number into a backup register (`BKP_DR1`; PWR and BKP clocks, `DBP`)
+   and calls `NVIC_SystemReset`.
+2. The bootloader starts the firmware as after power-on: `F1` is not
+   held.
+3. First thing in `board::main`, before `embassy_stm32::init` and
+   before PE1 goes high: if `BKP_DR1` holds the magic number, clear it,
+   then:
+   - PB12 analog (`CRH` bits 16..19 zero), lock it with the sequence of
+     `LCKR` (`LCKK|LCK12`, `LCK12`, `LCKK|LCK12`, read, read);
+   - check that the lock took: `LCKK` reads 1, `IDR` bit 12 reads 0,
+     and a write of input with pull-up to `CRH` leaves it as it was
+     (what `GPIO_Init` of the bootloader will do);
+   - interrupts masked, MSP from `0x08000000`, `VTOR` `0x08000000`,
+     interrupts unmasked (DFU mode needs the interrupt of USB), jump to
+     the address at `0x08000004`.
+
+   If a check fails, print it on the console and `NVIC_SystemReset`:
+   the lock goes, the magic number is gone, the firmware starts as
+   usual. Clearing the magic number first keeps a failure from looping.
+   If `__pre_init` turns out to be needed (code that `embassy::main`
+   runs before the body), do it there, in assembly or with nothing
+   that needs `.data` or `.bss`.
+
+What starts it, open:
+
+- A SCPI command, as `SYST:DFU` (no such command in OpenOSC). The reply
+  goes out before the reset.
+- A row of the settings list, `Firmware update`, with `Enter`; a
+  message on the screen first (`The device is in DFU mode. Use the
+  flasher to update the firmware.`)? The screen goes dark with PE1 in
+  DFU mode, so the message has to come before.
+- The flasher: `hantek-flash flash` sending the command over the
+  serial port when it finds the firmware and no device in DFU mode.
+  Needs a serial port crate in `flasher/`; later, after the command
+  works.
+
+Not known, to try on a device before anything else, with a small test
+build (lock, jump, `dfu-util -l`, then `dfu-util -s 0x08005000:leave`
+back):
+
+- That analog reads 0 and `LCKR` locks on each make of processor of
+  `docs/clones.md`: GD32 has the same registers; AT32 has a write
+  protection register at the offset of `LCKR`, with a sequence of its
+  own. Where the checks of step 3 fail, nothing breaks: the firmware
+  starts again.
+- That the backup register keeps its value over `NVIC_SystemReset` and
+  the bootloader on each make.
+- That the host sees the device go and come back as `0483:df11` with
+  PC15 low for 200 ms and then floating, as the bootloader leaves it.
+  At power-on DFU mode works with PC15 floating (seen).
+- Whether a lock left by a failure is taken away by `IOPBRST` in
+  `RCC_APB2RSTR` too, or only by a reset; for a check of `LCKR` at
+  start-up that prints a warning (`F1` would read as held all the
+  time).
+
+Nothing writes the flash and nothing of the bootloader changes: the
+worst case is a firmware that starts again, or the bootloader's
+HardFault loop (`b .`) with the processor on and PE1 low until the
+battery is out. That loop also catches an empty image today: `main`
+returns, IAR's `exit` runs `bkpt 0xab`, and without a debugger that is
+a HardFault. Write that into `docs/bootloader.md`, which says "nothing
+runs".
+
+Documents: `docs/bootloader.md` (the way in, what was found above),
+`docs/scpi.md`, `MANUAL.md` and `README.md` (updating without `F1`),
+`FLASHING.md`, `ARCHITECTURE.md` (`board.rs`, `power.rs` or a new
+module), and an entry in "Not tried on a device". The virtual device:
+the command answers and does nothing, or an error; say which in
+`SIMULATOR.md`.
