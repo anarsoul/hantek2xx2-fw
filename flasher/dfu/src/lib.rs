@@ -351,19 +351,37 @@ fn update(
         .into(),
     ));
     timed(Phase::Verify, report, |report| {
+        // A read costs a set address, a wait of 100 ms: pages that follow
+        // each other are read in one.
         report(Event::Progress { done: 0, total });
-        for (n, &address) in changed.iter().enumerate() {
+        let mut before = 0;
+        for (address, length) in runs(&changed) {
             let at = (address - start) as usize;
-            let read = flash.read(address, PAGE, &mut |_| {})?;
-            compare(address, &expected[at..at + PAGE as usize], &read)?;
-            report(Event::Progress {
-                done: (n as u32 + 1) * PAGE,
-                total,
-            });
+            let read = flash.read(address, length, &mut |done| {
+                report(Event::Progress {
+                    done: before + done,
+                    total,
+                })
+            })?;
+            compare(address, &expected[at..at + length as usize], &read)?;
+            before += length;
         }
         Ok(())
     })?;
     Ok(done)
+}
+
+/// The pages of `pages`, in order, as runs of pages that follow each
+/// other: the address and the length of each.
+fn runs(pages: &[u32]) -> Vec<(u32, u32)> {
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    for &page in pages {
+        match runs.last_mut() {
+            Some((address, length)) if *address + *length == page => *length += PAGE,
+            _ => runs.push((page, PAGE)),
+        }
+    }
+    runs
 }
 
 /// The first place where `read` is not `expected`, as an error.
@@ -825,6 +843,32 @@ mod tests {
         );
         assert!(events.contains(&Event::Step("All 8 pages are already blank".into())));
         assert!(model.erased.is_empty());
+    }
+
+    #[test]
+    fn pages_in_runs() {
+        assert_eq!(runs(&[]), []);
+        let page = |n: u32| APP_START + n * PAGE;
+        assert_eq!(
+            runs(&[page(0), page(1), page(2), page(5), page(7), page(8)]),
+            [(page(0), 3 * PAGE), (page(5), PAGE), (page(7), 2 * PAGE)]
+        );
+    }
+
+    #[test]
+    fn checked_in_one_read() {
+        let mut model = Model::new();
+        let image = Image::from_bin(&firmware(40 * 2048)).unwrap();
+        let mut progress = Vec::new();
+        write_image(&mut model, &image, &mut |e| {
+            if let Event::Progress { done, total } = e {
+                progress.push((done, total));
+            }
+        })
+        .unwrap();
+        // The read before the write and the one after it.
+        assert_eq!(model.reads, 2);
+        assert_eq!(progress.last(), Some(&(40 * PAGE, 40 * PAGE)));
     }
 
     #[test]

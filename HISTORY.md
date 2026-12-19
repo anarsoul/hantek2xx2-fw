@@ -185,6 +185,12 @@ wrote only the pages that differed: 4 for the four pages of `ARB1` to
 `ARB4` erased, 5 for them and the settings page put back, after which a
 backup was the same as the first to the byte.
 
+The check after a write, read in one for pages that follow each other
+(2026-12-19, Linux, `tools/flash.sh`): before, 140 pages were checked in
+14.8 s, about 100 ms a page for the set address of each read; after, 144
+pages in 0.6 s, as long as the read before the write (0.5 s). Writing
+took 44 s both times.
+
 ## The multimeter
 
 The commands for zoyi_gui (`*ESE`, `SYST:CAP?`, `SYST:DMM:RES?`,
