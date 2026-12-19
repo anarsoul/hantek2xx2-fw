@@ -548,11 +548,8 @@ Both builds for macOS come from the one ARM64 runner: the one for Intel is cross
 
 ## The flasher
 
-`flasher/` is a Cargo workspace of its own, built for the computer
-(`flasher/.cargo/config.toml` sets `build.target = "host-tuple"` over the
-`thumbv7m` of the top).
-It writes through Hantek's bootloader; see "The
-bootloader as a USB device" in `docs/bootloader.md`.
+`flasher/` is a Cargo workspace of its own, built for the computer (`flasher/.cargo/config.toml` sets `build.target = "host-tuple"` over the `thumbv7m` of the top).
+It writes through Hantek's bootloader; see "The bootloader as a USB device" in `docs/bootloader.md`.
 
 - `flasher/dfu`: the library.
   `layout.rs` reads the layout of the flash from the name of alternate setting 0 and has the limits:

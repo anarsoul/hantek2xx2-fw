@@ -1,20 +1,13 @@
 # The Hantek 2xx2 from the inside
 
-What a firmware for the Hantek 2C42, 2C72, 2D42 and 2D72 has to know about
-the hardware, read out of Hantek's own: the application
-`HantekHTX2021090901.dfu` and the flash dump of a 2C72 that runs it. It is
-written for an open firmware, in Rust on embassy, that is to replace the
-stock application and keep the stock bootloader.
+What a firmware for the Hantek 2C42, 2C72, 2D42 and 2D72 has to know about the hardware, read out of Hantek's own:
+the application `HantekHTX2021090901.dfu` and the flash dump of a 2C72 that runs it.
+It is written for an open firmware, in Rust on embassy, that is to replace the stock application and keep the stock bootloader.
 
-How it was found: disassembly, and an emulation of the application from its
-reset vector that logs every access to a peripheral. The emulation gives
-the order and the values of the start-up exactly as the code produces them;
-what the hardware answers it does not know. **Nothing in these files was
-tried on a device unless the text says so.** Where a file marks statements,
-C is read from the code and G is guessed from how the code uses a thing.
-The names in `code style` that look like C identifiers (`CaliResult`,
-`volt_cali_data`, `DMM_Mea_DCV`) are Hantek's own, from the debug texts the
-firmware prints.
+How it was found: disassembly, and an emulation of the application from its reset vector that logs every access to a peripheral.
+The emulation gives the order and the values of the start-up exactly as the code produces them; what the hardware answers it does not know.
+**Nothing in these files was tried on a device unless the text says so.** Where a file marks statements, C is read from the code and G is guessed from how the code uses a thing.
+The names in `code style` that look like C identifiers (`CaliResult`, `volt_cali_data`, `DMM_Mea_DCV`) are Hantek's own, from the debug texts the firmware prints.
 
 | File | What |
 | --- | --- |
@@ -33,79 +26,54 @@ firmware prints.
 | [storage.md](storage.md) | What the stock firmware keeps in the flash of the processor. |
 | [scpi.md](scpi.md) | The remote control of this firmware: SCPI commands on the USB serial port. |
 
-[../README.md](../README.md) has the USB side of the stock firmware and
-what is known of its misbehaviour; the USB protocol itself is in
-`hanteker_lib/src/models/hantek2xx2_codes.rs`.
+[../README.md](../README.md) has the USB side of the stock firmware and what is known of its misbehaviour;
+the USB protocol itself is in `hanteker_lib/src/models/hantek2xx2_codes.rs`.
 
 ## Seen on a device
 
-One 2C72, running the application `2021090901` with the patch of
-`firmware/`, with a serial adapter on PA9 at 115200 baud and commands sent
-over USB. This is all that was checked against hardware so far; it agrees
-with what was read from the code in every point.
+One 2C72, running the application `2021090901` with the patch of `firmware/`, with a serial adapter on PA9 at 115200 baud and commands sent over USB.
+This is all that was checked against hardware so far; it agrees with what was read from the code in every point.
 
 - The bootloader prints `bootloader start` and a line of `+`.
-- `LCD_ID=0`: this unit's LCD does not answer `0x9341`, so it gets the
-  second of the two set-up sequences, see [display.md](display.md).
-- `j_id = 1`: the processor of this unit is of kind 3, not from ST. Its
-  internal reference reads as about 0.85 V. See [clones.md](clones.md).
-- `NumByteToWrite = 768`, then the serial number, with `-70` at its end,
-  and every value of the calibration. The 120 offset values printed are
-  the same as those at `0x0806f000` in the flash dump, in the order zero,
-  up, down, as [calibration.md](calibration.md) has it. The gains are 8
-  different numbers, one for each attenuator range, channel and channel
-  mode, 1.031 to 1.087, each a multiple of 1/1024. The flags of all three
-  parts are 1: this unit keeps its calibration in the FPGA.
-- The generator's flag is 0 and its factors are the defaults; the device
-  answers "no generator" over USB and the library calls it a 2C72.
-- In multimeter mode the 14 bytes of each frame of the CS7721 are printed
-  as they come, a few frames a second, with the high nibbles
-  counting 1 to 14 as [dmm.md](dmm.md) says. `DMM_Mea_DCV` is printed when
-  the mode is entered.
-- At 100 ms/div the firmware prints `trigger = 1592` at the start of each
-  screen: the first pass of the scan mode, see [fpga.md](fpga.md).
-- With a falling edge the firmware prints `sweep = 9`, with a rising one
-  `sweep = 1`: bits 3 and 4 of register 02 are the edge, and the sweep is
-  bit 0 of register 17.
-- `pre` and `bak` follow the horizontal position as [fpga.md](fpga.md)
-  now has it, and the test signal's `value` is `freq * 2^32 / 250e6`.
+- `LCD_ID=0`: this unit's LCD does not answer `0x9341`, so it gets the second of the two set-up sequences, see [display.md](display.md).
+- `j_id = 1`: the processor of this unit is of kind 3, not from ST.
+  Its internal reference reads as about 0.85 V.
+  See [clones.md](clones.md).
+- `NumByteToWrite = 768`, then the serial number, with `-70` at its end, and every value of the calibration.
+  The 120 offset values printed are the same as those at `0x0806f000` in the flash dump, in the order zero, up, down, as [calibration.md](calibration.md) has it.
+  The gains are 8 different numbers, one for each attenuator range, channel and channel mode, 1.031 to 1.087, each a multiple of 1/1024.
+  The flags of all three parts are 1: this unit keeps its calibration in the FPGA.
+- The generator's flag is 0 and its factors are the defaults; the device answers "no generator" over USB and the library calls it a 2C72.
+- In multimeter mode the 14 bytes of each frame of the CS7721 are printed as they come, a few frames a second, with the high nibbles counting 1 to 14 as [dmm.md](dmm.md) says.
+  `DMM_Mea_DCV` is printed when the mode is entered.
+- At 100 ms/div the firmware prints `trigger = 1592` at the start of each screen: the first pass of the scan mode, see [fpga.md](fpga.md).
+- With a falling edge the firmware prints `sweep = 9`, with a rising one `sweep = 1`:
+  bits 3 and 4 of register 02 are the edge, and the sweep is bit 0 of register 17.
+- `pre` and `bak` follow the horizontal position as [fpga.md](fpga.md) now has it, and the test signal's `value` is `freq * 2^32 / 250e6`.
 - In the multimeter's A range the reading is multiplied by `A_Cal_Factor`.
-- With a battery in, `BAT_Voltage = 4.04`: the battery formula of kind 3
-  gives a sensible voltage.
+- With a battery in, `BAT_Voltage = 4.04`: the battery formula of kind 3 gives a sensible voltage.
 - In roll mode the firmware prints `restart`, in scan mode `trigger =`.
-- At power off it prints the two pages of flash it writes, `0x08059000`
-  and `0x0805d000`.
-- Within seconds of scope mode the firmware printed `error data` and `bad
-  end address`: the FPGA not answering, see [quirks.md](quirks.md).
+- At power off it prints the two pages of flash it writes, `0x08059000` and `0x0805d000`.
+- Within seconds of scope mode the firmware printed `error data` and `bad end address`: the FPGA not answering, see [quirks.md](quirks.md).
 
-The log is [uart-2c72.log](uart-2c72.log), with the serial number masked,
-and [uart-2c72.md](uart-2c72.md) tells what was done at each point of it.
+The log is [uart-2c72.log](uart-2c72.log), with the serial number masked, and [uart-2c72.md](uart-2c72.md) tells what was done at each point of it.
 [uart-2c72-keys.log](uart-2c72-keys.log) is a second one, with keys pressed.
 
 ## Read this first
 
-- **The calibration is not in the processor.** The serial number, the
-  gains, the offsets and the factors of the multimeter and the generator
-  are in the user flash (UFM) of the FPGA, read over SPI at every start. A
-  backup of the processor's flash does not have them, apart from one part
-  that has a copy at `0x0806f000`. Read the UFM out and keep it before
-  running anything that could write to it. See
-  [calibration.md](calibration.md).
-- **The FPGA can be erased from the processor.** The same SPI port that
-  reads the UFM erases and programs the configuration of the FPGA. The
-  stock firmware does that on three USB commands. There is no copy of the
-  FPGA's configuration in the processor. Hantek's update server gives one,
-  the same as a 2C72's, and the feature `fpga-readback` reads it out of a
-  device ("Reading the configuration back" in [fpga.md](fpga.md)); putting
-  it back on an erased FPGA was not tried. A new firmware needs to read
-  the UFM on that port, and should have code for nothing that erases or
-  programs.
-- **Some units have a processor that is not from ST.** The stock firmware
-  tells four kinds apart and treats them differently in three places. See
-  [clones.md](clones.md).
-- **A serial adapter on the debug pads is the best tool there is.** The
-  stock firmware prints what it does at 115200 baud on PA9, calibration
-  values and all.
+- **The calibration is not in the processor.** The serial number, the gains, the offsets and the factors of the multimeter and the generator are in the user flash (UFM) of the FPGA, read over SPI at every start.
+  A backup of the processor's flash does not have them, apart from one part that has a copy at `0x0806f000`.
+  Read the UFM out and keep it before running anything that could write to it.
+  See [calibration.md](calibration.md).
+- **The FPGA can be erased from the processor.** The same SPI port that reads the UFM erases and programs the configuration of the FPGA.
+  The stock firmware does that on three USB commands.
+  There is no copy of the FPGA's configuration in the processor.
+  Hantek's update server gives one, the same as a 2C72's, and the feature `fpga-readback` reads it out of a device ("Reading the configuration back" in [fpga.md](fpga.md));
+  putting it back on an erased FPGA was not tried.
+  A new firmware needs to read the UFM on that port, and should have code for nothing that erases or programs.
+- **Some units have a processor that is not from ST.** The stock firmware tells four kinds apart and treats them differently in three places.
+  See [clones.md](clones.md).
+- **A serial adapter on the debug pads is the best tool there is.** The stock firmware prints what it does at 115200 baud on PA9, calibration values and all.
 
 ## The parts
 
@@ -120,13 +88,11 @@ and [uart-2c72.md](uart-2c72.md) tells what was done at each point of it.
 
 ## The clock
 
-An 8 MHz crystal, PLL times 9: SYSCLK and HCLK 72 MHz, PCLK2 72 MHz, PCLK1
-36 MHz, USB 48 MHz (PLL divided by 1.5), ADC 9 MHz (PCLK2 divided by 8).
-Flash with two wait states and the prefetch buffer. `RCC_CFGR` ends up as
-`0x001dc40a`.
+An 8 MHz crystal, PLL times 9: SYSCLK and HCLK 72 MHz, PCLK2 72 MHz, PCLK1 36 MHz, USB 48 MHz (PLL divided by 1.5), ADC 9 MHz (PCLK2 divided by 8).
+Flash with two wait states and the prefetch buffer.
+`RCC_CFGR` ends up as `0x001dc40a`.
 
-JTAG is turned off and SWD kept (`AFIO_MAPR = 0x02000000`), which frees
-PB4 for the FPGA.
+JTAG is turned off and SWD kept (`AFIO_MAPR = 0x02000000`), which frees PB4 for the FPGA.
 
 ## Memory
 
@@ -142,26 +108,21 @@ PB4 for the FPGA.
 | `0x0806f000` | A copy of one part of the calibration. |
 | `0x0806f800` to `0x08080000` | Blank, not used. |
 
-Pages are 2 KB. An open firmware that takes more room than the stock one
-has up to `0x0804b000` before it meets anything, and can go further if
-going back to the stock firmware with its saved data is not wanted. This
-one does: its image may reach `0x08079000`, and it saves its copy of
-the calibration of the factory, the tables of its four slots of
-arbitrary waves, its settings and its zero calibration in the last
-fourteen pages, `0x08079000` to `0x08080000`. The
-page at `0x0806f000` is of the device, a copy of `CaliResult`, which the
-first copy in the UFM makes needless; going back to the stock firmware
-with it is by a backup of the whole flash.
+Pages are 2 KB.
+An open firmware that takes more room than the stock one has up to `0x0804b000` before it meets anything, and can go further if going back to the stock firmware with its saved data is not wanted.
+This one does: its image may reach `0x08079000`, and it saves its copy of the calibration of the factory, the tables of its four slots of arbitrary waves, its settings and its zero calibration in the last fourteen pages, `0x08079000` to `0x08080000`.
+The page at `0x0806f000` is of the device, a copy of `CaliResult`, which the first copy in the UFM makes needless;
+going back to the stock firmware with it is by a backup of the whole flash.
 
 ### RAM
 
-64 KB at `0x20000000`. The stock application's use of it is in
-[../README.md](../README.md); a new firmware owes it nothing. The sizes
-that matter:
+64 KB at `0x20000000`.
+The stock application's use of it is in [../README.md](../README.md); a new firmware owes it nothing.
+The sizes that matter:
 
 - One capture is at most 6144 bytes, the sample memory of the FPGA.
-- The stock firmware has no frame buffer: 320 by 240 pixels of 16 bits are
-  153600 bytes, more than twice the RAM. See [display.md](display.md).
+- The stock firmware has no frame buffer: 320 by 240 pixels of 16 bits are 153600 bytes, more than twice the RAM.
+  See [display.md](display.md).
 
 ## Peripherals in use
 
@@ -179,16 +140,16 @@ that matter:
 | TIM8 | 3.03 kHz. Channel 2: buzzer. |
 | SysTick | Busy-wait delays, no interrupt. |
 
-Not used: I2C, SPI2, SPI3, CAN, the DAC, the RTC, the watchdogs, TIM2, 3,
-5, 6, 7, USART3 to 5, ADC2 and 3, DMA1.
+Not used: I2C, SPI2, SPI3, CAN, the DAC, the RTC, the watchdogs, TIM2, 3, 5, 6, 7, USART3 to 5, ADC2 and 3, DMA1.
 
-Interrupts enabled by the stock firmware: USB high and low priority, TIM4,
-USART2. Details in [power.md](power.md).
+Interrupts enabled by the stock firmware: USB high and low priority, TIM4, USART2.
+Details in [power.md](power.md).
 
 ## Pins
 
-Every pin the stock application configures. Those not listed are left as
-they are after reset, floating inputs. "C" and "G" as above.
+Every pin the stock application configures.
+Those not listed are left as they are after reset, floating inputs.
+"C" and "G" as above.
 
 | Pin | Mode | Use | |
 | --- | --- | --- | --- |
@@ -232,8 +193,8 @@ they are after reset, floating inputs. "C" and "G" as above.
 
 ## The start-up of the stock application
 
-In the order the code does it, with every wait. The waits are busy loops on
-SysTick; the times are what the code asks for.
+In the order the code does it, with every wait.
+The waits are busy loops on SysTick; the times are what the code asks for.
 
 | Step | Wait after | Why, as far as the code tells |
 | --- | --- | --- |
@@ -261,26 +222,20 @@ SysTick; the times are what the code asks for.
 | Generator: output bit, then the status for "has a generator" | 10 ms | |
 | Multimeter pins, USART2, then the mode that was saved | | |
 
-From power-on to a trace that is about 2.2 s of waiting, half of it the
-relays. Which of these waits the hardware needs and which are habit is
-not known, apart from the relay pulses: those were tried, see
-[../README.md](../README.md).
+From power-on to a trace that is about 2.2 s of waiting, half of it the relays.
+Which of these waits the hardware needs and which are habit is not known, apart from the relay pulses: those were tried, see [../README.md](../README.md).
 
-Every other delay of the stock firmware is listed where it belongs: the
-scope path in [fpga.md](fpga.md), the multimeter in [dmm.md](dmm.md), the
-flash writes in [storage.md](storage.md), the LCD in
-[display.md](display.md).
+Every other delay of the stock firmware is listed where it belongs:
+the scope path in [fpga.md](fpga.md), the multimeter in [dmm.md](dmm.md), the flash writes in [storage.md](storage.md), the LCD in [display.md](display.md).
 
 ## What is not known about the hardware
 
-- Everything inside the FPGA: how it makes the offset voltages, drives the
-  generator's DAC, what its clocks are. Only its registers are known, and
-  not every bit of them.
-- The analog side: which relay and which switch does what, beyond the
-  bits that drive them.
+- Everything inside the FPGA: how it makes the offset voltages, drives the generator's DAC, what its clocks are.
+  Only its registers are known, and not every bit of them.
+- The analog side: which relay and which switch does what, beyond the bits that drive them.
 - PA1, PA2, PB8, PC2: configured and never used.
-- Whether PE1, PB9, PC0, PC1, PB7 and PC15 are what the code suggests. A
-  look at the board settles each in a minute.
+- Whether PE1, PB9, PC0, PC1, PB7 and PC15 are what the code suggests.
+  A look at the board settles each in a minute.
 
 ## License
 

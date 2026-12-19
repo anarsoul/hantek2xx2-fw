@@ -1,15 +1,13 @@
 # The FPGA: registers, capture, generator
 
-The scope and the generator are in the FPGA, a Lattice MachXO2-1200HC
-(IDCODE `012ba043`, seen on a device; the 640UHC, the same die, has the
-same IDCODE, and the marking of the chip was not looked at). The
-processor sets registers over SPI and reads samples back. This is what the
-stock firmware sends, read from its code.
+The scope and the generator are in the FPGA, a Lattice MachXO2-1200HC (IDCODE `012ba043`, seen on a device; the 640UHC, the same die, has the same IDCODE, and the marking of the chip was not looked at).
+The processor sets registers over SPI and reads samples back.
+This is what the stock firmware sends, read from its code.
 
-Marks: **[C]** certain, read from the code. **[G]** guessed from how a value
-is used. Addresses are of the stock application `2021090901` unless they
-start with `0x2000`, which are its variables. Nothing here was tried on a
-device unless it says so.
+Marks: **[C]** certain, read from the code.
+**[G]** guessed from how a value is used.
+Addresses are of the stock application `2021090901` unless they start with `0x2000`, which are its variables.
+Nothing here was tried on a device unless it says so.
 
 ## The link
 
@@ -23,19 +21,19 @@ device unless it says so.
 | PC0 | Set high once at start-up, just before the first register write (`0x0801806e` from the scope init). Never touched again in the scope path | C that it is set, G: enable or reset of the FPGA or of the analog supply |
 | PE3, PE5 | Run: PE5 high, PE3 low. Stop: PE5 low, PE3 high (`0x08013210`) | C, G: the two colours of the Run/Stop LED |
 
-No interrupt and no ready line from the FPGA: the MCU polls the status
-register over SPI. **[C]** (no EXTI is set up for it, and every wait is a
-loop on `0x0801e6a4`).
+No interrupt and no ready line from the FPGA: the MCU polls the status register over SPI.
+**[C]** (no EXTI is set up for it, and every wait is a loop on `0x0801e6a4`).
 
-SPI1 set-up (`0x0801e092`, register writes seen in the trace): master, 8 bit,
-MSB first, CPOL 0, CPHA 0, software NSS, `CR1 = 0x034c`: baud rate PCLK2/4,
-18 MHz. **[C]** One byte is sent and one received by `0x0801cac0`, which gives up
-after 200 polls of the flag; `0x0801cb16` writes a buffer, `0x0801cb32` reads
-one by sending `0xff`.
+SPI1 set-up (`0x0801e092`, register writes seen in the trace):
+master, 8 bit, MSB first, CPOL 0, CPHA 0, software NSS, `CR1 = 0x034c`:
+baud rate PCLK2/4, 18 MHz.
+**[C]** One byte is sent and one received by `0x0801cac0`, which gives up after 200 polls of the flag;
+`0x0801cb16` writes a buffer, `0x0801cb32` reads one by sending `0xff`.
 
 ### Framing on PA4
 
-All with PA4 low for the whole transfer. **[C]**
+All with PA4 low for the whole transfer.
+**[C]**
 
 | Transfer | Bytes |
 | --- | --- |
@@ -45,12 +43,11 @@ All with PA4 low for the whole transfer. **[C]**
 | Clock divider | `c8`, register (only 7 is used), one byte |
 | Wave table of the generator | `50 00`, then 1024 bytes: 512 samples of 16 bits |
 
-The address of a sample read is in bytes, 0 to 6143. The MCU never starts a
-second read when a read runs over the end of the memory, so the FPGA wraps
-the address itself. **[G]**
+The address of a sample read is in bytes, 0 to 6143.
+The MCU never starts a second read when a read runs over the end of the memory, so the FPGA wraps the address itself.
+**[G]**
 
-The firmware keeps the last value written to each register in RAM, from
-`0x2000ccdf` on, and changes single bits of that copy.
+The firmware keeps the last value written to each register in RAM, from `0x2000ccdf` on, and changes single bits of that copy.
 
 ### Registers written
 
@@ -73,8 +70,7 @@ The firmware keeps the last value written to each register in RAM, from
 | `c8 07` | 1 | `0x0801e50a` | none | Divider of the 500 MHz clock, less 1 |
 | `50 00` | 1024 | `0x0801e56e` | none | Generator: one period, 512 samples of 16 bit, high byte first |
 
-**Registers 00 and 01, input stage [C]** (built in `0x0800ed9e`, `0x0800ef2c`,
-`0x0800ef66`, `0x0800efa2`, `0x0800efce`, `0x0800ec52`):
+**Registers 00 and 01, input stage [C]** (built in `0x0800ed9e`, `0x0800ef2c`, `0x0800ef66`, `0x0800efa2`, `0x0800efce`, `0x0800ec52`):
 
 | Bits | What |
 | --- | --- |
@@ -85,27 +81,19 @@ The firmware keeps the last value written to each register in RAM, from
 | 4 | Set for coupling 1, DC, clear for coupling 0, AC (seen on a device, below). Coupling 2 (GND) leaves it and sets bits 5 to 7 |
 | 5 to 7 | Gain code by scale index 0 to 9: `80 c0 20 00 60 80 c0 40 00 60`. `e0` for GND |
 
-A write of one of these is always the pair of `0x0801e20e`: the byte with its
-coil bit, 50 ms, the byte with bits 0 and 3 cleared (`& 0xf6`), 50 ms. The
-relay is a latching one: the coil is only pulsed. **[C]** for the sequence,
-**[G]** for latching.
+A write of one of these is always the pair of `0x0801e20e`: the byte with its coil bit, 50 ms, the byte with bits 0 and 3 cleared (`& 0xf6`), 50 ms.
+The relay is a latching one: the coil is only pulsed.
+**[C]** for the sequence, **[G]** for latching.
 
-Seen on a device, a 2C72, with the open firmware, for bit 2: the test
-signal at 10 MHz on channel 1, 500 mV/div, 20 ns/div, is 0.40 V and
-0.42 V peak to peak with the bit clear and 0.36 V with it set, in two
-captures of each, and its RMS without the mean 118 mV and 116 mV against
-108 mV. That is 8 % less, where one pole at 20 MHz takes 11 % off a sine
-wave of 10 MHz. At 1 MHz nothing differs. On a 2D42 (2026-12-18), a
-sine wave of 25 MHz from the generator at 50 ns/div, the mean of five
-captures each: 2.42 V peak to peak with the bit clear and 1.66 V with it
-set, 0.69 of it, where one pole at 20 MHz gives 0.62. On channel 2 of
-the same 2D42 at 20 ns/div, twice each: 2.80 V and 3.11 V with the bit
-clear, 1.98 V and 1.83 V with it set, 0.64 of it.
+Seen on a device, a 2C72, with the open firmware, for bit 2: the test signal at 10 MHz on channel 1, 500 mV/div, 20 ns/div, is 0.40 V and 0.42 V peak to peak with the bit clear and 0.36 V with it set, in two captures of each, and its RMS without the mean 118 mV and 116 mV against 108 mV.
+That is 8 % less, where one pole at 20 MHz takes 11 % off a sine wave of 10 MHz.
+At 1 MHz nothing differs.
+On a 2D42 (2026-12-18), a sine wave of 25 MHz from the generator at 50 ns/div, the mean of five captures each:
+2.42 V peak to peak with the bit clear and 1.66 V with it set, 0.69 of it, where one pole at 20 MHz gives 0.62.
+On channel 2 of the same 2D42 at 20 ns/div, twice each: 2.80 V and 3.11 V with the bit clear, 1.98 V and 1.83 V with it set, 0.64 of it.
 
-Seen on a device, a 2C72, with the open firmware: channel 1 alone, coupling
-1, 1 ms/div, the test signal of 0 V to 2 V on the input, and each scale set
-with the byte of the table, its coil pulsed for 50 ms, and `bias_zero` of
-the scale as the offset. The samples as they come from the FPGA:
+Seen on a device, a 2C72, with the open firmware: channel 1 alone, coupling 1, 1 ms/div, the test signal of 0 V to 2 V on the input, and each scale set with the byte of the table, its coil pulsed for 50 ms, and `bias_zero` of the scale as the offset.
+The samples as they come from the FPGA:
 
 | Scale | Least | Greatest | Expected at 25 counts a division |
 | --- | --- | --- | --- |
@@ -120,24 +108,17 @@ the scale as the offset. The samples as they come from the FPGA:
 | 50 mV, the same | 125 to 132 | 226 to 231 | 100 |
 | 200 mV, the same | 128, 129 | 154, 155 | 25 |
 
-So the gain codes and the coil of the scales from 500 mV up are right, a
-division is a little under 25 counts before the gain correction (97 counts
-for 2 V at 500 mV/div, times the 1.0566 of this unit: 102), and 0 V is at
-128. Of the scales below 500 mV the test signal as it is shows only that
-2 V is off the top and 0 V near the middle. With the probe at 10x, 0.2 V
-at the input, 50, 100 and 200 mV/div show it at the size expected, so
-the low coil and the gain codes of those three are right too; 10 and
-20 mV/div were not tried with a signal that fits. At 50 mV/div the low
-level is some 3 counts above the middle, 6 mV at the input; whether that
-is the offset or the signal was not found out. 2 V/div was read in a later run, with channel 2 on
-too and the gain of that mode, 1.0771. The greatest values from 2 V/div up
-have the noise in them, some 3 counts. A relay is heard on the
-step between 200 mV and 500 mV, either way, and on no other step: the two
-coils are those of one relay, which stays where the last pulse put it, and
-the other steps are done by the gain code alone.
+So the gain codes and the coil of the scales from 500 mV up are right, a division is a little under 25 counts before the gain correction (97 counts for 2 V at 500 mV/div, times the 1.0566 of this unit: 102), and 0 V is at 128.
+Of the scales below 500 mV the test signal as it is shows only that 2 V is off the top and 0 V near the middle.
+With the probe at 10x, 0.2 V at the input, 50, 100 and 200 mV/div show it at the size expected, so the low coil and the gain codes of those three are right too;
+10 and 20 mV/div were not tried with a signal that fits.
+At 50 mV/div the low level is some 3 counts above the middle, 6 mV at the input; whether that is the offset or the signal was not found out.
+2 V/div was read in a later run, with channel 2 on too and the gain of that mode, 1.0771.
+The greatest values from 2 V/div up have the noise in them, some 3 counts.
+A relay is heard on the step between 200 mV and 500 mV, either way, and on no other step:
+the two coils are those of one relay, which stays where the last pulse put it, and the other steps are done by the gain code alone.
 
-The coupling, seen on the same device, channel 1 alone with the test
-signal of 0 V to 2 V, each byte written with the coil of its scale pulsed:
+The coupling, seen on the same device, channel 1 alone with the test signal of 0 V to 2 V, each byte written with the coil of its scale pulsed:
 
 | Byte | Scale | Samples | What |
 | --- | --- | --- | --- |
@@ -146,15 +127,13 @@ signal of 0 V to 2 V, each byte written with the coil of its scale pulsed:
 | `d0`, `c0` | 1 V | 128 to 178, 105 to 155 | The same |
 | `f0` | 500 mV, 1 V | 12 to 15 | GND: a flat line, far below the middle |
 
-The level with GND is that of the calibration: `ch1 gnd` of this unit is
--116, and 128 less 116 is 12. So that number is where the ADC reads the
-grounded stage, measured with both channels on and found the same with
-one. **[G]** The stock firmware keeps it to draw the trace of a grounded
-channel at its position; the open firmware adds it back for the screen,
-and the line is at the middle then (seen on the device).
+The level with GND is that of the calibration: `ch1 gnd` of this unit is -116, and 128 less 116 is 12.
+So that number is where the ADC reads the grounded stage, measured with both channels on and found the same with one.
+**[G]** The stock firmware keeps it to draw the trace of a grounded channel at its position;
+the open firmware adds it back for the screen, and the line is at the middle then (seen on the device).
 
-No relay is heard when the coupling changes. Bit 4 is a level that stays
-in the register, not a pulse, so what it drives is not a latching relay.
+No relay is heard when the coupling changes.
+Bit 4 is a level that stays in the register, not a pulse, so what it drives is not a latching relay.
 **[G]** A solid-state switch.
 
 **Register 02 [C]** (`0x0801ee6e` to `0x0801efb4`, `0x08019b54`):
@@ -168,72 +147,52 @@ in the register, not a pulse, so what it drives is not a latching relay.
 | 5 | Set for the time of the min/max measurement of the auto set (`0x0801efb4` around `0x08034984`) |
 | 6 | Generator output on (`0x08019b54`) |
 
-Seen on a device, a 2C72, with the open firmware, the test signal of
-1 kHz on channel 1 at 1 ms/div, the level in the middle of it:
+Seen on a device, a 2C72, with the open firmware, the test signal of 1 kHz on channel 1 at 1 ms/div, the level in the middle of it:
 
-- `49`, falling, and `51`, both: 25 captures a second as with `41`, and
-  each has an edge of the kind asked for at sample `pre` or one before.
+- `49`, falling, and `51`, both: 25 captures a second as with `41`, and each has an edge of the kind asked for at sample `pre` or one before.
   So bits 3 and 4 are as read from the code.
-- Bit 2, `45`, in a normal sweep (register `17` 0): 25 captures a second
-  with the signal, but with the edge anywhere, and the status has bit 0
-  clear when they are complete; 25 a second without a signal too, where
-  `41` gives none. Each time the bit was cleared the captures stopped,
-  each time it was set they came again. So bit 2 makes the FPGA capture
-  without a trigger. **[G]** It is the `Force` item of the trigger menu.
-- `50`, the trigger on channel 2 with both channels on and nothing on
-  channel 2, auto sweep: captures without an edge, 15 a second, while
-  channel 1 had the test signal. So bit 0 does choose the channel. A
-  trigger on a signal on channel 2 was not tried.
+- Bit 2, `45`, in a normal sweep (register `17` 0): 25 captures a second with the signal, but with the edge anywhere, and the status has bit 0 clear when they are complete;
+  25 a second without a signal too, where `41` gives none.
+  Each time the bit was cleared the captures stopped, each time it was set they came again.
+  So bit 2 makes the FPGA capture without a trigger.
+  **[G]** It is the `Force` item of the trigger menu.
+- `50`, the trigger on channel 2 with both channels on and nothing on channel 2, auto sweep:
+  captures without an edge, 15 a second, while channel 1 had the test signal.
+  So bit 0 does choose the channel.
+  A trigger on a signal on channel 2 was not tried.
 
-**Register 03 [C]** (`0x0801ef36`): with `L = level - 128` as a byte, where
-level is the trigger level in screen units, -100 to 100, negated if the
-channel is inverted: the three bytes are `L - 10`, `L`, `L + 10`. So the level
-is in ADC counts around 128 and the hysteresis is 10 counts each way.
+**Register 03 [C]** (`0x0801ef36`): with `L = level - 128` as a byte, where level is the trigger level in screen units, -100 to 100, negated if the channel is inverted:
+the three bytes are `L - 10`, `L`, `L + 10`.
+So the level is in ADC counts around 128 and the hysteresis is 10 counts each way.
 `0x0801ef70` writes it with other distances (USB, `0x080320d4`).
 
-Seen on a device with the open firmware: the level can be set anywhere,
-and a signal of 16 counts peak-to-peak, less than the 20 between the two
-thresholds, triggers now and then at best, with the edge up to 15
-samples from `pre`. The open firmware writes the level in ADC counts, the
-level on the screen divided by the gain of the calibration, which the
-stock firmware does not do.
+Seen on a device with the open firmware: the level can be set anywhere, and a signal of 16 counts peak-to-peak, less than the 20 between the two thresholds, triggers now and then at best, with the edge up to 15 samples from `pre`.
+The open firmware writes the level in ADC counts, the level on the screen divided by the gain of the calibration, which the stock firmware does not do.
 
-**Registers 06 and 08 [C]** (`0x0800fdaa`): the numbers of samples before and
-after the trigger, computed from the depth and the horizontal position by
-`0x0800face`/`0x0800fc3a` (running) or `0x0800f8e2`/`0x0800fa3c` (stopped).
-They add up to 3072. Seen on a device, with the horizontal position `p`
-as USB has it, 50 to 250 for four divisions left to four right of the
-centre: `pre = 1536 + 4 * (p - 150)` at 1 us/div and slower, and at 500
-ns/div with one channel; `pre = 1536 + 2 * (p - 150)` at 200 ns/div with
-one channel and at 500 ns/div with two, where the samples are fewer than
-the screen has columns. Faster time bases were not tried. The firmware
-prints both as `pre = %d, bak = %d` whenever it writes them. What is
-printed is not always what is written: after the print both are halved
-if `0x0800eafa` returns 1 and the time base index is below 7
-(`0x0800fdee`). **[C]** Both are the horizontal shift plus or less half of
-the depth of the table at `0x20001b70`, so they add up to the depth.
+**Registers 06 and 08 [C]** (`0x0800fdaa`): the numbers of samples before and after the trigger, computed from the depth and the horizontal position by `0x0800face`/`0x0800fc3a` (running) or `0x0800f8e2`/`0x0800fa3c` (stopped).
+They add up to 3072.
+Seen on a device, with the horizontal position `p` as USB has it, 50 to 250 for four divisions left to four right of the centre:
+`pre = 1536 + 4 * (p - 150)` at 1 us/div and slower, and at 500 ns/div with one channel;
+`pre = 1536 + 2 * (p - 150)` at 200 ns/div with one channel and at 500 ns/div with two, where the samples are fewer than the screen has columns.
+Faster time bases were not tried.
+The firmware prints both as `pre = %d, bak = %d` whenever it writes them.
+What is printed is not always what is written: after the print both are halved if `0x0800eafa` returns 1 and the time base index is below 7 (`0x0800fdee`).
+**[C]** Both are the horizontal shift plus or less half of the depth of the table at `0x20001b70`, so they add up to the depth.
 
-Seen on a device, a 2C72, with the open firmware, channel 1 alone at
-200 and 250 MS/s, register 0e `15` and `17`, and 768 written to both:
-the capture is 3072 samples long as ever, and the edge that triggered is
-sample 1532 to 1534 of it. So with the interleaved sampling `pre` and
-`bak` count pairs of samples, which is why the stock firmware halves
-them, and **[G]** `0x0800eafa` tells whether one channel is on alone.
+Seen on a device, a 2C72, with the open firmware, channel 1 alone at 200 and 250 MS/s, register 0e `15` and `17`, and 768 written to both:
+the capture is 3072 samples long as ever, and the edge that triggered is sample 1532 to 1534 of it.
+So with the interleaved sampling `pre` and `bak` count pairs of samples, which is why the stock firmware halves them, and **[G]** `0x0800eafa` tells whether one channel is on alone.
 
-Seen on a device, a 2C72, with the open firmware, one channel, `pre` and
-`bak` 1536 at 100 kS/s and a square wave of 1 kHz: counted from the start
-of the capture, which is `pre + bak` samples before the end address of
-register 03, the first sample at or above the trigger level is sample
-1536 or 1535, both within any second. So the trigger is where `pre` says,
-to one sample, and which of the two it is changes from capture to
-capture. A trace drawn from a fixed sample jumps by one sample for it.
+Seen on a device, a 2C72, with the open firmware, one channel, `pre` and `bak` 1536 at 100 kS/s and a square wave of 1 kHz:
+counted from the start of the capture, which is `pre + bak` samples before the end address of register 03, the first sample at or above the trigger level is sample 1536 or 1535, both within any second.
+So the trigger is where `pre` says, to one sample, and which of the two it is changes from capture to capture.
+A trace drawn from a fixed sample jumps by one sample for it.
 
-Seen once with the keys, on battery: after channel 2 was turned on to go
-to X-Y, `pre = 2672, bak = 3472`, 1536 more each than before, then `pre =
-3072, bak = 3072`; they add up to 6144. With channel 2 turned off again
-they were 1536 each, and stayed so. Over USB, with both channels on at
-500 ns to 100 us/div, they added up to 3072. What makes the depth 6144,
-the X-Y mode or something else, was not found out.
+Seen once with the keys, on battery: after channel 2 was turned on to go to X-Y, `pre = 2672, bak = 3472`, 1536 more each than before, then `pre = 3072, bak = 3072`;
+they add up to 6144.
+With channel 2 turned off again they were 1536 each, and stayed so.
+Over USB, with both channels on at 500 ns to 100 us/div, they added up to 3072.
+What makes the depth 6144, the X-Y mode or something else, was not found out.
 
 **Registers 0a and 0c [C]** (`0x0800effc`, `0x0800f244`): see calibration.
 
@@ -248,21 +207,18 @@ the X-Y mode or something else, was not found out.
 | 4 | Set when only channel 1 is on and the sample rate is 200 or 250 MS/s |
 | 5 | Set when only channel 2 is on and the sample rate is 200 or 250 MS/s |
 
-Seen on a device, a 2C72, with the open firmware and 1 MHz from the
-generator: `15` at 500 ns/div gives 200 MS/s, `17` from 200 ns/div down
-250 MS/s, both with channel 1 alone; `0c` at 500 ns/div gives 100 MS/s
-and `0e` at 200 ns/div 125 MS/s, both for each of the two channels. See
-the sample rate below. Bits 1, 4 and 5 were not tried one by one, nor
-channel 2 alone.
+Seen on a device, a 2C72, with the open firmware and 1 MHz from the generator:
+`15` at 500 ns/div gives 200 MS/s, `17` from 200 ns/div down 250 MS/s, both with channel 1 alone;
+`0c` at 500 ns/div gives 100 MS/s and `0e` at 200 ns/div 125 MS/s, both for each of the two channels.
+See the sample rate below.
+Bits 1, 4 and 5 were not tried one by one, nor channel 2 alone.
 
-**Register 0f and `c8 07`, the sample rate [C]** (`0x0800fe80`, `0x0800fd64`,
-rate computed by `0x0800f61c` and `0x0800f6a8`):
+**Register 0f and `c8 07`, the sample rate [C]** (`0x0800fe80`, `0x0800fd64`, rate computed by `0x0800f61c` and `0x0800f6a8`):
 
     rate = 500 MS/s / (c8_07 + 1) / (reg_0f + 1), times 2 if register 0e bit 0
 
 `0x0800fe80` writes `c8 07`, waits 50 ms, writes register 0f and then 0e.
-The 50 ms is after the change of the clock divider: G, for the clock to
-settle or a PLL to lock.
+The 50 ms is after the change of the clock divider: G, for the clock to settle or a PLL to lock.
 
 | Index | Time/div | `c8 07` | reg 0f | Rate, two channels |
 | --- | --- | --- | --- | --- |
@@ -275,20 +231,16 @@ settle or a PLL to lock.
 | 12 | 50 us | 49 | 4 | 2 MS/s |
 | 13 to 33 | 100 us to 500 s | 49 | 9, 19, 49, 99, ... 49999999 | 100 samples per division |
 
-Tables in initialised RAM: time per division in ps, 64 bit, at `0x20000118`
-(34 entries, 5000 to 5e14); `c8 07` at `0x20001c84`; register 0f at
-`0x20001b74`. From index 8 on there are 100 samples to a division; the
-screen shows 25 to a division.
+Tables in initialised RAM: time per division in ps, 64 bit, at `0x20000118` (34 entries, 5000 to 5e14); `c8 07` at `0x20001c84`; register 0f at `0x20001b74`.
+From index 8 on there are 100 samples to a division; the screen shows 25 to a division.
 
-A second pair of tables, `0x20001ca8` and `0x20001bfc`, is used when the mode
-word at `0x2000ca4c+0` is 2: `c8 07` stays 4 from index 6 on and register 0f
-grows instead (9 at 10 us, up to 499999999). The rates are the same. **[C]**
-Mode 2 is X-Y, by the `Mode` item of the Timebase menu (Y-T, Roll, X-Y).
+A second pair of tables, `0x20001ca8` and `0x20001bfc`, is used when the mode word at `0x2000ca4c+0` is 2:
+`c8 07` stays 4 from index 6 on and register 0f grows instead (9 at 10 us, up to 499999999).
+The rates are the same.
+**[C]** Mode 2 is X-Y, by the `Mode` item of the Timebase menu (Y-T, Roll, X-Y).
 
-Seen on a device, a 2C72, with the open firmware, channel 1 alone, auto
-sweep, `pre` and `bak` 1536, register 0e `04`, and the generator as the
-signal (from 1 us/div up; the rows above that were added later, with
-register 0e as it has to be there): the mean distance of the rising edges in a capture, in samples.
+Seen on a device, a 2C72, with the open firmware, channel 1 alone, auto sweep, `pre` and `bak` 1536, register 0e `04`, and the generator as the signal (from 1 us/div up; the rows above that were added later, with register 0e as it has to be there):
+the mean distance of the rising edges in a capture, in samples.
 
 | Index | Time/div | `c8 07` | reg 0f | Signal | Distance | So the rate is |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -302,61 +254,38 @@ register 0e as it has to be there): the mean distance of the rising edges in a c
 | 15 | 500 us | 49 | 49 | 1 kHz | 200.0 | 200 kS/s |
 | 16 | 1 ms | 49 | 99 | 1 kHz | 100.0 | 100 kS/s |
 
-So the formula holds for both values of `c8 07` that were tried, and a
-change of the time base while the scope runs needs no more than `c8 07`,
-50 ms, register 0f, register 0e and the start by register 17: no capture
-was dropped in some 6000, over every index from 7 to 18. The indexes not
-in the table were set too and gave captures, but the signal did not reach
-the trigger level then, so nothing was measured.
+So the formula holds for both values of `c8 07` that were tried, and a change of the time base while the scope runs needs no more than `c8 07`, 50 ms, register 0f, register 0e and the start by register 17:
+no capture was dropped in some 6000, over every index from 7 to 18.
+The indexes not in the table were set too and gave captures, but the signal did not reach the trigger level then, so nothing was measured.
 
-`c8 07` 50 with register 0f 196, 500 MHz / 51 / 197, is what the auto
-set of the open firmware looks for the levels with. Seen on a device, a
-2C72, 2026-12-17: the test signal at 1 MHz, a flat line at 2 ms/div
-(50 kS/s), gives its two levels so, as it would if it were folded to
-4.7 kHz; the rate itself was not measured.
+`c8 07` 50 with register 0f 196, 500 MHz / 51 / 197, is what the auto set of the open firmware looks for the levels with.
+Seen on a device, a 2C72, 2026-12-17: the test signal at 1 MHz, a flat line at 2 ms/div (50 kS/s), gives its two levels so, as it would if it were folded to 4.7 kHz;
+the rate itself was not measured.
 
-The divider leaves samples out; it does not average them. Seen on a
-device, a 2C72 with the open firmware, 2026-12-16: a PDM signal, a
-stream of bits at about 3 MHz between 0 V and 3.3 V, captured at
-1 ms/div (100 kS/s, `c8 07` 49, register 0f 99) gave 3072 samples of
-which 3010 were within 0.1 V of the two levels of the stream, 0.8 V and
-3.6 V as read, and the rest spread between them (edges). A mean of 1000
-samples of the stream would be nearly always between the two. So a
-signal above half the sample rate is folded (aliased) into a capture at
-a slow time base: there is no filter before the divider.
+The divider leaves samples out; it does not average them.
+Seen on a device, a 2C72 with the open firmware, 2026-12-16: a PDM signal, a stream of bits at about 3 MHz between 0 V and 3.3 V, captured at 1 ms/div (100 kS/s, `c8 07` 49, register 0f 99) gave 3072 samples of which 3010 were within 0.1 V of the two levels of the stream, 0.8 V and 3.6 V as read, and the rest spread between them (edges).
+A mean of 1000 samples of the stream would be nearly always between the two.
+So a signal above half the sample rate is folded (aliased) into a capture at a slow time base: there is no filter before the divider.
 
-The edge that triggered is at sample `pre` or one before at 100 kS/s and
-200 kS/s; at 20 MS/s it is at `pre` or up to two before, at 100 MS/s
-with 10 MHz one or two before.
+The edge that triggered is at sample `pre` or one before at 100 kS/s and 200 kS/s;
+at 20 MS/s it is at `pre` or up to two before, at 100 MS/s with 10 MHz one or two before.
 
-Captures a second, read whole and started again at once: 17 at 1 ms/div
-without a trigger and 21 to 25 with one, a capture being 31 ms long there; 90 to
-100 from 10 us/div down, with a trigger or without, which is what the
-reading takes. But 7 to 10 a second at 1 us to 5 us/div with a signal that
-only just reached the level, 100 kHz going up to 180 with the level at
-180 and the high threshold at 190: every one of these captures had its
-edge at the trigger, and the status read `28` between them, state 2 with
-bit 5, which is what a normal sweep that waits for its trigger reads
-(below). So an auto sweep does not always go on without a trigger.
-**[G]** It waits some 1500 sample periods for one, which is the 18 ms
-that a capture without a trigger takes longer than one with a trigger at
-1 ms/div, and a signal that passes one of the thresholds starts the wait
-anew.
+Captures a second, read whole and started again at once: 17 at 1 ms/div without a trigger and 21 to 25 with one, a capture being 31 ms long there;
+90 to 100 from 10 us/div down, with a trigger or without, which is what the reading takes.
+But 7 to 10 a second at 1 us to 5 us/div with a signal that only just reached the level, 100 kHz going up to 180 with the level at 180 and the high threshold at 190:
+every one of these captures had its edge at the trigger, and the status read `28` between them, state 2 with bit 5, which is what a normal sweep that waits for its trigger reads (below).
+So an auto sweep does not always go on without a trigger.
+**[G]** It waits some 1500 sample periods for one, which is the 18 ms that a capture without a trigger takes longer than one with a trigger at 1 ms/div, and a signal that passes one of the thresholds starts the wait anew.
 
-**Register 17 [C]** (`0x08010320`, `0x08010382`, `0x080103d8`, `0x0801ef8a`):
-bit 0 is the sweep, 1 for auto and 0 for normal, left as it was for single; bit 1
-is set while the mode word at `0x2000ca4c+0` is 1 (roll). `0x08010320`
-writes this register after every change of a setting and at the end of the
-run function: **[G]** the write is what makes the FPGA start a new
-acquisition.
+**Register 17 [C]** (`0x08010320`, `0x08010382`, `0x080103d8`, `0x0801ef8a`): bit 0 is the sweep, 1 for auto and 0 for normal, left as it was for single;
+bit 1 is set while the mode word at `0x2000ca4c+0` is 1 (roll).
+`0x08010320` writes this register after every change of a setting and at the end of the run function:
+**[G]** the write is what makes the FPGA start a new acquisition.
 
-Seen on a device with the open firmware: with 0 written, a normal sweep,
-no capture comes while the signal does not pass the level, for as long
-as was waited, ten seconds and more, and the status reads `28` all the time: state 2 and
-bit 5. With the signal there they come as in an auto sweep, 25 a second
-at 1 ms/div. A single sweep, which the open firmware does as a normal
-one that it does not start again, stops with its capture (seen on the
-device, not in a log).
+Seen on a device with the open firmware: with 0 written, a normal sweep, no capture comes while the signal does not pass the level, for as long as was waited, ten seconds and more, and the status reads `28` all the time:
+state 2 and bit 5.
+With the signal there they come as in an auto sweep, 25 a second at 1 ms/div.
+A single sweep, which the open firmware does as a normal one that it does not start again, stops with its capture (seen on the device, not in a log).
 
 ### Registers read
 
@@ -378,97 +307,76 @@ Status, register 00:
 | 5 | G: the write address has gone round the ring since the start. Seen on a device: clear in a roll until it has, set from then on; set, with state 2, while a sweep waits long for its trigger (`28`); and in other states, `2c`, `2d`, `32`, `33`, most with both channels on | G |
 | 6 | Read once at start-up, 10 ms after the generator bit of register 02 was written; if 0 the generator is given its defaults | C, meaning not found |
 
-`0xff` is taken for "no capture" everywhere: that is the FPGA not answering
-(see [../README.md](../README.md)).
+`0xff` is taken for "no capture" everywhere: that is the FPGA not answering (see [../README.md](../README.md)).
 
-Seen on a device, a 2C72, with a firmware that writes no register at all
-and leaves PC0 a floating input: the registers answer, and the status
-after power-on is `0x13`: triggered, complete, state 4, bit 6 clear (no
-generator). So the FPGA takes a capture by itself when it comes up, the
-state of a complete capture is 4, not 5 as guessed under "Scan" below,
-and the registers can be read without PC0 driven high.
+Seen on a device, a 2C72, with a firmware that writes no register at all and leaves PC0 a floating input:
+the registers answer, and the status after power-on is `0x13`:
+triggered, complete, state 4, bit 6 clear (no generator).
+So the FPGA takes a capture by itself when it comes up, the state of a complete capture is 4, not 5 as guessed under "Scan" below, and the registers can be read without PC0 driven high.
 
-Seen on the same device with the open firmware running the scope (channel
-1 alone, 1 ms/div, `pre` and `bak` 1536, auto sweep, nothing on the
-input, PC0 still floating): a write of `01` to register `17` does start
-an acquisition, and 17 captures a second came, each read whole and
-started again with that write alone. The status between two captures was
-`08` mostly, `0c` and `28` now and then, and `12` when complete: states
-2, 3 and 4, bit 0 clear in an auto sweep that found no edge, and a bit 5
-that is not in the table above. The samples were 130 to 137 with the
-offset DAC at 33400.
+Seen on the same device with the open firmware running the scope (channel 1 alone, 1 ms/div, `pre` and `bak` 1536, auto sweep, nothing on the input, PC0 still floating):
+a write of `01` to register `17` does start an acquisition, and 17 captures a second came, each read whole and started again with that write alone.
+The status between two captures was `08` mostly, `0c` and `28` now and then, and `12` when complete:
+states 2, 3 and 4, bit 0 clear in an auto sweep that found no edge, and a bit 5 that is not in the table above.
+The samples were 130 to 137 with the offset DAC at 33400.
 
 ## The capture
 
 ### Memory of the FPGA
 
-6144 bytes (`0x1800`), a ring. **[C]** With two channels on, the bytes are
-channel 1 and channel 2 in turn, channel 1 at the even addresses. With one
-channel on, every byte is that channel. The depth is 3072 or 6144 samples,
-table at `0x20001b70`, index at `0x2000ca4c+12`; with both channels on the
-index is forced to 0 (`0x0800f518`). **[C]**
+6144 bytes (`0x1800`), a ring.
+**[C]** With two channels on, the bytes are channel 1 and channel 2 in turn, channel 1 at the even addresses.
+With one channel on, every byte is that channel.
+The depth is 3072 or 6144 samples, table at `0x20001b70`, index at `0x2000ca4c+12`; with both channels on the index is forced to 0 (`0x0800f518`).
+**[C]**
 
-Seen on a device, a 2C72, with the open firmware at 1 ms/div, register 0e
-`0c`, `pre` and `bak` 1536, the test signal on channel 1 and nothing on
-channel 2: the 6144 bytes read from the address `2 * E` on have channel 1
-at the even places, 128 to 225, and channel 2 at the odd ones, 129 to 132.
-The first sample of channel 1 at or above the trigger level is its sample
-1536 in every capture, not 1535 now and then as with one channel. So `pre`
-and `bak` count samples of each channel, 22 captures a second came, and
-none was in another layout after the channel was turned on once. The
-status had bit 5 set in many reads, `33` and `2d`, more often than with
-one channel. 0 V is at 128 with both channels on as well, and a grounded
-channel 2 reads 14 to 16, near the 128 less 111 of `ch2 gnd`.
+Seen on a device, a 2C72, with the open firmware at 1 ms/div, register 0e `0c`, `pre` and `bak` 1536, the test signal on channel 1 and nothing on channel 2:
+the 6144 bytes read from the address `2 * E` on have channel 1 at the even places, 128 to 225, and channel 2 at the odd ones, 129 to 132.
+The first sample of channel 1 at or above the trigger level is its sample 1536 in every capture, not 1535 now and then as with one channel.
+So `pre` and `bak` count samples of each channel, 22 captures a second came, and none was in another layout after the channel was turned on once.
+The status had bit 5 set in many reads, `33` and `2d`, more often than with one channel.
+0 V is at 128 with both channels on as well, and a grounded channel 2 reads 14 to 16, near the 128 less 111 of `ch2 gnd`.
 
-Register 03 gives the end, `E`, in pairs: the byte address of the end is
-`2 * E`. A value above 3072 is refused by the display path ("bad end
-address", `0x080106ac`).
+Register 03 gives the end, `E`, in pairs: the byte address of the end is `2 * E`.
+A value above 3072 is refused by the display path ("bad end address", `0x080106ac`).
 
 ### Flow, normal mode (`0x08010638`, called from the main loop)
 
-1. Read the status. Bit 1 clear, or `0xff`: nothing yet; only the trigger
-   mark is updated.
-2. Read register 03, check 0 to 3072. Read register 01.
-3. Read the samples with `a4 01` from a start address computed back from
-   `2 * E`, into `0x20002044` (channel 2 `0x1800` after channel 1), through
-   `0x0801e804` and `0x0801cf94`, which also apply the corrections below.
-4. Draw. In auto and normal sweep, start again: `0x08010320` (register 17).
+1. Read the status.
+   Bit 1 clear, or `0xff`: nothing yet; only the trigger mark is updated.
+2. Read register 03, check 0 to 3072.
+   Read register 01.
+3. Read the samples with `a4 01` from a start address computed back from `2 * E`, into `0x20002044` (channel 2 `0x1800` after channel 1), through `0x0801e804` and `0x0801cf94`, which also apply the corrections below.
+4. Draw.
+   In auto and normal sweep, start again: `0x08010320` (register 17).
 
 For USB (`0x0801115e`, read 0x16 of `total` bytes from `position`):
 
     start = 2 * E - depth * channels / 2 - total / 2 + position
     if start < 0: start += 6144
 
-so the bytes sent are centred on the middle of the record. The whole memory
-(`0x08011270`, read 0x17) starts at `2 * E - depth * channels` (again plus
-6144 if negative) and is split into the two channels afterwards
-(`0x08011394`).
+so the bytes sent are centred on the middle of the record.
+The whole memory (`0x08011270`, read 0x17) starts at `2 * E - depth * channels` (again plus 6144 if negative) and is split into the two channels afterwards (`0x08011394`).
 
 ### Run and stop (`0x08013210`)
 
-Run (argument 1), in this order: `0x08013ce0`; state `0x2000cb8c+2 = 1`;
-choice of normal, scan or roll by the time base (index 22, 100 ms, and
-above are the slow modes); register 02 bit 1; then all of the settings
-again: `0x0800ec52` (0e and the two input bytes, with their relay pulses:
-200 ms), `0x0800ebb0`, `0x0800fe30`, `0x0800fe52` (0e), `0x0800fdaa` (06,
-08), `0x0800effc`, `0x0800f244` (0a, 0c), `0x080103d8` (17), redraws, then
-`0x08010320` (17), and PE5 high, PE3 low.
+Run (argument 1), in this order: `0x08013ce0`;
+state `0x2000cb8c+2 = 1`;
+choice of normal, scan or roll by the time base (index 22, 100 ms, and above are the slow modes);
+register 02 bit 1;
+then all of the settings again: `0x0800ec52` (0e and the two input bytes, with their relay pulses: 200 ms), `0x0800ebb0`, `0x0800fe30`, `0x0800fe52` (0e), `0x0800fdaa` (06, 08), `0x0800effc`, `0x0800f244` (0a, 0c), `0x080103d8` (17), redraws, then `0x08010320` (17), and PE5 high, PE3 low.
 
-Stop (argument 0): copies the settings of the capture held to
-`0x2000cb8c` (scales at +4 and +5, time base at +6, positions at +8 and +10,
-horizontal position at +12, depth at +14), and PE5 low, PE3 high. Nothing
-is written to the FPGA.
+Stop (argument 0): copies the settings of the capture held to `0x2000cb8c` (scales at +4 and +5, time base at +6, positions at +8 and +10, horizontal position at +12, depth at +14), and PE5 low, PE3 high.
+Nothing is written to the FPGA.
 
 ### Scan and roll
 
-The two slow modes, in which samples are shown while the acquisition still
-runs. Both read from code, to the end; **[C]** unless marked. Neither was
-seen on a device for this.
+The two slow modes, in which samples are shown while the acquisition still runs.
+Both read from code, to the end; **[C]** unless marked.
+Neither was seen on a device for this.
 
-The state byte `0x2000cb8c+1` chooses the routine the main loop calls
-(`0x080352d8`): 0 normal (`0x08010638`), 1 scan (`0x080123f4`), 2 roll
-(`0x08012a90`). It is set when the scope is started (`0x080132c6`) and when
-the time base mode is written (`0x080103d8`):
+The state byte `0x2000cb8c+1` chooses the routine the main loop calls (`0x080352d8`): 0 normal (`0x08010638`), 1 scan (`0x080123f4`), 2 roll (`0x08012a90`).
+It is set when the scope is started (`0x080132c6`) and when the time base mode is written (`0x080103d8`):
 
 | `Mode` of the Timebase menu, `0x2000ca4c+0` | Time base index | State |
 | --- | --- | --- |
@@ -478,287 +386,194 @@ the time base mode is written (`0x080103d8`):
 | 1, Roll | below 22 | The mode is put back to Y-T, state 0. |
 | 2, X-Y | any | As Y-T by the index. The drawing differs, and the clock dividers come from the second pair of tables, see the sample rate above. |
 
-So scan is not something the user chooses: it is what Y-T becomes when a
-screen takes 1.2 s or more to fill. At these time bases there are 100
-samples to a division, 1200 to the screen, 4 to a pixel column.
+So scan is not something the user chooses: it is what Y-T becomes when a screen takes 1.2 s or more to fill.
+At these time bases there are 100 samples to a division, 1200 to the screen, 4 to a pixel column.
 
-Both routines keep, in `0x2000ca7c`: `+0` the number of bytes of the last
-read, `+4` samples per column (4.0), `+8` how much they have so far, `+0xa`
-the first column to draw, `+0xc` the number of columns to draw (-1 for
-none).
+Both routines keep, in `0x2000ca7c`: `+0` the number of bytes of the last read, `+4` samples per column (4.0), `+8` how much they have so far, `+0xa` the first column to draw, `+0xc` the number of columns to draw (-1 for none).
 
-**Roll.** Register `17` bit 1 is set (`0x080103d8`, `0x08010320`). With
-it the FPGA does not wait for a trigger and does not stop: it writes into
-the ring for as long as it is left to **[G]**. The processor follows the
-write address:
+**Roll.** Register `17` bit 1 is set (`0x080103d8`, `0x08010320`).
+With it the FPGA does not wait for a trigger and does not stop: it writes into the ring for as long as it is left to **[G]**.
+The processor follows the write address:
 
-1. On a restart (`0x08012a7c` sets a flag: after a run, a change of a
-   setting, a change of mode): read register `03`, the write address in
-   pairs of bytes, `E`. Above 3072: give up for this pass. Otherwise
-   remember it (`0x2000cc80`), count 0, and print `restart`.
+1. On a restart (`0x08012a7c` sets a flag: after a run, a change of a setting, a change of mode): read register `03`, the write address in pairs of bytes, `E`.
+   Above 3072: give up for this pass.
+   Otherwise remember it (`0x2000cc80`), count 0, and print `restart`.
 2. On every later pass of the main loop: read register `03` again, `E'`.
-   Above 3072: `bad end address`, nothing done. The new bytes are
-   `(E' - E) * 2`, plus 6144 if that is negative, from byte address `2 * E`.
-   They are read in one transfer (`0x0801e8c8`: `a4 01`, address, the four
-   ignored bytes, the data) and `E'` becomes `E`.
-3. `0x0801da98` takes the bytes: with one channel on each is a sample,
-   with two they are channel 1 and channel 2 in turn. A sample of an
-   inverted channel becomes 255 less itself. Each channel has a buffer of
-   1200 samples (`0x08010308` gives its address). While it is not full the
-   new samples are put behind the ones there; once it is, the old ones are
-   moved down by as many as came and the new ones go to the end.
-4. The count goes up to 1200 and stays. The columns to draw are the count
-   divided by 4, at the right of the screen: the trace grows from the right
-   edge to the left, then scrolls.
-5. With coupling GND the mean of the samples is taken as the zero level
-   (`0x0801460c`). With 1200 samples there and measurements on, they are
-   computed every tenth pass.
+   Above 3072: `bad end address`, nothing done.
+   The new bytes are `(E' - E) * 2`, plus 6144 if that is negative, from byte address `2 * E`.
+   They are read in one transfer (`0x0801e8c8`: `a4 01`, address, the four ignored bytes, the data) and `E'` becomes `E`.
+3. `0x0801da98` takes the bytes: with one channel on each is a sample, with two they are channel 1 and channel 2 in turn.
+   A sample of an inverted channel becomes 255 less itself.
+   Each channel has a buffer of 1200 samples (`0x08010308` gives its address).
+   While it is not full the new samples are put behind the ones there;
+   once it is, the old ones are moved down by as many as came and the new ones go to the end.
+4. The count goes up to 1200 and stays.
+   The columns to draw are the count divided by 4, at the right of the screen: the trace grows from the right edge to the left, then scrolls.
+5. With coupling GND the mean of the samples is taken as the zero level (`0x0801460c`).
+   With 1200 samples there and measurements on, they are computed every tenth pass.
 
-There is no trigger in roll and nothing ever completes: the status
-register is not read at all.
+There is no trigger in roll and nothing ever completes: the status register is not read at all.
 
-What reads the samples here has its own answer to the FPGA not answering
-(see [quirks.md](quirks.md)): if every byte of a read is `0xff`, the read
-is dropped and the address put back, so that the same bytes are asked for
-again; a second read in a row that is all `0xff` (a third with two
-channels on) is taken as it is.
+What reads the samples here has its own answer to the FPGA not answering (see [quirks.md](quirks.md)):
+if every byte of a read is `0xff`, the read is dropped and the address put back, so that the same bytes are asked for again;
+a second read in a row that is all `0xff` (a third with two channels on) is taken as it is.
 
-**Scan.** Register `17` bit 1 is clear: the FPGA does an ordinary
-triggered acquisition, with the pre-trigger and post-trigger counts of
-registers `06` and `08`. The processor does not wait for it to be complete
-but reads behind it. Each pass (`0x080123f4`):
+**Scan.** Register `17` bit 1 is clear: the FPGA does an ordinary triggered acquisition, with the pre-trigger and post-trigger counts of registers `06` and `08`.
+The processor does not wait for it to be complete but reads behind it.
+Each pass (`0x080123f4`):
 
-1. Read the status. Bits 2 to 4 are a state number. Below 3: nothing to
-   show yet, only the trigger mark is updated from bit 0. 5 and above:
-   nothing is done. **[G]** below 3 the FPGA is filling the pre-trigger
-   part or waiting for the trigger, 3 and 4 are "triggered, taking the
-   rest", 5 is "complete".
-2. First pass after a restart (`0x080123b0` sets a flag): read register
-   `01`, the address at which the trigger was, `T`, in pairs of bytes.
-   Above 3072: `error TriggerAddress`, nothing done. With `h` the
-   horizontal position in samples, `(position - 150) * time per division /
-   25` in sample periods (`0x0800fcc6`), and `n` the number of channels on:
+1. Read the status.
+   Bits 2 to 4 are a state number.
+   Below 3: nothing to show yet, only the trigger mark is updated from bit 0.
+   5 and above: nothing is done.
+   **[G]** below 3 the FPGA is filling the pre-trigger part or waiting for the trigger, 3 and 4 are "triggered, taking the rest", 5 is "complete".
+2. First pass after a restart (`0x080123b0` sets a flag): read register `01`, the address at which the trigger was, `T`, in pairs of bytes.
+   Above 3072: `error TriggerAddress`, nothing done.
+   With `h` the horizontal position in samples, `(position - 150) * time per division / 25` in sample periods (`0x0800fcc6`), and `n` the number of channels on:
 
        start = 2 * T - n * (h + 600), plus 6144 if negative
        have  = n * (h + 600), at most n * 1200
 
-   `start` is the byte at the left edge of the screen: the trigger is in
-   the middle, 600 samples in, moved by the position. `have` bytes are
-   there already, taken before the trigger, and are read at once
-   (`0x0801e804`, the read that also applies the corrections).
+   `start` is the byte at the left edge of the screen: the trigger is in the middle, 600 samples in, moved by the position.
+   `have` bytes are there already, taken before the trigger, and are read at once (`0x0801e804`, the read that also applies the corrections).
 
-   If `have` is negative the left edge of the screen is after the trigger
-   and may not have been reached yet. Then register `03` is read: if the
-   FPGA has written more than `-have` bytes since the trigger, what is on
-   the screen so far is read; if not, nothing is, and the pass is tried
-   again later.
-3. Later passes: read register `03`, take one off, `E`. The new bytes are
-   `(E - last) * 2`, plus 6144 if negative, starting at `2 * E` less that
-   many. They are read and put behind the ones there. `E` becomes `last`
-   (`0x2000cc7c`).
+   If `have` is negative the left edge of the screen is after the trigger and may not have been reached yet.
+   Then register `03` is read: if the FPGA has written more than `-have` bytes since the trigger, what is on the screen so far is read;
+   if not, nothing is, and the pass is tried again later.
+3. Later passes: read register `03`, take one off, `E`.
+   The new bytes are `(E - last) * 2`, plus 6144 if negative, starting at `2 * E` less that many.
+   They are read and put behind the ones there.
+   `E` becomes `last` (`0x2000cc7c`).
 4. When there are `n * 1200` bytes: only as many as are missing are read.
-   Zero level with coupling GND, measurements. Then, by the sweep of the
-   trigger: Single stops the scope (`0x08013210` with 0); Auto and Normal
-   start a new acquisition (`0x08010382`, register `17`), and the next pass
-   is a first pass again.
+   Zero level with coupling GND, measurements.
+   Then, by the sweep of the trigger: Single stops the scope (`0x08013210` with 0);
+   Auto and Normal start a new acquisition (`0x08010382`, register `17`), and the next pass is a first pass again.
 
-All 300 columns are drawn from the first pass on: the trace grows from the
-left over what was there.
+All 300 columns are drawn from the first pass on: the trace grows from the left over what was there.
 
-Stop pressed during a scan does not stop at once: `0x0801328e` sets a flag
-(`0x2000ccc2`), and the scan goes on until the status says complete, bit
-1, or reads `0xff`. Then the state becomes "stopped", and the firmware
-prints `cai ji wan cheng, stop` ("acquisition complete").
+Stop pressed during a scan does not stop at once: `0x0801328e` sets a flag (`0x2000ccc2`), and the scan goes on until the status says complete, bit 1, or reads `0xff`.
+Then the state becomes "stopped", and the firmware prints `cai ji wan cheng, stop` ("acquisition complete").
 
-A read that fails in scan prints `scan data error` and is tried again on
-the next pass with the same addresses.
+A read that fails in scan prints `scan data error` and is tried again on the next pass with the same addresses.
 
-**Seen on a device**, a 2C72, with the open firmware at 100 ms/div,
-1 kS/s, channel 1 alone, `pre` and `bak` 1536, the generator at 1 Hz on
-the input, and the status and registers `01` and `03` read four times a
-second from the start by register `17` to the end:
+**Seen on a device**, a 2C72, with the open firmware at 100 ms/div, 1 kS/s, channel 1 alone, `pre` and `bak` 1536, the generator at 1 Hz on the input, and the status and registers `01` and `03` read four times a second from the start by register `17` to the end:
 
-- The write address, register `03`, is 0 at the start, every time, and
-  goes up by 502 a second: pairs of bytes, two samples each with one
-  channel. The bytes before it are the samples just taken.
-- The status is `04`, state 1, until the write address is about 768:
-  the samples before the trigger are taken, and no trigger is looked
-  for. Then `08`, state 2: waiting for the trigger. Then `0d`, state 3
-  with bit 0, or `0c`, state 3 without, if the auto sweep went on
-  without a trigger: the samples after the trigger are taken. Then `13`
-  or `12`: state 4, complete. So the states are one less than guessed
-  above, and bit 0 is there from the trigger on, not only at the end.
-- Register `01` keeps what it had from the capture before until the
-  trigger, and has the write address of the trigger from then on, in
-  pairs. The capture is complete when the write address is that plus 767
-  or 768: `bak`, in pairs. So the capture begins `pre` samples before
-  the address of register `01`, and how much of it is written is known
-  at any time. That is how the open firmware does its scan: once the
-  state is 3 it reads the capture four times a second, as much as there
-  is.
-- An auto sweep that found no edge went on 268 pairs, 536 samples and
-  0.53 s, after the state became 2, twice the same. With an edge in that
-  time it triggered on it. In a normal sweep the trigger came 135 to 482
-  pairs after state 2, with the edge.
-- Once, 25 ms after the start of a normal sweep, the status still read
-  `13` and the addresses were those of the capture before; the start
-  that followed was heard. The open firmware takes no capture for
-  complete before the time its samples need, and starts again if the
-  status says so 20 ms after a start. That came twice more in a run of
-  some 350 captures at 1 ms/div, `12` and `13` 20 ms after a start, and
-  each of the three starts was the one after other registers had been
-  written: the whole set-up, the input stage and offset of a new V/div,
-  the trigger. The starts after a capture, with nothing written before
-  them, were all heard. **[G]** The FPGA does not take a start that
-  comes right after another write, or the write of register `17` is
-  lost then, see [quirks.md](quirks.md).
+- The write address, register `03`, is 0 at the start, every time, and goes up by 502 a second: pairs of bytes, two samples each with one channel.
+  The bytes before it are the samples just taken.
+- The status is `04`, state 1, until the write address is about 768: the samples before the trigger are taken, and no trigger is looked for.
+  Then `08`, state 2: waiting for the trigger.
+  Then `0d`, state 3 with bit 0, or `0c`, state 3 without, if the auto sweep went on without a trigger: the samples after the trigger are taken.
+  Then `13` or `12`: state 4, complete.
+  So the states are one less than guessed above, and bit 0 is there from the trigger on, not only at the end.
+- Register `01` keeps what it had from the capture before until the trigger, and has the write address of the trigger from then on, in pairs.
+  The capture is complete when the write address is that plus 767 or 768: `bak`, in pairs.
+  So the capture begins `pre` samples before the address of register `01`, and how much of it is written is known at any time.
+  That is how the open firmware does its scan: once the state is 3 it reads the capture four times a second, as much as there is.
+- An auto sweep that found no edge went on 268 pairs, 536 samples and 0.53 s, after the state became 2, twice the same.
+  With an edge in that time it triggered on it.
+  In a normal sweep the trigger came 135 to 482 pairs after state 2, with the edge.
+- Once, 25 ms after the start of a normal sweep, the status still read `13` and the addresses were those of the capture before;
+  the start that followed was heard.
+  The open firmware takes no capture for complete before the time its samples need, and starts again if the status says so 20 ms after a start.
+  That came twice more in a run of some 350 captures at 1 ms/div, `12` and `13` 20 ms after a start, and each of the three starts was the one after other registers had been written:
+  the whole set-up, the input stage and offset of a new V/div, the trigger.
+  The starts after a capture, with nothing written before them, were all heard.
+  **[G]** The FPGA does not take a start that comes right after another write, or the write of register `17` is lost then, see [quirks.md](quirks.md).
 
-**`pre` and `bak` other than the halves, seen on the same device** at
-200 ms/div, 500 S/s, with the generator at 1 Hz: with 632 and 2440
-written to registers `06` and `08`, and with 332 and 2740, the edge that
-triggered is at sample 631 and 331 of the 3072, one before `pre`, as it
-is with 1536; the captures were complete and the scan showed them from
-the trigger on. So the FPGA takes these counts as they are, and the open
-firmware writes, from 100 ms/div on, only as many samples before the
-trigger as the screen has left of it, which is the wait before the scan
-shows anything; that is 40 to 1532 by where the trigger is.
+**`pre` and `bak` other than the halves, seen on the same device** at 200 ms/div, 500 S/s, with the generator at 1 Hz:
+with 632 and 2440 written to registers `06` and `08`, and with 332 and 2740, the edge that triggered is at sample 631 and 331 of the 3072, one before `pre`, as it is with 1536;
+the captures were complete and the scan showed them from the trigger on.
+So the FPGA takes these counts as they are, and the open firmware writes, from 100 ms/div on, only as many samples before the trigger as the screen has left of it, which is the wait before the scan shows anything;
+that is 40 to 1532 by where the trigger is.
 
-With the trigger moved right in three steps a second apart, `pre` 732,
-832 and 932, each a write of both registers and a start, every capture
-from then on, a dozen of them, had its edge at sample 832 of what was
-read as the capture, while the scan, which reckons from the address of
-the trigger, had shown it at 931: the end came 2240 samples after the
-trigger, not 2140. So the third write of register `08` was not heard,
-see [quirks.md](quirks.md), and no start put it right. The open firmware
-now takes the two addresses of a complete capture at these time bases,
-and if they are not `bak` apart it drops the capture and writes both
-registers again.
+With the trigger moved right in three steps a second apart, `pre` 732, 832 and 932, each a write of both registers and a start, every capture from then on, a dozen of them, had its edge at sample 832 of what was read as the capture, while the scan, which reckons from the address of the trigger, had shown it at 931:
+the end came 2240 samples after the trigger, not 2140.
+So the third write of register `08` was not heard, see [quirks.md](quirks.md), and no start put it right.
+The open firmware now takes the two addresses of a complete capture at these time bases, and if they are not `bak` apart it drops the capture and writes both registers again.
 
-At 200 ms/div, 500 S/s, the auto sweep went on without a trigger in
-about every second capture of the 1 Hz signal, status `0c`, with the
-last rising edge some 310 samples, 0.62 s, before the point it took for
-the trigger. An edge comes every 505 samples there, so the wait is
-shorter than that. **[G]** The wait of the auto sweep is a time, the
-0.53 s that were 536 samples at 1 kS/s, not a count of samples. A signal
-slower than 2 Hz needs the normal sweep.
+At 200 ms/div, 500 S/s, the auto sweep went on without a trigger in about every second capture of the 1 Hz signal, status `0c`, with the last rising edge some 310 samples, 0.62 s, before the point it took for the trigger.
+An edge comes every 505 samples there, so the wait is shorter than that.
+**[G]** The wait of the auto sweep is a time, the 0.53 s that were 536 samples at 1 kS/s, not a count of samples.
+A signal slower than 2 Hz needs the normal sweep.
 
-**The roll, seen on the same device**, with 3 written to register `17`
-at 1 s/div and at 200 ms/div, and the same reads four times a second:
-the write address is 0 at the start and goes up with the sample rate,
-50 and 251 pairs a second, for as long as was waited, 45 s, round the
-ring from 3072 to 0; the eight bytes before it are the test signal as
-it is at that time; register `01` keeps what it had. The status is `00`,
-state 0, until the write address has gone round once, and `20` from then
-on. **[G]** Bit 5 of the status says that the ring is full, that the
-write address has gone round since the start. It fits what was seen in
-the other modes: `28` in a sweep that waits long for its trigger, and
-more often with both channels on, which fill the ring in half the
-samples.
+**The roll, seen on the same device**, with 3 written to register `17` at 1 s/div and at 200 ms/div, and the same reads four times a second:
+the write address is 0 at the start and goes up with the sample rate, 50 and 251 pairs a second, for as long as was waited, 45 s, round the ring from 3072 to 0;
+the eight bytes before it are the test signal as it is at that time;
+register `01` keeps what it had.
+The status is `00`, state 0, until the write address has gone round once, and `20` from then on.
+**[G]** Bit 5 of the status says that the ring is full, that the write address has gone round since the start.
+It fits what was seen in the other modes: `28` in a sweep that waits long for its trigger, and more often with both channels on, which fill the ring in half the samples.
 
-The open firmware does the roll without a buffer of its own: four times
-a second it reads the last 3072 samples before the write address, as it
-reads a capture that ended there, and shows the newest 1200 of them, the
-newest at the right. How many there are since the start it counts from
-the write address. Seen on the device at 500 ms/div and 1 s/div: the
-trace comes in from the right and moves to the left, stands when the
-scope is stopped and begins anew at the right when it is run again. The
-generator set to 1 Hz, whose word of 17 makes 0.9895 Hz, has its edges
-202.1 and 101.0 samples apart there: 1.0105 s, so 200 and 100 S/s are
-right.
+The open firmware does the roll without a buffer of its own: four times a second it reads the last 3072 samples before the write address, as it reads a capture that ended there, and shows the newest 1200 of them, the newest at the right.
+How many there are since the start it counts from the write address.
+Seen on the device at 500 ms/div and 1 s/div: the trace comes in from the right and moves to the left, stands when the scope is stopped and begins anew at the right when it is run again.
+The generator set to 1 Hz, whose word of 17 makes 0.9895 Hz, has its edges 202.1 and 101.0 samples apart there: 1.0105 s, so 200 and 100 S/s are right.
 
-**For a new firmware.** Both modes need nothing from the FPGA but the
-registers already listed: `17` bit 1 for roll, the status bits 2 to 4 and
-register `01` for scan, register `03` for both, and the sample read at an
-address. Two things to keep in mind:
+**For a new firmware.** Both modes need nothing from the FPGA but the registers already listed:
+`17` bit 1 for roll, the status bits 2 to 4 and register `01` for scan, register `03` for both, and the sample read at an address.
+Two things to keep in mind:
 
-- The ring holds 6144 bytes, and a pass of the main loop must come before
-  the FPGA has gone round it. At 100 ms/div that is 6 s with one channel,
-  3 s with two: no constraint. The stock code does not check for it.
-- Register `03` is in pairs of bytes. With one channel on, a pair is two
-  samples, so new samples come two at a time.
+- The ring holds 6144 bytes, and a pass of the main loop must come before the FPGA has gone round it.
+  At 100 ms/div that is 6 s with one channel, 3 s with two: no constraint.
+  The stock code does not check for it.
+- Register `03` is in pairs of bytes.
+  With one channel on, a pair is two samples, so new samples come two at a time.
 
 ### How the FPGA gets its configuration
 
-It loads itself from its own flash. **[C]** that the MCU sends no
-bitstream at start-up: the only transfers on PB4 at start-up are the read
-of the UFM (below). The application has no bitstream in it either.
+It loads itself from its own flash.
+**[C]** that the MCU sends no bitstream at start-up: the only transfers on PB4 at start-up are the read of the UFM (below).
+The application has no bitstream in it either.
 
-The stock firmware can write the configuration flash of the FPGA from USB,
-device settings 2, 3 and 4 (`0x08033110` to `0x08033244`): 3 erases
-(`0e 04 00 00`, then `79` refresh and `46` to the start of the
-configuration), 4 programs 3 pages of 16 bytes from the command packet with
-`70 00 00 01`, and with byte 53 of the packet set ends with `5e` (program
-done), `ce`, `26` (disable) and `79` (refresh). An open firmware must never
-answer these by accident.
+The stock firmware can write the configuration flash of the FPGA from USB, device settings 2, 3 and 4 (`0x08033110` to `0x08033244`):
+3 erases (`0e 04 00 00`, then `79` refresh and `46` to the start of the configuration), 4 programs 3 pages of 16 bytes from the command packet with `70 00 00 01`, and with byte 53 of the packet set ends with `5e` (program done), `ce`, `26` (disable) and `79` (refresh).
+An open firmware must never answer these by accident.
 
 #### The computer's side: Hantek's updater
 
-From the disassembly of Hantek's PC software (`Hantek2000_Software`,
-installer of 2021-08-17): `HT2000Update.exe`, which `Scope.exe` starts, and
-`dsoUpdateFPGA` in `HTHardDll.dll` (RVA `0x3250`). Not run against a device.
+From the disassembly of Hantek's PC software (`Hantek2000_Software`, installer of 2021-08-17):
+`HT2000Update.exe`, which `Scope.exe` starts, and `dsoUpdateFPGA` in `HTHardDll.dll` (RVA `0x3250`).
+Not run against a device.
 
 Where the file comes from **[C]**:
 
-- Online: the updater asks Hantek's update server for the software named
-  `HT2XXXFPGA` and gets back JSON with `Version` and `DownLoadUrl`; it
-  downloads that file and saves it next to itself as `<version>.bin`, the
-  version being `atoi` of `Version`. The ARM firmware comes the same way
-  (`HT2XXXARM`, `HT2XXXARMAuto`) as a `.dfu` file, written with ST's DFU
-  DLLs.
-- Offline: exactly one `*.bin` in the updater's folder, named with its
-  version: at most 5 characters, a number up to 100 (`0x4049d3`). The
-  `.dfu` of the ARM is named with ten digits, at least `2018010101` (a date
-  and a number, `0x404817`).
+- Online: the updater asks Hantek's update server for the software named `HT2XXXFPGA` and gets back JSON with `Version` and `DownLoadUrl`;
+  it downloads that file and saves it next to itself as `<version>.bin`, the version being `atoi` of `Version`.
+  The ARM firmware comes the same way (`HT2XXXARM`, `HT2XXXARMAuto`) as a `.dfu` file, written with ST's DFU DLLs.
+- Offline: exactly one `*.bin` in the updater's folder, named with its version: at most 5 characters, a number up to 100 (`0x4049d3`).
+  The `.dfu` of the ARM is named with ten digits, at least `2018010101` (a date and a number, `0x404817`).
 
-Before writing, it reads the FPGA's version (`dsoGetFPGAVersion`: packet
-`00 0a 03 01 0c`, 10 bytes, the version is the first byte of the 64-byte
-answer) and writes only if that is lower than the file's version or the box
-"Force update FPGA" is ticked (`0x404a23`); otherwise it says "This device
-does not require upgrading the FPGA".
+Before writing, it reads the FPGA's version (`dsoGetFPGAVersion`: packet `00 0a 03 01 0c`, 10 bytes, the version is the first byte of the 64-byte answer) and writes only if that is lower than the file's version or the box "Force update FPGA" is ticked (`0x404a23`);
+otherwise it says "This device does not require upgrading the FPGA".
 
 `dsoUpdateFPGA(device, size, data)` **[C]**:
 
-- `size` has to have `0x567` in its top 12 bits (`size | 0x56700000`), or
-  nothing is sent; the real size is the low 20 bits.
-- Device setting 2, then 3, each a 10-byte packet `00 0a 03 00 0n`; then
-  3000 ms of waiting for the erase.
-- Then the file as it is, 48 bytes a packet: `00 36 03 00 04`, 48 bytes of
-  the file (fewer in the last), byte 53 set to 1 in the last packet only;
-  54 bytes are sent. The computer does not parse the file: the ARM writes
-  it as 16-byte pages of the configuration flash, in order.
+- `size` has to have `0x567` in its top 12 bits (`size | 0x56700000`), or nothing is sent; the real size is the low 20 bits.
+- Device setting 2, then 3, each a 10-byte packet `00 0a 03 00 0n`; then 3000 ms of waiting for the erase.
+- Then the file as it is, 48 bytes a packet: `00 36 03 00 04`, 48 bytes of the file (fewer in the last), byte 53 set to 1 in the last packet only;
+  54 bytes are sent.
+  The computer does not parse the file: the ARM writes it as 16-byte pages of the configuration flash, in order.
 
-On 2026-12-18 the server gave the FPGA version `0`, so the updater offers
-it to no device unless forced, and the ARM version `2010010101` with a
-`.dfu` uploaded on 2021-02-22 whose version string is `2021012901`, older
-than Hantek's `2021090901` that the docs are written from: 11 KB smaller,
-at the same `0x08005000`, without the measurement texts (`Vamp=`, `Rise=`,
-`+Duty=` and the like), the DMM's mA ranges and some debug prints of the
-later one. The FPGA file is what a 2C72 that shows `FPGA : V07` has in
-its configuration flash, page for page (below).
+On 2026-12-18 the server gave the FPGA version `0`, so the updater offers it to no device unless forced, and the ARM version `2010010101` with a `.dfu` uploaded on 2021-02-22 whose version string is `2021012901`, older than Hantek's `2021090901` that the docs are written from:
+11 KB smaller, at the same `0x08005000`, without the measurement texts (`Vamp=`, `Rise=`, `+Duty=` and the like), the DMM's mA ranges and some debug prints of the later one.
+The FPGA file is what a 2C72 that shows `FPGA : V07` has in its configuration flash, page for page (below).
 
-The file (named `20200522114049530.bin`, uploaded 2020-05-22, SHA-256
-`a56d280173fa917b8c29221178ebeb658ef292c3594ec973290c1dccf6526539`):
+The file (named `20200522114049530.bin`, uploaded 2020-05-22, SHA-256 `a56d280173fa917b8c29221178ebeb658ef292c3594ec973290c1dccf6526539`):
 
-- 42992 bytes = 2687 pages of 16 bytes = 896 packets. The 1200HC has
-  2175 pages of configuration flash and 511 of UFM (FPGA-TN-02155,
-  table 9.1): the file is one page longer than both together. What the
-  ARM does with the pages past 2175, all zeros in this file, was not
-  looked at; setting 3 erases only the configuration sector (`0e 04`),
-  not the UFM with the calibration.
-- It starts with the MachXO2 preamble `ff ff bd b3`, as the fuse data of a
-  MachXO2 JEDEC file does. Data ends after page 1862 (offset `0x7460`);
-  the rest is zeros.
-- The stock firmware ends the write with `ce`, ISC_PROGRAM_SECURITY
-  (FPGA-TN-02155, table 9.3): the configuration flash of a device updated
-  this way cannot be read back, see below.
+- 42992 bytes = 2687 pages of 16 bytes = 896 packets.
+  The 1200HC has 2175 pages of configuration flash and 511 of UFM (FPGA-TN-02155, table 9.1): the file is one page longer than both together.
+  What the ARM does with the pages past 2175, all zeros in this file, was not looked at;
+  setting 3 erases only the configuration sector (`0e 04`), not the UFM with the calibration.
+- It starts with the MachXO2 preamble `ff ff bd b3`, as the fuse data of a MachXO2 JEDEC file does.
+  Data ends after page 1862 (offset `0x7460`); the rest is zeros.
+- The stock firmware ends the write with `ce`, ISC_PROGRAM_SECURITY (FPGA-TN-02155, table 9.3):
+  the configuration flash of a device updated this way cannot be read back, see below.
 
 #### Reading the configuration back
 
-FPGA-TN-02155-5.1 (the MachXO2 Programming and Configuration User Guide,
-formerly TN1204), table 9.3, for the slave SPI port: opcode, then the
-operand bytes. With `ISC_ENABLE_X` and `ISC_ENABLE` the guide says not to
-send the last operand byte (note 1); the stock firmware sends all four,
-`74 08 00 00`, and its UFM read works so (seen on a device).
+FPGA-TN-02155-5.1 (the MachXO2 Programming and Configuration User Guide, formerly TN1204), table 9.3, for the slave SPI port: opcode, then the operand bytes.
+With `ISC_ENABLE_X` and `ISC_ENABLE` the guide says not to send the last operand byte (note 1);
+the stock firmware sends all four, `74 08 00 00`, and its UFM read works so (seen on a device).
 
 | Frame | Name | Answer | What it does |
 |---|---|---|---|
@@ -775,14 +590,10 @@ send the last operand byte (note 1); the stock firmware sends all four,
 | `73 10 PP PP` | LSC_READ_INCR_NV | 16 bytes a page | Read `PPPP` pages (14 bits); the first page comes twice, so ask for one more than wanted |
 | `26 00 00` | ISC_DISABLE | none | Leave transparent mode |
 
-The flow of section 9.3 reads `IDCODE_PUB` before the enable and the
-status after it; whether the other reads work without the enable, the
-guide does not say. Between the opcode of `73` and the end of its first operand byte
-at least 360 ns (1K devices and smaller) or 240 ns (2K and larger) have to
-pass, which an SPI clock below about 22 MHz gives by itself.
+The flow of section 9.3 reads `IDCODE_PUB` before the enable and the status after it; whether the other reads work without the enable, the guide does not say.
+Between the opcode of `73` and the end of its first operand byte at least 360 ns (1K devices and smaller) or 240 ns (2K and larger) have to pass, which an SPI clock below about 22 MHz gives by itself.
 
-With CONFIG_SECURE set, by `ce` above or in the design, read-back of the
-SRAM and the flash is blocked on every configuration port (section 7.3.4);
+With CONFIG_SECURE set, by `ce` above or in the design, read-back of the SRAM and the flash is blocked on every configuration port (section 7.3.4);
 the security bit goes only with an erase of the flash.
 
 Seen on a 2C72 (2026-12-18), with the reads above:
@@ -796,34 +607,25 @@ Seen on a 2C72 (2026-12-18), with the reads above:
 | Status after `74 08 00 00` | `00080f09` | the same, and ISC enable, write enable, **read enable** |
 | Feature row, FEABITS, OTP | all zero | no OTP, no password |
 
-So on that device the configuration flash is not read-protected: its
-FPGA was not updated with the stock `ce`, or the bit does not do what the
-guide says. The status before the enable already shows transparent mode
-and the flash as target: left from the UFM read at the start, as it
-seems.
+So on that device the configuration flash is not read-protected: its FPGA was not updated with the stock `ce`, or the bit does not do what the guide says.
+The status before the enable already shows transparent mode and the flash as target: left from the UFM read at the start, as it seems.
 
-Its configuration flash, read with `46` and `73` (2175 pages, 34800
-bytes, SHA-256
-`b830be17a7ac275304778eb71105641fc220b650298e5f288e71732847381f92`), is
-the first 34800 bytes of Hantek's `20200522114049530.bin`, every page the
-same; the rest of that file is zeros. So the file from the update server
-is the configuration of that 2C72, `FPGA : V07`, and with the read a
-copy of it can be taken from any device whose flash is not protected.
+Its configuration flash, read with `46` and `73` (2175 pages, 34800 bytes, SHA-256 `b830be17a7ac275304778eb71105641fc220b650298e5f288e71732847381f92`), is the first 34800 bytes of Hantek's `20200522114049530.bin`, every page the same;
+the rest of that file is zeros.
+So the file from the update server is the configuration of that 2C72, `FPGA : V07`, and with the read a copy of it can be taken from any device whose flash is not protected.
 Neither is kept in this repository: they are Hantek's.
 
 #### Decoding the configuration
 
-`tools/xo2unpack.py` turns such a copy into the `.config` text of
-prjtrellis: the routing, the LUTs, the settings of each tile and the
-initial contents of the block RAM. It needs only the database of
-prjtrellis (prjtrellis-db, the `database/` folder of prjtrellis), which
-it reads; the decoder is its own, written from prjtrellis's
-`Bitstream.cpp` and `BitDatabase.cpp`.
+`tools/xo2unpack.py` turns such a copy into the `.config` text of prjtrellis:
+the routing, the LUTs, the settings of each tile and the initial contents of the block RAM.
+It needs only the database of prjtrellis (prjtrellis-db, the `database/` folder of prjtrellis), which it reads;
+the decoder is its own, written from prjtrellis's `Bitstream.cpp` and `BitDatabase.cpp`.
 
     tools/xo2unpack.py fpga-config.bin --db prjtrellis-db > fpga.config
 
-On the copy of the 2C72 above and on Hantek's file (the same output),
-2026-12-18. The commands of the stream, **[C]** from the file:
+On the copy of the 2C72 above and on Hantek's file (the same output), 2026-12-18.
+The commands of the stream, **[C]** from the file:
 
 | Offset | Command | |
 |---|---|---|
@@ -839,129 +641,92 @@ On the copy of the 2C72 above and on Hantek's file (the same output),
 | `0x7440` | `22` LSC_PROG_CNTRL0 | `40000000` |
 | `0x744c` | `5e` ISC_PROGRAM_DONE | then `ff`, and zeros to the end |
 
-No `ce` (ISC_PROGRAM_SECURITY) is in the stream: the stock firmware sends
-it after the write. Of the 42842 bits set in the frames, the database
-names all but 157.
+No `ce` (ISC_PROGRAM_SECURITY) is in the stream: the stock firmware sends it after the write.
+Of the 42842 bits set in the frames, the database names all but 157.
 
-What the design uses, **[C]** as the database names it; what it is for is
-**[G]** or not known:
+What the design uses, **[C]** as the database names it; what it is for is **[G]** or not known:
 
-- 981 LUT4 of the 1280, in 160 tiles of logic. 255 slices are in `CCU2`
-  mode, carry chains of counters and adders; 48 in `DPRAM` and 24 in
-  `RAMW`, distributed RAM, which looks like 24 blocks of 16x4 **[G]**.
-- All seven EBRs, each as `PDPW8KC` (pseudo dual port, one port writes,
-  the other reads), of several widths, some 9 and 18 bits wide.
-  The initial contents of six of them repeat a pattern, as a table
-  would; what the table is for is not known yet.
-- The PLL, `EHXPLLJ`, its four outputs (CLKOP, CLKOS, CLKOS2, CLKOS3)
-  on, feedback from its internal divider. The dividers are in the
-  output as raw fields; the frequencies are not worked out yet.
-- 47 pins: 19 inputs LVTTL33, 12 outputs LVTTL33, 10 outputs
-  SSTL25_I, 5 outputs `MIPI`, 1 bidirectional LVTTL33. Which pin of the
-  package each one is (`iodb.json` of the database) and what is wired
-  to it on the board is not worked out yet.
-- `SYSCONFIG.SLAVE_SPI_PORT ENABLE` and `SDM_PORT PROGRAMN`: the design
-  keeps the slave SPI port, PB4, in user mode, as "Programming an
-  erased FPGA from the ARM" below supposes.
+- 981 LUT4 of the 1280, in 160 tiles of logic.
+  255 slices are in `CCU2` mode, carry chains of counters and adders;
+  48 in `DPRAM` and 24 in `RAMW`, distributed RAM, which looks like 24 blocks of 16x4 **[G]**.
+- All seven EBRs, each as `PDPW8KC` (pseudo dual port, one port writes, the other reads), of several widths, some 9 and 18 bits wide.
+  The initial contents of six of them repeat a pattern, as a table would; what the table is for is not known yet.
+- The PLL, `EHXPLLJ`, its four outputs (CLKOP, CLKOS, CLKOS2, CLKOS3) on, feedback from its internal divider.
+  The dividers are in the output as raw fields; the frequencies are not worked out yet.
+- 47 pins: 19 inputs LVTTL33, 12 outputs LVTTL33, 10 outputs SSTL25_I, 5 outputs `MIPI`, 1 bidirectional LVTTL33.
+  Which pin of the package each one is (`iodb.json` of the database) and what is wired to it on the board is not worked out yet.
+- `SYSCONFIG.SLAVE_SPI_PORT ENABLE` and `SDM_PORT PROGRAMN`: the design keeps the slave SPI port, PB4, in user mode, as "Programming an erased FPGA from the ARM" below supposes.
 
 ### Not erasing the FPGA
 
 What can go wrong, and what a new firmware does about each:
 
-- **The erase command.** On the configuration port `0e` erases, and its
-  second byte says what: `08` the UFM, `04` the configuration, both bits
-  both. It is only taken after an enable, `74 08 00 00` (the stock code)
-  or `c6`. Reading the UFM needs the enable too, so the port cannot be
-  kept to commands that are harmless by themselves: the code has to be.
-  Have one function for the port, which reads the UFM and does nothing
-  else, with its four commands as constants (`74 08 00 00`, `47 00 00
-  00`, `ca 10 00 31`, `26 00 00`) and no way to pass an opcode in. No
-  `0e`, `70`, `c9`, `5e`, `ce`, `79` or `46` anywhere in the program; the
-  feature `fpga-readback` adds reads only, `46` among them, and none of
-  it is in the default build.
-- **Writing the calibration.** The stock firmware erases the whole UFM
-  and writes it again (`0e 08 00 00`, then 48 pages): power lost in
-  between loses the factory's part too, which nothing can make again. A
-  new firmware keeps what it calibrates in the processor's flash and
-  treats the FPGA's flash as read only. Then it needs no erase at all.
-- **Reading it every time.** Not needed: read the UFM at the first start,
-  keep the 768 bytes in a page of the processor's flash with a checksum,
-  and after that leave PB4 alone unless the copy is bad or the user asks.
-- **PB4 low by mistake.** The port shares clock and data with the
-  registers. With PB4 low, what is meant for the registers is taken as a
-  command for the configuration port. A frame for the registers begins
-  with `a8`, `a0`, `a4`, `c8` or `50`, none of them an erase, but do not
-  rely on it: set PB4 high as an output before SPI1 is turned on, and
-  never have PA4 and PB4 low together. After reset PB4 is the JTAG reset
-  with its pull-up, high, until `AFIO_MAPR` gives it back.
-- **USB.** Do not take the stock device settings 2, 3 and 4 over: answer
-  them as unknown commands.
-- **Noise and crashes.** An erase needs two frames, each with its own
-  chip select, with the right four bytes each. A program that runs wild
-  does not send that unless the bytes are in it: one more reason to have
-  no erase in the program at all.
+- **The erase command.** On the configuration port `0e` erases, and its second byte says what: `08` the UFM, `04` the configuration, both bits both.
+  It is only taken after an enable, `74 08 00 00` (the stock code) or `c6`.
+  Reading the UFM needs the enable too, so the port cannot be kept to commands that are harmless by themselves: the code has to be.
+  Have one function for the port, which reads the UFM and does nothing else, with its four commands as constants (`74 08 00 00`, `47 00 00 00`, `ca 10 00 31`, `26 00 00`) and no way to pass an opcode in.
+  No `0e`, `70`, `c9`, `5e`, `ce`, `79` or `46` anywhere in the program;
+  the feature `fpga-readback` adds reads only, `46` among them, and none of it is in the default build.
+- **Writing the calibration.** The stock firmware erases the whole UFM and writes it again (`0e 08 00 00`, then 48 pages):
+  power lost in between loses the factory's part too, which nothing can make again.
+  A new firmware keeps what it calibrates in the processor's flash and treats the FPGA's flash as read only.
+  Then it needs no erase at all.
+- **Reading it every time.** Not needed: read the UFM at the first start, keep the 768 bytes in a page of the processor's flash with a checksum, and after that leave PB4 alone unless the copy is bad or the user asks.
+- **PB4 low by mistake.** The port shares clock and data with the registers.
+  With PB4 low, what is meant for the registers is taken as a command for the configuration port.
+  A frame for the registers begins with `a8`, `a0`, `a4`, `c8` or `50`, none of them an erase, but do not rely on it:
+  set PB4 high as an output before SPI1 is turned on, and never have PA4 and PB4 low together.
+  After reset PB4 is the JTAG reset with its pull-up, high, until `AFIO_MAPR` gives it back.
+- **USB.** Do not take the stock device settings 2, 3 and 4 over: answer them as unknown commands.
+- **Noise and crashes.** An erase needs two frames, each with its own chip select, with the right four bytes each.
+  A program that runs wild does not send that unless the bytes are in it: one more reason to have no erase in the program at all.
 
-A copy of the configuration would make an erased FPGA repairable. The
-MachXO2 can read its configuration flash through the same port, unless
-that was locked when it was programmed: done on a 2C72 with the feature
-`fpga-readback`, see "Reading the configuration back" above. Writing
-it back needs the erase and program commands, which no firmware here
-has.
+A copy of the configuration would make an erased FPGA repairable.
+The MachXO2 can read its configuration flash through the same port, unless that was locked when it was programmed:
+done on a 2C72 with the feature `fpga-readback`, see "Reading the configuration back" above.
+Writing it back needs the erase and program commands, which no firmware here has.
 
 ### Programming an erased FPGA from the ARM
 
-Whether the ARM can program the FPGA after its configuration flash was
-erased, for instance by an update cut short. Not tried on a device; from
-FPGA-TN-02155-5.1 and from what the 2C72 gave above.
+Whether the ARM can program the FPGA after its configuration flash was erased, for instance by an update cut short.
+Not tried on a device; from FPGA-TN-02155-5.1 and from what the 2C72 gave above.
 
-- The slave SPI port works on an erased device. Only JTAG, SSPI and I2C
-  can program a blank or erased MachXO2 (section 5.3), and the SN pin,
-  PB4 here, is a chip select when the feature row is in its HW default
-  mode, and in user mode only if the design enables `SLAVE_SPI_PORT`
-  (sections 5.14.2 and 6.4). **[C]** from the guide.
-- The feature row of the 2C72 reads all zero (`e7` and `fb` above), as
-  erased flash of the MachXO2 does: the UFM reads so when blank, as
-  `src/ufm.rs` takes it. So it is in the HW default mode, in which the
-  SSPI port stays on (table 5.4, "SSPI Port Persistence: Enabled"); this
-  is why PB4 answers while Hantek's design runs. **[G]** that all zero
-  is the erased state of the feature row: the guide does not give its
-  bits.
-- An erase cannot turn the port off: an erased feature row is the HW
-  default mode. Only writing the feature row (`e4`, `f8`) can, and
-  nothing here sends it, nor does the stock update, whose erase is
-  `0e 04`, the configuration flash only.
-- Hantek's DFU bootloader runs on the ARM alone, so a firmware for the
-  ARM can always be written to a device whose FPGA is erased.
+- The slave SPI port works on an erased device.
+  Only JTAG, SSPI and I2C can program a blank or erased MachXO2 (section 5.3), and the SN pin, PB4 here, is a chip select when the feature row is in its HW default mode, and in user mode only if the design enables `SLAVE_SPI_PORT` (sections 5.14.2 and 6.4).
+  **[C]** from the guide.
+- The feature row of the 2C72 reads all zero (`e7` and `fb` above), as erased flash of the MachXO2 does: the UFM reads so when blank, as `src/ufm.rs` takes it.
+  So it is in the HW default mode, in which the SSPI port stays on (table 5.4, "SSPI Port Persistence: Enabled");
+  this is why PB4 answers while Hantek's design runs.
+  **[G]** that all zero is the erased state of the feature row: the guide does not give its bits.
+- An erase cannot turn the port off: an erased feature row is the HW default mode.
+  Only writing the feature row (`e4`, `f8`) can, and nothing here sends it, nor does the stock update, whose erase is `0e 04`, the configuration flash only.
+- Hantek's DFU bootloader runs on the ARM alone, so a firmware for the ARM can always be written to a device whose FPGA is erased.
 
 Two ways, neither tried:
 
-- Hantek's: their ARM firmware, then their updater with "Force update
-  FPGA" and the file from their server, which is the 2C72's configuration
-  (above). The stock firmware reads the UFM at the start and polls busy
-  with no limit ("Reading the UFM" in `docs/calibration.md`): what an
-  erased FPGA answers there is not known, and it may hang before its USB
-  is up.
-- A firmware of its own, made only for that and never part of this one,
-  with the 34800 bytes in it. The sequence of the stock update (above)
-  and table 9.3: `74 08 00 00` (or `c6 00 00`, offline), wait for busy;
-  `0e 04 00 00`, wait for busy; `46 00 00 00`; 2175 times `70 00 00 01`
-  and 16 bytes, waiting for busy after each; read it back with `73` and
-  compare; `5e 00 00 00` (program DONE); `79 00 00` (refresh). No `ce`,
-  so that the flash can still be read.
+- Hantek's: their ARM firmware, then their updater with "Force update FPGA" and the file from their server, which is the 2C72's configuration (above).
+  The stock firmware reads the UFM at the start and polls busy with no limit ("Reading the UFM" in `docs/calibration.md`):
+  what an erased FPGA answers there is not known, and it may hang before its USB is up.
+- A firmware of its own, made only for that and never part of this one, with the 34800 bytes in it.
+  The sequence of the stock update (above) and table 9.3: `74 08 00 00` (or `c6 00 00`, offline), wait for busy;
+  `0e 04 00 00`, wait for busy;
+  `46 00 00 00`;
+  2175 times `70 00 00 01` and 16 bytes, waiting for busy after each;
+  read it back with `73` and compare;
+  `5e 00 00 00` (program DONE);
+  `79 00 00` (refresh).
+  No `ce`, so that the flash can still be read.
 
-Not known: what the PROGRAMN pin of the FPGA is wired to on this board
-(in the HW default mode it is on, and held low it turns the SSPI port
-off, section 5.14.1; the FPGA starts, so it is not held low);
-whether the JTAG pins of the FPGA can be reached on the board, a way
-that does not need the ARM. The erase is the one step that cannot be
-undone, and there is no device to spare for trying it.
+Not known: what the PROGRAMN pin of the FPGA is wired to on this board (in the HW default mode it is on, and held low it turns the SSPI port off, section 5.14.1; the FPGA starts, so it is not held low);
+whether the JTAG pins of the FPGA can be reached on the board, a way that does not need the ARM.
+The erase is the one step that cannot be undone, and there is no device to spare for trying it.
 
 ## Delays
 
-`0x0800c730` waits milliseconds and `0x0800c6fe` microseconds, with SysTick
-at HCLK/8, 9 MHz: the reload is the argument times 9000 or times 9
-(`0x0800c6e2` sets the factors from the clock). **[C]** The counter has 24
-bits: 1864 ms at most in one call. Both wait busily.
+`0x0800c730` waits milliseconds and `0x0800c6fe` microseconds, with SysTick at HCLK/8, 9 MHz:
+the reload is the argument times 9000 or times 9 (`0x0800c6e2` sets the factors from the clock).
+**[C]** The counter has 24 bits: 1864 ms at most in one call.
+Both wait busily.
 
 | Where | ms | What it waits for | Mark |
 | --- | --- | --- | --- |
@@ -980,17 +745,16 @@ bits: 1864 ms at most in one call. Both wait busily.
 | `0x0803317a` to `0x08033238` | 50 | Configuration flash of the FPGA from USB: after erase, refresh, address, and after the last refresh | C |
 
 There is no wait after a register write as such, and none around PA4.
-Waiting for the MachXO2 is always a loop on its status (`3c`), bit 12,
-busy, with a `ff` transfer of 8 bytes between two reads.
+Waiting for the MachXO2 is always a loop on its status (`3c`), bit 12, busy, with a `ff` transfer of 8 bytes between two reads.
 
 ## The generator
 
 Marks in this section are **C** and **G** without brackets.
 
 All through the FPGA over SPI1, chip select PA4 low for each command (C).
-Write = `a8, register, value(s)`. No MCU DAC, PWM or pin shapes the signal.
-The MCU side is: a 512-point table, a 32-bit frequency word, a 16-bit
-amplitude and a 16-bit offset.
+Write = `a8, register, value(s)`.
+No MCU DAC, PWM or pin shapes the signal.
+The MCU side is: a 512-point table, a 32-bit frequency word, a 16-bit amplitude and a 16-bit offset.
 
 ### FPGA registers (C)
 
@@ -1006,41 +770,32 @@ amplitude and a 16-bit offset.
 
 ### Formulas (C)
 
-- Frequency (`0x08019b7e`, Hz as integer): `word = freq * 42.94967296 / 2.5`
-  = `freq * 2^32 / 250e6`. So the phase accumulator is 32 bits at an effective
-  250 MHz (G: 125 MHz DAC clock with the word doubled, or both clock edges).
+- Frequency (`0x08019b7e`, Hz as integer): `word = freq * 42.94967296 / 2.5` = `freq * 2^32 / 250e6`.
+  So the phase accumulator is 32 bits at an effective 250 MHz (G: 125 MHz DAC clock with the word doubled, or both clock edges).
 - Amplitude (`0x08019bd4`, volts as float): `code = amp * dds_cali_data / 2.5
   * 32767`, as 16 bits. `dds_cali_data` = `CaliParam + 0xa8`, default 1.0.
-- Offset (`0x08019c36`): `code = 32767 + (-1.0) * f(dds_horiz_cali_data,
-  offset) * dds_cali_data / 2.5 * 32767`, where `f` is `0x0801354c` on
-  `CaliParam + 0xac` (default 0) and the offset: their sum, see below.
+- Offset (`0x08019c36`): `code = 32767 + (-1.0) * f(dds_horiz_cali_data, offset) * dds_cali_data / 2.5 * 32767`, where `f` is `0x0801354c` on `CaliParam + 0xac` (default 0) and the offset:
+  their sum, see below.
   Full scale of both is 2.5 V.
 - `CaliParam + 0xa4` is `dds_cali_flag`; not 1 → defaults (`0x08019b32`).
 
-Seen on a device, a 2C72 (no generator, status bit 6 clear), with the
-open firmware: word 17179, amplitude code 13107 (1.0 V), offset code
-32767 - 13107 (1.0 V), the square table below and bit 6 of register 02
-give a square wave of 1 kHz on the output, which channel 1 at 500 mV/div
-reads as 129 to 226 with its zero at about 132: 0 V to about 2 V. So the
-amplitude is the peak, not peak-to-peak, a positive offset takes the code
-down from 32767, and the output works without PC0 driven. With the
-trigger level at 180 the status has bit 0 set, and 25 captures a second
-come at 1 ms/div.
+Seen on a device, a 2C72 (no generator, status bit 6 clear), with the open firmware:
+word 17179, amplitude code 13107 (1.0 V), offset code 32767 - 13107 (1.0 V), the square table below and bit 6 of register 02 give a square wave of 1 kHz on the output, which channel 1 at 500 mV/div reads as 129 to 226 with its zero at about 132:
+0 V to about 2 V.
+So the amplitude is the peak, not peak-to-peak, a positive offset takes the code down from 32767, and the output works without PC0 driven.
+With the trigger level at 180 the status has bit 0 set, and 25 captures a second come at 1 ms/div.
 
-Seen on the same device: the frequency word alone sets the frequency, to
-what the formula says: 100 kHz and 10 MHz were measured with the scope
-itself, see the sample rate above. The stock sequence was used for the
-change, the three registers, the table, then register 02. The output is
-0 V to 2 V at 100 kHz as at 1 kHz. At 10 MHz the square wave is some
-0.45 V peak-to-peak around 1 V, 164 to 187 at 500 mV/div: the output
-stage does not pass it. **[G]** Its bandwidth is a few MHz. At 1 MHz it
-is still 0 V to 2 V, and its edges are slopes that are seen as such from
-500 ns/div down: the square wave looks like a trapezoid there.
+Seen on the same device: the frequency word alone sets the frequency, to what the formula says:
+100 kHz and 10 MHz were measured with the scope itself, see the sample rate above.
+The stock sequence was used for the change, the three registers, the table, then register 02.
+The output is 0 V to 2 V at 100 kHz as at 1 kHz.
+At 10 MHz the square wave is some 0.45 V peak-to-peak around 1 V, 164 to 187 at 500 mV/div: the output stage does not pass it.
+**[G]** Its bandwidth is a few MHz.
+At 1 MHz it is still 0 V to 2 V, and its edges are slopes that are seen as such from 500 ns/div down: the square wave looks like a trapezoid there.
 
 ### The table (`0x08019ca6`) (C)
 
-512 samples of ±32767, written negated (the output stage inverts), by wave
-type (`settings + 6`):
+512 samples of ±32767, written negated (the output stage inverts), by wave type (`settings + 6`):
 
 | Type | Shape |
 | --- | --- |
@@ -1053,28 +808,22 @@ type (`settings + 6`):
 After any change the table is sent again and the output bit rewritten.
 Nothing in this path waits: no delays.
 
-The shapes, from the code of `0x08019ca6`, computed in doubles and cut
-off to whole numbers. `n` is a part of the period in samples, the
-setting times 512 as a float, cut off to 16 bits:
+The shapes, from the code of `0x08019ca6`, computed in doubles and cut off to whole numbers.
+`n` is a part of the period in samples, the setting times 512 as a float, cut off to 16 bits:
 
 - Square: `i <= duty * 512` is compared as floats, nothing cut off.
-- Ramp: with `n` of `settings + 0x18` and `m` of one less that setting,
-  `(i * 2 / (n - 1) - 1) * 32767` while `i < n`, then
-  `(1 - (i - n) * 2 / m) * 32767`. So the rise ends at +32767 and the
-  fall begins there again.
+- Ramp: with `n` of `settings + 0x18` and `m` of one less that setting, `(i * 2 / (n - 1) - 1) * 32767` while `i < n`, then `(1 - (i - n) * 2 / m) * 32767`.
+  So the rise ends at +32767 and the fall begins there again.
 - Sine: `sin(i * 1.0 / 512 * 6.2831853) * 32767`.
-- Trapezoid: `r`, `h` and `f` of `+0x20`, `+0x24` and `+0x28`; the rise
-  as that of the ramp with `r`, +32767 while `i < r + h`,
-  `(1 - (i - r - h) * 2 / (f - 1)) * 32767` while `i < r + h + f`,
-  -32767 after. `+0x2c`, the low part, is computed and not used.
+- Trapezoid: `r`, `h` and `f` of `+0x20`, `+0x24` and `+0x28`;
+  the rise as that of the ramp with `r`, +32767 while `i < r + h`, `(1 - (i - r - h) * 2 / (f - 1)) * 32767` while `i < r + h + f`, -32767 after.
+  `+0x2c`, the low part, is computed and not used.
 
-With `n` or `f` of 1 the code divides by zero; what comes of it was not
-looked at.
+With `n` or `f` of 1 the code divides by zero; what comes of it was not looked at.
 
 ### What the keys change, and what is written for it (C)
 
-`0x0801b540` is `Up` and `Right`, `0x0801b94c` `Down` and `Left`, by the
-item that is selected (`0x2000cd18`, 1 to 8):
+`0x0801b540` is `Up` and `Right`, `0x0801b94c` `Down` and `Left`, by the item that is selected (`0x2000cd18`, 1 to 8):
 
 | Item | Step | Limits | Written |
 | --- | --- | --- | --- |
@@ -1084,41 +833,30 @@ item that is selected (`0x2000cd18`, 1 to 8):
 | 4 duty of the ramp (`+0x18`), 5 of the square (`+0x1c`) | 0.01 | 0 to 1 | the table, register `02` |
 | 6, 7, 8 rise, high, fall of the trapezoid | 0.01, and the low part the other way | the three together 1 | the table, register `02` |
 
-`F1`, the next wave type (`0x0801c0a0` on): the frequency is taken down
-to the limit of the new type, then `18`, the table and register `02`.
+`F1`, the next wave type (`0x0801c0a0` on): the frequency is taken down to the limit of the new type, then `18`, the table and register `02`.
 
-`Run/Stop` (`0x0801c5c0`): output on writes the amplitude, `1c`, then
-register `02` with bit 6; output off writes an amplitude of 0, then
-register `02` without the bit. PE5 and PE3 follow.
+`Run/Stop` (`0x0801c5c0`): output on writes the amplitude, `1c`, then register `02` with bit 6;
+output off writes an amplitude of 0, then register `02` without the bit.
+PE5 and PE3 follow.
 
-At start (`0x080155ce`) the order is `1c`, `1e`, `18`, the table,
-register `02`; when the generator is entered (`0x080367fc`) `1e`, `18`,
-the table, register `02`.
+At start (`0x080155ce`) the order is `1c`, `1e`, `18`, the table, register `02`;
+when the generator is entered (`0x080367fc`) `1e`, `18`, the table, register `02`.
 
-The offset: `0x0801354c` is the addition of two floats, so the code is
-`32767 - (offset + dds_horiz_cali_data) * dds_cali_data / 2.5 * 32767`.
+The offset: `0x0801354c` is the addition of two floats, so the code is `32767 - (offset + dds_horiz_cali_data) * dds_cali_data / 2.5 * 32767`.
 
-The open firmware does the same (`src/awg.rs`, `Fpga::change_generator`
-in `src/fpga.rs`), with whole numbers: mV, Hz and percent. Its tables
-were compared on a computer with the arithmetic above: a sample in a
-few hundred differs, by one. It writes an amplitude of 0 whenever the
-output is off, at start too, and it has one step of the frequency that
-is chosen and not one that grows. Seen on a 2D42 (2026-12-18), the
-output on channel 1: with the output off 0.07 V and 0.08 V peak to peak
-of noise, also with an offset of 1 V set; with the output on again the
-sine came back with that offset, a mean of 1.06 V.
+The open firmware does the same (`src/awg.rs`, `Fpga::change_generator` in `src/fpga.rs`), with whole numbers: mV, Hz and percent.
+Its tables were compared on a computer with the arithmetic above: a sample in a few hundred differs, by one.
+It writes an amplitude of 0 whenever the output is off, at start too, and it has one step of the frequency that is chosen and not one that grows.
+Seen on a 2D42 (2026-12-18), the output on channel 1: with the output off 0.07 V and 0.08 V peak to peak of noise, also with an offset of 1 V set;
+with the output on again the sine came back with that offset, a mean of 1.06 V.
 
-Seen on a device, a 2C72, taken for one with a generator
-(`SYST:AWG:FORC ON`), its output on channel 1: the frequency is what
-is set (500 Hz, 1 kHz, 2999.7 Hz for 3 kHz). The output is 0 V to 2 V
-whatever the amplitude and the offset registers hold, 0 in the
-amplitude too, and it is there with bit 6 of register `02` clear. It is
-high where the table, as the firmware has it before it is negated, is
-above zero: a square wave with a duty cycle of 70 % and of 10 % is high
-for 70 % and 10 % of the period, a sine and a ramp for half of it
-whatever the symmetry, a trapezoid of 10 %, 30 % and 40 % for 54 %; a
-duty cycle of 0 % and of 100 % is a flat line. So the FPGA of a C model
-puts out the sign of the table and has none of the rest.
+Seen on a device, a 2C72, taken for one with a generator (`SYST:AWG:FORC ON`), its output on channel 1:
+the frequency is what is set (500 Hz, 1 kHz, 2999.7 Hz for 3 kHz).
+The output is 0 V to 2 V whatever the amplitude and the offset registers hold, 0 in the amplitude too, and it is there with bit 6 of register `02` clear.
+It is high where the table, as the firmware has it before it is negated, is above zero:
+a square wave with a duty cycle of 70 % and of 10 % is high for 70 % and 10 % of the period, a sine and a ramp for half of it whatever the symmetry, a trapezoid of 10 %, 30 % and 40 % for 54 %;
+a duty cycle of 0 % and of 100 % is a flat line.
+So the FPGA of a C model puts out the sign of the table and has none of the rest.
 
 ### Settings (RAM `0x2000c934`, 0x30 bytes, saved with the settings) (C)
 
@@ -1137,56 +875,39 @@ puts out the sign of the table and has none of the rest.
 | 0x1c | f32 | square duty | 0.5 |
 | 0x20, 0x24, 0x28, 0x2c | f32 | trapezoid parts | 0.2, 0.4, 0.2, 0.2 |
 
-(These are the 48 bytes behind the USB reply buffer that a bad capture read
-overwrites, see [../README.md](../README.md).)
+(These are the 48 bytes behind the USB reply buffer that a bad capture read overwrites, see [../README.md](../README.md).)
 
 ### Arbitrary waveforms (C)
 
-Four slots of one flash page: `0x0805a000`, `0x0805a800`, `0x0805b000`,
-`0x0805b800`, 1024 bytes each, the table as it goes to the FPGA. Saved by
-`0x0801c9a4(slot 1..4, length)`, loaded to `0x2000b2bc` by `0x0801c9f4`.
-On a 2D42 all four held a wave from the factory: decoded as 512 samples
-of 16 bits, the high byte first and negated, they are the shapes the
-stock firmware put out for `Arb1` to `Arb4` (seen on a device).
+Four slots of one flash page: `0x0805a000`, `0x0805a800`, `0x0805b000`, `0x0805b800`, 1024 bytes each, the table as it goes to the FPGA.
+Saved by `0x0801c9a4(slot 1..4, length)`, loaded to `0x2000b2bc` by `0x0801c9f4`.
+On a 2D42 all four held a wave from the factory: decoded as 512 samples of 16 bits, the high byte first and negated, they are the shapes the stock firmware put out for `Arb1` to `Arb4` (seen on a device).
 
-The stock application `2021090901` has no shapes of its own for them
-(C, not tried on a device): `0x0801c9f4` copies the 1024 bytes of a slot
-to `0x2000b2bc` without a check, its one caller (`0x08019f24`, wave
-types 4 to 7) sends them to the FPGA, and the four calls of the writer
-`0x0801c9a4` are all in the handler of the data from USB. So a blank
-slot puts out a steady level, 512 samples of `0xffff`, and the shapes
-were loaded over USB at the factory.
+The stock application `2021090901` has no shapes of its own for them (C, not tried on a device):
+`0x0801c9f4` copies the 1024 bytes of a slot to `0x2000b2bc` without a check, its one caller (`0x08019f24`, wave types 4 to 7) sends them to the FPGA, and the four calls of the writer `0x0801c9a4` are all in the handler of the data from USB.
+So a blank slot puts out a steady level, 512 samples of `0xffff`, and the shapes were loaded over USB at the factory.
 
-The slots of `2D72_dump.bin`, as samples from -32767 to 32767 at `i` of
-512: eight steps up of 64 samples, `-32767 + 9362 * (i / 64)`; the same
-with the other sign; `32767 * exp(-3 * i / 512) * sin(2 * pi * 10 * i /
-512 - 45°)`; eight pulses of 16 samples every 32 from sample 128, at
-0.32, 0.60, 0.847, 1, 1, 0.847, 0.60 and 0.32 of the span, the least
-between them and elsewhere. The shapes seen on the 2D42 look the same;
-whether its slots hold the same bytes is not known. The open firmware
-makes these four by formula, as `Arb 1` to `Arb 4`
-(`awg::slot_sample`), the third within 1 count of the dump and the
-others exactly, and does not read the slots: its image may cover them.
-A table saved in a slot of its own (`SOUR:ARB:SAVE`, "This firmware" in
-[storage.md](storage.md)) takes the place of the shape.
+The slots of `2D72_dump.bin`, as samples from -32767 to 32767 at `i` of 512: eight steps up of 64 samples, `-32767 + 9362 * (i / 64)`;
+the same with the other sign;
+`32767 * exp(-3 * i / 512) * sin(2 * pi * 10 * i / 512 - 45°)`;
+eight pulses of 16 samples every 32 from sample 128, at 0.32, 0.60, 0.847, 1, 1, 0.847, 0.60 and 0.32 of the span, the least between them and elsewhere.
+The shapes seen on the 2D42 look the same; whether its slots hold the same bytes is not known.
+The open firmware makes these four by formula, as `Arb 1` to `Arb 4` (`awg::slot_sample`), the third within 1 count of the dump and the others exactly, and does not read the slots:
+its image may cover them.
+A table saved in a slot of its own (`SOUR:ARB:SAVE`, "This firmware" in [storage.md](storage.md)) takes the place of the shape.
 
 ### Has it a generator (`0x0801558c`, result in `0x2000cd13`) (C)
 
-1. Two bytes read at start from MCU flash `0x0805d800` to `0x2000cc86`
-   (`0x0801556c`; written by `0x08015540`, from a USB command at `0x08033b2c`).
+1. Two bytes read at start from MCU flash `0x0805d800` to `0x2000cc86` (`0x0801556c`; written by `0x08015540`, from a USB command at `0x08033b2c`).
    If byte 0 is 1 and byte 1 is 0: **no generator, whatever the hardware**.
 2. Otherwise: output off, 10 ms, read the FPGA status; bit 6 set = generator.
 
-Without one the settings are forced to square, 1 kHz, 1.0 V, offset 1.0 (as
-the code has it), duty 0.5, and a start in generator mode becomes scope mode
-(`0x080366f8`). This is the square the C models put out.
+Without one the settings are forced to square, 1 kHz, 1.0 V, offset 1.0 (as the code has it), duty 0.5, and a start in generator mode becomes scope mode (`0x080366f8`).
+This is the square the C models put out.
 
-Model string (`0x08015aac`): `Hantek` + `2D` or `2C` by that flag + `72`, `42`
-or `XX` by the two characters after the first `-` of the serial number being
-`70`, `40` or neither.
+Model string (`0x08015aac`): `Hantek` + `2D` or `2C` by that flag + `72`, `42` or `XX` by the two characters after the first `-` of the serial number being `70`, `40` or neither.
 
-No output relay is driven by the MCU: output on/off is the FPGA bit only (C
-that no GPIO changes; the LED pair PE5/PE3 follows it).
+No output relay is driven by the MCU: output on/off is the FPGA bit only (C that no GPIO changes; the LED pair PE5/PE3 follows it).
 
 ## Variables of the stock firmware named above
 
@@ -1204,12 +925,7 @@ that no GPIO changes; the LED pair PE5/PE3 follows it).
 ## Not found, or not looked at
 
 - The display path, `0x08010638` to `0x0801115e`.
-- What status bits 2 to 4 and 6, register 02 bits 1 and 2 and register 0e
-  bits 1, 4 and 5 mean to the FPGA, beyond how the firmware uses them.
+- What status bits 2 to 4 and 6, register 02 bits 1 and 2 and register 0e bits 1, 4 and 5 mean to the FPGA, beyond how the firmware uses them.
 - How the FPGA makes the offset voltage and drives the DAC of the generator.
 - `ce` on the configuration port: not a command of the MachXO2 known to me.
-- The generator beyond its registers: frequency word is
-  `freq * 2^32 / 250e6` (`0x08019b7e`), amplitude
-  `amp * dds_cali_data / 2.5 * 32767` (`0x08019bd4`), offset from
-  `-(offset + dds_horiz_cali_data) * dds_cali_data / 2.5 * 32767`
-  (`0x08019c36`).
+- The generator beyond its registers: frequency word is `freq * 2^32 / 250e6` (`0x08019b7e`), amplitude `amp * dds_cali_data / 2.5 * 32767` (`0x08019bd4`), offset from `-(offset + dds_horiz_cali_data) * dds_cali_data / 2.5 * 32767` (`0x08019c36`).
