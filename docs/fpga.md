@@ -391,7 +391,8 @@ At these time bases there are 100 samples to a division, 1200 to the screen, 4 t
 
 Both routines keep, in `0x2000ca7c`: `+0` the number of bytes of the last read, `+4` samples per column (4.0), `+8` how much they have so far, `+0xa` the first column to draw, `+0xc` the number of columns to draw (-1 for none).
 
-**Roll.** Register `17` bit 1 is set (`0x080103d8`, `0x08010320`).
+**Roll.**
+Register `17` bit 1 is set (`0x080103d8`, `0x08010320`).
 With it the FPGA does not wait for a trigger and does not stop: it writes into the ring for as long as it is left to **[G]**.
 The processor follows the write address:
 
@@ -418,7 +419,8 @@ What reads the samples here has its own answer to the FPGA not answering (see [q
 if every byte of a read is `0xff`, the read is dropped and the address put back, so that the same bytes are asked for again;
 a second read in a row that is all `0xff` (a third with two channels on) is taken as it is.
 
-**Scan.** Register `17` bit 1 is clear: the FPGA does an ordinary triggered acquisition, with the pre-trigger and post-trigger counts of registers `06` and `08`.
+**Scan.**
+Register `17` bit 1 is clear: the FPGA does an ordinary triggered acquisition, with the pre-trigger and post-trigger counts of registers `06` and `08`.
 The processor does not wait for it to be complete but reads behind it.
 Each pass (`0x080123f4`):
 
@@ -509,7 +511,8 @@ How many there are since the start it counts from the write address.
 Seen on the device at 500 ms/div and 1 s/div: the trace comes in from the right and moves to the left, stands when the scope is stopped and begins anew at the right when it is run again.
 The generator set to 1 Hz, whose word of 17 makes 0.9895 Hz, has its edges 202.1 and 101.0 samples apart there: 1.0105 s, so 200 and 100 S/s are right.
 
-**For a new firmware.** Both modes need nothing from the FPGA but the registers already listed:
+**For a new firmware.**
+Both modes need nothing from the FPGA but the registers already listed:
 `17` bit 1 for roll, the status bits 2 to 4 and register `01` for scan, register `03` for both, and the sample read at an address.
 Two things to keep in mind:
 
@@ -661,24 +664,30 @@ What the design uses, **[C]** as the database names it; what it is for is **[G]*
 
 What can go wrong, and what a new firmware does about each:
 
-- **The erase command.** On the configuration port `0e` erases, and its second byte says what: `08` the UFM, `04` the configuration, both bits both.
+- **The erase command.**
+  On the configuration port `0e` erases, and its second byte says what: `08` the UFM, `04` the configuration, both bits both.
   It is only taken after an enable, `74 08 00 00` (the stock code) or `c6`.
   Reading the UFM needs the enable too, so the port cannot be kept to commands that are harmless by themselves: the code has to be.
   Have one function for the port, which reads the UFM and does nothing else, with its four commands as constants (`74 08 00 00`, `47 00 00 00`, `ca 10 00 31`, `26 00 00`) and no way to pass an opcode in.
   No `0e`, `70`, `c9`, `5e`, `ce`, `79` or `46` anywhere in the program;
   the feature `fpga-readback` adds reads only, `46` among them, and none of it is in the default build.
-- **Writing the calibration.** The stock firmware erases the whole UFM and writes it again (`0e 08 00 00`, then 48 pages):
+- **Writing the calibration.**
+  The stock firmware erases the whole UFM and writes it again (`0e 08 00 00`, then 48 pages):
   power lost in between loses the factory's part too, which nothing can make again.
   A new firmware keeps what it calibrates in the processor's flash and treats the FPGA's flash as read only.
   Then it needs no erase at all.
-- **Reading it every time.** Not needed: read the UFM at the first start, keep the 768 bytes in a page of the processor's flash with a checksum, and after that leave PB4 alone unless the copy is bad or the user asks.
-- **PB4 low by mistake.** The port shares clock and data with the registers.
+- **Reading it every time.**
+  Not needed: read the UFM at the first start, keep the 768 bytes in a page of the processor's flash with a checksum, and after that leave PB4 alone unless the copy is bad or the user asks.
+- **PB4 low by mistake.**
+  The port shares clock and data with the registers.
   With PB4 low, what is meant for the registers is taken as a command for the configuration port.
   A frame for the registers begins with `a8`, `a0`, `a4`, `c8` or `50`, none of them an erase, but do not rely on it:
   set PB4 high as an output before SPI1 is turned on, and never have PA4 and PB4 low together.
   After reset PB4 is the JTAG reset with its pull-up, high, until `AFIO_MAPR` gives it back.
-- **USB.** Do not take the stock device settings 2, 3 and 4 over: answer them as unknown commands.
-- **Noise and crashes.** An erase needs two frames, each with its own chip select, with the right four bytes each.
+- **USB.**
+  Do not take the stock device settings 2, 3 and 4 over: answer them as unknown commands.
+- **Noise and crashes.**
+  An erase needs two frames, each with its own chip select, with the right four bytes each.
   A program that runs wild does not send that unless the bytes are in it: one more reason to have no erase in the program at all.
 
 A copy of the configuration would make an erased FPGA repairable.

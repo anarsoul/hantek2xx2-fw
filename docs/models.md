@@ -52,7 +52,8 @@ A serial number looks like `CN19010072001598-70`.
 It is kept with the calibration in the user flash of the FPGA, 52 bytes of text, see [calibration.md](calibration.md), and is set over USB with device setting `0x09`.
 A device may have none.
 
-**Nothing else in the firmware depends on the number.** The serial number is read in three places: this one, the USB read of it and the USB write of it.
+**Nothing else in the firmware depends on the number.**
+The serial number is read in three places: this one, the USB read of it and the USB write of it.
 No time base, no bandwidth limit, no sample rate, no menu item is chosen by 40 or 70.
 So either the 40 MHz and 70 MHz models differ in the analog parts alone, or they do not differ at all but for the label and the serial number.
 The firmware cannot tell, and a new one cannot either.

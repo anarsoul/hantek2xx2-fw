@@ -142,7 +142,8 @@ Two things seen on the device with the stock application would be explained by l
   That is what a capture looks like when the FPGA takes both channels in turn while one is off, which is what register `0e` chooses.
   The stock firmware writes `0e` anew at every restart.
 
-- **Seen with the open firmware, on a 2C72: a start that is not heard.** Register `17` written right after a capture was read, with no other write before it, left the status at "complete" and the memory as it was, about once in two hundred starts at every time base that was tried, 5 ns/div to 1 ms/div.
+- **Seen with the open firmware, on a 2C72: a start that is not heard.**
+  Register `17` written right after a capture was read, with no other write before it, left the status at "complete" and the memory as it was, about once in two hundred starts at every time base that was tried, 5 ns/div to 1 ms/div.
   The capture was then read once more and taken for a new one: 16 of 4000 frames of `WAV:FRAM?` were, byte for byte, the frame before.
   A start that was heard takes the "complete" bit away before the status can be read, also at 5 ns/div, where a capture takes 12 us.
   So the firmware reads the status after every start and writes the start again if the bit is still there (`Fpga::start`, counted as `starts unheard` on the console):

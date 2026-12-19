@@ -6,7 +6,8 @@ It is written for an open firmware, in Rust on embassy, that is to replace the s
 
 How it was found: disassembly, and an emulation of the application from its reset vector that logs every access to a peripheral.
 The emulation gives the order and the values of the start-up exactly as the code produces them; what the hardware answers it does not know.
-**Nothing in these files was tried on a device unless the text says so.** Where a file marks statements, C is read from the code and G is guessed from how the code uses a thing.
+**Nothing in these files was tried on a device unless the text says so.**
+Where a file marks statements, C is read from the code and G is guessed from how the code uses a thing.
 The names in `code style` that look like C identifiers (`CaliResult`, `volt_cali_data`, `DMM_Mea_DCV`) are Hantek's own, from the debug texts the firmware prints.
 
 | File | What |
@@ -61,19 +62,23 @@ The log is [uart-2c72.log](uart-2c72.log), with the serial number masked, and [u
 
 ## Read this first
 
-- **The calibration is not in the processor.** The serial number, the gains, the offsets and the factors of the multimeter and the generator are in the user flash (UFM) of the FPGA, read over SPI at every start.
+- **The calibration is not in the processor.**
+  The serial number, the gains, the offsets and the factors of the multimeter and the generator are in the user flash (UFM) of the FPGA, read over SPI at every start.
   A backup of the processor's flash does not have them, apart from one part that has a copy at `0x0806f000`.
   Read the UFM out and keep it before running anything that could write to it.
   See [calibration.md](calibration.md).
-- **The FPGA can be erased from the processor.** The same SPI port that reads the UFM erases and programs the configuration of the FPGA.
+- **The FPGA can be erased from the processor.**
+  The same SPI port that reads the UFM erases and programs the configuration of the FPGA.
   The stock firmware does that on three USB commands.
   There is no copy of the FPGA's configuration in the processor.
   Hantek's update server gives one, the same as a 2C72's, and the feature `fpga-readback` reads it out of a device ("Reading the configuration back" in [fpga.md](fpga.md));
   putting it back on an erased FPGA was not tried.
   A new firmware needs to read the UFM on that port, and should have code for nothing that erases or programs.
-- **Some units have a processor that is not from ST.** The stock firmware tells four kinds apart and treats them differently in three places.
+- **Some units have a processor that is not from ST.**
+  The stock firmware tells four kinds apart and treats them differently in three places.
   See [clones.md](clones.md).
-- **A serial adapter on the debug pads is the best tool there is.** The stock firmware prints what it does at 115200 baud on PA9, calibration values and all.
+- **A serial adapter on the debug pads is the best tool there is.**
+  The stock firmware prints what it does at 115200 baud on PA9, calibration values and all.
 
 ## The parts
 

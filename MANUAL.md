@@ -308,17 +308,20 @@ The two lines about the link to the FPGA:
   About 0.5 % is normal, and up to 1 % was seen.
   After the first 1000 transfers the row shows `(OK)` up to 2 %, and `(high)` above.
 
-**Max sample rate.** The ADC, an AD9288, is made in grades of 100, 80 and 40 MS/s for each channel.
+**Max sample rate.**
+The ADC, an AD9288, is made in grades of 100, 80 and 40 MS/s for each channel.
 The default, `200 MS/s`, is right for the 100 MS/s grade.
 `250 MS/s (over spec)` is the rate the stock firmware uses: it is above the rated speed of the ADC, and flat parts of a signal can show spikes of 2 or 3 counts.
 For a scope with a slower grade, choose `142.9 MS/s` (80 MS/s grade) or `76.9 MS/s` (40 MS/s grade).
 The rate with two channels on is half of this.
 
-**Interleaved sampling.** The two halves of the ADC differ a little in gain.
+**Interleaved sampling.**
+The two halves of the ADC differ a little in gain.
 In the spectrum this shows as an image of the signal, 36 to 45 dB below it at 200 MS/s, at half the sample rate less the frequency of the signal.
 Set `Interleaved sampling` to `Off` to sample at half the rate, without the image.
 
-**Zero calibration.** The zero calibration measures, for every V/div, where 0 V is and how far the trace moves with the vertical position.
+**Zero calibration.**
+The zero calibration measures, for every V/div, where 0 V is and how far the trace moves with the vertical position.
 It also measures how far 0 V moves at the time bases of 5 us/div and faster, where the scope samples with a faster clock.
 Run it once after installing this firmware.
 Until then the scope uses typical values, measured on another scope: 0 V can be off the channel's zero mark, and the vertical position less accurate.
@@ -337,7 +340,8 @@ After a failure both channels keep their zero calibration from before.
 The scope saves the zero calibration at once.
 The factory calibration is read from the scope and never changed; of it the scope uses the gains only.
 
-**Zero calibration on USB power.** The 0 V level moves by a few ADC counts when the scope is powered by USB, from a computer or from a charger.
+**Zero calibration on USB power.**
+The 0 V level moves by a few ADC counts when the scope is powered by USB, from a computer or from a charger.
 The scope corrects this by itself: it knows which supply the zero calibration ran on, and on the other supply it moves the 0 V level by a typical amount.
 One zero calibration, on either supply, is enough.
 If the zero calibration is run again on the other supply, it also measures how far 0 V moves on this scope, and the scope then uses that value.

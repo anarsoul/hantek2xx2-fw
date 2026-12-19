@@ -25,13 +25,16 @@ The rest of this file is about a scope, but all of it that needs no person works
 
 Ask the user for these; none can be done from the computer.
 
-- **Flashing.** The device enters DFU mode only with `F1` held while it is turned on.
+- **Flashing.**
+  The device enters DFU mode only with `F1` held while it is turned on.
   Ask the user to do that, check with `lsusb` that `0483:df11` is there, then `cargo run --release`.
   Do not flash without the user knowing: they may be in the middle of a measurement.
 - **Turning the device on**, and on again after the firmware turned it off (battery below 3.1 V, a panic, a hard fault).
-- **The signal.** Ask what is connected to CH1 and CH2 (the test signal, something else, nothing) before reading anything into a capture.
+- **The signal.**
+  Ask what is connected to CH1 and CH2 (the test signal, something else, nothing) before reading anything into a capture.
   `HISTORY.md` says CH2 had nothing connected in the runs so far.
-- **How it looks to the eye.** `--screen` gives what is in the memory of the panel, not its brightness, its flicker or how fast it is drawn.
+- **How it looks to the eye.**
+  `--screen` gives what is in the memory of the panel, not its brightness, its flicker or how fast it is drawn.
   Ask the user to look for those.
 
 ## Is the device there

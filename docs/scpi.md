@@ -60,7 +60,8 @@ Seen on a 2D42 with the generator's output on CH1 (2026-12-18), with a host on m
 
 For the rest see `HISTORY.md` and `UNTESTED.md`.
 
-> **The USB port is not isolated from the inputs.** The probe ground is connected to the computer's ground through the cable.
+> **The USB port is not isolated from the inputs.**
+> The probe ground is connected to the computer's ground through the cable.
 > Do not measure a circuit that has another ground potential with the cable connected.
 
 ## Syntax
@@ -704,7 +705,8 @@ Readings over the range are not counted, and neither are readings that arrive wh
 `<quantity>` is always 0, and `<sequence>` is that of `SYST:DMM:RES?`.
 If no reading was counted, the count is 0 and the minimum, the maximum and the mean are `NAN`; this is not an error.
 
-> **The USB port is not isolated from the multimeter inputs either.** Do not measure a circuit that has another ground potential with the cable connected.
+> **The USB port is not isolated from the multimeter inputs either.**
+> Do not measure a circuit that has another ground potential with the cable connected.
 
 ## Not there yet
 

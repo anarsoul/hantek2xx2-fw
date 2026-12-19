@@ -140,7 +140,8 @@ The 2D72 has the same code at other addresses (the commands at `0x08001072`, the
 
 What follows from it:
 
-- **Nothing is checked.** `MAL_Erase` (`0x08001c18`) erases the page at any address, `MAL_Write` (`0x08001c26`) programs words at any address, and neither reports a failure:
+- **Nothing is checked.**
+  `MAL_Erase` (`0x08001c18`) erases the page at any address, `MAL_Write` (`0x08001c26`) programs words at any address, and neither reports a failure:
   the status stays 0.
   A host that does not keep away from `0x08000000..0x08005000` erases the bootloader, and only a read after the write tells that a write failed.
 - A write of a length that is not a multiple of 4 is padded with `0xff` to one, in the buffer.

@@ -48,7 +48,8 @@ Keep it in step when a module gets host tests or a build step is added.
 
 ## Things that can brick a device
 
-- **PB4 is the chip select of the FPGA's configuration port.** The same SPI port that reads the calibration out of the FPGA's user flash (UFM) can erase the FPGA's configuration.
+- **PB4 is the chip select of the FPGA's configuration port.**
+  The same SPI port that reads the calibration out of the FPGA's user flash (UFM) can erase the FPGA's configuration.
   Copies exist (Hantek's update file, what `fpga-readback` reads), but putting one back on an erased FPGA was never tried:
   treat an erase as the end of the device.
   The firmware may have code for reading the UFM on that port, and with the feature `fpga-readback` for the reads of `src/ufm.rs`'s `readback` (IDs, status, the configuration flash), and for nothing else:
@@ -68,7 +69,8 @@ Keep it in step when a module gets host tests or a build step is added.
     `flash::stock` only reads, at the two addresses where an older stock firmware kept the factory calibration (`0x08059800`, `0x0805c000`), and only while the image ends before them (`flash::covered`):
     keep both so.
     `flash::present` checks the size of the flash the processor reports before they are read or written.
-- **PE1 keeps the supply of the board on.** A firmware that hangs with PE1 high cannot be turned off by the power key and drains the battery.
+- **PE1 keeps the supply of the board on.**
+  A firmware that hangs with PE1 high cannot be turned off by the power key and drains the battery.
   Hence the panic handler and `HardFault` in `src/power.rs` print through `console::Emergency` and call `power::off()` (standby mode).
   Keep every failure path ending there.
 

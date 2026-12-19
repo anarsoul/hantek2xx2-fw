@@ -95,8 +95,8 @@ The clock set-up, the flash wait states, USB, SPI, the ADC's sample time, the ti
 
 Kind 3, with this firmware:
 
-- **EOC of the ADC is not cleared by writing 0 to it.** With `ADC_SR` written as 0 before each start, every conversion gave the result of the one before:
-  the battery read as the reference and the reverse.
+- **EOC of the ADC is not cleared by writing 0 to it.**
+  With `ADC_SR` written as 0 before each start, every conversion gave the result of the one before: the battery read as the reference and the reverse.
   With `ADC_DR` read before the start instead, and 20 us waited after it, the results are right.
   The stock firmware, ST's library, never writes the flag: it starts, waits for EOC and reads the result.
 - embassy's driver of the ADC (embassy-stm32 0.6.0) gave about one reading in ten with some conversions of the two channels exchanged.
@@ -105,7 +105,8 @@ Kind 3, with this firmware:
   If so, it is a fault of the driver on a processor from ST as well and nothing of this kind; that was not tried.
 - `PWR_CSR` has bit 3 set after a wake-up from standby, a bit ST does not define.
   See [power.md](power.md).
-- **Which chip.** Of the copies compared at [blaatschaap.be](https://www.blaatschaap.be/?p=166) only the HK32F103 of Hangshun has no JEP106 code in its ROM table, so kind 3 is most likely an HK32F103VET6.
+- **Which chip.**
+  Of the copies compared at [blaatschaap.be](https://www.blaatschaap.be/?p=166) only the HK32F103 of Hangshun has no JEP106 code in its ROM table, so kind 3 is most likely an HK32F103VET6.
   Not checked against the marking of the chip.
 - **USB does not work with embassy's driver** (embassy-stm32 0.6.0), which counts on what ST's part does by itself.
   `src/usb_driver.rs` is used instead; with it the unit enumerates and the serial port works on a Linux host with xHCI and on one with EHCI (a Pinebook).
