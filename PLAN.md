@@ -19,25 +19,6 @@ into [UNTESTED.md](UNTESTED.md). What was run on a device and seen is in
   threshold of 3.1 V (`docs/power.md`); kind 3 turned off at 3.3 V on the
   corrected reading, seen; now 3.35 V, not seen.
 
-## Found in the review of 2026-12-15
-
-Read from the code, none of it seen on a device. In the order to be done.
-
-- The power off for an empty battery is in `battery::task`, in the
-  main executor: with that one hung, the battery is drained. It no
-  longer waits for the screen to take the notice, and `console::flush`
-  gives up after about 250 ms. Whether the check belongs to the
-  executor of the power key is to be weighed against its ADC.
-- Priority: medium. A query on a line that is not executed gets no
-  reply: a line longer than 128 bytes (`-223`) or with bytes that are
-  not UTF-8 (`-101`) only puts the error into the queue
-  (`scpi::task`), so the program waits for its timeout. "Syntax" in
-  `docs/scpi.md` says that a query that fails answers `NAN`. To do:
-  answer `NAN` for every query of such a line, or one `NAN` if its
-  queries cannot be counted; then take this out. Rare with the
-  commands of `docs/scpi.md`, and a program finds its way back with
-  `*ESE`, hence not higher.
-
 ## Found in the second review of 2026-12-15
 
 Read from the code at `c3266a2`, none of it seen on a device. What the
@@ -66,6 +47,12 @@ first review had already found is left out. In the order to be done.
 
 ## Known and not done
 
+- The power off for an empty battery is in `battery::task`, in the
+  main executor: with that one hung, the battery is drained (found in
+  the review of 2026-12-15, read from the code). It no longer waits for
+  the screen to take the notice, and `console::flush` gives up after
+  about 250 ms. Not moved to the executor of the power key (decided on
+  2026-12-19): the ADC would have to go there too.
 - The virtual device's signals run on the clock of the computer
   (`origin.elapsed()` in `src/sim/fpga.rs`), not on the captures: the
   test of the zero calibration with a hum of 50 Hz in

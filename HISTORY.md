@@ -580,6 +580,14 @@ generator at the inputs of the multimeter readings without a prefix
 (`1000,3,0,V,DC AUTO HOLD`), the relative mode (`499,3,0,V,DC AUTO REL`)
 and `SYST:DMM:STAT?`.
 
+`NAN` for each query of a line that is not executed (`Scpi::refuse`),
+on a 2C72 (2026-12-19): a line of 158 bytes with `*IDN?` and
+`TIM:SCAL?` answered `NAN;NAN` and gave `-223`; one with a byte `0xff`
+and three queries `NAN;NAN;NAN` and `-101`; `SOUR:ARB:DATA #0;OUTP?`
+`NAN` and `-161`; a long line without a query no reply and `-223`;
+`OUTP?` before a block whose bytes stopped `NAN` after 2.0 s, and
+`-161`. `*IDN?` answered after each.
+
 Frames and the remote mode (`WAV:FRAM?`, `WAV:SEQ?`, `WAV:SNAP`,
 `SYST:REM`) were run with a script, see "Frames" in `docs/scpi.md` for
 the rates. A host that stops reading for 0.8 s in the middle of the

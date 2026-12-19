@@ -272,6 +272,20 @@ def scope_mode(program):
         check("after it", d.scope.query("TRIG:STAT?"), "STOP")
         d.no_errors("the scope")
 
+        # A line that is not executed answers NAN for each of its
+        # queries, not nothing.
+        for what, line, reply, error in (
+            ("too long", b"*IDN?;" + b"*CLS;" * 30 + b"TIM:SCAL?", "NAN;NAN", "-223"),
+            ("not UTF-8", b"*IDN?;CHAN1:SCAL? \xff;*OPC?", "NAN;NAN;NAN", "-101"),
+        ):
+            d.scope.port.write(line + b"\n")
+            check("line " + what, d.scope.read_line(), reply)
+            check("line " + what + ", error", [e.split(",")[0] for e in d.scope.errors()], [error])
+        # Without a query, no reply: the next is that of SYST:ERR?.
+        d.scope.port.write(b"*CLS;" * 30 + b"\n")
+        check("line too long, no query, error",
+              [e.split(",")[0] for e in d.scope.errors()], ["-223"])
+
         picture = d.scope.block("DISP:DATA?")
         check("picture", picture[:2], b"BM")
         check("colours in it", len(set(picture[-50000:])) > 5, True)
@@ -596,8 +610,9 @@ def arbitrary(program):
 
         # A block whose bytes stop: after 2 s the line is dropped.
         check("table again before a block cut short", load(codes_block), [])
-        d.scope.port.write(b"SOUR:ARB:DATA #42048" + bytes(100))
+        d.scope.port.write(b"OUTP?;SOUR:ARB:DATA #42048" + bytes(100))
         time.sleep(2.5)
+        check("block cut short, query before it", d.scope.read_line(), "NAN")
         check("block cut short", [e.split(",")[0] for e in d.scope.errors()], ["-161"])
         check("block cut short, points", d.scope.query("SOUR:ARB:POIN?"), "0")
         d.settle()
@@ -638,6 +653,9 @@ def arbitrary(program):
         check("#0 with a command", load(b"#0;OUTP OFF"), ["-161"])
         check("#0 with a command, output", d.scope.query("OUTP?"), "1")
         check("#0 with a command, points", d.scope.query("SOUR:ARB:POIN?"), "0")
+        d.scope.port.write(b"SOUR:ARB:DATA #0;OUTP?\n")
+        check("#0 with a query", d.scope.read_line(), "NAN")
+        check("#0 with a query, error", [e.split(",")[0] for e in d.scope.errors()], ["-161"])
         d.no_errors("the lines that do not run")
 
     # A model without a generator takes no table.

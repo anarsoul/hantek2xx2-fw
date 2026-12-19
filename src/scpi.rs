@@ -2733,6 +2733,22 @@ impl Scpi {
         }
     }
 
+    /// Answers `NAN` for each of the queries of a line that is not
+    /// executed, so that the program that sent them does not wait for
+    /// nothing, as `unit` does for a query that fails.
+    async fn refuse(&mut self, queries: u16) {
+        if queries == 0 {
+            return;
+        }
+        self.replied = false;
+        for _ in 0..queries {
+            let _ = self.answer().write_str("NAN");
+            self.out.flush().await;
+        }
+        let _ = self.out.write_char('\n');
+        self.out.flush().await;
+    }
+
     /// Executes the commands of a line that came in `session`, as long
     /// as no other program opened the port: a wait, as that of `*WAI`,
     /// ends then, and the commands after it are not for that program.
@@ -2792,7 +2808,8 @@ const HEADER: usize = 32;
 /// `SOUR:ARB:DATA`: its first word and whether spaces came after it. It
 /// is fed every byte outside a block, also past the `LINE` bytes of a
 /// line that is too long, so that a block is found wherever it begins
-/// and its bytes are never taken for commands.
+/// and its bytes are never taken for commands; and so that the queries
+/// of a line that is not executed can be counted, to answer each.
 struct Header {
     word: [u8; HEADER],
     len: usize,
@@ -2800,6 +2817,9 @@ struct Header {
     ended: bool,
     /// More came after those, or the word is too long for a header.
     more: bool,
+    /// The word, as far as it came, ends with `?`: `Scpi::unit` takes
+    /// the unit for a query.
+    query: bool,
 }
 
 impl Header {
@@ -2808,6 +2828,7 @@ impl Header {
         len: 0,
         ended: false,
         more: false,
+        query: false,
     };
 
     fn push(&mut self, b: u8) {
@@ -2815,8 +2836,13 @@ impl Header {
             b';' | b'\n' => *self = Self::NEW,
             // As `Scpi::unit` has spaces.
             _ if b.is_ascii_whitespace() => self.ended |= self.len > 0,
-            _ if self.ended || self.len == HEADER => self.more = true,
+            _ if self.ended => self.more = true,
+            _ if self.len == HEADER => {
+                self.more = true;
+                self.query = b == b'?';
+            }
             _ => {
+                self.query = b == b'?';
                 self.word[self.len] = b;
                 self.len += 1;
             }
@@ -2850,6 +2876,9 @@ pub async fn task() {
     // does one whose length cannot be read: `u8::MAX` then.
     let mut blocks = 0u8;
     let mut header = Header::NEW;
+    // The queries of the line so far, answered with `NAN` if it is not
+    // executed.
+    let mut queries = 0u16;
     let mut session = port::session();
     let mut bytes = [0u8; 64];
     loop {
@@ -2865,9 +2894,13 @@ pub async fn task() {
                     }
                     refuse_table().await;
                     scpi.error(INVALID_BLOCK);
+                    // The queries before the block; what the line has
+                    // after it never came.
+                    scpi.refuse(queries).await;
                     scpi.block = None;
                     blocks = 0;
                     header = Header::NEW;
+                    queries = 0;
                     len = 0;
                     too_long = false;
                     continue;
@@ -2891,6 +2924,7 @@ pub async fn task() {
             scpi.block = None;
             blocks = 0;
             header = Header::NEW;
+            queries = 0;
             len = 0;
             too_long = false;
         }
@@ -2956,6 +2990,9 @@ pub async fn task() {
                 }
                 Input::Text => {}
             }
+            if b == b';' || b == b'\n' {
+                queries = queries.saturating_add(u16::from(header.query));
+            }
             header.push(b);
             if b != b'\n' {
                 if len < LINE {
@@ -2968,17 +3005,25 @@ pub async fn task() {
             }
             input = Input::Text;
             scpi.unread = i + 1 < n;
-            if too_long {
-                scpi.error(TOO_MUCH_DATA);
+            let refused = if too_long {
+                Some(TOO_MUCH_DATA)
             } else if blocks > 1 {
                 // `Scpi::block` has the outcome of one block.
-                scpi.error(INVALID_BLOCK);
+                Some(INVALID_BLOCK)
             } else {
                 match core::str::from_utf8(&line[..len]) {
-                    Ok(text) => scpi.line(text, session).await,
-                    Err(_) => scpi.error(INVALID_CHARACTER),
+                    Ok(text) => {
+                        scpi.line(text, session).await;
+                        None
+                    }
+                    Err(_) => Some(INVALID_CHARACTER),
                 }
+            };
+            if let Some(code) = refused {
+                scpi.error(code);
+                scpi.refuse(queries).await;
             }
+            queries = 0;
             // A block that no command took, as the line was not executed:
             // its table, loaded or refused, is not what the generator
             // plays, so none is.
@@ -3056,6 +3101,39 @@ mod tests {
         ] {
             assert_eq!(format!("{}", Sci(value, exponent)), seven);
             assert_eq!(format!("{}", Sci9(value, exponent)), nine);
+        }
+    }
+
+    /// The queries `Header` counts in `line`, as the task does.
+    fn queries(line: &[u8]) -> u16 {
+        let mut header = Header::NEW;
+        let mut queries = 0;
+        for &b in line {
+            if b == b';' || b == b'\n' {
+                queries += u16::from(header.query);
+            }
+            header.push(b);
+        }
+        queries
+    }
+
+    #[test]
+    fn query_count() {
+        let long = [[b'S'; 40].as_slice(), b"?\n"].concat();
+        for (line, n) in [
+            (&b"*IDN?\n"[..], 1),
+            (b"*IDN?\r\n", 1),
+            (b"  :CHAN1:SCAL?  \n", 1),
+            (b"*IDN?;*OPC?;MEAS:ITEM? VPP,CHAN1\n", 3),
+            (b"*IDN?;;*RST;TIM:SCAL 1e-3\n", 1),
+            (b"*RST\n", 0),
+            (b"SOUR:ARB:DATA #0;OUTP?\n", 1),
+            (b"\xff*IDN?\n", 1),
+            (b"TIM:SCAL ?\n", 0),
+            (b"\n", 0),
+            (&long, 1),
+        ] {
+            assert_eq!(queries(line), n, "{}", line.escape_ascii());
         }
     }
 

@@ -136,6 +136,11 @@ For the rest see `HISTORY.md` and `UNTESTED.md`.
 - A line can have 128 bytes, the CR of CR LF included: 127 characters
   with CR LF. A longer line is not executed and gives `-223`. The bytes
   of the block of `SOUR:ARB:DATA` do not count.
+- A line that is not executed (too long, with a byte that is not UTF-8,
+  with more than one block, or with a block of no length) answers `NAN`
+  for each of its queries, in one reply line: `*IDN?;*OPC?` gives
+  `NAN;NAN`. A query there is a command whose header ends with `?`.
+  The same holds for the queries before a block whose bytes stop.
 - A definite-length block (`#`, the number of digits of the length, the
   length in bytes, the bytes) is taken only by `SOUR:ARB:DATA`; its
   bytes may hold LF. An indefinite-length block (`#0`) is not taken, and
