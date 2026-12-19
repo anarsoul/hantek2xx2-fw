@@ -1,14 +1,15 @@
 //! What is kept in the processor's flash while the device is off: the
-//! settings, written when the device is turned off, and what the zero
-//! calibration found, written after it. See `docs/storage.md`.
+//! settings, written when the device is turned off, what the zero
+//! calibration found, written after it, and the tables of the arbitrary
+//! waves saved over the remote control. See `docs/storage.md`.
 //!
-//! It is in the last eight pages of the flash, of which four are used:
-//! the first two of the four of the settings and the first two of the
-//! four of the zero calibration; the others are kept for later. The
-//! bootloader is in the same flash and is not write-protected: a write
-//! to a wrong address can brick the device. So nothing here takes an
-//! address: a page is a number, 0 to 7, and `flash.rs` alone writes, to
-//! those eight.
+//! It is in the last twelve pages of the flash: one for each of the four
+//! tables, then four for the settings and four for the zero calibration,
+//! of which the first two of each are used and the others kept for
+//! later. The bootloader is in the same flash and is not write-protected:
+//! a write to a wrong address can brick the device. So nothing here
+//! takes an address: a page is a number, 0 to 11, and `flash.rs` alone
+//! writes, to those twelve.
 //!
 //! Which bytes are what is in `record.rs`, with the rules for adding a
 //! setting.
@@ -25,17 +26,21 @@ use crate::flash::{self, PAGES};
 use crate::fpga::{self, Coupling, Input, RateLimit, Settings, Slope, Sweep, Trigger, View};
 use crate::println;
 use crate::record::{
-    self, CLOCKS, Halves, LONGEST, NOT_MEASURED, NOT_MEASURED_8, Page, RATES, SAVED_RATES, Shift,
+    self, CLOCKS, Halves, LONGEST, NOT_MEASURED, NOT_MEASURED_8, PAGE, Page, RATES, SAVED_RATES,
+    Shift,
 };
 use crate::timebase;
 use crate::{buzzer, dmm, ui};
 
 /// The pages of the settings and those of the zero calibration: four
-/// each, of which the first two are a pair of `record`.
+/// each, of which the first two are a pair of `record`, after the four
+/// of the tables.
 const SETTINGS: usize = 0;
 const ZERO: usize = 1;
 const EACH: usize = 4;
-const _: () = assert!(PAGES == 2 * EACH);
+/// The tables of the arbitrary waves, a page each, pages 0 to 3.
+pub const TABLES: usize = 4;
+const _: () = assert!(PAGES == TABLES + 2 * EACH);
 /// The pages in use, as `SYST:STOR?` lists them.
 const USED: usize = 4;
 
@@ -76,7 +81,7 @@ struct Pages(usize);
 
 impl Pages {
     fn page(&self, page: usize) -> usize {
-        EACH * self.0 + page
+        TABLES + EACH * self.0 + page
     }
 }
 
@@ -127,11 +132,79 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 /// has there stays for it as long as nothing else changes. Which page
 /// it goes to is `record::place`.
 fn save(which: usize, version: u8, bytes: &[u8]) -> Result<bool, Error> {
+    alone(|| save_locked(which, version, bytes))
+}
+
+/// Does a write, unless another one is going on.
+fn alone<T>(write: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     if BUSY.swap(true, Ordering::Acquire) {
         return Err(Error::Busy);
     }
-    let result = save_locked(which, version, bytes);
+    let result = write();
     BUSY.store(false, Ordering::Release);
+    result
+}
+
+/// The number of codes of the table saved in `slot`, 0 to 3; 0 for none,
+/// or one that is not good. Reads all of it.
+pub fn table_points(slot: usize) -> usize {
+    assert!(slot < TABLES);
+    if !flash::present() {
+        return 0;
+    }
+    record::table_points(|offset| flash::read(slot, offset)).unwrap_or(0)
+}
+
+/// The code `n` of the table saved in `slot`, which `table_points` found.
+pub fn table_code(slot: usize, n: usize) -> u16 {
+    assert!(slot < TABLES);
+    record::table_code(|offset| flash::read(slot, offset), n)
+}
+
+/// Saves a table of `points` codes, which `code` gives, in `slot`, 0 to
+/// 3, over what was there, and reads it back.
+pub fn save_table(
+    slot: usize,
+    code: impl Fn(usize) -> u16 + Copy,
+    points: usize,
+) -> Result<(), Error> {
+    assert!(slot < TABLES);
+    let result = alone(|| {
+        if !flash::present() {
+            return Err(Error::Small);
+        }
+        flash::unlock();
+        let done = flash::erase(slot)
+            && record::table_words(code, points)
+                .enumerate()
+                .all(|(w, word)| flash::program(slot, 2 * w, word));
+        flash::lock();
+        if done && table_points(slot) == points {
+            Ok(())
+        } else {
+            Err(Error::Flash)
+        }
+    });
+    println!("storage: table {} {:?}", slot + 1, result);
+    result
+}
+
+/// Erases the table in `slot`, 0 to 3, unless the page is blank already.
+pub fn clear_table(slot: usize) -> Result<(), Error> {
+    assert!(slot < TABLES);
+    let result = alone(|| {
+        if !flash::present() {
+            return Err(Error::Small);
+        }
+        if (0..PAGE).step_by(2).all(|o| flash::read(slot, o) == 0xffff) {
+            return Ok(());
+        }
+        flash::unlock();
+        let done = flash::erase(slot);
+        flash::lock();
+        if done { Ok(()) } else { Err(Error::Flash) }
+    });
+    println!("storage: table {} cleared, {:?}", slot + 1, result);
     result
 }
 
@@ -612,6 +685,12 @@ pub fn init() {
         );
         return;
     };
+    for slot in 0..TABLES {
+        match table_points(slot) {
+            0 => println!("storage: table {} none, its shape", slot + 1),
+            points => println!("storage: table {} of {} codes", slot + 1, points),
+        }
+    }
     for (page, state) in pages {
         let at = flash::address(page, 0);
         match state {

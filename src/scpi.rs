@@ -64,6 +64,7 @@ const TOO_MUCH_DATA: i16 = -223;
 const ILLEGAL_VALUE: i16 = -224;
 const NO_DATA: i16 = -230;
 const HARDWARE_MISSING: i16 = -241;
+const MASS_STORAGE: i16 = -250;
 const CALIBRATION_FAILED: i16 = -340;
 /// Of this device, as the positive ones are.
 const NO_SIGNAL: i16 = 100;
@@ -86,6 +87,7 @@ fn message(code: i16) -> &'static str {
         ILLEGAL_VALUE => "Illegal parameter value",
         NO_DATA => "Data corrupt or stale",
         HARDWARE_MISSING => "Hardware missing",
+        MASS_STORAGE => "Mass storage error",
         CALIBRATION_FAILED => "Calibration failed",
         NO_SIGNAL => "No signal found",
         QUEUE_OVERFLOW => "Queue overflow",
@@ -230,6 +232,12 @@ enum Cmd {
     /// The table of the arbitrary wave, and how many codes it has.
     ArbData,
     ArbPoints,
+    /// The slots of `ARB1` to `ARB4`: saving the table in one, loading
+    /// it from one, erasing one, and what they hold.
+    ArbSave,
+    ArbLoad,
+    ArbClear,
+    ArbCatalog,
     /// The IDs and the status of the FPGA's configuration port.
     #[cfg(feature = "fpga-readback")]
     FpgaIds,
@@ -240,7 +248,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 132] = [
+const COMMANDS: [(&str, Cmd); 136] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -379,7 +387,14 @@ const COMMANDS: [(&str, Cmd); 132] = [
     ("SYSTem:GENerator:FORCe", Cmd::Force),
     ("SOURce:ARBitrary:DATA", Cmd::ArbData),
     ("SOURce:ARBitrary:POINts", Cmd::ArbPoints),
+    ("SOURce:ARBitrary:SAVE", Cmd::ArbSave),
+    ("SOURce:ARBitrary:LOAD", Cmd::ArbLoad),
+    ("SOURce:ARBitrary:CLEar", Cmd::ArbClear),
+    ("SOURce:ARBitrary:CATalog", Cmd::ArbCatalog),
 ];
+
+/// The waves of the slots, `ARB1` to `ARB4`.
+const SLOTS: [Wave; arbitrary::SLOTS] = [Wave::Stock1, Wave::Stock2, Wave::Stock3, Wave::Stock4];
 
 /// The wave types of the generator as `SOUR:FUNC` names them.
 const WAVES: [(&str, Wave); 9] = [
@@ -2499,7 +2514,7 @@ impl Scpi {
             (Cmd::ArbData, false) => {
                 let block = self.block.take().ok_or(DATA_TYPE)?;
                 // A model without a generator keeps no table.
-                remote(Remote::Generator(GeneratorSet::Table))
+                remote(Remote::Generator(GeneratorSet::Table(Wave::Arbitrary)))
                     .await
                     .inspect_err(|_| arbitrary::clear())?;
                 block.map_err(|refused| match refused {
@@ -2511,6 +2526,47 @@ impl Scpi {
             (Cmd::ArbData, true) => self.send_table().await,
             (Cmd::ArbPoints, true) => {
                 let _ = write!(self.answer(), "{}", arbitrary::points());
+            }
+            (Cmd::ArbSave | Cmd::ArbLoad | Cmd::ArbClear, false) => {
+                let slot = number(value()?, &[], 0)?;
+                let slot = usize::try_from(slot - 1)
+                    .ok()
+                    .filter(|&slot| slot < arbitrary::SLOTS)
+                    .ok_or(OUT_OF_RANGE)?;
+                let failed = |e| match e {
+                    arbitrary::SlotError::Empty => CONFLICT,
+                    arbitrary::SlotError::Flash => MASS_STORAGE,
+                };
+                let wave = match cmd {
+                    Cmd::ArbSave => {
+                        arbitrary::save(slot).map_err(failed)?;
+                        SLOTS[slot]
+                    }
+                    Cmd::ArbClear => {
+                        arbitrary::erase(slot).map_err(failed)?;
+                        SLOTS[slot]
+                    }
+                    _ => {
+                        arbitrary::load(slot).map_err(failed)?;
+                        Wave::Arbitrary
+                    }
+                };
+                // Put out anew if that wave plays. A model without a
+                // generator keeps no table, as with `SOUR:ARB:DATA`.
+                remote(Remote::Generator(GeneratorSet::Table(wave)))
+                    .await
+                    .inspect_err(|_| {
+                        if wave == Wave::Arbitrary {
+                            arbitrary::clear()
+                        }
+                    })?;
+            }
+            (Cmd::ArbCatalog, true) => {
+                let answer = self.answer();
+                for slot in 0..arbitrary::SLOTS {
+                    let comma = if slot == 0 { "" } else { "," };
+                    let _ = write!(answer, "{}{}", comma, arbitrary::slot_points(slot));
+                }
             }
             (Cmd::Wave, true) => {
                 let wave = fpga::generator().settings.wave;
@@ -2726,7 +2782,7 @@ enum Input {
 /// offset, while the arbitrary wave plays. The screen is drawn anew too.
 async fn refuse_table() {
     arbitrary::clear();
-    let _ = remote(Remote::Generator(GeneratorSet::Table)).await;
+    let _ = remote(Remote::Generator(GeneratorSet::Table(Wave::Arbitrary))).await;
 }
 
 /// The longest header that `Header` keeps: `:SOURce:ARBitrary:DATA` is 22.

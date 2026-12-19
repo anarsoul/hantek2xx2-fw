@@ -76,13 +76,13 @@ and was the one read at the next start.
 The erase of a page that is full was not seen.
 
 The open firmware does not use any of the above, and its image may
-cover all of it up to `0x0807a000`. It keeps its own in the last eight
-pages of the flash (`src/storage.rs`, `src/flash.rs`): four for the
-settings, `0x0807c000` to `0x0807e000`, and four for what its zero
-calibration found, `0x0807e000` to `0x08080000`, of which it uses the
-first two of each; the other two are kept for later. The four pages
-before them, `0x0807a000` to `0x0807c000`, are kept for its arbitrary
-waves. Before it reads or writes these pages, it checks that the size
+cover all of it up to `0x0807a000`. It keeps its own in the last twelve
+pages of the flash (`src/storage.rs`, `src/flash.rs`): one for each of
+the four slots of the arbitrary waves, `0x0807a000` to `0x0807c000`;
+four for the settings, `0x0807c000` to `0x0807e000`, and four for what
+its zero calibration found, `0x0807e000` to `0x08080000`, of which it
+uses the first two of each; the other two are kept for later. Before it
+reads or writes these pages, it checks that the size
 of the flash at `0x1ffff7e0` is 512 KB or more; what the copies of other
 makers answer there is not known ([clones.md](clones.md)). The builds
 before 2026-12-19 kept the same records at `0x0805e000` to `0x08060000`,
@@ -90,6 +90,17 @@ which are not read any more: the settings start from the defaults and
 the zero calibration is run again. Seen on a device: after the build of
 the new layout was written, the zero calibration and the settings were
 saved at the new place and read again after a restart.
+
+The page of a slot holds one table, written whole after an erase by
+`SOUR:ARB:SAVE`, and is erased by `SOUR:ARB:CLE` (`record::table_words`),
+in words, low byte first: `0x5441`; the number of codes, 2 to 1024; the
+codes of 12 bits packed, two in three bytes (the first code in the low
+12 bits of the three bytes, the second in the high 12), filled up to a
+word with 0; and the CRC-16 of all the words before it, as that of a
+record below. A page without the signature, with another number of
+codes or with a wrong CRC holds no table: the slot plays its shape. A
+table of 1024 codes takes 1542 bytes of the 2048. Seen on the computer
+only, with the tests of `src/record.rs` and with the virtual device.
 
 The records described below, and what was seen on a device above, are
 those of the builds before the move; the pages are other, the records

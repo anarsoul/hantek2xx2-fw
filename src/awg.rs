@@ -467,8 +467,13 @@ pub fn code_sample(code: u16) -> i16 {
 pub fn table_sample(codes: &[u16], i: usize) -> i16 {
     match codes.len() {
         0 => 0,
-        points => code_sample(codes[i % SAMPLES * points / SAMPLES]),
+        points => code_sample(codes[table_point(points, i)]),
     }
+}
+
+/// Which of `points` codes of a table the sample `i` plays.
+pub fn table_point(points: usize, i: usize) -> usize {
+    i % SAMPLES * points / SAMPLES
 }
 
 /// The factors of the generator from the calibration: its gain in

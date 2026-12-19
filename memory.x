@@ -7,7 +7,8 @@
  *   0x08005000 .. 0x0807a000  The application: this firmware. It covers
  *                             what the stock application saves, which
  *                             is lost when this firmware is flashed.
- *   0x0807a000 .. 0x0807c000  Four pages kept for the arbitrary waves.
+ *   0x0807a000 .. 0x0807c000  The tables of the arbitrary waves
+ *                             (src/flash.rs).
  *   0x0807c000 .. 0x0807e000  The settings (src/flash.rs).
  *   0x0807e000 .. 0x08080000  The zero calibration (src/flash.rs).
  *
@@ -28,7 +29,6 @@ ASSERT(((ORIGIN(RAM) + LENGTH(RAM)) & 0x2ffe0000) == 0x20000000,
 /* DFU writes whole pages: the image has to start on a page boundary. */
 ASSERT((ORIGIN(FLASH) & 0x7ff) == 0, "FLASH does not start on a 2 KB page");
 
-/* The image must not reach the pages of the arbitrary waves and those
-   that this firmware saves to. */
+/* The image must not reach the pages that this firmware saves to. */
 ASSERT(ORIGIN(FLASH) + LENGTH(FLASH) <= 0x0807a000,
        "FLASH reaches into the pages that this firmware saves to");

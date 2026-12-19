@@ -58,13 +58,15 @@ about 50 s:
 
     hantek-flash flash hantek2xx2-fw.dfu
 
-The firmware keeps its settings and its zero calibration in
-`0x0807c000..0x08080000`, at the end of the flash, across writes. To
+The firmware keeps the arbitrary waveforms saved in its slots
+(`0x0807a000..0x0807c000`), its settings and its zero calibration
+(`0x0807c000..0x08080000`) at the end of the flash, across writes. To
 start from the default settings and without a zero calibration, add
-`--erase-settings`: after the write, the flasher erases those eight
-pages, and only those (in the window, tick the box in the question
-before the write). The calibration of the scope is in the FPGA, not in
-this flash, and is not touched:
+`--erase-settings`: after the write, the flasher erases those last
+eight pages, and only those (in the window, tick the box in the
+question before the write). The saved waveforms stay; `SOUR:ARB:CLE`
+erases them. The calibration of the scope is in the FPGA, not in this
+flash, and is not touched:
 
     hantek-flash flash hantek2xx2-fw.dfu --erase-settings
 
@@ -116,8 +118,8 @@ works whatever this firmware does. This firmware may take all of
 `0x08005000..0x0807a000`, which includes the pages where the stock
 application saves its settings, captures and arbitrary waveforms
 (`0x0804b000..0x0805e000`) and its copy of a part of the calibration
-(`0x0806f000`). It saves its own settings and its zero calibration in
-`0x0807c000..0x08080000`. The calibration of the scope that the stock
+(`0x0806f000`). It saves its own waveforms, settings and zero
+calibration in `0x0807a000..0x08080000`. The calibration of the scope that the stock
 firmware uses first is in the FPGA and is not touched.
 
 In DFU mode, with the flasher: write the backup made above back. This

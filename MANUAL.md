@@ -445,10 +445,13 @@ not show the frequency, the amplitude or the offset.
 `Arbitrary` is one period of a waveform that a computer loads with the
 command `SOUR:ARB:DATA` ([docs/scpi.md](docs/scpi.md)). The waveform is
 lost when the scope is turned off; `Square` is selected then. `Arb 1` to
-`Arb 4` are built-in arbitrary waveforms, the shapes that the stock
-firmware had from the factory: eight steps up, eight steps down, a
-decaying sine wave of ten periods, and eight pulses. They cannot be
-changed.
+`Arb 4` are four slots for arbitrary waveforms that are kept when the
+scope is turned off. A computer saves the loaded waveform in a slot
+with the command `SOUR:ARB:SAVE`. A slot without a saved waveform plays
+its built-in shape, the shapes that the stock firmware had from the
+factory: eight steps up, eight steps down, a decaying sine wave of ten
+periods, and eight pulses. `SOUR:ARB:CLE` erases a slot and brings its
+shape back.
 
 A 2C42 or 2C72 has no generator. Its output has a test signal: a square
 wave from 0 V to 2 V. The same screen sets its `Frequency` and

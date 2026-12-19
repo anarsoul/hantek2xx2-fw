@@ -128,6 +128,83 @@ pub fn words(version: u8, bytes: &[u8]) -> impl Iterator<Item = u16> {
     contents().chain(core::iter::once_with(move || contents().fold(0xffff, crc)))
 }
 
+/// The first word of a page that holds the table of an arbitrary wave,
+/// one table to a page: then the number of its codes, the codes packed
+/// to 12 bits, two in three bytes, the first in the low 12 bits, filled
+/// up to a word with 0, and the CRC of all the words before it.
+pub const TABLE_SIGNATURE: u16 = 0x5441;
+/// The most codes a table has: `awg::POINTS`.
+pub const TABLE_MOST: usize = 1024;
+/// The least.
+pub const TABLE_LEAST: usize = 2;
+/// The greatest code, 12 bits.
+const TABLE_CODE: u16 = 0xfff;
+
+/// The words of the packed codes of a table of `points`.
+const fn table_packed(points: usize) -> usize {
+    (3 * points.div_ceil(2)).div_ceil(2)
+}
+
+// The longest table, its header and its CRC fit into a page.
+const _: () = assert!(2 * (2 + table_packed(TABLE_MOST) + 1) <= PAGE);
+
+/// The byte `k` of the codes packed, of `points` that `code` gives.
+fn table_byte(code: &impl Fn(usize) -> u16, points: usize, k: usize) -> u8 {
+    let pair = k / 3;
+    let at = |n: usize| if n < points { code(n) & TABLE_CODE } else { 0 };
+    let (a, b) = (at(2 * pair), at(2 * pair + 1));
+    (match k % 3 {
+        0 => a,
+        1 => a >> 8 | (b & 0xf) << 4,
+        _ => b >> 4,
+    }) as u8
+}
+
+/// The words of a table of `points` codes, which `code` gives, in the
+/// order they are written to its page from offset 0.
+pub fn table_words(code: impl Fn(usize) -> u16 + Copy, points: usize) -> impl Iterator<Item = u16> {
+    assert!((TABLE_LEAST..=TABLE_MOST).contains(&points));
+    let contents = move || {
+        [TABLE_SIGNATURE, points as u16]
+            .into_iter()
+            .chain((0..table_packed(points)).map(move |w| {
+                u16::from_le_bytes([
+                    table_byte(&code, points, 2 * w),
+                    table_byte(&code, points, 2 * w + 1),
+                ])
+            }))
+    };
+    let sum = contents().fold(0xffff, crc);
+    contents().chain(core::iter::once(sum))
+}
+
+/// The number of codes of the table in a page, of which `read` gives the
+/// word at an even offset below `PAGE`; `None` if it holds none, or one
+/// with a wrong CRC.
+pub fn table_points(read: impl Fn(usize) -> u16) -> Option<usize> {
+    if read(0) != TABLE_SIGNATURE {
+        return None;
+    }
+    let points = usize::from(read(2));
+    if !(TABLE_LEAST..=TABLE_MOST).contains(&points) {
+        return None;
+    }
+    let end = 2 * (2 + table_packed(points));
+    let sum = (0..end).step_by(2).fold(0xffff, |sum, o| crc(sum, read(o)));
+    (sum == read(end)).then_some(points)
+}
+
+/// The code `n` of the table in a page that `table_points` found good.
+pub fn table_code(read: impl Fn(usize) -> u16, n: usize) -> u16 {
+    let byte = |k: usize| u16::from((read(4 + k / 2 * 2) >> (8 * (k % 2))) as u8);
+    let at = 3 * (n / 2);
+    if n.is_multiple_of(2) {
+        byte(at) | (byte(at + 1) & 0xf) << 8
+    } else {
+        byte(at + 1) >> 4 | byte(at + 2) << 4
+    }
+}
+
 /// The two pages of a pair, 0 and 1: in the flash for `storage`, in RAM
 /// for the tests. `erase` and `program` say whether the flash took it.
 pub trait Pair {
@@ -619,6 +696,42 @@ const _: () = assert!(Zero::LEN == 253 && Zero::LEN <= LONGEST);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A table written to a page in RAM and read back: every length,
+    /// odd and even, and the greatest code.
+    #[test]
+    fn tables() {
+        for points in [2, 3, 4, 5, 511, 512, 1023, 1024] {
+            let code = |n: usize| ((n * 2654435761) % 4096) as u16;
+            let mut page = [0xffffu16; PAGE / 2];
+            for (w, word) in table_words(code, points).enumerate() {
+                page[w] = word;
+            }
+            let read = |o: usize| page[o / 2];
+            assert_eq!(table_points(read), Some(points), "{points}");
+            for n in 0..points {
+                assert_eq!(table_code(read, n), code(n), "{points}, {n}");
+            }
+            // A changed bit is found.
+            page[3] ^= 0x100;
+            assert_eq!(table_points(|o: usize| page[o / 2]), None);
+        }
+        let mut page = [0xffffu16; PAGE / 2];
+        for (w, word) in table_words(|_| 4095, TABLE_MOST).enumerate() {
+            page[w] = word;
+        }
+        assert_eq!(table_code(|o| page[o / 2], 1023), 4095);
+        // 1024 codes take 1536 bytes, and the header and the CRC 6 more.
+        assert_eq!(table_words(|_| 0, TABLE_MOST).count(), 771);
+        // Blank, and a page of the settings.
+        assert_eq!(table_points(|_| 0xffff), None);
+        assert_eq!(table_points(|o| if o == 0 { SIGNATURE } else { 0 }), None);
+        // A number of codes that cannot be.
+        assert_eq!(
+            table_points(|o| [TABLE_SIGNATURE, 1025][(o / 2).min(1)]),
+            None
+        );
+    }
 
     const INPUT: Input = Input {
         on: 1,

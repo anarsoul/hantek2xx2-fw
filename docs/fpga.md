@@ -1167,6 +1167,8 @@ whether its slots hold the same bytes is not known. The open firmware
 makes these four by formula, as `Arb 1` to `Arb 4`
 (`awg::slot_sample`), the third within 1 count of the dump and the
 others exactly, and does not read the slots: its image may cover them.
+A table saved in a slot of its own (`SOUR:ARB:SAVE`, "This firmware" in
+[storage.md](storage.md)) takes the place of the shape.
 
 ### Has it a generator (`0x0801558c`, result in `0x2000cd13`) (C)
 

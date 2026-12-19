@@ -65,8 +65,10 @@ minimum and maximum ([Multimeter](MANUAL.md#multimeter)).
 
 Signal generator on a 2D42 or 2D72: square, ramp, sine, trapezoid and
 arbitrary waveforms. Load one period of an arbitrary waveform from a
-computer with `SOUR:ARB:DATA`, or select one of four built-in arbitrary
-waveforms, the shapes that the stock firmware had from the factory. On a 2C42 or 2C72, a square test signal from 0 V to 2 V, with a frequency
+computer with `SOUR:ARB:DATA`, and save it in one of four slots that are
+kept when the scope is off (`SOUR:ARB:SAVE`). A slot without a saved
+waveform plays a built-in shape, one of those that the stock firmware
+had from the factory. On a 2C42 or 2C72, a square test signal from 0 V to 2 V, with a frequency
 and a duty cycle that you can set
 ([Signal generator](MANUAL.md#signal-generator-and-test-signal)).
 

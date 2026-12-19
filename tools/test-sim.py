@@ -642,6 +642,51 @@ def arbitrary(program):
         check("no generator, points", d.scope.query("SOUR:ARB:POIN?"), "0")
 
 
+def slots(program, folder):
+    """Tables saved in the slots of ARB1 to ARB4, played in place of the
+    shape, kept after a restart, loaded back and erased."""
+    flash = os.path.join(folder, "slots.bin")
+    shutil.copyfile(CALIBRATED, flash)
+    output = ("SOUR:FREQ 10000", "SOUR:VOLT 1", "OUTP ON", "TRIG:EDGE:LEV 0",
+              "TIM:SCAL 2e-5")
+    # Three quarters of the period high: a mean of 0.5 V, where the
+    # shapes of the slots have 0 V.
+    codes = struct.pack("<4H", 4095, 4095, 4095, 0)
+
+    def errors(d, line):
+        d.scope.port.write((line if isinstance(line, bytes) else line.encode()) + b"\n")
+        return [e.split(",")[0] for e in d.scope.errors()]
+
+    with Device(program, "--ch1", "out", "--flash", flash) as d:
+        d.scope.write("*RST")
+        check("slots, none", d.scope.query("SOUR:ARB:CAT?"), "0,0,0,0")
+        check("save without a table", errors(d, "SOUR:ARB:SAVE 1"), ["-221"])
+        check("load of a slot without a table", errors(d, "SOUR:ARB:LOAD 1"), ["-221"])
+        for line in ("SOUR:ARB:SAVE 0", "SOUR:ARB:SAVE 5", "SOUR:ARB:CLE 9"):
+            check(line, errors(d, line), ["-222"])
+        check("save without a slot", errors(d, "SOUR:ARB:SAVE"), ["-109"])
+        d.settle("SOUR:FUNC ARB2", *output)
+        check("ARB2 shape, mean", d.measure("VAVG"), 0, 0.1)
+        check("table", errors(d, b"SOUR:ARB:DATA #18" + codes), [])
+        # Saved while ARB2 plays: the output changes.
+        d.settle("SOUR:ARB:SAVE 2")
+        check("ARB2 saved, mean", d.measure("VAVG"), 0.5, 0.1)
+        check("slots, one", d.scope.query("SOUR:ARB:CAT?"), "0,4,0,0")
+        d.no_errors("saving a slot")
+    with Device(program, "--ch1", "out", "--flash", flash) as d:
+        check("slots after a restart", d.scope.query("SOUR:ARB:CAT?"), "0,4,0,0")
+        check("no table after a restart", d.scope.query("SOUR:ARB:POIN?"), "0")
+        d.settle("SOUR:FUNC ARB2", *output)
+        check("ARB2 after a restart, mean", d.measure("VAVG"), 0.5, 0.1)
+        d.scope.write("SOUR:ARB:LOAD 2")
+        check("loaded from the slot", d.scope.block("SOUR:ARB:DATA?"), codes)
+        d.settle("SOUR:ARB:CLE 2")
+        check("ARB2 erased, mean", d.measure("VAVG"), 0, 0.1)
+        check("slots, erased", d.scope.query("SOUR:ARB:CAT?"), "0,0,0,0")
+        d.scope.write("SOUR:ARB:CLE 2")
+        d.no_errors("the slots")
+
+
 def generator_snap(program):
     """`WAV:SNAP` after a change of the generator gives a capture of the
     new signal. Without the fix, the capture that was under way when the
@@ -880,6 +925,7 @@ def main():
     spectrum(program)
     after_spectrum(program)
     arbitrary(program)
+    slots(program, folder.name)
     generator_snap(program)
     connections(program)
     web_pages(program)

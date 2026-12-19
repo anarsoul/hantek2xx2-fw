@@ -3,8 +3,8 @@
 //!
 //! The bootloader is in the same flash and is not write-protected: a
 //! write to a wrong address can brick the device. So nothing here takes
-//! an address. A page is a number, 0 to 7, `address` makes the address of
-//! it and refuses any that is not in the eight pages, and nothing but
+//! an address. A page is a number, 0 to 11, `address` makes the address of
+//! it and refuses any that is not in the twelve pages, and nothing but
 //! `erase` and `program` writes, both by way of `address`. Keep it so.
 //!
 //! On the computer `src/sim/flash.rs` takes the place of this file, with
@@ -14,16 +14,16 @@ use embassy_stm32::pac;
 
 use crate::record::PAGE;
 
-/// The first of the pages: four for the settings and four for the zero
-/// calibration, to the end of the flash. The four pages before them are
-/// kept for the arbitrary waves, and `address` gives none of them.
-const BASE: u32 = 0x0807_c000;
-pub const PAGES: usize = 8;
+/// The first of the pages: four for the tables of the arbitrary waves,
+/// four for the settings and four for the zero calibration, to the end
+/// of the flash.
+const BASE: u32 = 0x0807_a000;
+pub const PAGES: usize = 12;
 const END: u32 = BASE + (PAGE * PAGES) as u32;
 
-// The last eight pages of the 512 KB of "Flash layout" in `AGENTS.md`,
-// after the image and the pages of the arbitrary waves, on whole pages.
-const _: () = assert!(BASE >= 0x0807_c000 && END == 0x0808_0000);
+// The last twelve pages of the 512 KB of "Flash layout" in `AGENTS.md`,
+// after the image, on whole pages.
+const _: () = assert!(BASE >= 0x0807_a000 && END == 0x0808_0000);
 const _: () = assert!(BASE.is_multiple_of(PAGE as u32));
 
 /// The size of the flash in KB, as the processor has it at
@@ -118,7 +118,7 @@ pub fn program(page: usize, offset: usize, word: u16) -> bool {
     let flash = pac::FLASH;
     let ok = cortex_m::interrupt::free(|_| {
         flash.cr().modify(|w| w.set_pg(true));
-        // SAFETY: `address` gave it, so it is in the eight pages.
+        // SAFETY: `address` gave it, so it is in the twelve pages.
         unsafe { core::ptr::write_volatile(at as *mut u16, word) };
         let ok = done();
         flash.cr().modify(|w| w.set_pg(false));

@@ -16,6 +16,13 @@ change to the second page and the erase at the new addresses, the four
 shapes of `Arb 1` to `Arb 4` on the output of a D model, and an image
 past `0x0804b000` written by the flasher.
 
+The slots of `ARB1` to `ARB4` (2026-12-19): `SOUR:ARB:SAVE`, `LOAD`,
+`CLE` and `CAT?`, the tables in the pages at `0x0807a000`. Seen on the
+computer only, with the tests of `src/record.rs` and
+`tools/test-sim.py`: not the write of a page of 771 words on a scope,
+how long it holds the remote control, nor a saved table on the output
+of a D model.
+
 The rows `Gain factors`, `Generator factors` and `Multimeter factors`
 of the page `Info` (2026-12-18), how many of the factors the UFM has:
 seen only in the virtual device, `UFM`, `None` and `None`, as its UFM
@@ -548,8 +555,7 @@ The zero calibration (`Zero calibration` in the settings list,
   whole range of the offset DAC, the two halves of the samples, the
   status and the first bytes, and the captures after it. One was
   made, and the failure it caught was in a branch it did not print in;
-  the image has no room for more until the flash is divided anew
-  ("More flash for the image" below).
+  since 2026-12-19 the image has room for more (up to `0x0807a000`).
 - With the inputs open, all or nothing (2026-12-18): `ZERO_NOISE` 4
   counts in place of 16, the first failure ends the run and both
   channels keep everything they had, nothing saved; one capture for the
@@ -1320,86 +1326,6 @@ to stay the size they were, or nearly. With each, the references to
 `docs/storage.md`, `docs/calibration.md`, this file, `src/link.rs`,
 `src/sim/` and `tools/test-sim.py`, and the commits of the moves in
 `.git-blame-ignore-revs`.
-
-### More flash for the image
-
-Planned on 2026-12-18. The first commit, the layout, is in the code
-(2026-12-19); the second, saving tables in the slots, is not started.
-The image had 285128 of the 286720 bytes up to `0x0804b000`. The flash that the stock application saves to
-is given to the image, and what this firmware saves moves to the end of
-the flash:
-
-| Address | What |
-| --- | --- |
-| `0x08000000..0x08005000` | Hantek's bootloader, as now |
-| `0x08005000..0x0807a000` | the image, 468 KB for 280 KB |
-| `0x0807a000..0x0807c000` | four arbitrary waves, a page each |
-| `0x0807c000..0x0807e000` | the settings, four pages |
-| `0x0807e000..0x08080000` | the zero calibration, four pages |
-
-Decided with it:
-
-- Going back to the stock firmware is by a full backup only. Its saved
-  data (`0x0804b000..0x0805e000`) and its copy of `CaliResult` at
-  `0x0806f000` are not kept: `CaliResult` is what its self-calibration
-  makes, the first copy is in the UFM, and this firmware uses none of
-  it. With Hantek's update file alone the stock application reads this
-  firmware's code as its settings; `FLASHING.md` is to say so.
-- Of the four pages of the settings and of the zero calibration the
-  first two are written, as the pair is now (`record.rs` stays); the
-  other two are kept for later.
-- What was saved at `0x0805e000..0x08060000` is not carried over: the
-  settings start from the defaults and the zero calibration is run
-  again.
-- `Arb 1` to `Arb 4` are made by a formula, and `flash::stock_wave` and
-  the read of `0x0805a000` go. The four slots of `2D72_dump.bin` of
-  `../hanteker` are, as samples from -32767 to 32767 at `i` of 512:
-  1. eight steps up of 64 samples, `-32767 + 9362 * (i / 64)`, exactly;
-  2. the same with the other sign, exactly;
-  3. `32767 * exp(-3 * i / 512) * sin(2 * pi * 10 * i / 512 - 45°)`,
-     within 2 counts: the sine from `SINE` of `awg.rs`, the power of
-     `exp(-3 / 512)` in fixed point;
-  4. eight pulses of 16 samples every 32 from sample 128, at 0.32, 0.60,
-     0.847, 1, 1, 0.847, 0.60 and 0.32 of the span, the least between
-     them and elsewhere, exactly.
-
-  A host test compares them with a few samples of the dump, not with
-  its tables, which are Hantek's. The docs have these shapes seen on a
-  2D42; whether its slots hold the same as those of the 2D72 is not
-  known.
-- Read from the code of the stock application `2021090901` (C), not
-  tried on a device, and to go into `docs/fpga.md` and
-  `docs/storage.md`: it has no shapes of its own for the four slots.
-  `0x0801c9f4` copies the 1024 bytes of a slot to `0x2000b2bc` without
-  a check, its one caller (`0x08019f24`, wave types 4 to 7) sends them
-  to the FPGA, and the four calls of the writer `0x0801c9a4` are all in
-  the handler of the data from USB. So a blank slot puts out a steady
-  level, 512 samples of `0xffff`, and the shapes of the dump were
-  loaded over USB.
-
-In two commits:
-
-1. The layout. `src/flash.rs`: `BASE`, `PAGES` and the assertions, with
-   `address` still the one place an address for a write is made, and a
-   check of the size of the flash before the last pages are read or
-   written (what the clones answer: `docs/clones.md`); `src/storage.rs`
-   and `src/sim/flash.rs`, which has four pages in its file now;
-   `memory.x`, `tools/elf2bin.sh`, `tools/mkdfu.py`, `tools/size.sh`;
-   the flasher: `APP_END`, `SETTINGS_START` and `SETTINGS_END` in
-   `layout.rs`, the ranges of `file.rs`, `CALIBRATION_COPY`,
-   `--calibration` of `restore` and the box in the window taken out, the
-   texts with `0x0805e000`; `SYST:STOR?` and `tools/test-sim.py`; the
-   formulas of `Arb 1` to `Arb 4`; `AGENTS.md`, `FLASHING.md`,
-   `README.md`, `ARCHITECTURE.md`, `MANUAL.md`, `SIMULATOR.md`,
-   `docs/storage.md`, `docs/README.md`, `docs/fpga.md`, `docs/scpi.md`.
-   The pages of the arbitrary waves are only kept free by it: `address`
-   gives none of them. An older flasher refuses the larger image.
-2. Saving the table loaded with `SOUR:ARB:DATA` in one of the four
-   slots: a page each, the codes packed to 12 bits (1536 bytes for 1024
-   points), with the number of points and a checksum before them; SCPI
-   commands to save, load and clear a slot, in `docs/scpi.md` and
-   `MANUAL.md`. A slot without a table plays its formula, so `Arb 1` to
-   `Arb 4` are always there, and clearing a slot brings the shape back.
 
 ### Reading the calibration record over SCPI
 

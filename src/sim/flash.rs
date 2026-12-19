@@ -1,4 +1,4 @@
-//! The eight pages at the end of the flash of the virtual device: in
+//! The twelve pages at the end of the flash of the virtual device: in
 //! memory, and in a file if there is one for them (`Files::flash`).
 //! Blank at first.
 
@@ -10,12 +10,15 @@ use std::sync::{LazyLock, Mutex};
 use crate::record::PAGE;
 use crate::sim::files;
 
-pub const PAGES: usize = 8;
+pub const PAGES: usize = 12;
 /// Where they are on the scope, for the messages.
-const BASE: u32 = 0x0807_c000;
+const BASE: u32 = 0x0807_a000;
 /// The pages of the builds before, at `0x0805e000`. What they saved is
 /// not read, as on the scope.
 const OLD_PAGES: usize = 4;
+/// The pages of the builds without the tables of the arbitrary waves,
+/// at `0x0807c000`: the last eight, which are the same.
+const NO_TABLES: usize = 8;
 
 struct Memory {
     bytes: Vec<u8>,
@@ -48,6 +51,11 @@ fn load(path: &Path) -> io::Result<Vec<u8>> {
     match fs::read(path) {
         Ok(bytes) if bytes.is_empty() => Ok(blank()),
         Ok(bytes) if bytes.len() == PAGES * PAGE => Ok(bytes),
+        Ok(bytes) if bytes.len() == NO_TABLES * PAGE => {
+            let mut all = blank();
+            all[(PAGES - NO_TABLES) * PAGE..].copy_from_slice(&bytes);
+            Ok(all)
+        }
         Ok(bytes) if bytes.len() == OLD_PAGES * PAGE => {
             eprintln!(
                 "{}: this file was saved by an older build and is not read. \
@@ -136,6 +144,11 @@ mod tests {
         // Of a build before, not read.
         fs::write(&path, vec![0; OLD_PAGES * PAGE]).unwrap();
         assert_eq!(load(&path).unwrap(), blank());
+        // Of a build without the tables: the settings kept.
+        fs::write(&path, vec![0; NO_TABLES * PAGE]).unwrap();
+        let mut bytes = blank();
+        bytes[4 * PAGE..].fill(0);
+        assert_eq!(load(&path).unwrap(), bytes);
         // Of something else.
         fs::write(&path, "notes").unwrap();
         assert!(load(&path).is_err());

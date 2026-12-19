@@ -1,8 +1,10 @@
 //! The tables of the arbitrary waves of the generator: the one loaded
 //! over the remote control (`SOUR:ARB:DATA`), kept in RAM until the
-//! device is off, and the four of `Arb 1` to `Arb 4`, made by
-//! `awg::slot_sample`. The arithmetic is in `awg.rs`; `fpga` sends the
-//! samples made here, and the screen draws them.
+//! device is off, and the four slots of `Arb 1` to `Arb 4`. A slot plays
+//! the table that was saved in it (`save`), in the flash by `storage`,
+//! or its shape made by `awg::slot_sample` if it holds none. The
+//! arithmetic is in `awg.rs`; `fpga` sends the samples made here, and
+//! the screen draws them.
 
 use core::cell::RefCell;
 
@@ -10,22 +12,109 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
 use crate::awg::{self, Generator, Wave};
+use crate::storage;
+
+/// The slots, `Arb 1` to `Arb 4`.
+pub const SLOTS: usize = storage::TABLES;
+/// What `Table::slots` has for a slot that was not read yet: 0, so that
+/// `TABLE` starts all zero and stays out of `.data`.
+const NOT_READ: u16 = 0;
 
 /// The table loaded over the remote control.
 struct Table {
     codes: [u16; *awg::POINTS.end()],
     /// How many of `codes` there are; 0 for none.
     points: usize,
-    /// One more after each table, or none, that was loaded: so that the
-    /// screen draws the picture again.
+    /// One more after each table, or none, that was loaded, and after
+    /// each change of a slot: so that the screen draws the picture again.
     revision: u32,
+    /// One more than the number of codes of the table saved in each
+    /// slot, 1 for none, as `storage` read it once: the flash is not read
+    /// through for each sample. `NOT_READ` before.
+    slots: [u16; SLOTS],
 }
 
 static TABLE: Mutex<CriticalSectionRawMutex, RefCell<Table>> = Mutex::new(RefCell::new(Table {
     codes: [0; *awg::POINTS.end()],
     points: 0,
     revision: 0,
+    slots: [NOT_READ; SLOTS],
 }));
+
+/// The number of codes of the table saved in `slot`, 0 to 3; 0 if it
+/// holds none and plays its shape.
+pub fn slot_points(slot: usize) -> usize {
+    let known = TABLE.lock(|table| table.borrow().slots[slot]);
+    if known != NOT_READ {
+        return usize::from(known - 1);
+    }
+    let points = storage::table_points(slot);
+    set_slot(slot, points);
+    points
+}
+
+/// What a slot holds now, and the picture is drawn again.
+fn set_slot(slot: usize, points: usize) {
+    TABLE.lock(|table| {
+        let mut table = table.borrow_mut();
+        table.slots[slot] = points as u16 + 1;
+        table.revision = table.revision.wrapping_add(1);
+    });
+}
+
+/// Reads what a slot holds after a write, which may have failed half
+/// way.
+fn reread(slot: usize) {
+    TABLE.lock(|table| table.borrow_mut().slots[slot] = NOT_READ);
+    slot_points(slot);
+}
+
+/// What went wrong with a slot.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SlotError {
+    /// No table to save, or none in the slot to load.
+    Empty,
+    /// The flash did not take it.
+    Flash,
+}
+
+/// Saves the loaded table in `slot`, 0 to 3, which plays it from then
+/// on. Its number of codes.
+pub fn save(slot: usize) -> Result<usize, SlotError> {
+    let points = points();
+    if points == 0 {
+        return Err(SlotError::Empty);
+    }
+    let result = storage::save_table(slot, code, points);
+    reread(slot);
+    result.map(|()| points).map_err(|_| SlotError::Flash)
+}
+
+/// Erases the table of `slot`, 0 to 3, which plays its shape again.
+pub fn erase(slot: usize) -> Result<(), SlotError> {
+    let result = storage::clear_table(slot);
+    reread(slot);
+    result.map_err(|_| SlotError::Flash)
+}
+
+/// Makes the table saved in `slot`, 0 to 3, the loaded one. Its number
+/// of codes.
+pub fn load(slot: usize) -> Result<usize, SlotError> {
+    let points = slot_points(slot);
+    if points == 0 {
+        return Err(SlotError::Empty);
+    }
+    for n in 0..points {
+        let code = storage::table_code(slot, n);
+        TABLE.lock(|table| table.borrow_mut().codes[n] = code);
+    }
+    TABLE.lock(|table| {
+        let mut table = table.borrow_mut();
+        table.points = points;
+        table.revision = table.revision.wrapping_add(1);
+    });
+    Ok(points)
+}
 
 /// Whether the wave can be put out: the arbitrary one has a table. The
 /// others always can.
@@ -41,7 +130,10 @@ pub fn sample(generator: &Generator, i: usize) -> i16 {
             awg::table_sample(&table.codes[..table.points], i)
         }),
         wave => match wave.stock_slot() {
-            Some(slot) => awg::slot_sample(slot, i),
+            Some(slot) => match slot_points(slot) {
+                0 => awg::slot_sample(slot, i),
+                points => awg::code_sample(storage::table_code(slot, awg::table_point(points, i))),
+            },
             None => generator.sample(i),
         },
     }

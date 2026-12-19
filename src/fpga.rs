@@ -1432,9 +1432,9 @@ pub enum GeneratorSet {
     /// A wave type; the next one if `None`. An arbitrary one without a
     /// table is refused, and passed over.
     Wave(Option<Wave>),
-    /// The table of `Wave::Arbitrary` is another: it is written again if
-    /// that is the wave.
-    Table,
+    /// The table of this wave, `Wave::Arbitrary` or one of the slots, is
+    /// another: it is written again if that is the wave.
+    Table(Wave),
     /// A parameter a step up or down, with the step of the frequency
     /// that is chosen.
     Step {
@@ -3958,7 +3958,7 @@ async fn ask_generator(
             return Err(Refused::Missing);
         }
         GeneratorSet::Output(Some(true)) | GeneratorSet::Wave(Some(Wave::Square)) if !was => {}
-        GeneratorSet::Output(_) | GeneratorSet::Wave(_) | GeneratorSet::Table if !was => {
+        GeneratorSet::Output(_) | GeneratorSet::Wave(_) | GeneratorSet::Table(_) if !was => {
             return Err(Refused::Missing);
         }
         GeneratorSet::Output(output) => {
@@ -3972,8 +3972,8 @@ async fn ask_generator(
             let wave = wave.unwrap_or_else(next);
             fpga.generator.set_wave(wave);
         }
-        GeneratorSet::Table => {
-            if fpga.generator.wave == Wave::Arbitrary {
+        GeneratorSet::Table(wave) => {
+            if fpga.generator.wave == wave {
                 fpga.write_table();
                 fpga.write_trigger();
                 table = true;
