@@ -1357,3 +1357,29 @@ without a wire on USART1 there is no way to keep a copy. A query, as
   device, which has none, the same `-230` as `DIAG:FPGA:CONF?`.
 - `docs/scpi.md`, `docs/calibration.md`, and a way to save it to a file
   with `tools/scpi.py`.
+
+### Splitting `tools/test-sim.py` into separate tests
+
+Planned on 2026-12-18, not started. `tools/test-sim.py` runs its checks
+one after the other in one process, about 160 s, and nothing can run
+next to it: every virtual device listens on the same `127.0.0.1:5026`,
+and the checks share globals (`failed`, `CALIBRATED`, made by
+`calibrate` for all the others). Split it into tests that can run in
+parallel:
+
+- Each test (`scope_mode`, `spectrum`, `connections`, ...) a function
+  that starts its own virtual devices and returns its failures, with no
+  state shared with the others.
+- A port for each device: `--listen 127.0.0.1:0`, with `src/sim/mod.rs`
+  printing `listener.local_addr()` in `SCPI on ...` (now it prints the
+  option, so `:0`) for the test to read, or the test takes a free port
+  itself; `Device`, `WebSocket` and `post` use the device's address,
+  not `ADDRESS`.
+- `calibrate` first, once, its flash then read-only for every test
+  that copies it; the tests after it in parallel.
+- Choosing: `tools/test-sim.py -j N` (default the number of processors)
+  and the names of the tests to run, `--list` to print them.
+- Each test's log printed whole when it fails, not mixed with the
+  others'.
+- CI (`.github/workflows/build.yml`) keeps calling it the same way; the
+  time it takes there is what to compare.
