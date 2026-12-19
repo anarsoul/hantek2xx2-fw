@@ -1153,11 +1153,16 @@ impl Settings {
         }
     }
 
-    /// The trigger level in mV at the tip of the probe, by the V/div,
-    /// the position and the probe of the channel the trigger is on.
-    pub fn trigger_level_mv(&self) -> i32 {
+    /// The trigger level in uV at the tip of the probe, by the V/div,
+    /// the position and the probe of the channel the trigger is on. A
+    /// count is 1/25 of a division, 400 uV at 10 mV/div: in uV it is
+    /// whole.
+    pub fn trigger_level_uv(&self) -> i64 {
         let input = &self.channels[self.trigger_channel()];
-        (i32::from(self.trigger.level) - i32::from(input.position)) * input.division_mv() / 25
+        (i64::from(self.trigger.level) - i64::from(input.position))
+            * i64::from(input.division_mv())
+            * 1000
+            / 25
     }
 
     /// Moves channel `ch` to `position`. The trigger level of that
@@ -5597,12 +5602,12 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                     }
                     let trigger = fpga.settings.trigger;
                     println!(
-                        "scope: trigger on CH{}, {}, {}, level {} = {} mV = {} counts, register 02 {:02x}",
+                        "scope: trigger on CH{}, {}, {}, level {} = {} uV = {} counts, register 02 {:02x}",
                         fpga.settings.trigger_channel() + 1,
                         trigger.slope.name(),
                         trigger.sweep.name(),
                         trigger.level,
-                        fpga.settings.trigger_level_mv(),
+                        fpga.settings.trigger_level_uv(),
                         fpga.trigger_level(&fpga.settings),
                         fpga.control()
                     );

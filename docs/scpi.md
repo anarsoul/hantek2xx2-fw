@@ -370,7 +370,7 @@ number gives `-114`.
 | `TRIG:EDGE:SOUR CHAN1\|CHAN2` | Trigger channel. A channel that is off gives `-221`. |
 | `TRIG:EDGE:SLOP POS\|NEG\|RFAL` | Rising edge, falling edge or both. |
 | `TFOR` | Take one capture without a trigger (`TFORce`; `TRIG:FORC` is the same). Use it with the normal or the single sweep when no trigger comes. While the scope is stopped it gives `-221`. |
-| `TRIG:EDGE:LEV <V>` | Trigger level. The range is 4 divisions each way from the middle of the screen, at the trigger channel's V/div and vertical position; the step 1/25 of a division. |
+| `TRIG:EDGE:LEV <V>` | Trigger level. The range is 4 divisions each way from the middle of the screen, at the trigger channel's V/div and vertical position; the step 1/25 of a division. The query answers the level in volts, exact to the step: `4.0e-04` for one step at 10 mV/div. |
 | `TRIG:POS <percent>` | Position of the trigger on the screen, as in OpenOSC: 0 is five divisions left of the middle of the screen, 50 the middle and 100 five divisions right of it. Another value gives `-222`. The step is 0.4 %, 1/25 of a division. |
 
 `TRIG:POS` and `TIM:OFFS` are two names of one setting:

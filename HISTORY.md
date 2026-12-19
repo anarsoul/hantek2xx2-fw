@@ -249,6 +249,16 @@ the cursors is not known. They were there again after the device was
 off and on. A held arrow moves 84 pixels in 3 s where 114 were meant,
 the redraws between the steps taking their time.
 
+The trigger level and the voltage cursors in uV (`2c1064e`) were run
+on a 2C72 (2026-12-19) over SCPI, with a flat trace on CH1: at 10
+mV/div `TRIG:EDGE:LEV?` answered `4.0e-04`, `-1.24e-02` and `-3.96e-02`
+for the levels set, and the status bar showed `/ -39.6 mV`; with the
+cursors at 12.4 mV and -0.4 mV the box showed `ΔV -12.8 mV`, as
+`CURS:YDEL?`. At 1 V/div, the level 1.04 V read `1.04e+00` and `/ 1.04
+V`, and the cursors `ΔV -1.28 V`. The label of a single cursor above
+`F2`, with the multi-function key, was not looked at; it is drawn by
+the same code.
+
 The RAM that was freed (`fpga::Picture`, `fpga::shown()`, the rows of a
 screen picture in a strip) was run on a 2C72: the traces, the
 measurements, the X-Y mode entered and left while running and while

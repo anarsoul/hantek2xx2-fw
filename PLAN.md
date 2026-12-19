@@ -30,10 +30,6 @@ first review had already found is left out. In the order to be done.
   the first of the others. With two devices in DFU mode, a restore can
   go to the other one. To do: keep the device in `Asking`, and refuse
   if it is no longer there.
-- `TRIG:LEV?` answers whole mV: `Settings::trigger_level_mv` cuts the
-  level off to a mV, and one count is 0.4 mV at 10 mV/div, so a level
-  of one count reads `0`, and the label on the screen is no better. To
-  do: the level in µV, for SCPI and for the label.
 - `tools/scpi.py`, `csv`: the two channels, and the preamble and the
   data of each, are read by separate queries, which can be of different
   captures while the scope runs (see "Frames" in `docs/scpi.md`), and

@@ -1957,8 +1957,8 @@ impl Scpi {
                 remote(Remote::Level(level as i8)).await?;
             }
             (Cmd::Level, true) => {
-                let mv = i64::from(settings.trigger_level_mv());
-                let _ = write!(self.answer(), "{}", Sci(mv, -3));
+                let uv = settings.trigger_level_uv();
+                let _ = write!(self.answer(), "{}", Sci(uv, -6));
             }
             (Cmd::WaveSource, false) => self.wave_source = channel_arg(value()?)?,
             (Cmd::WaveSource, true) => {

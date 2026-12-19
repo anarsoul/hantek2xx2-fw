@@ -35,7 +35,7 @@ use generator::Grouped;
 use menu::Menu;
 use meter::Meter;
 use scope::Scope;
-use text::{Decibels, HertzPerDivision, Label, PerDivision, Si, Time, Volts};
+use text::{Decibels, HertzPerDivision, Label, Microvolts, PerDivision, Si, Time, Volts};
 use theme::{CHANNEL_COLOURS, ERROR, GOOD, TEXT, TEXT_DIM, TRIGGER};
 
 use crate::buzzer;
@@ -600,7 +600,7 @@ fn function_keys(focus: Focus, settings: &fpga::Settings) -> [Option<(Cell, Opti
             // With the spectrum, the source is its channel, the other
             // being off, and the status bar has the sweep in place of
             // the level: `F1` shows the level, which the arrows change.
-            let level = Label::of(format_args!("{}", Volts(settings.trigger_level_mv())));
+            let level = Label::of(format_args!("{}", Microvolts(settings.trigger_level_uv())));
             [
                 if settings.fft() {
                     cell("Level", level.as_str(), TEXT_DIM, None)
@@ -727,11 +727,11 @@ fn cursor_times(cursors: &Cursors, settings: &fpga::Settings) -> [i64; 2] {
 }
 
 /// The voltage of the cursors A and B at the tip of the probe of a
-/// channel, in mV.
-fn cursor_voltages(cursors: &Cursors, input: &fpga::Input) -> [i32; 2] {
+/// channel, in uV.
+fn cursor_voltages(cursors: &Cursors, input: &fpga::Input) -> [i64; 2] {
     cursors
         .y
-        .map(|y| (cursors::voltage_uv(y, input.position, input.division_mv()) / 1000) as i32)
+        .map(|y| cursors::voltage_uv(y, input.position, input.division_mv()))
 }
 
 /// The labels of `F1` to `F4` while the keys act on the cursors and the
@@ -786,7 +786,7 @@ fn measure_keys(view: &View, settings: &fpga::Settings) -> [Option<Cell>; 4] {
         let input = &settings.channels[view.channel];
         Label::of(format_args!(
             "{}",
-            Volts(cursor_voltages(cursors, input)[n])
+            Microvolts(cursor_voltages(cursors, input)[n])
         ))
     } else if time {
         Label::of(format_args!("{}", Time(cursor_times(cursors, settings)[n])))
@@ -879,7 +879,7 @@ fn overlay(view: &View, settings: &fpga::Settings) -> scope::Overlay {
     }
     if voltage {
         let [a, b] = cursor_voltages(cursors, &settings.channels[view.channel]);
-        lines[2] = Label::of(format_args!("{}V {}", scope::DELTA, Volts(b - a)));
+        lines[2] = Label::of(format_args!("{}V {}", scope::DELTA, Microvolts(b - a)));
     }
     scope::Overlay {
         x: time.then_some(cursors.x),
@@ -1139,7 +1139,7 @@ fn draw_bars(lcd: &mut Lcd, bars: &mut Bars, view: &View, settings: &fpga::Setti
         fpga::Slope::Falling => '\\',
         fpga::Slope::Either => 'X',
     };
-    let level = Volts(settings.trigger_level_mv());
+    let level = Microvolts(settings.trigger_level_uv());
     let text = if settings.fft() {
         Label::of(format_args!("{}", settings.trigger.sweep.name()))
     } else {

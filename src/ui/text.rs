@@ -343,6 +343,28 @@ impl fmt::Display for Volts {
     }
 }
 
+/// A voltage in uV, for one that is a whole number of counts (1/25 of a
+/// division, 400 uV at 10 mV/div): below 100 mV in tenths of a mV, as
+/// "-12.4 mV" or "0.4 mV", above as `Volts`.
+pub struct Microvolts(pub i64);
+
+impl fmt::Display for Microvolts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let uv = self.0.unsigned_abs();
+        let sign = if self.0 < 0 { -1 } else { 1 };
+        let tenths = (uv + 50) / 100;
+        if tenths == 0 {
+            return f.write_str("0 mV");
+        }
+        if tenths < 1000 {
+            let sign = if sign < 0 { "-" } else { "" };
+            return write!(f, "{}{}.{} mV", sign, tenths / 10, tenths % 10);
+        }
+        let mv = i32::try_from((uv + 500) / 1000).unwrap_or(i32::MAX);
+        Volts(sign * mv).fmt(f)
+    }
+}
+
 /// A V/div in mV, which is 1, 2 or 5 of a power of ten: "500 mV",
 /// "20 V", "10 kV".
 pub struct PerDivision(pub i32);
@@ -383,5 +405,29 @@ impl fmt::Display for Decibels {
         let sign = if tenths < 0 { "-" } else { "" };
         let tenths = tenths.unsigned_abs();
         write!(f, "{}{}.{} {}", sign, tenths / 10, tenths % 10, self.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn show(uv: i64) -> Label {
+        Label::of(format_args!("{}", Microvolts(uv)))
+    }
+
+    #[test]
+    fn microvolts() {
+        assert_eq!(show(0).as_str(), "0 mV");
+        assert_eq!(show(400).as_str(), "0.4 mV");
+        assert_eq!(show(-400).as_str(), "-0.4 mV");
+        assert_eq!(show(-12_400).as_str(), "-12.4 mV");
+        assert_eq!(show(99_940).as_str(), "99.9 mV");
+        assert_eq!(show(99_960).as_str(), "100 mV");
+        assert_eq!(show(-240_000).as_str(), "-240 mV");
+        assert_eq!(show(1_000_000).as_str(), "1.00 V");
+        assert_eq!(show(-12_500_000).as_str(), "-12.5 V");
+        assert_eq!(show(40_000_000_000).as_str(), "40.0 kV");
+        assert_eq!(show(30).as_str(), "0 mV");
     }
 }

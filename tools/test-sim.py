@@ -270,6 +270,11 @@ def scope_mode(program):
         d.scope.write("SING")
         check("single", d.scope.query("*OPC?"), "1")
         check("after it", d.scope.query("TRIG:STAT?"), "STOP")
+        # One count, 1/25 of a division, is 0.4 mV at 10 mV/div: the
+        # level is answered in uV, not cut to whole mV.
+        d.scope.write("CHAN1:SCAL 0.01")
+        d.scope.write("TRIG:EDGE:LEV 0.0004")
+        check("level of one count", d.scope.query("TRIG:EDGE:LEV?"), "4.0e-04")
         d.no_errors("the scope")
 
         # A line that is not executed answers NAN for each of its
