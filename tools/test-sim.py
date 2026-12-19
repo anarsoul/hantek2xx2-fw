@@ -64,7 +64,9 @@ class Device:
             stdout=self.log, stderr=subprocess.STDOUT)
         for _ in range(50):
             try:
-                self.scope = scpi.Scope("socket://" + ADDRESS, 120)
+                # CAL:ZERO takes about 60 s here, past 120 s on the
+                # runners of macOS in CI.
+                self.scope = scpi.Scope("socket://" + ADDRESS, 300)
                 return
             except OSError:
                 time.sleep(0.1)
