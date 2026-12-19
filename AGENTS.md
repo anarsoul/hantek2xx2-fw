@@ -27,7 +27,9 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
   `flash::stock` reads nothing there then.
 - `tools/stack.py`: goes through the screens of a running device and prints the stack used after each step, for `least` in `tools/size.sh`;
   turn the device on anew first.
-- `tools/semlines.py`: puts each sentence of a Markdown file on a line of its own, in place (needs `cmark-gfm`); see "Line breaks in Markdown" below.
+- `tools/semlines.py`: puts each sentence of a Markdown file on a line of its own, in place (needs `cmark-gfm`);
+  with `--check 400` it changes nothing and fails where CI would.
+  See "Line breaks in Markdown" below.
 - `tools/scpi.py`: SCPI commands to a running device, a capture as CSV, the screen as PNG (needs pyserial).
   How to try a change on a device without the keys: [agents/scpi-testing.md](agents/scpi-testing.md).
 - `flasher/`: the flasher, a workspace of its own built for the computer: `cd flasher && cargo test && cargo clippy --all-targets`.
@@ -43,7 +45,8 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
   `rustc --edition 2024 --test src/<m>.rs -o /tmp/<m> && /tmp/<m>` for `awg`, `cursors`, `fft`, `measure`, `record`, `reduce`.
 
 CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors (also with the feature `fpga-readback`), the build, `tools/size.sh` and `tools/build-dfu.sh`, once more with the feature `dejavu` for a second artifact;
-its job `programs` builds the flasher and the virtual device for Linux, Windows and macOS, to download, and runs `tools/test-sim.py` on each.
+its job `programs` builds the flasher and the virtual device for Linux, Windows and macOS, to download, and runs `tools/test-sim.py` on each;
+its job `markdown` runs `tools/semlines.py --check 400` on the Markdown files.
 Keep it in step when a module gets host tests or a build step is added.
 
 ## Things that can brick a device
@@ -208,6 +211,7 @@ A long sentence is broken after a `;` or a `:` between its parts, not inside par
 Do not wrap at a fixed width: a word added at the start of a paragraph would move every line after it.
 A continuation line in a list item is indented as the text of the item, and never starts with `-`, `+`, `*`, `>`, `#` or a number and a dot, which would start another block.
 Tables stay one row to a line.
+No line of a paragraph or a heading has more than 400 characters: split a longer sentence into several.
 `tools/semlines.py` does this to a file without changing what Markdown renders;
 check a large change with `git diff --word-diff`, which should show no changed word.
 Files reformatted as a whole are listed by their commit in `.git-blame-ignore-revs`.
