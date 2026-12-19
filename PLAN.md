@@ -9,14 +9,12 @@ put what of it was not tried under "Not tried on a device".
 ## Not tried on a device
 
 The new layout of the flash (2026-12-19): the settings at `0x0807c000`
-and the zero calibration at `0x0807e000`, `flash::present`, which reads
-the size of the flash at `0x1ffff7e0`, and `Arb 1` to `Arb 4` made by
-formula. Seen on the computer only: the host tests, the flasher's tests
-with its model of the flash, and `tools/test-sim.py`. Not seen: a save
-and a read at the end of the flash on a scope, what a processor of
-another make answers at `0x1ffff7e0` (below 512 KB nothing is saved),
-the four shapes on the output of a D model, and an image past
-`0x0804b000` written by the flasher.
+and the zero calibration at `0x0807e000` were saved and read again
+after a restart on a device. Not seen: what a processor of another
+make answers at `0x1ffff7e0` (below 512 KB nothing is saved), the
+change to the second page and the erase at the new addresses, the four
+shapes of `Arb 1` to `Arb 4` on the output of a D model, and an image
+past `0x0804b000` written by the flasher.
 
 The rows `Gain factors`, `Generator factors` and `Multimeter factors`
 of the page `Info` (2026-12-18), how many of the factors the UFM has:

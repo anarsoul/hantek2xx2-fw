@@ -87,7 +87,9 @@ of the flash at `0x1ffff7e0` is 512 KB or more; what the copies of other
 makers answer there is not known ([clones.md](clones.md)). The builds
 before 2026-12-19 kept the same records at `0x0805e000` to `0x08060000`,
 which are not read any more: the settings start from the defaults and
-the zero calibration is run again.
+the zero calibration is run again. Seen on a device: after the build of
+the new layout was written, the zero calibration and the settings were
+saved at the new place and read again after a restart.
 
 The records described below, and what was seen on a device above, are
 those of the builds before the move; the pages are other, the records
