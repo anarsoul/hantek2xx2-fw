@@ -32,7 +32,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Ticker, with_deadline, with_timeout};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, Sender, State};
-use embassy_usb::{Builder, Config, Handler};
+use embassy_usb::{Builder, Config, Handler, UsbVersion};
 
 use crate::calibration::Serial;
 use crate::port::{self, BLOCK, BLOCK_SENT, LOG, OPENED, REPLIES, REPLY_PATIENCE, SENDING};
@@ -248,6 +248,13 @@ async fn task(pins: Pins) {
     );
     // What a host gives without asking: the battery charges from it.
     config.max_power = 500;
+    // The device has a battery, and the stock application says so too
+    // (`bmAttributes` 0xc0). A guess: Windows then starts it on a port
+    // that cannot give 500 mA, where it stopped it with code 10 before.
+    config.self_powered = true;
+    // 2.0 as the stock application, not embassy's 2.1: there is nothing
+    // in a BOS descriptor for a host to read.
+    config.bcd_usb = UsbVersion::Two;
 
     let mut config_descriptor = [0; 128];
     let mut bos_descriptor = [0; 16];

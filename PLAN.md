@@ -220,6 +220,16 @@ are a host with Windows, a scope without a serial number, and an FPGA
 that does not answer, where USB is to come up after 5 s without the
 serial number.
 
+The device says it is self-powered (`config.self_powered` in
+`src/usb.rs`, `bmAttributes` 0xc0 as in the stock application). On
+Windows 11 the scope came up as "USB Composite Device", "This device
+cannot start (code 10)", on one USB 3.0 port and worked on another; DFU
+mode worked on both (seen on a device, 2026-12-19). A guess that it is
+the 500 mA of `bMaxPower`, which the stock bootloader (64 mA) and
+application (100 mA) do not ask for. With the flag and `bcdUSB` 2.0 the
+port works on Windows 10 and on Linux (seen on a device, 2026-12-19).
+Not tried: whether the scope now starts on that port of Windows 11.
+
 The limit of 76.9 MS/s (`RateLimit::Grade40`, the third value of `Max
 sample rate`, `ACQ:SRAT:MAX`), for the -40 grade of the AD9288, was run
 on a 2D42, see "At 125 MS/s a half of the ADC leaves codes out" in
@@ -1207,11 +1217,16 @@ virtual device with such pages in the file of `--flash`.
   embassy-usb 0.6 sends `bcdUSB` 2.1 by default (`UsbVersion::TwoOne`)
   and answers `GET_DESCRIPTOR(DEVICE_QUALIFIER)` whatever the speed
   (`lib.rs`), where a full-speed-only device must stall it (USB 2.0,
-  9.6.2). Nothing else is wrong: the port works. The fix meant:
-  `config.bcd_usb = UsbVersion::OneOne` in `src/usb.rs`, since there is
-  no BOS descriptor to need 2.1; check that Windows still takes the
-  CDC ACM port. Better also, a change of embassy-usb that stalls the
-  request when the driver cannot do high speed.
+  9.6.2). Nothing else is wrong: the port works. `src/usb.rs` now
+  sends 2.0 (`UsbVersion::Two`, as the stock application), which takes
+  away the request for the BOS descriptor but not this one: embassy-usb
+  0.6 has no 1.1, and the kernel still says it with 2.0 (seen on a
+  device, 2026-12-19). The fix is a change of embassy-usb that stalls
+  the request when the driver cannot do high speed. A stall of the
+  request in `ControlPipe::setup` of `src/usb_driver.rs`, before the
+  stack sees it, would do it here without that, and was put off: the
+  message is harmless. Windows 10 takes the CDC ACM port with 2.0 (seen
+  on a device).
 
 ## Planned
 
