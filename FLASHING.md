@@ -61,6 +61,14 @@ flasher reads it twice and saves it only if both reads are the same:
 
     hantek-flash backup backup.bin
 
+The window shows a reminder to back up the flash until it has saved a
+backup. Until then, the question before each write also warns that there
+is no backup: `Write without a backup` writes anyway, and the window
+does not warn there again (the reminder stays). It keeps both in a
+file `hantek-flash-gui/config` in `~/.config` (or `$XDG_CONFIG_HOME`)
+on Linux, `~/Library/Application Support` on macOS and `%APPDATA%` on
+Windows. Delete the file to be asked again.
+
 Then write the firmware. The flasher writes the pages that do not hold
 it already, reads them back, and the device leaves DFU mode and starts it
 (`--no-leave` to stay in DFU mode). A write of the whole firmware takes

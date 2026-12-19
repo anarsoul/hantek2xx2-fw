@@ -1,7 +1,8 @@
 //! The window: the device in DFU mode, the four things to do with it, the
 //! progress and a log. The work runs in a thread of its own and tells
 //! the window what it does through a channel; another thread looks for
-//! the device once a second.
+//! the device once a second. Until a backup was saved, the window asks
+//! for one (`config`).
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -11,11 +12,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use eframe::egui;
 use hantek2xx2_dfu as dfu;
 
+use crate::config::Config;
+
 enum Message {
     Devices(Result<Vec<String>, String>),
     Event(dfu::Event),
-    /// The lines for the log, or the error.
-    Done(Result<Vec<String>, String>),
+    /// The lines for the log, or the error, and whether the work was a
+    /// backup.
+    Done(Result<Vec<String>, String>, bool),
 }
 
 enum Work {
@@ -56,6 +60,7 @@ pub struct App {
     asking: Option<Asking>,
     start_after: bool,
     closing_refused: bool,
+    config: Config,
 }
 
 impl App {
@@ -87,7 +92,28 @@ impl App {
             asking: None,
             start_after: true,
             closing_refused: false,
+            config: Config::load(),
         }
+    }
+
+    /// Changes the config and saves it; an error only goes to the log, and
+    /// the window keeps the change until it is closed.
+    fn configure(&mut self, change: impl FnOnce(&mut Config)) {
+        let before = self.config;
+        change(&mut self.config);
+        if self.config != before
+            && let Err(text) = self.config.save()
+        {
+            self.note(
+                Kind::Warning,
+                format!("The settings were not saved: {text}"),
+            );
+        }
+    }
+
+    /// The write of a firmware warns that there is no backup.
+    fn warn_no_backup(&self) -> bool {
+        !self.config.backup_made && !self.config.write_without_backup
     }
 
     fn note(&mut self, kind: Kind, text: impl Into<String>) {
@@ -115,7 +141,7 @@ impl App {
                 }
                 Message::Event(dfu::Event::Warning(text)) => self.note(Kind::Warning, text),
                 Message::Event(dfu::Event::Took { .. }) => {}
-                Message::Done(result) => {
+                Message::Done(result, backup) => {
                     self.busy = false;
                     self.progress = None;
                     self.step.clear();
@@ -123,6 +149,9 @@ impl App {
                         Ok(lines) => {
                             for line in lines {
                                 self.note(Kind::Info, line);
+                            }
+                            if backup {
+                                self.configure(|c| c.backup_made = true);
                             }
                         }
                         Err(text) => self.note(Kind::Error, text),
@@ -139,6 +168,7 @@ impl App {
         let sender = self.sender.clone();
         let ctx = ctx.clone();
         let start_after = self.start_after;
+        let backup = matches!(work, Work::Backup(_));
         self.busy = true;
         self.closing_refused = false;
         std::thread::spawn(move || {
@@ -147,7 +177,7 @@ impl App {
                 ctx.request_repaint();
             };
             let result = run(&location, work, start_after, &mut report);
-            let _ = sender.send(Message::Done(result));
+            let _ = sender.send(Message::Done(result, backup));
             ctx.request_repaint();
         });
     }
@@ -229,6 +259,16 @@ impl App {
         }
     }
 
+    fn backup_reminder(&self, ui: &mut egui::Ui) {
+        if !self.config.backup_made {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "No backup of the flash was made with this program. Use \"Back up the flash\" \
+                 before the first write of this firmware, and keep the file.",
+            );
+        }
+    }
+
     fn actions(&mut self, ui: &mut egui::Ui) {
         let ready = !self.busy && self.chosen.is_some();
         ui.add_enabled_ui(ready, |ui| {
@@ -267,9 +307,11 @@ impl App {
     }
 
     fn confirm(&mut self, ctx: &egui::Context) {
+        let warn = self.warn_no_backup();
         let Some(asking) = &mut self.asking else {
             return;
         };
+        let mut warning = None;
         let (title, text, button, tick) = match asking {
             Asking::Flash(path, image, erase) => (
                 format!("Write {}?", name(path)),
@@ -278,7 +320,16 @@ impl App {
                     image.size(),
                     dfu::APP_START
                 ),
-                "Write",
+                if warn {
+                    warning = Some(
+                        "No backup of the flash was made. Without a backup, the stock firmware's \
+                         settings and its copy of a part of the calibration cannot be put back. \
+                         Cancel, and use \"Back up the flash\" first.",
+                    );
+                    "Write without a backup"
+                } else {
+                    "Write"
+                },
                 Some((
                     erase,
                     "Also erase the settings and the zero calibration",
@@ -303,6 +354,10 @@ impl App {
         egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.heading(title);
+            if let Some(warning) = warning {
+                ui.add_space(6.0);
+                ui.colored_label(ui.visuals().warn_fg_color, warning);
+            }
             ui.add_space(6.0);
             ui.label(text);
             if let Some((value, label, hover)) = tick {
@@ -322,7 +377,12 @@ impl App {
         match answer {
             Some(true) => {
                 let work = match self.asking.take() {
-                    Some(Asking::Flash(_, image, erase)) => Work::Flash(image, erase),
+                    Some(Asking::Flash(_, image, erase)) => {
+                        if warn {
+                            self.configure(|c| c.write_without_backup = true);
+                        }
+                        Work::Flash(image, erase)
+                    }
                     Some(Asking::Restore(_, bytes)) => Work::Restore(bytes),
                     None => return,
                 };
@@ -350,6 +410,7 @@ impl eframe::App for App {
             ui.add_space(6.0);
             self.device(ui);
             ui.add_space(6.0);
+            self.backup_reminder(ui);
             self.actions(ui);
             ui.add_space(6.0);
         });

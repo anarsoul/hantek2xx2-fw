@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod config;
 
 const USAGE: &str = "Usage: hantek-flash-gui [--fallback-adapter]
 
