@@ -22,8 +22,8 @@ enum Work {
     Backup(PathBuf),
     /// The firmware, and whether to erase the settings of this firmware.
     Flash(dfu::Image, bool),
-    /// The backup, and whether to write its copy of the calibration.
-    Restore(Vec<u8>, bool),
+    /// The backup.
+    Restore(Vec<u8>),
     Start,
 }
 
@@ -33,9 +33,8 @@ enum Asking {
     /// and the zero calibration of this firmware: no unless the user
     /// ticks it.
     Flash(PathBuf, dfu::Image, bool),
-    /// The file, its bytes, and whether to write its copy of the
-    /// calibration: no unless the user ticks it.
-    Restore(PathBuf, Vec<u8>, bool),
+    /// The file and its bytes.
+    Restore(PathBuf, Vec<u8>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -191,7 +190,7 @@ impl App {
             return;
         };
         match std::fs::read(&path) {
-            Ok(bytes) => self.asking = Some(Asking::Restore(path, bytes, false)),
+            Ok(bytes) => self.asking = Some(Asking::Restore(path, bytes)),
             Err(e) => self.note(Kind::Error, format!("{}: {e}", name(&path))),
         }
     }
@@ -280,31 +279,24 @@ impl App {
                     dfu::APP_START
                 ),
                 "Write",
-                (
+                Some((
                     erase,
                     "Also erase the settings and the zero calibration",
-                    "Erase what this firmware saved at 0x0805e000: it then starts with the \
+                    "Erase what this firmware saved at 0x0807c000: it then starts with the \
                      default settings, and its zero calibration has to be run again. The \
-                     stock firmware's settings and the calibration are not touched.",
-                ),
+                     calibration of the scope is not touched.",
+                )),
             ),
-            Asking::Restore(path, _, calibration) => (
+            Asking::Restore(path, _) => (
                 format!("Restore {}?", name(path)),
                 format!(
                     "Everything from {:#010x} to the end of the flash becomes what the backup holds: \
-                     the firmware, its settings and those of the stock firmware. \
-                     The bootloader is not written. The copy of the calibration at {:#010x} \
-                     is not written either, unless you tick the box below.",
-                    dfu::APP_START,
-                    dfu::CALIBRATION_COPY
+                     the firmware and its settings, or those of the stock firmware. \
+                     The bootloader is not written.",
+                    dfu::APP_START
                 ),
                 "Restore",
-                (
-                    calibration,
-                    "Also write the copy of the calibration",
-                    "Only for a backup of this same scope. The copy in a backup of \
-                     another scope does not fit this one.",
-                ),
+                None,
             ),
         };
         let mut answer = None;
@@ -313,9 +305,10 @@ impl App {
             ui.heading(title);
             ui.add_space(6.0);
             ui.label(text);
-            let (value, label, hover) = tick;
-            ui.add_space(6.0);
-            ui.checkbox(value, label).on_hover_text(hover);
+            if let Some((value, label, hover)) = tick {
+                ui.add_space(6.0);
+                ui.checkbox(value, label).on_hover_text(hover);
+            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if ui.button(button).clicked() {
@@ -330,9 +323,7 @@ impl App {
             Some(true) => {
                 let work = match self.asking.take() {
                     Some(Asking::Flash(_, image, erase)) => Work::Flash(image, erase),
-                    Some(Asking::Restore(_, bytes, calibration)) => {
-                        Work::Restore(bytes, calibration)
-                    }
+                    Some(Asking::Restore(_, bytes)) => Work::Restore(bytes),
                     None => return,
                 };
                 self.spawn(ctx, work);
@@ -482,8 +473,8 @@ fn run(
             lines.push(took);
             Ok(lines)
         }
-        Work::Restore(bytes, calibration) => {
-            let done = dfu::restore(&mut flash, &bytes, calibration, report).map_err(failed)?;
+        Work::Restore(bytes) => {
+            let done = dfu::restore(&mut flash, &bytes, report).map_err(failed)?;
             let text = format!("The backup was restored. {}", done.summary());
             let took = took();
             if start_after {

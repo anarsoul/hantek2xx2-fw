@@ -1,25 +1,15 @@
 //! The tables of the arbitrary waves of the generator: the one loaded
 //! over the remote control (`SOUR:ARB:DATA`), kept in RAM until the
-//! device is off, and the four of the stock firmware, read from its
-//! flash. The arithmetic is in `awg.rs`; `fpga` sends the samples made
-//! here, and the screen draws them.
-//!
-//! The stock firmware keeps its four arbitrary waves at `0x0805a000`,
-//! one to a page of 2 KB, as the 1024 bytes that go to the FPGA ("Arbitrary
-//! waveforms" in `docs/fpga.md`). That flash is the stock firmware's:
-//! this firmware only reads it, with `flash::stock_wave`, and has no way
-//! to write it.
+//! device is off, and the four of `Arb 1` to `Arb 4`, made by
+//! `awg::slot_sample`. The arithmetic is in `awg.rs`; `fpga` sends the
+//! samples made here, and the screen draws them.
 
 use core::cell::RefCell;
 
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
-use crate::awg::{self, Generator, SAMPLES, Wave};
-use crate::flash;
-
-// A stock wave is one period of the generator's table.
-const _: () = assert!(flash::STOCK_SAMPLES == SAMPLES);
+use crate::awg::{self, Generator, Wave};
 
 /// The table loaded over the remote control.
 struct Table {
@@ -37,21 +27,10 @@ static TABLE: Mutex<CriticalSectionRawMutex, RefCell<Table>> = Mutex::new(RefCel
     revision: 0,
 }));
 
-/// The two bytes of the sample `i` of the stock firmware's slot.
-fn stock_bytes(slot: usize, i: usize) -> [u8; 2] {
-    flash::stock_wave(slot, i % SAMPLES)
-}
-
-/// Whether the wave can be put out: an arbitrary one has a table. A slot
-/// of the stock firmware that it never wrote is blank.
+/// Whether the wave can be put out: the arbitrary one has a table. The
+/// others always can.
 pub fn there(wave: Wave) -> bool {
-    match wave {
-        Wave::Arbitrary => points() > 0,
-        _ => match wave.stock_slot() {
-            Some(slot) => (0..SAMPLES).any(|i| stock_bytes(slot, i) != [0xff; 2]),
-            None => true,
-        },
-    }
+    wave != Wave::Arbitrary || points() > 0
 }
 
 /// The sample `i` of the period, from `-32767` to `32767`, of any wave.
@@ -62,7 +41,7 @@ pub fn sample(generator: &Generator, i: usize) -> i16 {
             awg::table_sample(&table.codes[..table.points], i)
         }),
         wave => match wave.stock_slot() {
-            Some(slot) => awg::stock_sample(stock_bytes(slot, i)),
+            Some(slot) => awg::slot_sample(slot, i),
             None => generator.sample(i),
         },
     }

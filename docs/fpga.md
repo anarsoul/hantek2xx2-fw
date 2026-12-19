@@ -1147,8 +1147,26 @@ Four slots of one flash page: `0x0805a000`, `0x0805a800`, `0x0805b000`,
 `0x0801c9a4(slot 1..4, length)`, loaded to `0x2000b2bc` by `0x0801c9f4`.
 On a 2D42 all four held a wave from the factory: decoded as 512 samples
 of 16 bits, the high byte first and negated, they are the shapes the
-stock firmware put out for `Arb1` to `Arb4` (seen on a device). The open
-firmware reads them, as `Arb 1` to `Arb 4` (`src/arbitrary.rs`).
+stock firmware put out for `Arb1` to `Arb4` (seen on a device).
+
+The stock application `2021090901` has no shapes of its own for them
+(C, not tried on a device): `0x0801c9f4` copies the 1024 bytes of a slot
+to `0x2000b2bc` without a check, its one caller (`0x08019f24`, wave
+types 4 to 7) sends them to the FPGA, and the four calls of the writer
+`0x0801c9a4` are all in the handler of the data from USB. So a blank
+slot puts out a steady level, 512 samples of `0xffff`, and the shapes
+were loaded over USB at the factory.
+
+The slots of `2D72_dump.bin`, as samples from -32767 to 32767 at `i` of
+512: eight steps up of 64 samples, `-32767 + 9362 * (i / 64)`; the same
+with the other sign; `32767 * exp(-3 * i / 512) * sin(2 * pi * 10 * i /
+512 - 45°)`; eight pulses of 16 samples every 32 from sample 128, at
+0.32, 0.60, 0.847, 1, 1, 0.847, 0.60 and 0.32 of the span, the least
+between them and elsewhere. The shapes seen on the 2D42 look the same;
+whether its slots hold the same bytes is not known. The open firmware
+makes these four by formula, as `Arb 1` to `Arb 4`
+(`awg::slot_sample`), the third within 1 count of the dump and the
+others exactly, and does not read the slots: its image may cover them.
 
 ### Has it a generator (`0x0801558c`, result in `0x2000cd13`) (C)
 

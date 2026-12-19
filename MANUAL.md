@@ -427,7 +427,7 @@ On a 2D42 or 2D72:
 | `Up`, `Down` | Select a row. |
 | `Left`, `Right` | Change the value of the row. |
 | `F1`, `Run/Stop` | Turn the output on or off. The status bar shows `AWG On` or `AWG Off`. |
-| `F2` | Waveform: `Square`, `Ramp`, `Sine`, `Trapezoid`, `Arbitrary` or `Arb 1` to `Arb 4`. An arbitrary waveform that has no data is passed over. |
+| `F2` | Waveform: `Square`, `Ramp`, `Sine`, `Trapezoid`, `Arbitrary` or `Arb 1` to `Arb 4`. `Arbitrary` is passed over when no waveform was loaded. |
 | `F3` | Frequency step: 1 Hz to 1 MHz, by ten. `Enter` does the same on the row `Frequency`. |
 
 | Row | Values |
@@ -445,8 +445,10 @@ not show the frequency, the amplitude or the offset.
 `Arbitrary` is one period of a waveform that a computer loads with the
 command `SOUR:ARB:DATA` ([docs/scpi.md](docs/scpi.md)). The waveform is
 lost when the scope is turned off; `Square` is selected then. `Arb 1` to
-`Arb 4` are the arbitrary waveforms that the stock firmware saved in the
-scope. This firmware reads them and cannot change them.
+`Arb 4` are built-in arbitrary waveforms, the shapes that the stock
+firmware had from the factory: eight steps up, eight steps down, a
+decaying sine wave of ten periods, and eight pulses. They cannot be
+changed.
 
 A 2C42 or 2C72 has no generator. Its output has a test signal: a square
 wave from 0 V to 2 V. The same screen sets its `Frequency` and

@@ -233,4 +233,7 @@ at `0x08005000`.
 | `0x0804b000` to `0x0805e000` | What the stock application saves. An open firmware that is to let the user go back to the stock one leaves these pages as they are, or keeps its own data elsewhere. |
 | `0x0806f000` | The stock application's second copy of a part of the calibration. See [calibration.md](calibration.md). |
 
-`flash.py` refuses an image that reaches `0x0804b000`.
+`flash.py` refuses an image that reaches `0x0804b000`. The image of
+this firmware may reach `0x0807a000`, over what the stock application
+saves; its own data is in the last 24 KB of the flash ("Flash layout"
+in `AGENTS.md`).

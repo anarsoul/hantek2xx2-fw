@@ -145,7 +145,7 @@ impl Image {
     }
 
     /// The rules of `tools/mkdfu.py` and more: each element between
-    /// `0x08005000` and `0x0804b000`, starting on a page, no two of them
+    /// `0x08005000` and `0x0807a000`, starting on a page, no two of them
     /// on one page (the erase of the second would take the first), and
     /// one at `0x08005000` with a first word the bootloader starts.
     pub fn check(&self) -> Result<(), Error> {
@@ -170,9 +170,9 @@ impl Image {
             }
             if end > APP_END as u64 {
                 return refused(format!(
-                    "The image reaches past {APP_END:#010x}, into the data of \
-                     the stock firmware. To write a backup of the whole flash, \
-                     restore it instead."
+                    "The image reaches past {APP_END:#010x}, into the pages \
+                     where the firmware saves its data. To write a backup of \
+                     the whole flash, restore it instead."
                 ));
             }
             if !element.address.is_multiple_of(PAGE) {

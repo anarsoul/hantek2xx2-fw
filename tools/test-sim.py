@@ -529,8 +529,8 @@ def spectrum(program):
 
 
 def arbitrary(program):
-    """A table loaded over SCPI, put out at CH1; the stock firmware's
-    waves, which the virtual device does not have, refused."""
+    """A table loaded over SCPI, put out at CH1, refused without one;
+    the four built-in waves."""
     def load(raw):
         d.scope.port.write(b"SOUR:ARB:DATA " + raw + b"\n")
         return [e.split(",")[0] for e in d.scope.errors()]
@@ -538,10 +538,8 @@ def arbitrary(program):
     with Device(program, "--ch1", "out") as d:
         d.scope.write("*RST")
         check("points, none", d.scope.query("SOUR:ARB:POIN?"), "0")
-        for wave in ("ARB", "ARB2"):
-            d.scope.write("SOUR:FUNC " + wave)
-            check("%s without a table" % wave, [e.split(",")[0] for e in d.scope.errors()],
-                  ["-221"])
+        d.scope.write("SOUR:FUNC ARB")
+        check("ARB without a table", [e.split(",")[0] for e in d.scope.errors()], ["-221"])
         check("block of no length", load(b"#0\x01\x02"), ["-161"])
         # The low byte of the first code is an LF, which ends no line in
         # a block.
@@ -556,15 +554,18 @@ def arbitrary(program):
         check("arbitrary, Vpp", d.measure("VPP"), 2, 0.1)
         d.no_errors("the arbitrary wave")
 
-        # The first wave of the stock firmware, which the virtual device
-        # makes up: a ramp.
+        # The built-in waves: all four there, the first eight steps up
+        # from the least to the greatest.
+        for wave in ("ARB4", "ARB3", "ARB2"):
+            d.scope.write("SOUR:FUNC " + wave)
+            check("built-in wave", d.scope.query("SOUR:FUNC?"), wave)
         d.settle("SOUR:FUNC ARB1")
-        check("stock wave", d.scope.query("SOUR:FUNC?"), "ARB1")
-        check("stock wave, frequency", d.measure("FREQ"), 10000, 50)
-        check("stock wave, Vpp", d.measure("VPP"), 2, 0.1)
-        check("stock wave, mean", d.measure("VAVG"), 0, 0.1)
+        check("built-in wave", d.scope.query("SOUR:FUNC?"), "ARB1")
+        check("built-in wave, frequency", d.measure("FREQ"), 10000, 50)
+        check("built-in wave, Vpp", d.measure("VPP"), 2, 0.1)
+        check("built-in wave, mean", d.measure("VAVG"), 0, 0.1)
         d.settle("SOUR:FUNC ARB")
-        d.no_errors("the stock wave")
+        d.no_errors("the built-in waves")
 
         # A table loaded while it plays is put out at once.
         check("table of 4 codes", load(b"#18" + struct.pack("<4H", 0, 4095, 2048, 2048)), [])

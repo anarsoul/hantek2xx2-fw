@@ -92,6 +92,9 @@ Without `--flash`, the files are in the folder `hantek2xx2-fw` in
 `~/Library/Application Support` on macOS and in `%LOCALAPPDATA%` on
 Windows. The 2D72 and the 2C72 have separate settings. `--ch1` and `--ch2`
 replace the saved signals. To go back to the defaults, delete the folder.
+A file of the settings saved by an older build, from before the
+settings moved to the end of the flash, is not read: the program starts
+with the default settings, and the zero calibration has to be run again.
 
 Two windows of the same model use the same files, and the one closed last
 overwrites what the other one saved. Start the second one with `--no-flash`,
@@ -135,10 +138,6 @@ The inputs, the trigger and the generator are models, and the multimeter
 always shows the same reading for each function. The virtual scope does not
 show how accurate or how fast a scope is, and a change that works in it can
 still fail on a scope.
-
-The virtual scope has none of the arbitrary waveforms that the stock
-firmware saves. `Arb 1` of the generator is a ramp made up in their place,
-and `Arb 2` to `Arb 4` have no data.
 
 To build the program without the window and its libraries, use
 `cargo sim --no-default-features`.

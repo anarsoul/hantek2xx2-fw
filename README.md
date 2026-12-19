@@ -65,8 +65,8 @@ minimum and maximum ([Multimeter](MANUAL.md#multimeter)).
 
 Signal generator on a 2D42 or 2D72: square, ramp, sine, trapezoid and
 arbitrary waveforms. Load one period of an arbitrary waveform from a
-computer with `SOUR:ARB:DATA`; the four that the stock firmware saved can
-be selected too. On a 2C42 or 2C72, a square test signal from 0 V to 2 V, with a frequency
+computer with `SOUR:ARB:DATA`, or select one of four built-in arbitrary
+waveforms, the shapes that the stock firmware had from the factory. On a 2C42 or 2C72, a square test signal from 0 V to 2 V, with a frequency
 and a duty cycle that you can set
 ([Signal generator](MANUAL.md#signal-generator-and-test-signal)).
 
@@ -144,7 +144,8 @@ to go back to the stock firmware. In short:
    [FLASHING.md](FLASHING.md#with-the-flasher).
 3. Put the device in DFU mode: hold `F1` while turning it on. The screen
    stays dark.
-4. Back up the whole flash, and keep the file:
+4. Back up the whole flash, and keep the file. It is the only way back
+   to the stock firmware with its settings:
 
        hantek-flash backup backup.bin
 

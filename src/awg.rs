@@ -43,8 +43,9 @@ const SINE: [i16; SAMPLES / 4 + 1] = [
 
 /// The wave types: the first four in the order and with the numbers of
 /// the stock firmware, then the table loaded over the remote control
-/// (`SOUR:ARB:DATA`), then the four arbitrary waves of the stock
-/// firmware, which it keeps in its flash and this firmware reads.
+/// (`SOUR:ARB:DATA`), then the four arbitrary waves, made as the shapes
+/// that the slots of the stock firmware held from the factory
+/// (`slot_sample`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Wave {
     Square,
@@ -90,8 +91,7 @@ impl Wave {
         self as u8
     }
 
-    /// The slot of the stock firmware, 0 to 3, of one of its arbitrary
-    /// waves.
+    /// The slot, 0 to 3, of one of the four arbitrary waves.
     pub fn stock_slot(self) -> Option<usize> {
         match self {
             Self::Stock1 => Some(0),
@@ -333,7 +333,7 @@ impl Generator {
     /// to `32767`. The shapes are those of the stock firmware
     /// (`0x08019ca6`), which counts in samples what the settings have
     /// as a part of the period. An arbitrary wave is 0 here: its table is
-    /// elsewhere (`crate::arbitrary::sample`, `stock_sample` and
+    /// elsewhere (`crate::arbitrary::sample`, `slot_sample` and
     /// `table_sample`).
     pub fn sample(&self, i: usize) -> i16 {
         let i = i as i32;
@@ -364,13 +364,7 @@ impl Generator {
                     falling(i - rise, part(100 - self.symmetry))
                 }
             }
-            Wave::Sine => {
-                let quarter = (SAMPLES / 4) as i32;
-                let at = i % (2 * quarter);
-                let at = if at <= quarter { at } else { 2 * quarter - at };
-                let value = i32::from(SINE[at as usize]);
-                if i < 2 * quarter { value } else { -value }
-            }
+            Wave::Sine => i32::from(sine(i as usize)),
             Wave::Trapezoid => {
                 let [rise, high, fall] = self.trapezoid.map(part);
                 if i < rise {
@@ -395,11 +389,60 @@ pub fn table_bytes(sample: i16) -> [u8; 2] {
     (-sample).to_be_bytes()
 }
 
-/// A sample of an arbitrary wave of the stock firmware from its two
-/// bytes in the flash, which are as the FPGA takes them (`table_bytes`).
-/// Its least, -32768, is taken for -32767.
-pub fn stock_sample(bytes: [u8; 2]) -> i16 {
-    (-i32::from(i16::from_be_bytes(bytes))).min(PEAK) as i16
+/// The sample `i` of `SAMPLES` of the sine, from `SINE`.
+fn sine(i: usize) -> i16 {
+    let quarter = SAMPLES / 4;
+    let i = i % SAMPLES;
+    let at = i % (2 * quarter);
+    let at = if at <= quarter { at } else { 2 * quarter - at };
+    if i < 2 * quarter { SINE[at] } else { -SINE[at] }
+}
+
+/// `exp(-3 * 2^k / 512)` for each bit `k` of a sample's number, in
+/// units of `2^-31`: their product over the bits of `i` is
+/// `exp(-3 * i / 512)`.
+const DECAY: [u32; 9] = [
+    2134937528, 2122464706, 2097737243, 2049143212, 1955306112, 1780326475, 1475942488, 1014399448,
+    479168370,
+];
+
+/// The levels of the pulses of `Arb 4`, 0.32, 0.60, 0.847 and 1 of the
+/// span from the least, and the same again down.
+const PULSES: [i16; 8] = [-11796, 6553, 22740, 32767, 32767, 22740, 6553, -11796];
+
+/// The sample `i` of `SAMPLES` of the arbitrary wave of `slot`, 0 to 3,
+/// from `-32767` to `32767`: the shapes that the four slots of the stock
+/// firmware held from the factory ("Arbitrary waveforms" in
+/// `docs/fpga.md`), which it had no shapes of its own for.
+/// 1. Eight steps up, of 64 samples each.
+/// 2. The same down.
+/// 3. Ten periods of a sine that starts at -45° and decays to
+///    `exp(-3)` of its height over the period.
+/// 4. Eight pulses of 16 samples, one every 32 from sample 128, up to
+///    the greatest and down again; the least between them.
+pub fn slot_sample(slot: usize, i: usize) -> i16 {
+    let i = i % SAMPLES;
+    let steps = -PEAK + (2 * PEAK / 7) * (i / 64) as i32;
+    match slot {
+        0 => steps as i16,
+        1 => -steps as i16,
+        2 => {
+            let decay = DECAY
+                .iter()
+                .enumerate()
+                .filter(|&(k, _)| i >> k & 1 != 0)
+                .fold(1u64 << 31, |r, (_, &d)| {
+                    (r * u64::from(d) + (1 << 30)) >> 31
+                });
+            let phase = (10 * i + SAMPLES - SAMPLES / 8) % SAMPLES;
+            (decay as i64 * i64::from(sine(phase)) / (1 << 31)) as i16
+        }
+        3 => match i.checked_sub(128) {
+            Some(at) if at / 32 < PULSES.len() && at % 32 < 16 => PULSES[at / 32],
+            _ => -PEAK as i16,
+        },
+        _ => panic!("no arbitrary wave {slot}"),
+    }
 }
 
 /// The codes of a table loaded with `SOUR:ARB:DATA`, as OpenOSC has
@@ -498,11 +541,6 @@ mod tests {
         assert_eq!(code_sample(CODE_MAX), 32767);
         assert_eq!(code_sample(2048), 8);
         assert_eq!(code_sample(u16::MAX), 32767);
-        // The bytes of the stock firmware's flash, as the FPGA takes them.
-        for sample in [-32767i16, -1, 0, 1, 32767] {
-            assert_eq!(stock_sample(table_bytes(sample)), sample);
-        }
-        assert_eq!(stock_sample(i16::MIN.to_be_bytes()), 32767);
         // Two codes: the first half of the period low, the rest high.
         let codes = [0, CODE_MAX];
         assert_eq!(table_sample(&codes, 0), -32767);
@@ -522,6 +560,73 @@ mod tests {
         assert_eq!(table_sample(&three, 171), 8);
         assert_eq!(table_sample(&three, 341), 8);
         assert_eq!(table_sample(&three, 342), 32767);
+    }
+
+    /// A few samples of each slot of the flash of a 2D72 as it came from
+    /// the factory, `2D72_dump.bin` of `../hanteker`, 512 samples of 16
+    /// bits, as `table_bytes` has them.
+    #[test]
+    fn slots() {
+        let samples: [&[(usize, i16)]; 4] = [
+            &[
+                (0, -32767),
+                (63, -32767),
+                (64, -23405),
+                (200, -4681),
+                (383, 14043),
+                (511, 32767),
+            ],
+            &[
+                (0, 32767),
+                (63, 32767),
+                (64, 23405),
+                (200, 4681),
+                (383, -14043),
+                (511, -32767),
+            ],
+            &[
+                (0, -23169),
+                (7, 2313),
+                (13, 21990),
+                (100, -16084),
+                (250, -7563),
+                (511, -1293),
+            ],
+            &[
+                (0, -32767),
+                (127, -32767),
+                (128, -11796),
+                (143, -11796),
+                (144, -32767),
+                (160, 6553),
+                (239, 32767),
+                (240, -32767),
+                (256, 32767),
+                (383, -32767),
+            ],
+        ];
+        for (slot, samples) in samples.iter().enumerate() {
+            for &(i, sample) in *samples {
+                let made = slot_sample(slot, i);
+                // The third within 2 counts, the others exactly.
+                let within = if slot == 2 { 2 } else { 0 };
+                assert!(
+                    (i32::from(made) - i32::from(sample)).abs() <= within,
+                    "slot {slot}, sample {i}: {made}, not {sample}"
+                );
+            }
+        }
+        for slot in 0..4 {
+            assert_eq!(slot_sample(slot, SAMPLES), slot_sample(slot, 0));
+        }
+        // The levels of the pulses, of the span from the least.
+        for (level, thousandths) in PULSES
+            .iter()
+            .zip([320, 600, 847, 1000, 1000, 847, 600, 320])
+        {
+            let of = (i32::from(*level) + PEAK) * 1000 / (2 * PEAK);
+            assert!((of - thousandths).abs() <= 1, "{level}");
+        }
     }
 
     #[test]

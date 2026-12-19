@@ -2,11 +2,13 @@
 //! settings, written when the device is turned off, and what the zero
 //! calibration found, written after it. See `docs/storage.md`.
 //!
-//! It is in four pages that the stock firmware leaves blank, away from
-//! what it saves, so that going back to it works. The bootloader is in
-//! the same flash and is not write-protected: a write to a wrong address
-//! can brick the device. So nothing here takes an address: a page is a
-//! number, 0 to 3, and `flash.rs` alone writes, to those four.
+//! It is in the last eight pages of the flash, of which four are used:
+//! the first two of the four of the settings and the first two of the
+//! four of the zero calibration; the others are kept for later. The
+//! bootloader is in the same flash and is not write-protected: a write
+//! to a wrong address can brick the device. So nothing here takes an
+//! address: a page is a number, 0 to 7, and `flash.rs` alone writes, to
+//! those eight.
 //!
 //! Which bytes are what is in `record.rs`, with the rules for adding a
 //! setting.
@@ -28,10 +30,14 @@ use crate::record::{
 use crate::timebase;
 use crate::{buzzer, dmm, ui};
 
-/// The pages of the settings and those of the zero calibration.
+/// The pages of the settings and those of the zero calibration: four
+/// each, of which the first two are a pair of `record`.
 const SETTINGS: usize = 0;
 const ZERO: usize = 1;
-const _: () = assert!(PAGES == 4);
+const EACH: usize = 4;
+const _: () = assert!(PAGES == 2 * EACH);
+/// The pages in use, as `SYST:STOR?` lists them.
+const USED: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
@@ -42,6 +48,8 @@ pub enum Error {
     Flash,
     /// Another save is going on.
     Busy,
+    /// The flash is smaller than 512 KB, by what the processor says.
+    Small,
 }
 
 /// A record in the flash: the page, and where it is there.
@@ -63,12 +71,12 @@ impl Record {
 }
 
 /// The pair of pages of the settings or of the zero calibration, as
-/// `record` has it: pages 0 and 1 of the pair.
+/// `record` has it: pages 0 and 1 of the pair, the first two of the four.
 struct Pages(usize);
 
 impl Pages {
     fn page(&self, page: usize) -> usize {
-        2 * self.0 + page
+        EACH * self.0 + page
     }
 }
 
@@ -86,14 +94,25 @@ impl record::Pair for Pages {
     }
 }
 
-/// What is in each of the four pages, as `record::pages` has it.
-fn look() -> [Page; PAGES] {
+/// What is in each of the four pages in use, as `record::pages` has it,
+/// and their numbers for `flash`. `None` if the flash is too small to
+/// have them.
+fn look() -> Option<[(usize, Page); USED]> {
+    if !flash::present() {
+        return None;
+    }
     let pairs = [SETTINGS, ZERO].map(|which| record::pages(&Pages(which)));
-    core::array::from_fn(|page| pairs[page / 2][page % 2])
+    Some(core::array::from_fn(|n| {
+        let (which, page) = (n / 2, n % 2);
+        (Pages(which).page(page), pairs[which][page])
+    }))
 }
 
 /// The last record that was saved in a pair of pages.
 fn newest(which: usize) -> Option<Record> {
+    if !flash::present() {
+        return None;
+    }
     let pages = Pages(which);
     record::newest(&record::order(&pages)).map(|(page, found)| Record {
         page: pages.page(page),
@@ -118,6 +137,9 @@ fn save(which: usize, version: u8, bytes: &[u8]) -> Result<bool, Error> {
 
 fn save_locked(which: usize, version: u8, bytes: &[u8]) -> Result<bool, Error> {
     assert!(bytes.len() <= LONGEST);
+    if !flash::present() {
+        return Err(Error::Small);
+    }
     let mut pages = Pages(which);
     if record::order(&pages)
         .iter()
@@ -583,7 +605,14 @@ fn read_zero() -> (Option<Zero>, bool) {
 /// Reads what was saved and says on the console what is in the pages.
 /// Writes nothing.
 pub fn init() {
-    for (page, state) in look().into_iter().enumerate() {
+    let Some(pages) = look() else {
+        println!(
+            "storage: the flash has {} KB, not 512: nothing is read or saved",
+            flash::size_kb()
+        );
+        return;
+    };
+    for (page, state) in pages {
         let at = flash::address(page, 0);
         match state {
             Page::Blank => println!("storage: page {:#010x} blank", at),
@@ -629,12 +658,18 @@ pub fn init() {
     FOUND.lock(|found| found.set(saved));
 }
 
-/// What is in the four pages, for the remote control: `blank`,
+/// What is in the four pages in use, for the remote control: `blank`,
 /// `damaged`, `foreign`, or the number of the page in its pair and the
-/// bytes used.
+/// bytes used; `absent` for each if the flash is too small to have them.
 pub fn describe(to: &mut impl core::fmt::Write) {
-    for (page, state) in look().into_iter().enumerate() {
-        let _ = to.write_str(if page == 0 { "" } else { "," });
+    let Some(pages) = look() else {
+        for n in 0..USED {
+            let _ = to.write_str(if n == 0 { "absent" } else { ",absent" });
+        }
+        return;
+    };
+    for (n, (_, state)) in pages.into_iter().enumerate() {
+        let _ = to.write_str(if n == 0 { "" } else { "," });
         let _ = match state {
             Page::Blank => to.write_str("blank"),
             Page::Damaged => to.write_str("damaged"),
@@ -700,33 +735,36 @@ fn report(what: &str, result: Result<bool, Error>) {
 mod tests {
     use super::*;
 
-    /// A saved wave that is not there after the start, at a frequency a
-    /// square wave cannot have: the square wave at its highest, and the
-    /// rest of the generator as saved.
+    /// A saved wave that is not there after the start, the arbitrary one
+    /// without a table, at a frequency a square wave cannot have: the
+    /// square wave at its highest, and the rest of the generator as
+    /// saved. `Arb 1` to `Arb 4` are always there.
     #[test]
     fn wave_not_there() {
-        for wave in [Wave::Arbitrary, Wave::Stock2] {
-            let mut saved = Saved::START;
-            saved.generator = Generator {
-                wave,
-                frequency: 20_000_000,
-                amplitude: 500,
-                offset: -300,
-                duty: 30,
-                output: true,
-                ..Generator::START
-            };
-            let loaded = Saved::of(&saved.record().bytes()).generator;
-            assert_eq!(
-                loaded,
-                Generator {
-                    wave: Wave::Square,
-                    frequency: Wave::Square.max_frequency(),
-                    ..saved.generator
-                },
-                "{wave:?}"
-            );
-        }
+        let mut saved = Saved::START;
+        saved.generator = Generator {
+            wave: Wave::Arbitrary,
+            frequency: 20_000_000,
+            amplitude: 500,
+            offset: -300,
+            duty: 30,
+            output: true,
+            ..Generator::START
+        };
+        let loaded = Saved::of(&saved.record().bytes()).generator;
+        assert_eq!(
+            loaded,
+            Generator {
+                wave: Wave::Square,
+                frequency: Wave::Square.max_frequency(),
+                ..saved.generator
+            }
+        );
+        saved.generator.wave = Wave::Stock2;
+        assert_eq!(
+            Saved::of(&saved.record().bytes()).generator,
+            saved.generator
+        );
     }
 
     /// A wave that is there, at a frequency it cannot have: the

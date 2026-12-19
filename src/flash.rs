@@ -1,14 +1,11 @@
-//! The four pages of the processor's flash that this firmware writes, for
-//! `storage.rs`. See `docs/storage.md`.
+//! The pages at the end of the processor's flash that this firmware
+//! writes, for `storage.rs`. See `docs/storage.md`.
 //!
 //! The bootloader is in the same flash and is not write-protected: a
 //! write to a wrong address can brick the device. So nothing here takes
-//! an address. A page is a number, 0 to 3, `address` makes the address of
-//! it and refuses any that is not in the four pages, and nothing but
+//! an address. A page is a number, 0 to 7, `address` makes the address of
+//! it and refuses any that is not in the eight pages, and nothing but
 //! `erase` and `program` writes, both by way of `address`. Keep it so.
-//!
-//! `stock_wave` reads the arbitrary waves of the stock firmware in its
-//! own flash, which nothing here writes.
 //!
 //! On the computer `src/sim/flash.rs` takes the place of this file, with
 //! the pages in a file.
@@ -17,16 +14,36 @@ use embassy_stm32::pac;
 
 use crate::record::PAGE;
 
-/// The first of the pages: the start of what the stock firmware leaves
-/// blank after its saved data.
-const BASE: u32 = 0x0805_e000;
-pub const PAGES: usize = 4;
+/// The first of the pages: four for the settings and four for the zero
+/// calibration, to the end of the flash. The four pages before them are
+/// kept for the arbitrary waves, and `address` gives none of them.
+const BASE: u32 = 0x0807_c000;
+pub const PAGES: usize = 8;
 const END: u32 = BASE + (PAGE * PAGES) as u32;
 
-// Within the blank area of "Flash layout" in `AGENTS.md`, which ends at
-// the stock copy of the calibration, and on whole pages.
-const _: () = assert!(BASE >= 0x0805_e000 && END <= 0x0806_f000);
+// The last eight pages of the 512 KB of "Flash layout" in `AGENTS.md`,
+// after the image and the pages of the arbitrary waves, on whole pages.
+const _: () = assert!(BASE >= 0x0807_c000 && END == 0x0808_0000);
 const _: () = assert!(BASE.is_multiple_of(PAGE as u32));
+
+/// The size of the flash in KB, as the processor has it at
+/// `0x1ffff7e0` (F_SIZE). What the copies answer there is not known
+/// ("For a new firmware" in `docs/clones.md`).
+const FLASH_SIZE: u32 = 0x1fff_f7e0;
+/// The least it has to be for the pages to be there.
+const LEAST_KB: u16 = ((END - 0x0800_0000) / 1024) as u16;
+
+/// The size of the flash in KB that the processor gives.
+pub fn size_kb() -> u16 {
+    // SAFETY: a word of the system memory, which is always readable.
+    unsafe { core::ptr::read_volatile(FLASH_SIZE as *const u16) }
+}
+
+/// Whether the flash reaches to the end of the pages. A read past its
+/// end would be a fault: nothing reads or writes them if it does not.
+pub fn present() -> bool {
+    size_kb() >= LEAST_KB
+}
 
 /// After each word, with interrupts off. The stock firmware waits 1 ms,
 /// for no reason that is known ("Flash" in `docs/clones.md`); the word
@@ -47,26 +64,6 @@ pub fn address(page: usize, offset: usize) -> u32 {
 pub fn read(page: usize, offset: usize) -> u16 {
     // SAFETY: an aligned word of the flash, which is always readable.
     unsafe { core::ptr::read_volatile(address(page, offset) as *const u16) }
-}
-
-/// The four arbitrary waves of the stock firmware, one to a page of 2 KB,
-/// as the 1024 bytes that go to the FPGA ("Arbitrary waveforms" in
-/// `docs/fpga.md`), in its saved data.
-const STOCK_WAVES: [u32; 4] = [0x0805_a000, 0x0805_a800, 0x0805_b000, 0x0805_b800];
-pub const STOCK_SAMPLES: usize = 512;
-// Exactly the area of `AGENTS.md`, `0x0805a000..0x0805bc00`.
-const _: () = assert!(
-    STOCK_WAVES[0] == 0x0805_a000 && STOCK_WAVES[3] + 2 * STOCK_SAMPLES as u32 == 0x0805_bc00
-);
-
-/// The two bytes of the sample `i` of the stock firmware's arbitrary wave
-/// `slot`, 0 to 3, as they are in its flash: 0xff, 0xff where it never
-/// wrote one. Read only.
-pub fn stock_wave(slot: usize, i: usize) -> [u8; 2] {
-    assert!(slot < STOCK_WAVES.len() && i < STOCK_SAMPLES);
-    let address = STOCK_WAVES[slot] + 2 * i as u32;
-    // SAFETY: two bytes of the flash, which is always readable.
-    unsafe { core::ptr::read_volatile(address as *const [u8; 2]) }
 }
 
 /// Waits for the flash to be done and tells whether it went well.
@@ -121,7 +118,7 @@ pub fn program(page: usize, offset: usize, word: u16) -> bool {
     let flash = pac::FLASH;
     let ok = cortex_m::interrupt::free(|_| {
         flash.cr().modify(|w| w.set_pg(true));
-        // SAFETY: `address` gave it, so it is in the four pages.
+        // SAFETY: `address` gave it, so it is in the eight pages.
         unsafe { core::ptr::write_volatile(at as *mut u16, word) };
         let ok = done();
         flash.cr().modify(|w| w.set_pg(false));

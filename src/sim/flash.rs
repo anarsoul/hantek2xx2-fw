@@ -1,5 +1,6 @@
-//! The four pages of the flash of the virtual device: in memory, and in a
-//! file if there is one for them (`Files::flash`). Blank at first.
+//! The eight pages at the end of the flash of the virtual device: in
+//! memory, and in a file if there is one for them (`Files::flash`).
+//! Blank at first.
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -9,9 +10,12 @@ use std::sync::{LazyLock, Mutex};
 use crate::record::PAGE;
 use crate::sim::files;
 
-pub const PAGES: usize = 4;
+pub const PAGES: usize = 8;
 /// Where they are on the scope, for the messages.
-const BASE: u32 = 0x0805_e000;
+const BASE: u32 = 0x0807_c000;
+/// The pages of the builds before, at `0x0805e000`. What they saved is
+/// not read, as on the scope.
+const OLD_PAGES: usize = 4;
 
 struct Memory {
     bytes: Vec<u8>,
@@ -44,6 +48,14 @@ fn load(path: &Path) -> io::Result<Vec<u8>> {
     match fs::read(path) {
         Ok(bytes) if bytes.is_empty() => Ok(blank()),
         Ok(bytes) if bytes.len() == PAGES * PAGE => Ok(bytes),
+        Ok(bytes) if bytes.len() == OLD_PAGES * PAGE => {
+            eprintln!(
+                "{}: this file was saved by an older build and is not read. \
+                 The settings start from the defaults. Run the zero calibration again.",
+                path.display()
+            );
+            Ok(blank())
+        }
         Ok(_) => Err(io::Error::new(
             ErrorKind::InvalidData,
             "not a file of this program",
@@ -62,25 +74,19 @@ pub fn address(page: usize, offset: usize) -> u32 {
     BASE + index(page, offset) as u32
 }
 
-pub const STOCK_SAMPLES: usize = 512;
-
-/// The virtual device never ran the stock firmware: its first arbitrary
-/// wave is made up, a ramp from the least to the greatest as the stock
-/// firmware would have saved it, and the other three are blank, as on a
-/// scope where it saved none.
-pub fn stock_wave(slot: usize, i: usize) -> [u8; 2] {
-    assert!(slot < 4 && i < STOCK_SAMPLES);
-    if slot != 0 {
-        return [0xff; 2];
-    }
-    let sample = -32767 + (i * 65534 / (STOCK_SAMPLES - 1)) as i32;
-    crate::awg::table_bytes(sample as i16)
-}
-
 pub fn read(page: usize, offset: usize) -> u16 {
     let at = index(page, offset);
     let memory = &MEMORY.lock().unwrap().bytes;
     u16::from_le_bytes([memory[at], memory[at + 1]])
+}
+
+/// The virtual device has the whole flash.
+pub fn present() -> bool {
+    true
+}
+
+pub fn size_kb() -> u16 {
+    512
 }
 
 pub fn unlock() {}
@@ -126,6 +132,9 @@ mod tests {
         files::write(&path, &bytes).unwrap();
         assert_eq!(load(&path).unwrap(), bytes);
         fs::write(&path, "").unwrap();
+        assert_eq!(load(&path).unwrap(), blank());
+        // Of a build before, not read.
+        fs::write(&path, vec![0; OLD_PAGES * PAGE]).unwrap();
         assert_eq!(load(&path).unwrap(), blank());
         // Of something else.
         fs::write(&path, "notes").unwrap();

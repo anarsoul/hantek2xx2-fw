@@ -11,7 +11,7 @@ elf=${1:-$(dirname "$0")/../target/thumbv7m-none-eabi/release/hantek2xx2-fw}
 
 # The RAM and the area of the application, of memory.x.
 ram=65536
-flash=286720
+flash=479232
 # The deepest use of the stack that was seen on a device and 1 KB more.
 # The use is what is printed here as left for the stack, less what
 # `SYST:STAC?` answers after every screen was opened and after the

@@ -9,17 +9,15 @@ pub const FLASH_START: u32 = 0x0800_0000;
 /// The end of Hantek's bootloader and the start of the application.
 /// Nothing below it is ever erased or written.
 pub const APP_START: u32 = 0x0800_5000;
-/// The end of the application: from here the stock firmware keeps its
-/// data, which a firmware image does not reach.
-pub const APP_END: u32 = 0x0804_b000;
-/// The four pages where this firmware saves its settings and its zero
-/// calibration (`src/flash.rs`), in an area the stock firmware leaves
-/// blank. Erased, they give the defaults and no zero calibration.
-pub const SETTINGS_START: u32 = 0x0805_e000;
-pub const SETTINGS_END: u32 = 0x0806_0000;
-/// The stock firmware's copy of a part of the calibration, one page
-/// that is of the device. See `docs/calibration.md`.
-pub const CALIBRATION_COPY: u32 = 0x0806_f000;
+/// The end of the application: from here this firmware keeps the pages
+/// of its arbitrary waves, its settings and its zero calibration, which
+/// a firmware image does not reach.
+pub const APP_END: u32 = 0x0807_a000;
+/// The eight pages at the end of the flash where this firmware saves its
+/// settings and its zero calibration (`src/flash.rs`). Erased, they give
+/// the defaults and no zero calibration.
+pub const SETTINGS_START: u32 = 0x0807_c000;
+pub const SETTINGS_END: u32 = 0x0808_0000;
 /// A page of the flash, the unit of an erase.
 pub const PAGE: u32 = 0x800;
 

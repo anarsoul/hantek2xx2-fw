@@ -61,7 +61,7 @@ read.
 
 ## This firmware
 
-Seen on a device (2C72, processor of kind 3), as far as the first page
+Seen on a device (2C72, processor of kind 3), at `0x0805e000`, as far as the first page
 of each pair: the settings set over SCPI were the same after the power
 key turned the device off and on, and a record of 30 bytes was added
 each time (`SYST:STOR?`: 34, 64, 94 bytes used); the zero was within
@@ -75,10 +75,23 @@ used, a record of 198 bytes went to the second one (`0:1962,1:202`),
 and was the one read at the next start.
 The erase of a page that is full was not seen.
 
-The open firmware writes none of the above. It keeps its own in four
-pages of the area that the stock application leaves blank,
-`0x0805e000` to `0x08060000` (`src/storage.rs`, `src/flash.rs`): the first two for the
-settings, the other two for what its zero calibration found.
+The open firmware does not use any of the above, and its image may
+cover all of it up to `0x0807a000`. It keeps its own in the last eight
+pages of the flash (`src/storage.rs`, `src/flash.rs`): four for the
+settings, `0x0807c000` to `0x0807e000`, and four for what its zero
+calibration found, `0x0807e000` to `0x08080000`, of which it uses the
+first two of each; the other two are kept for later. The four pages
+before them, `0x0807a000` to `0x0807c000`, are kept for its arbitrary
+waves. Before it reads or writes these pages, it checks that the size
+of the flash at `0x1ffff7e0` is 512 KB or more; what the copies of other
+makers answer there is not known ([clones.md](clones.md)). The builds
+before 2026-12-19 kept the same records at `0x0805e000` to `0x08060000`,
+which are not read any more: the settings start from the defaults and
+the zero calibration is run again.
+
+The records described below, and what was seen on a device above, are
+those of the builds before the move; the pages are other, the records
+are the same.
 
 A page in use begins with the word `0x4853` and a word that counts the
 pages of its pair as they are taken into use; the one with the higher

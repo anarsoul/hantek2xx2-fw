@@ -144,10 +144,13 @@ PB4 for the FPGA.
 
 Pages are 2 KB. An open firmware that takes more room than the stock one
 has up to `0x0804b000` before it meets anything, and can go further if
-going back to the stock firmware with its saved data is not wanted. The
-page at `0x0806f000` is the one to leave alone unless explicitly asked:
-it is of the device, and the flasher's `restore` writes it only with
-`--calibration`.
+going back to the stock firmware with its saved data is not wanted. This
+one does: its image may reach `0x0807a000`, four pages after it are kept
+for its arbitrary waves, and it saves its settings and its zero
+calibration in the last eight pages, `0x0807c000` to `0x08080000`. The
+page at `0x0806f000` is of the device, a copy of `CaliResult`, which the
+first copy in the UFM makes needless; going back to the stock firmware
+with it is by a backup of the whole flash.
 
 ### RAM
 

@@ -8,6 +8,16 @@ put what of it was not tried under "Not tried on a device".
 
 ## Not tried on a device
 
+The new layout of the flash (2026-12-19): the settings at `0x0807c000`
+and the zero calibration at `0x0807e000`, `flash::present`, which reads
+the size of the flash at `0x1ffff7e0`, and `Arb 1` to `Arb 4` made by
+formula. Seen on the computer only: the host tests, the flasher's tests
+with its model of the flash, and `tools/test-sim.py`. Not seen: a save
+and a read at the end of the flash on a scope, what a processor of
+another make answers at `0x1ffff7e0` (below 512 KB nothing is saved),
+the four shapes on the output of a D model, and an image past
+`0x0804b000` written by the flasher.
+
 The rows `Gain factors`, `Generator factors` and `Multimeter factors`
 of the page `Info` (2026-12-18), how many of the factors the UFM has:
 seen only in the virtual device, `UFM`, `None` and `None`, as its UFM
@@ -153,10 +163,10 @@ pages of `ARB1` to `ARB4` erased, 5 for them and the settings page put
 back, after which a backup was the same as the first to the byte. Not
 tried:
 
-- `restore` with `--calibration` (the box in the window); `leave` by
-  itself and its refusal with no firmware.
+- `leave` by itself and its refusal with no firmware. (`restore` with
+  `--calibration` was taken out with the layout of 2026-12-19.)
 - `flash --erase-settings` (the box in the window's question before a
-  write): that it erases `0x0805e000..0x08060000` and nothing else, and
+  write): that it erases `0x0807c000..0x08080000` and nothing else, and
   that the firmware then starts with the default settings.
 - Windows with WinUSB put on by Zadig; the builds of Windows and macOS
   in CI, and `Hantek Flasher.app`.
@@ -1315,8 +1325,9 @@ to stay the size they were, or nearly. With each, the references to
 
 ### More flash for the image
 
-Planned on 2026-12-18, not started. The image has 285128 of the 286720
-bytes up to `0x0804b000`. The flash that the stock application saves to
+Planned on 2026-12-18. The first commit, the layout, is in the code
+(2026-12-19); the second, saving tables in the slots, is not started.
+The image had 285128 of the 286720 bytes up to `0x0804b000`. The flash that the stock application saves to
 is given to the image, and what this firmware saves moves to the end of
 the flash:
 
