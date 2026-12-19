@@ -1,0 +1,5 @@
+# Commits that only reformatted files: git blame leaves them out with
+# git config blame.ignoreRevsFile .git-blame-ignore-revs (GitHub reads it by itself).
+
+# Break ARCHITECTURE.md into a sentence to a line
+0e7d84fca7c1708da67fca1935fbf91c0312f245
