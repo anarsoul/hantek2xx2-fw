@@ -17,6 +17,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 - `tools/xo2unpack.py`: decodes such a copy, or Hantek's update file, into the `.config` text of prjtrellis, with the database of prjtrellis (`--db`); see "Decoding the configuration" in `docs/fpga.md`.
 - `tools/size.sh`: section sizes, the RAM left for the stack and the largest stack frame of a function; fails below `least`, or above `data` or `frame` in it. It also prints where the image ends and what is left before the stock firmware's copies of the factory calibration (`0x08059800`, `0x0805c000`), with a warning for the run in CI when the image has grown over one: `flash::stock` reads nothing there then.
 - `tools/stack.py`: goes through the screens of a running device and prints the stack used after each step, for `least` in `tools/size.sh`; turn the device on anew first.
+- `tools/semlines.py`: puts each sentence of a Markdown file on a line of its own, in place; see "Line breaks in Markdown" below.
 - `tools/scpi.py`: SCPI commands to a running device, a capture as CSV, the screen as PNG (needs pyserial). How to try a change on a device without the keys: [agents/scpi-testing.md](agents/scpi-testing.md).
 - `flasher/`: the flasher, a workspace of its own built for the computer: `cd flasher && cargo test && cargo clippy --all-targets`. `hantek-flash` and `hantek-flash-gui` write to a device: never run `flash`, `restore` or `leave` without the user knowing; `list`, `check` and `backup` only read.
 - `cargo sim`, `cargo sim -- --headless`: the virtual device, this firmware on the computer with a model of the FPGA, with and without a window; SCPI on `127.0.0.1:5025`, `tools/scpi.py -p socket://127.0.0.1:5025`. Try a change there before asking for a device: [agents/scpi-testing.md](agents/scpi-testing.md). Lint: `cargo clippy --target host-tuple --all-targets`, also with `--no-default-features`, which leaves the window out. All of it over SCPI: `tools/test-sim.py`, each test in a process of its own with its own virtual devices (`--list`, `-j N`, test names to run some of them; about 25 s).
@@ -103,3 +104,13 @@ Text on the screen, SCPI replies and errors, and the README are read by people u
 - Rewording must not change what is claimed; check the code or the docs when in doubt.
 
 The debug console, code comments, `docs/` and these notes are not bound by this, but the same plain style is welcome there.
+
+## Line breaks in Markdown
+
+In every Markdown file, each sentence goes on a line of its own, so that a diff shows the sentences that changed and not a whole paragraph.
+A long sentence is broken after a `;` or a `:` between its parts, not inside parentheses or a code span.
+Do not wrap at a fixed width: a word added at the start of a paragraph would move every line after it.
+A continuation line in a list item is indented as the text of the item, and never starts with `-`, `+`, `*`, `>`, `#` or a number and a dot, which would start another block.
+Tables stay one row to a line.
+`tools/semlines.py` does this to a file without changing what Markdown renders; check a large change with `git diff --word-diff`, which should show no changed word.
+Files reformatted as a whole are listed by their commit in `.git-blame-ignore-revs`.
