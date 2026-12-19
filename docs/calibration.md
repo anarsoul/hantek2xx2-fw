@@ -93,6 +93,45 @@ What the dumps show:
   firmware with another layout and is not used any more if the UFM has a
   `CaliResult`. **[G]**
 
+### What `bias_up` and `bias_dn` are worth
+
+The open firmware does not use them, and they are not worth using. Of
+the `0x0806f000` of that 2C72 (`2C72_backup.bin`), by scale from
+10 mV/div to 10 V/div, channel 1:
+
+| Channels on | Difference | Values |
+| --- | --- | --- |
+| one | `bias_up - bias_zero` | 512, 1024, 2560, 5184, 10368, 520, 1040, 2080, 5184, 10368 |
+| one | `bias_zero - bias_dn` | 512, 1024, 2560, 5120, 10304, 516, 1024, 2048, 5152, 10272 |
+| both | `bias_up - bias_zero` | 527, 1059, 2560, 5184, 10432, 528, 1056, 2080, 5184, 10496 |
+| both | `bias_zero - bias_dn` | 512, 1020, 2688, 5184, 10368, 512, 1024, 2064, 5184, 10240 |
+
+- The numbers are as coarse as the search that found them. The binary
+  search of the self-calibration (see below) ends when the mean is
+  within 2 counts of the target, so most values end in `0x7f`, `0xbf`
+  or `0xff` (36 of the 40 `bias_zero` end in `0xf`), each end of a span
+  is known to 2 counts of 100, and the span to 2 to 4 %.
+- The differences between the rows are that, not the hardware: 2560 and
+  2688 at 50 mV/div (5 %), 10240 to 10496 at 200 mV/div and 10 V/div.
+- The span of the zero calibration of the open firmware is finer: a
+  straight line through means, known to a tenth of a count, 60 counts
+  above and below the middle. Seen on that device, it leaves the trace
+  within 1.3 counts of 0 V at 4 divisions up and down, where the spans
+  of `bias_up` would leave 2 to 4 (see "How it is applied").
+- Up and down do differ a little: over the 40 settings `bias_up -
+  bias_zero` is 1.2 % more than `bias_zero - bias_dn`, more at 30 of
+  them and less at 3. That fits what was seen on the device, the trace
+  0.1 to 1.3 counts below the straight line at 4 divisions up. The two
+  halves of the stock firmware could hold that, but the 2 counts its
+  search allows are more than the difference. **[G]**
+- They would only serve a device whose zero calibration was not run,
+  in place of `OFFSET_SPAN`, which is of this one 2C72. With 3 to 5 %
+  of scatter in them that is no gain, and on the 2D72 the copy in the
+  flash has another layout.
+
+If the count at 4 divisions up is ever wanted, measure a third point
+there in the zero calibration; do not read it from the record.
+
 ## How it is applied
 
 Offset DAC (`0x0800effc` channel 1, `0x0800f244` channel 2). With `p` the

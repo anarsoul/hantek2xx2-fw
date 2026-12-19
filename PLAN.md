@@ -322,7 +322,8 @@ The vertical position of a channel (`Up` and `Down` after `Channel`,
 `CHAN<n>:OFFS`):
 
 - A device without `bias_up` and `bias_dn`: `OFFSET_SPAN` is from one
-  2C72, and its second half a guess.
+  2C72, and its second half a guess. The record's own are no better,
+  see "What `bias_up` and `bias_dn` are worth" in `docs/calibration.md`.
 
 Seen on a 2C72 (2026-12-18) with the test signal on CH2 alone, the
 probe at 1X: its low and high levels stayed within 0.08 division (two
