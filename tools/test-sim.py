@@ -19,6 +19,7 @@ import argparse
 import base64
 import concurrent.futures
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -696,6 +697,22 @@ def arbitrary(program, folder):
     with Device(program, "--no-generator") as d:
         check("no generator, table", load(codes_block), ["-241"])
         check("no generator, points", d.scope.query("SOUR:ARB:POIN?"), "0")
+        # Nor has it a slot to read.
+        d.scope.port.write(b"SOUR:ARB:DATA? 1\n")
+        check("no generator, slot read", d.scope.read_line(), "NAN")
+        check("no generator, slot read, error",
+              [e.split(",")[0] for e in d.scope.errors()], ["-241"])
+
+
+def shape_error(codes, times, volts, frequency, amplitude):
+    """How far a capture of the generator is from a table of codes that
+    is one period, in V: the mean over the points, at the phase where it
+    is the least."""
+    points = len(codes)
+    table = [(2 * code - 4095) / 4095 * amplitude for code in codes]
+    at = [t * frequency * points for t in times]
+    return min(sum(abs(v - table[math.floor(a + shift) % points]) for a, v in zip(at, volts))
+               for shift in range(points)) / len(volts)
 
 
 def slots(program, folder):
@@ -721,7 +738,25 @@ def slots(program, folder):
         for line in ("SOUR:ARB:SAVE 0", "SOUR:ARB:SAVE 5", "SOUR:ARB:CLE 9"):
             check(line, errors(d, line), ["-222"])
         check("save without a slot", errors(d, "SOUR:ARB:SAVE"), ["-109"])
-        d.settle("SOUR:FUNC ARB2", *output)
+        # A slot without a table is read as its shape, in 512 codes: the
+        # ones that CH1 has, and no other slot's.
+        d.settle(*output)
+        shapes = []
+        for n in range(1, 5):
+            shape = d.scope.block("SOUR:ARB:DATA? %d" % n)
+            check("shape of slot %d read, bytes" % n, len(shape), 1024)
+            shapes.append(struct.unpack("<512H", shape))
+            check("shape of slot %d read, greatest code" % n, max(shapes[-1]) <= 4095, True)
+        for n in range(1, 5):
+            d.settle("SOUR:FUNC ARB%d" % n)
+            d.scope.write("WAV:SNAP")
+            times, volts = d.scope.waveform(1)
+            off = [shape_error(shape, times, volts, 10000, 1) for shape in shapes]
+            check("shape of slot %d read, from CH1 in V" % n, off[n - 1], 0, 0.05)
+            check("shape of slot %d read, the nearest" % n, off.index(min(off)), n - 1)
+        check("shapes read, no table loaded", d.scope.query("SOUR:ARB:POIN?"), "0")
+        check("shapes read, slots", d.scope.query("SOUR:ARB:CAT?"), "0,0,0,0")
+        d.settle("SOUR:FUNC ARB2")
         check("ARB2 shape, mean", d.measure("VAVG"), 0, 0.1)
         check("table", errors(d, b"SOUR:ARB:DATA #18" + codes), [])
         # Saved while ARB2 plays: the output changes.
@@ -729,7 +764,8 @@ def slots(program, folder):
         check("ARB2 saved, mean", d.measure("VAVG"), 0.5, 0.1)
         check("slots, one", d.scope.query("SOUR:ARB:CAT?"), "0,4,0,0")
         check("slot read back", d.scope.block("SOUR:ARB:DATA? 2"), codes)
-        check("slot with its shape read back", d.scope.block("SOUR:ARB:DATA? 1"), b"")
+        check("slot with its shape read back, the same",
+              d.scope.block("SOUR:ARB:DATA? 1") == struct.pack("<512H", *shapes[0]), True)
         d.no_errors("saving a slot")
         for slot in ("0", "5"):
             check("slot %s read back" % slot, d.scope.query("SOUR:ARB:DATA? " + slot), "NAN")
@@ -751,6 +787,7 @@ def slots(program, folder):
         d.settle("SOUR:ARB:CLE 2")
         check("ARB2 erased, mean", d.measure("VAVG"), 0, 0.1)
         check("slots, erased", d.scope.query("SOUR:ARB:CAT?"), "0,0,0,0")
+        check("erased slot read", len(d.scope.block("SOUR:ARB:DATA? 2")), 1024)
         d.scope.write("SOUR:ARB:CLE 2")
         d.no_errors("the slots")
 

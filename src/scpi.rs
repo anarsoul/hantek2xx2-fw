@@ -18,7 +18,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::{Mutex as AsyncMutex, MutexGuard};
 use embassy_time::Duration;
 
-use crate::awg::{Parameter, Wave};
+use crate::awg::{self, Parameter, Wave};
 use crate::calibration::Factory;
 use crate::dmm::{self, Function};
 use crate::fpga::{self, Coupling, GeneratorSet, RateLimit, Refused, Remote, Slope, State, Sweep};
@@ -2586,11 +2586,22 @@ impl Scpi {
                 })?;
             }
             // With a slot, the table saved there, and the loaded one
-            // stays as it is; none for a slot that plays its shape.
+            // stays as it is; the shape of a slot that plays its shape,
+            // as a table of 512 codes. A model without a generator has
+            // no slots to play.
             (Cmd::ArbData, true) if !arg.is_empty() => {
                 let slot = slot(arg)?;
-                let points = arbitrary::slot_points(slot);
-                self.send_table(points, |n| arbitrary::slot_code(slot, n)).await
+                if !fpga::generator().present {
+                    return Err(HARDWARE_MISSING);
+                }
+                // Which of the two is found once, not for each code.
+                let saved = arbitrary::slot_points(slot);
+                let points = if saved == 0 { awg::SAMPLES } else { saved };
+                self.send_table(points, |n| match saved {
+                    0 => arbitrary::shape_code(slot, n),
+                    _ => arbitrary::slot_code(slot, n),
+                })
+                .await
             }
             (Cmd::ArbData, true) => self.send_table(arbitrary::points(), arbitrary::code).await,
             (Cmd::ArbPoints, true) => {

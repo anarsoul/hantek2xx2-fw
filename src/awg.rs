@@ -459,6 +459,18 @@ pub fn code_sample(code: u16) -> i16 {
     ((2 * code - max) * PEAK / max) as i16
 }
 
+/// The code whose sample (`code_sample`) is the nearest to `sample`:
+/// the other way, rounded. With it a shape made here is read as a table
+/// (`SOUR:ARB:DATA? <slot>`).
+pub fn sample_code(sample: i16) -> u16 {
+    let max = i32::from(CODE_MAX);
+    // (sample + PEAK) * max / (2 * PEAK), to the nearest: nothing is cut
+    // off before the division, or a code would not be that of its own
+    // sample.
+    let code = ((i32::from(sample) + PEAK) * max + PEAK).div_euclid(2 * PEAK);
+    code.clamp(0, max) as u16
+}
+
 /// The sample `i` of `SAMPLES` of one period made of `codes`, a table of
 /// any length from `POINTS` that is one period: the code of the point
 /// that `i` is in, each held until the next, as OpenOSC plays a table. A
@@ -631,6 +643,33 @@ mod tests {
         {
             let of = (i32::from(*level) + PEAK) * 1000 / (2 * PEAK);
             assert!((of - thousandths).abs() <= 1, "{level}");
+        }
+    }
+
+    #[test]
+    fn slot_codes() {
+        // Half a step of the codes, in samples, rounded up, and one for
+        // what `code_sample` cuts off: well within one step.
+        let step = PEAK / i32::from(CODE_MAX) + 2;
+        for slot in 0..4 {
+            for i in 0..SAMPLES {
+                let sample = slot_sample(slot, i);
+                let code = sample_code(sample);
+                assert!(code <= CODE_MAX);
+                let back = code_sample(code);
+                assert!(
+                    (i32::from(back) - i32::from(sample)).abs() <= step,
+                    "slot {slot}, sample {i}: {sample}, code {code}, {back}"
+                );
+            }
+        }
+        assert_eq!(sample_code(-32767), 0);
+        assert_eq!(sample_code(i16::MIN), 0);
+        assert_eq!(sample_code(0), 2048);
+        assert_eq!(sample_code(32767), CODE_MAX);
+        // Each code is the one of its own sample.
+        for code in 0..=CODE_MAX {
+            assert_eq!(sample_code(code_sample(code)), code);
         }
     }
 

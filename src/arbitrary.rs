@@ -59,6 +59,13 @@ pub fn slot_code(slot: usize, n: usize) -> u16 {
     storage::table_code(slot, n)
 }
 
+/// The code `n` of the `awg::SAMPLES` that the shape of `slot`, 0 to 3,
+/// is read as when it holds no table (`SOUR:ARB:DATA? <slot>`): the one
+/// nearest to the sample, made here and kept nowhere.
+pub fn shape_code(slot: usize, n: usize) -> u16 {
+    awg::sample_code(awg::slot_sample(slot, n))
+}
+
 /// What a slot holds now, and the picture is drawn again.
 fn set_slot(slot: usize, points: usize) {
     TABLE.lock(|table| {

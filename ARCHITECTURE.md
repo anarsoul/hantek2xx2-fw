@@ -497,7 +497,7 @@ Keep this file in step with the code when a module is added or changes what it d
   the way to try the screen and the writes on a C model, whose output is a square wave whatever is set.
 - `src/arbitrary.rs`: the tables of the arbitrary waves.
   `Wave::Arbitrary` is the one loaded with `SOUR:ARB:DATA`, in RAM (`TABLE`, 1024 codes, 2 KB) until the device is off;
-  `Wave::Stock1` to `Stock4` are the four slots: each plays the table saved in it, in its page of the flash by `storage` (`save`, `erase`; `load` makes it the loaded one; `SOUR:ARB:SAVE`, `CLE`, `LOAD`; `slot_code` reads it for `SOUR:ARB:DATA? <slot>` without loading it);
+  `Wave::Stock1` to `Stock4` are the four slots: each plays the table saved in it, in its page of the flash by `storage` (`save`, `erase`; `load` makes it the loaded one; `SOUR:ARB:SAVE`, `CLE`, `LOAD`; `slot_code` reads it for `SOUR:ARB:DATA? <slot>` without loading it, and `shape_code` gives the shape of a slot without a table as 512 codes, each made by `awg::sample_code` as it is sent);
   or else the shape that the slots of the stock firmware held from the factory, made by `awg::slot_sample` ("Arbitrary waveforms" in `docs/fpga.md`);
   they are always there.
   How many codes each slot holds is read once, with the CRC, and kept (`slot_points`); a sample reads its code from the flash.
