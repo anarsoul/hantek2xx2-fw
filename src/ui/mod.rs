@@ -64,13 +64,12 @@ pub enum Event {
     /// The version the FPGA gave at start, `None` if it did not answer,
     /// the serial number from its UFM, `None` if there is none, how many
     /// of the factors the UFM has, `None` if it was not read, and the
-    /// supply that the saved zero calibration ran on, external power or
-    /// not, `Some(None)` if it does not say: `None` if none is saved.
+    /// zero calibration that is saved, with the supply it ran on.
     Fpga {
         version: Option<[u8; 8]>,
         serial: Option<Serial>,
         found: Option<Found>,
-        zero: Option<Option<bool>>,
+        zero: fpga::SavedZero,
     },
     /// The status of the FPGA, `None` if it did not answer, and how the
     /// reads went so far.
@@ -2015,13 +2014,17 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 info.serial = serial;
                 info.found = found;
                 match zero {
-                    Some(power) => {
-                        info.zero = Some((fpga::Zeroed::Done, power == Some(true)));
+                    fpga::SavedZero::Missing => {
+                        if message.is_none() {
+                            message = Some((UNCALIBRATED, Some(time::now() + UNCALIBRATED_TIME)));
+                        }
                     }
-                    None if message.is_none() => {
-                        message = Some((UNCALIBRATED, Some(time::now() + UNCALIBRATED_TIME)));
+                    fpga::SavedZero::External => {
+                        info.zero = Some((fpga::Zeroed::Done, true));
                     }
-                    None => {}
+                    fpga::SavedZero::Battery | fpga::SavedZero::Unknown => {
+                        info.zero = Some((fpga::Zeroed::Done, false));
+                    }
                 }
                 view.answered = version.is_some();
                 draw_bars(&mut lcd, &mut bars, &view, &settings);

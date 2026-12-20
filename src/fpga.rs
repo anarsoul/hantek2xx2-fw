@@ -1660,6 +1660,19 @@ pub enum Zeroed {
     Failed,
 }
 
+/// The zero calibration that was saved, as it is read at start.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SavedZero {
+    /// None is saved.
+    Missing,
+    /// One that ran on the battery.
+    Battery,
+    /// One that ran on external power.
+    External,
+    /// One that does not say which supply it ran on.
+    Unknown,
+}
+
 /// The answer to the last `Remote`. One asks at a time.
 pub static ANSWER: Signal<CriticalSectionRawMutex, Result<(), Refused>> = Signal::new();
 
@@ -4637,7 +4650,12 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
             })
         });
     }
-    let calibrated = fpga.load_zero().then_some(fpga.zero.power);
+    let calibrated = match (fpga.load_zero(), fpga.zero.power) {
+        (false, _) => SavedZero::Missing,
+        (true, Some(true)) => SavedZero::External,
+        (true, Some(false)) => SavedZero::Battery,
+        (true, None) => SavedZero::Unknown,
+    };
     fpga.external = crate::usb::external_power();
     let saved = crate::storage::settings();
     if let Some(saved) = saved {
