@@ -407,6 +407,10 @@ With the interrupts on while `to_trace` runs (2026-12-15, on a 2C72, b66b855) th
 which step went deeper was not told apart then.
 `tools/stack.py` does the run and prints the use after every step: run it after power-on.
 On a 2C72 (2026-12-18, `7f9ec17`), after the start of a flash: 6580 bytes of 9940 at the most, the multimeter with its menu deepest.
+On a 2C72 on USB power with the inputs open (2026-12-19, `cfdafe1`), after power-on:
+6164 bytes of 9260 before the first step, 6372 after the first queries of `tools/stack.py`, and no step of it deeper;
+in a second run without a power-on between, 6420 after the step of the spectrum, which is the most, with 2840 left.
+The zero calibration at the end of that run gave `-340`; run by itself after it, it passed in 68 s and went no deeper.
 The save at power off cannot be seen with `SYST:STAC?`.
 
 ## The spectrum

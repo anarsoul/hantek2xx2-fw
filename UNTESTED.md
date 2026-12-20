@@ -212,7 +212,7 @@ The zero calibration (`Zero calibration` in the settings list, `CAL:ZERO`):
   that coupling GND draws the line at 0 V with the level it found (`CAL:ZERO:GND?`);
   and how long a run takes.
 - A voltage at an input by coupling AC, in place of the middle held against the nominal one (`ZERO_DC` for `ZERO_FAR`, `Fpga::voltage`, 2026-12-19) and what came with it.
-  Not seen: 20 mV DC at an input (`-340`; on the virtual device only), the battery, `tools/stack.py --zero`.
+  Not seen: 20 mV DC at an input (`-340`; on the virtual device only), the battery.
 - With the inputs open, all or nothing (2026-12-18).
   To see on a device: that open inputs pass on a 2D42 powered by the USB of a laptop (a failure by `ZERO_NOISE` prints `too noisy` on the console);
   that a probe shorted with its clip fails;
