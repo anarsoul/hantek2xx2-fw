@@ -5,6 +5,16 @@ Add an entry when something is committed untried.
 Take an entry out when it was seen on a device, and write what was seen in [HISTORY.md](HISTORY.md) and where it belongs in `docs/`.
 What was seen already of the entries here is in `HISTORY.md`; what is to be done is in [PLAN.md](PLAN.md).
 
+## The remote control for OpenOSC Panel
+
+What `docs/scpi.md` has under "OpenOSC Panel" (2026-12-20), on the virtual device only, with `contract` of `tools/test-sim.py`:
+
+- The parts of a capture at 100 ms/div and slower under one number, and those of the roll until it has 3072 points.
+- The x origin of 0 for a capture without a trigger, which goes by bit 0 of the status of the FPGA.
+- `SOUR:VOLT` as the peak-to-peak voltage, on the output of a D model, and the `Amplitude` row of the screen.
+- The new fields of `SYST:CAP?`, `WAV:STOP` above 3072 and `WAV:POIN` below 100.
+- The panel itself with a scope.
+
 ## The flash and the saved records
 
 The new layout of the flash (2026-12-19).

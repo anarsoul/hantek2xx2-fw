@@ -39,7 +39,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
   SCPI on `127.0.0.1:5025`, `tools/scpi.py -p socket://127.0.0.1:5025`.
   Try a change there before asking for a device: [agents/scpi-testing.md](agents/scpi-testing.md).
   Lint: `cargo clippy --target host-tuple --all-targets`, also with `--no-default-features`, which leaves the window out.
-  All of it over SCPI: `tools/test-sim.py`, each test in a process of its own with its own virtual devices (`--list`, `-j N`, test names to run some of them; about 25 s).
+  All of it over SCPI: `tools/test-sim.py`, each test in a process of its own with its own virtual devices (`--list`, `-j N`, test names to run some of them; about 35 s).
 - Host tests: `cargo test --target host-tuple`, those of `src/sim/` too.
   Or one module without its dependencies (`cargo test` cannot build for this `no_std` target):
   `rustc --edition 2024 --test src/<m>.rs -o /tmp/<m> && /tmp/<m>` for `awg`, `cursors`, `fft`, `measure`, `record`, `reduce`.

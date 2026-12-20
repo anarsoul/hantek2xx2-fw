@@ -1705,14 +1705,20 @@ pub struct Status {
     /// fast clocks, see `Fpga::clock_shifts`.
     pub clocks: [[Option<i32>; CLOCKS]; 2],
     /// Counts the captures that were read: another number is another
-    /// capture. What there is of a slow acquisition or of the roll is
-    /// one each time it is read.
+    /// capture. The parts of a slow acquisition, and those of the roll
+    /// until it has all its points, have the number of their capture
+    /// and more points each time; the roll that has all its points is
+    /// another capture each time it is read.
     pub sequence: u32,
+    /// How many points the capture that is held has: with `sequence`,
+    /// which part of a capture it is.
+    pub points: u16,
     /// There is a capture to read with `Remote::Waveform`.
     pub held: bool,
-    /// The number of the capture that went into the spectrum last, of
-    /// those of `sequence`: `Remote::Spectrum` sends the average of it.
-    pub spectrum: u32,
+    /// The number and the points of the capture that went into the
+    /// spectrum last, as `sequence` and `points`: `Remote::Spectrum`
+    /// sends the average of it.
+    pub spectrum: (u32, u16),
 }
 
 static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::new(Status {
@@ -1728,9 +1734,15 @@ static STATUS: Mutex<CriticalSectionRawMutex, Cell<Status>> = Mutex::new(Cell::n
     shift: [None; 2],
     clocks: [[None; CLOCKS]; 2],
     sequence: 0,
+    points: 0,
     held: false,
-    spectrum: 0,
+    spectrum: (0, 0),
 }));
+
+/// How many points a capture that is held has, `Status::points`.
+fn points_of(held: Option<&Capture>) -> u16 {
+    held.map_or(0, |c| c.valid.1.saturating_sub(c.valid.0))
+}
 
 /// As of the last pass of the task, and of the last `ANSWER`.
 pub fn status() -> Status {
@@ -1749,9 +1761,10 @@ pub struct Waveform {
     settings: ZeroOption<Settings>,
     /// The number of the capture, as `Status::sequence` counts them.
     pub sequence: u32,
-    /// Which of the samples the trigger is, were the first one 0. Past
-    /// the last one in the roll, which has no trigger; negative if the
-    /// samples before the trigger are not there.
+    /// Which of the samples the trigger is, were the first one 0;
+    /// negative if the samples before the trigger are not there. 0 for
+    /// a capture without a trigger, the roll and the auto sweep that
+    /// did not wait for one: the time is counted from its first sample.
     pub trigger: i32,
     /// After `Remote::Spectrum`: how many spectra the levels are the
     /// average of, or `fft::MAX_HOLD` for max hold. 0 after
@@ -1926,6 +1939,9 @@ pub struct Capture {
     /// mean, and the mean of the even ones less that of the odd ones in
     /// tenths of a count. All are in the first if the signal is flat.
     pub halves: Option<[Option<(u8, i16)>; 2]>,
+    /// The FPGA said that the trigger came: not in the roll, nor in an
+    /// auto sweep that did not wait for it. The task sets it.
+    pub triggered: bool,
 }
 
 impl Capture {
@@ -1955,6 +1971,9 @@ struct Fpga {
     started: Settings,
     /// When it was started.
     began: Instant,
+    /// A capture of the acquisition that began then has its number,
+    /// `Status::sequence`: its other parts keep it.
+    numbered: bool,
     /// In the roll: the write address that was read last, in pairs of
     /// bytes, and the samples taken since the start, `DEPTH` at most.
     roll_at: usize,
@@ -1990,6 +2009,7 @@ impl Fpga {
             settings: Settings::START,
             started: Settings::START,
             began: time::now(),
+            numbered: false,
             roll_at: 0,
             rolled: 0,
             wrote: false,
@@ -3591,8 +3611,8 @@ impl Fpga {
         waveform.settings.set(*settings);
         waveform.sequence = sequence;
         waveform.spectra = 0;
-        waveform.trigger = if settings.roll() {
-            points as i32
+        waveform.trigger = if settings.roll() || !capture.triggered {
+            0
         } else {
             settings.pre() as i32 + i32::from(capture.crossing) - first as i32
         };
@@ -3605,6 +3625,7 @@ impl Fpga {
     fn start(&mut self) {
         self.started = self.settings;
         self.began = time::now();
+        self.numbered = false;
         // The write address begins at 0 with every start.
         self.roll_at = 0;
         self.rolled = 0;
@@ -3910,6 +3931,7 @@ impl Fpga {
             period,
             first_edge: (edges >= 1).then_some(first as u16),
             halves,
+            triggered: false,
             channels,
             levels,
             timing,
@@ -4343,8 +4365,9 @@ struct SpectrumAverage {
     /// The acquisition a part of which went into the average, see
     /// `Shown::Partial`.
     counted: Option<Instant>,
-    /// The number of the capture that went in last, `Status::sequence`.
-    sequence: u32,
+    /// The number and the points of the capture that went in last,
+    /// `Status::spectrum`.
+    sequence: (u32, u16),
 }
 
 impl SpectrumAverage {
@@ -4353,7 +4376,7 @@ impl SpectrumAverage {
             bins: fft::Average::new(),
             of: Settings::START,
             counted: None,
-            sequence: 0,
+            sequence: (0, 0),
         }
     }
 
@@ -4390,8 +4413,14 @@ impl SpectrumAverage {
     /// Puts into `buf`, the spectrum of a capture with `settings`, what
     /// is to be shown of it: the spectrum averaged with those before,
     /// which start anew if the settings are others. `new` adds it to
-    /// them; `sequence` is the number of the capture.
-    fn take(&mut self, buf: &mut [u8; fft::BYTES], settings: &Settings, new: bool, sequence: u32) {
+    /// them; `sequence` is the number of the capture and its points.
+    fn take(
+        &mut self,
+        buf: &mut [u8; fft::BYTES],
+        settings: &Settings,
+        new: bool,
+        sequence: (u32, u16),
+    ) {
         let key = Self::key(settings);
         if key != self.of {
             self.of = key;
@@ -4439,7 +4468,7 @@ impl SpectrumAverage {
             channels: settings.channels,
             ..self.of
         });
-        waveform.sequence = self.sequence;
+        waveform.sequence = self.sequence.0;
         waveform.trigger = 0;
         waveform.spectra = match self.of.fft_average {
             fft::MAX_HOLD => fft::MAX_HOLD,
@@ -4530,7 +4559,8 @@ fn to_spectrum(
             counts(raw(samples, layout, correction, first + n), correction)
         });
         FFT_US.store(begun.elapsed().as_micros() as u32, Ordering::Relaxed);
-        average.take(buf, &settings, new, shown.sequence());
+        let points = capture.valid.1.saturating_sub(capture.valid.0);
+        average.take(buf, &settings, new, (shown.sequence(), points));
         Some((ch, &*buf))
     });
     if !draw {
@@ -5279,6 +5309,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                             shift: fpga.zero.shift,
                             clocks: fpga.clock_shifts(),
                             sequence,
+                            points: points_of(held.as_ref()),
                             held: held.is_some(),
                             spectrum: average.sequence,
                         })
@@ -5744,7 +5775,14 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                     held = read;
                 }
                 if let Some(capture) = read.flatten() {
-                    sequence = sequence.wrapping_add(1);
+                    // Another capture when the roll began anew, and
+                    // when the one before had all its points: it grows
+                    // no more, the trace only moves.
+                    let full = |c: Capture| usize::from(c.valid.1 - c.valid.0) == DEPTH;
+                    if !fpga.numbered || last.is_some_and(full) {
+                        sequence = sequence.wrapping_add(1);
+                        fpga.numbered = true;
+                    }
                     last = Some(capture);
                     heard = time::now();
                     state = State::Roll;
@@ -5814,9 +5852,15 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
             } else if complete {
                 // Before the next start.
                 let began = fpga.began;
-                let capture = fpga.capture(&mut samples);
+                let capture = fpga
+                    .capture(&mut samples)
+                    .map(|c| Capture { triggered, ..c });
                 held = capture;
-                sequence = sequence.wrapping_add(u32::from(capture.is_some()));
+                // The parts of a scan had its number already.
+                if capture.is_some() && !fpga.numbered {
+                    sequence = sequence.wrapping_add(1);
+                    fpga.numbered = true;
+                }
                 // The one capture `Remote::Force` asked for. The start
                 // that follows, or the next run, has the trigger again.
                 if force_once && capture.is_some_and(|c| c.settings.trigger.force) {
@@ -5891,13 +5935,20 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                 let state_now = status.map_or(0, |s| s >> 2 & 7);
                 if slow && state_now >= STATE_TRIGGERED && shown.elapsed() >= SCAN_PERIOD {
                     shown = time::now();
-                    let read = fpga.partial(&mut samples);
+                    let read = fpga
+                        .partial(&mut samples)
+                        .map(|read| read.map(|c| Capture { triggered, ..c }));
                     if let Some(read) = read {
                         // As in the roll above.
                         held = read;
                     }
                     if let Some(capture) = read.flatten() {
-                        sequence = sequence.wrapping_add(1);
+                        // The first part of this acquisition: the
+                        // others, and the whole capture, keep its number.
+                        if !fpga.numbered {
+                            sequence = sequence.wrapping_add(1);
+                            fpga.numbered = true;
+                        }
                         last = Some(capture);
                         heard = time::now();
                         state = if triggered {
@@ -5949,6 +6000,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                 shift: fpga.zero.shift,
                 clocks: fpga.clock_shifts(),
                 sequence,
+                points: points_of(held.as_ref()),
                 held: held.is_some(),
                 spectrum: average.sequence,
             })

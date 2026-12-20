@@ -457,7 +457,7 @@ def sample_rates(program, folder):
 
 def generator(program, folder):
     with Device(program, "--ch1", "out") as d:
-        d.settle("*RST", "SOUR:FUNC SIN", "SOUR:FREQ 10000", "SOUR:VOLT 1", "OUTP ON",
+        d.settle("*RST", "SOUR:FUNC SIN", "SOUR:FREQ 10000", "SOUR:VOLT 2", "OUTP ON",
                  "TRIG:EDGE:LEV 0", "TIM:SCAL 1e-4")
         check("generator, frequency", d.measure("FREQ"), 10000, 50)
         check("generator, Vpp", d.measure("VPP"), 2, 0.1)
@@ -632,7 +632,7 @@ def arbitrary(program, folder):
         check("table of 2 codes", load(b"#14" + codes), [])
         check("points", d.scope.query("SOUR:ARB:POIN?"), "2")
         check("table read back", d.scope.block("SOUR:ARB:DATA?"), codes)
-        d.settle("SOUR:FUNC ARB", "SOUR:FREQ 10000", "SOUR:VOLT 1", "OUTP ON",
+        d.settle("SOUR:FUNC ARB", "SOUR:FREQ 10000", "SOUR:VOLT 2", "OUTP ON",
                  "TRIG:EDGE:LEV 0", "TIM:SCAL 2e-5")
         check("arbitrary, frequency", d.measure("FREQ"), 10000, 50)
         check("arbitrary, Vpp", d.measure("VPP"), 2, 0.1)
@@ -751,7 +751,7 @@ def slots(program, folder):
     shape, kept after a restart, loaded back and erased."""
     flash = os.path.join(folder, "slots.bin")
     shutil.copyfile(CALIBRATED, flash)
-    output = ("SOUR:FREQ 10000", "SOUR:VOLT 1", "OUTP ON", "TRIG:EDGE:LEV 0",
+    output = ("SOUR:FREQ 10000", "SOUR:VOLT 2", "OUTP ON", "TRIG:EDGE:LEV 0",
               "TIM:SCAL 2e-5")
     # Three quarters of the period high: a mean of 0.5 V, where the
     # shapes of the slots have 0 V.
@@ -934,7 +934,7 @@ def generator_snap(program, folder):
     here, though on a 2D42 it was wrong every time; it is kept to catch
     new errors."""
     with Device(program, "--ch1", "out") as d:
-        d.settle("*RST", "SOUR:FUNC SIN", "SOUR:FREQ 2000", "SOUR:VOLT 1", "OUTP ON",
+        d.settle("*RST", "SOUR:FUNC SIN", "SOUR:FREQ 2000", "SOUR:VOLT 2", "OUTP ON",
                  "TRIG:EDGE:LEV 0", "TIM:SCAL 1e-3")
         frequencies = (3000, 2000) * 5
         wrong = 0
@@ -1141,13 +1141,175 @@ def web_pages(program, folder):
         check("a program after a page", d.scope.query("*IDN?").split(",")[0], "hantek2xx2-fw")
 
 
+def frame(d):
+    """A reply to `WAV:FRAM?`: the number of the capture, and of its first
+    channel the points, the x increment and the x origin."""
+    head = d.scope.block("WAV:FRAM?").split(b"\n")
+    fields = head[1].decode().split(",")
+    return int(head[0].split(b",")[0]), int(fields[3]), float(fields[5]), float(fields[6])
+
+
+def contract(program, folder):
+    """What OpenOSC Panel's `COMMANDS.md` asks for, as of 2026-12-20: the
+    fields of `SYST:CAP?`, the parts of a capture that is still taken
+    under one number, the x origin of a capture without a trigger,
+    `WAV:STOP` after the end and `SOUR:VOLT` peak to peak."""
+    with Device(program, "--no-generator") as d:
+        fields = dict(f.split("=") for f in d.scope.query("SYST:CAP?").split(","))
+        check("fields without a generator",
+              [fields.get(k) for k in ("MODEL", "GENF", "DUTY", "GENLEV", "GENOFF")],
+              ["2C72", "SQU:1..1e7", "0..100:1", None, None])
+        check("level of the test signal", d.scope.query("SOUR:VOLT?"), "2.0e+00")
+        # They follow `SYST:AWG:FORC`.
+        d.scope.write("SYST:AWG:FORC ON")
+        check("fields with a generator forced", "GENLEV=" in d.scope.query("SYST:CAP?"), True)
+        d.no_errors("the fields")
+    # No edge at the input: every capture is without a trigger.
+    with Device(program, "--ch1", "dc,1") as d:
+        fields = dict(f.split("=") for f in d.scope.query("SYST:CAP?").split(","))
+        for key, value in (
+                ("DATA", "WIN;SHOT;MEAS;WAVE;ENV;FRAM;SPEC"), ("ROLL", "0.1"),
+                ("TRIG", "FORCE"), ("SCOPE", "AUTO;HOFF"),
+                ("DMMF", "VDC;VAC;RES;CONT;DIOD;CAP;ADC;AAC;MVDC;MADC;MAAC"),
+                ("DMMX", "HOLD;REL"), ("MODE", "1"),
+                ("GENF", "SIN:1..2.5e7;SQU:1..1e7;RAMP:1..1e6"), ("DUTY", "0..100:1"),
+                ("GENLEV", "0..5:0.002"), ("GENOFF", "-2.5..2.5:0.001")):
+            check("field " + key, fields.get(key), value)
+
+        # Peak to peak: half of it and the offset are 2.5 V at the most.
+        d.scope.write("*RST")
+        for line, level, errors in (
+                ("SOUR:VOLT 2", "2.0e+00", []), ("SOUR:VOLT 5", "5.0e+00", []),
+                ("SOUR:VOLT 5.002", "5.0e+00", ["-222"]), ("SOUR:VOLT -1", "5.0e+00", ["-222"]),
+                ("SOUR:VOLT 3;SOUR:VOLT:OFFS 1", "3.0e+00", []),
+                ("SOUR:VOLT 3.2", "3.0e+00", ["-222"]), ("SOUR:VOLT 0.003", "4.0e-03", [])):
+            d.scope.write(line)
+            check(line, (d.scope.query("SOUR:VOLT?"),
+                         [e.split(",")[0] for e in d.scope.errors()]), (level, errors))
+
+        d.settle("*RST")
+        d.scope.write("WAV:STOP 5000")
+        check("WAV:STOP after the end", d.scope.query("WAV:STOP?"), "3072")
+        d.scope.write("WAV:STOP 0")
+        check("WAV:STOP 0", [e.split(",")[0] for e in d.scope.errors()], ["-222"])
+        d.scope.write("WAV:POIN 10")
+        check("WAV:POIN 10", frame(d)[1], 10)
+        d.scope.write("WAV:POIN 0")
+
+        # The auto sweep without a trigger: the time is counted from
+        # the first sample of the capture.
+        time.sleep(1.2)
+        check("state without a trigger", d.scope.query("TRIG:STAT?"), "AUTO")
+        check("x origin without a trigger", frame(d)[1:], (3072, 1e-5, 0))
+        check("x origin of WAV:PRE?", d.scope.query("WAV:PRE?").split(",")[5], "0.0e+00")
+        d.scope.write("WAV:STAR 101")
+        check("x origin from point 101", frame(d)[1:], (2972, 1e-5, 1e-3))
+        d.scope.write("WAV:STAR 1")
+
+        # A slow acquisition: its parts have one number and more points
+        # each, the next capture another number.
+        d.scope.write("TIM:SCAL 0.1")
+        d.scope.query("*OPC?")
+        # The capture of before may not have been sent yet.
+        parts = []
+        while len(parts) < 30 and not (parts and parts[-1][0] != parts[0][0]):
+            part = frame(d)
+            if part[2] == 1e-3:
+                parts.append(part)
+        first = [p for p in parts if p[0] == parts[0][0]]
+        check("the parts of the slow capture", len(first) > 5, True)
+        check("each part with more points",
+              all(a[1] < b[1] for a, b in zip(first, first[1:])), True)
+        check("the last part is whole", first[-1][1], 3072)
+        check("x origin of the parts", {p[3] for p in first}, {0})
+        check("the capture after it", parts[-1][0], first[0][0] + 1)
+        # No part is sent for points after `WAV:STOP` alone.
+        d.scope.write("WAV:STOP 700")
+        parts = [frame(d) for _ in range(2)]
+        check("a part up to WAV:STOP", parts[1][1], 700)
+        check("of another capture", parts[0][0] != parts[1][0], True)
+        d.scope.write("WAV:STOP 3072")
+
+        # The roll: one capture while it grows, from 0 s; then each
+        # part is another capture.
+        d.scope.write("ACQ:ROLL ON")
+        d.scope.query("*OPC?")
+        parts = [frame(d) for _ in range(6)]
+        check("state in the roll", d.scope.query("TRIG:STAT?"), "RUN")
+        check("the roll grows under one number", len({p[0] for p in parts[1:]}), 1)
+        check("with more points", all(a[1] < b[1] for a, b in zip(parts[1:], parts[2:])), True)
+        check("x origin in the roll", {p[3] for p in parts[1:]}, {0})
+        while parts[-1][1] < 3072:
+            parts.append(frame(d))
+        parts = [frame(d) for _ in range(3)]
+        check("the full roll", [p[1] for p in parts], [3072] * 3)
+        check("is another capture each time", len({p[0] for p in parts}), 3)
+        d.no_errors("the contract")
+
+
+def contract_parts(program, folder):
+    """The parts of a capture that has a trigger, as OpenOSC Panel's
+    `COMMANDS.md` has them: the x origin of each, and `WAV:SNAP`,
+    `WAV:ENV?` and the wait for a spectrum, which tell them by their
+    points."""
+    with Device(program, "--ch1", "square,5,2") as d:
+        d.scope.write("*RST")
+        d.scope.write("TRIG:EDGE:LEV 0")
+        d.scope.write("TIM:MODE FFT")
+        d.scope.write("TIM:SCAL 0.1")
+        d.scope.query("*OPC?")
+        # A whole capture, and the first part of the next.
+        parts = []
+        while len(parts) < 40 and len({p[0] for p in parts}) < 3:
+            part = frame(d)
+            if part[2] == 1e-3:
+                parts.append(part)
+        numbers = sorted({p[0] for p in parts})
+        whole = [p for p in parts if p[0] == numbers[1]]
+        check("the parts of the capture", len(whole) > 5, True)
+        check("each part with more points",
+              all(a[1] < b[1] for a, b in zip(whole, whole[1:])), True)
+        check("the last part is whole", whole[-1][1], 3072)
+        check("one x origin for the parts", len({p[3] for p in whole}), 1)
+        check("x origin before the trigger", whole[0][3], -0.63, 0.02)
+        number, points = parts[-1][:2]
+        check("the capture after it", number, numbers[1] + 1)
+
+        def held():
+            reply = d.scope.query("WAV:SEQ?;WAV:PRE?")
+            return int(reply.split(";")[0]), int(reply.split(",")[2])
+
+        # The spectrum is of 1024 samples about the trigger: the part
+        # that has them comes after this one, in the same capture.
+        check("a part without the samples of the spectrum", points < 1100, True)
+        d.scope.write("WAV:SNAP")
+        d.scope.block("WAV:SPEC?")
+        after = held()
+        check("the spectrum of a later part", (after[0], after[1] > points), (number, True))
+        # A later part is newer than `WAV:SNAP`.
+        for name in ("WAV:SNAP", "WAV:SNAP again"):
+            before = after
+            d.scope.write("WAV:SNAP")
+            after = held()
+            check(name, (after[0], after[1] > before[1]), (number, True))
+        # `WAV:ENV?` sends each part once: the time they cover grows.
+        covered = []
+        for _ in range(2):
+            head = d.scope.block("WAV:ENV?").split(b"\n")
+            fields = head[1].decode().split(",")
+            covered.append((int(head[0].split(b",")[0]), int(fields[3]) * float(fields[5])))
+        check("WAV:ENV? of the capture", [c[0] for c in covered], [number] * 2)
+        check("WAV:ENV? with more of it", covered[0][1] < covered[1][1], True)
+        d.no_errors("the parts")
+
+
 # In the order of the runs of before, which the lines follow when one
 # test runs at a time. `calibrate` makes the flash of the others, and
 # `help_text` starts no device.
 TESTS = (help_text, calibrate, zero_power, scope_mode, remote_stopped, remote_measurements,
          time_bases, sample_rates, generator, auto_set, zero_failed, zero_noisy, spectrum,
          after_spectrum, arbitrary, slots, factory, generator_snap, list_keys, connections,
-         web_pages)
+         web_pages, contract, contract_parts)
 NAMES = {test.__name__: test for test in TESTS}
 ALONE = ("help_text", "calibrate")
 

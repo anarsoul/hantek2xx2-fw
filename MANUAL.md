@@ -402,8 +402,8 @@ On a 2D42 or 2D72:
 | Row | Values |
 | --- | --- |
 | `Frequency` | From 1 Hz up to 10 MHz (square), 1 MHz (ramp), 25 MHz (sine, arbitrary) or 5 MHz (trapezoid). |
-| `Amplitude` | The peak voltage, in steps of 0.1 V. The peak-to-peak voltage is in brackets. |
-| `Offset` | In steps of 0.1 V. Amplitude and offset together are 2.5 V at most. |
+| `Amplitude` | The peak-to-peak voltage, in steps of 0.2 V, up to 5 V. |
+| `Offset` | In steps of 0.1 V. Half the amplitude and the offset together are 2.5 V at most. |
 | `Duty cycle` | Square: the part of the period that is high, 0 % to 100 %. |
 | `Symmetry` | Ramp: the part of the period that rises; 50 % is a triangle. |
 | `Rise`, `High`, `Fall` | Trapezoid: the parts of the period that rise, stay high and fall; 100 % together at most. |

@@ -49,9 +49,9 @@ const NO_GENERATOR: [&str; 2] = [
 const NOTE_TOP: i32 = ROWS_TOP + 3 * ROW_HEIGHT;
 /// Characters of a name, and the cells of a value: their fields are as
 /// wide as the font of 6 by 12 twice its size had them. A value has up to
-/// `VALUE_CHARS` characters, "1.234 V (2.468 Vpp)", which DejaVu Sans
-/// fits into its field (178 of 180 pixels), and the font of 10 by 20 cut
-/// to its ink with room to spare (143).
+/// `VALUE_CHARS` characters, which DejaVu Sans fits into its field (178
+/// of 180 pixels with "1.234 V (2.468 Vpp)", the longest there was), and
+/// the font of 10 by 20 cut to its ink with room to spare (143).
 const NAME_CHARS: usize = 11;
 const VALUE_CELLS: usize = 15;
 const VALUE_CHARS: usize = 19;
@@ -128,12 +128,9 @@ fn value(settings: &Generator, parameter: Parameter) -> [char; VALUE_CHARS] {
     let value = settings.get(parameter);
     match parameter {
         Parameter::Frequency => Chars::of(format_args!("{} Hz", Grouped(value as u32))),
-        // The peak, and from the least to the greatest of the wave.
-        Parameter::Amplitude => Chars::of(format_args!(
-            "{} V ({} Vpp)",
-            Level(value),
-            Level(2 * value)
-        )),
+        // From the least to the greatest of the wave, as `SOUR:VOLT`
+        // has it: twice the peak, which is what is kept.
+        Parameter::Amplitude => Chars::of(format_args!("{} Vpp", Level(2 * value))),
         Parameter::Offset => Chars::of(format_args!("{} V", Level(value))),
         _ => Chars::of(format_args!("{} %", value)),
     }

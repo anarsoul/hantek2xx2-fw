@@ -98,15 +98,21 @@ In the order to be done.
   72 such sweeps were right after that.
 - The line of the console once a second still has `first edge` and `even less odd`, which were for finding out the interleaved sampling.
 - OpenOSC Panel (https://fyfar.github.io/openosc-panel/) does not find the scope: "No compatible devices found".
-  Read from its source (`Fyfar/openosc-panel`), not tried further:
+  Read from its source (`Fyfar/openosc-panel`, 2026-12-20), not tried further:
   - It asks the browser for ports of vendor `0483` and takes only `0483:572a` (`src/io/index.ts`, `src/link.ts`); this firmware is `1209:0001`.
   - It waits for an `*IDN?` reply that begins with `OpenOSC` (`src/link.ts`).
-  - It takes the model from `SYST:CAP?` (`MODEL=`) and turns functions on by the version of OpenOSC.
-  - It sends what is not here: `*ESE` as a mark, `CHAN<n>:FCNT?`, `ACQ:STAT?`, `ACQ:SETT?`.
-  - It reads `WAV:PRE?` as the ten fields this firmware sends, in the same order (`src/io/scope.ts`).
 
-  The way meant: more commands here first, then a change of the panel (a fork or a pull request) that knows these IDs and this `*IDN?`.
+  This firmware answers as `COMMANDS.md` asks, see "OpenOSC Panel" in `docs/scpi.md`:
+  what is left is a change of the panel that knows these IDs and this `*IDN?`.
   Not the IDs and the name of OpenOSC in this firmware.
+- `WAV:FRAM?` holds up the remote control while a capture grows after `WAV:STOP`.
+  Since the parts of a capture have one number, the query waits for the next capture once a part has reached `WAV:STOP`, for the time of a capture and 1 s at the most (`Scpi::fresh`), and in roll mode until the capture has 3072 points.
+  The lines that the program sends meanwhile wait with it, a `STOP` too.
+  Seen on the virtual device at 500 ms/div with `WAV:STOP 600`: a frame every 15.9 s, a `STOP` sent during the wait done 15.9 s later, 12.4 s later in roll mode.
+  OpenOSC Panel sets `WAV:STOP` to the end of its window before each `WAV:FRAM?` (`src/io/scope.ts`).
+  Its `COMMANDS.md` allows the wait and does not say what a line that comes meanwhile does: asked in https://github.com/Fyfar/openosc-panel/discussions/107.
+  Two ways, to be chosen by the answer: a line from the program ends the wait at once with `NAN` and `-230`, as it ends `*OPC?`, which also ends a `WAV:FRAM?` that has a query behind it in one batch;
+  or such a line limits the wait to 1 s from the query.
 - More frames a second than `WAV:FRAM?` gives now, see "Frames" in `docs/scpi.md`:
   45 of one channel and 26 of both in the remote mode, 20 and 17 with the traces drawn.
   The patched stock firmware sends 26 to 36 captures of 1200 bytes a second and 15 to 18 of 6000 bytes.

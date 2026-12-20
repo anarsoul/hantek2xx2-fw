@@ -44,7 +44,7 @@ const KEY_HOLD_MS: i64 = 10_000;
 /// What OpenOSC takes for `WAV:POIN`, besides 0, and for `WAV:ENV?`, and
 /// what `WAV:ENV?` has without a number. More than a capture has is
 /// every point of it.
-const POINTS: core::ops::RangeInclusive<i64> = 100..=524_288;
+const POINTS: core::ops::RangeInclusive<i64> = 1..=524_288;
 const ENVELOPE_POINTS: usize = 1500;
 /// Captures `WAV:FRAM?` and `WAV:ENV?` try to read, one after another,
 /// before they give up with `NO_DATA`.
@@ -997,13 +997,13 @@ struct Frame {
     channels: [bool; 2],
     settings: fpga::Settings,
     trigger: i32,
-    sequence: u32,
+    part: Part,
 }
 
 /// Why `Scpi::frame` read no frame.
 enum Unread {
-    /// The capture of this number went while its channels were read.
-    Lost(u32),
+    /// This capture went while its channels were read.
+    Lost(Part),
     Error(i16),
 }
 
@@ -1012,6 +1012,11 @@ impl From<i16> for Unread {
         Self::Error(code)
     }
 }
+
+/// A capture as far as it was taken: its number and how many points it
+/// has, `fpga::Status::sequence` and `points`. The parts of a capture
+/// that is still taken have one number and more points each time.
+type Part = (u32, u16);
 
 type WaveformGuard = MutexGuard<'static, CriticalSectionRawMutex, fpga::Waveform>;
 
@@ -1037,11 +1042,11 @@ struct Scpi {
     /// them as they are, and how.
     wave_points: usize,
     wave_points_mode: Mode,
-    /// The number of the capture `WAV:FRAM?` sent last.
-    frame_sent: Option<u32>,
-    /// That of the capture there was at `WAV:SNAP`, until a query waited
-    /// for another.
-    snapped: Option<u32>,
+    /// The capture `WAV:FRAM?` sent last.
+    frame_sent: Option<Part>,
+    /// The capture there was at `WAV:SNAP`, until a query waited for
+    /// another.
+    snapped: Option<Part>,
     /// How the block of the line that is executed went, if it has one:
     /// it is read before the line is, see `task`.
     block: Option<(Kind, Result<usize, arbitrary::Refused>)>,
@@ -1163,21 +1168,24 @@ impl Scpi {
     /// After a `WAV:SNAP`: waits for the capture that it wants.
     async fn snapped(&mut self) -> Result<(), i16> {
         if self.snapped.is_some() {
-            self.fresh(self.snapped).await?;
+            self.fresh(self.snapped, fpga::DEPTH).await?;
             self.snapped = None;
         }
         Ok(())
     }
 
-    /// Waits for a capture other than the one numbered `than`, as long
-    /// as one takes and `FRESH_PATIENCE` more. A scope that is stopped
-    /// has no other: the one it holds will do.
-    async fn fresh(&self, than: Option<u32>) -> Result<(), i16> {
+    /// Waits for a capture other than `than`, or for more points of it
+    /// among the first `stop`, as long as one takes and `FRESH_PATIENCE`
+    /// more. A scope that is stopped has no other: the one it holds
+    /// will do.
+    async fn fresh(&self, than: Option<Part>, stop: usize) -> Result<(), i16> {
         let session = port::session();
         let began = time::now();
+        let within = |(sequence, points): Part| (sequence, usize::from(points).min(stop));
+        let than = than.map(within);
         loop {
             let status = fpga::status();
-            if status.held && Some(status.sequence) != than {
+            if status.held && Some(within((status.sequence, status.points))) != than {
                 return Ok(());
             }
             if !status.running {
@@ -1191,14 +1199,15 @@ impl Scpi {
         }
     }
 
-    /// After a `WAV:SNAP` when there was the capture numbered `snap`:
-    /// waits for a spectrum of a capture after it, as `fresh` waits for
-    /// the capture. Not every capture that is read makes a spectrum: in
-    /// the remote mode the scope reads them all and makes a spectrum at
-    /// most every 33 ms. Without the spectrum on, or with the scope
-    /// stopped, there is nothing to wait for: `Remote::Spectrum` answers.
-    async fn fresh_spectrum(snap: Option<u32>) -> Result<(), i16> {
-        let Some(snap) = snap else {
+    /// After a `WAV:SNAP` when there was the capture `snap`: waits for
+    /// a spectrum of a capture after it, or of a later part of it, as
+    /// `fresh` waits for the capture. Not every capture that is read
+    /// makes a spectrum: in the remote mode the scope reads them all and
+    /// makes a spectrum at most every 33 ms. Without the spectrum on, or
+    /// with the scope stopped, there is nothing to wait for:
+    /// `Remote::Spectrum` answers.
+    async fn fresh_spectrum(snap: Option<Part>) -> Result<(), i16> {
+        let Some((snap, points)) = snap else {
             return Ok(());
         };
         let session = port::session();
@@ -1206,7 +1215,9 @@ impl Scpi {
         loop {
             let status = fpga::status();
             // After `snap`, which the numbers pass on wrapping.
-            if status.spectrum.wrapping_sub(snap) as i32 > 0
+            let (of, part) = status.spectrum;
+            if of.wrapping_sub(snap) as i32 > 0
+                || of == snap && part > points
                 || !status.running
                 || !status.settings.fft()
             {
@@ -1225,8 +1236,14 @@ impl Scpi {
     /// sent: another is waited for, `FRAME_TRIES` times at the most.
     async fn next_frame(&mut self, envelope: Option<usize>) -> Result<(), i16> {
         let mut than = self.snapped.or(self.frame_sent);
+        // Of an envelope every point counts, of a frame those up to
+        // `WAV:STOP`: a part that only has more after it is not sent.
+        let stop = match envelope {
+            Some(_) => fpga::DEPTH,
+            None => self.wave_stop,
+        };
         for _ in 0..FRAME_TRIES {
-            self.fresh(than).await?;
+            self.fresh(than, stop).await?;
             self.snapped = None;
             remote(Remote::Lease(true)).await?;
             let read = match self.frame(envelope).await {
@@ -1239,11 +1256,11 @@ impl Scpi {
             };
             let _ = remote(Remote::Lease(false)).await;
             match read {
-                Ok(sequence) => {
-                    self.frame_sent = Some(sequence);
+                Ok(part) => {
+                    self.frame_sent = Some(part);
                     return Ok(());
                 }
-                Err(Unread::Lost(sequence)) => than = Some(sequence),
+                Err(Unread::Lost(part)) => than = Some(part),
                 Err(Unread::Error(code)) => return Err(code),
             }
         }
@@ -1268,6 +1285,7 @@ impl Scpi {
         let channels = waveform.settings().channels.map(|c| c.on);
         let (settings, trigger, sequence) =
             (*waveform.settings(), waveform.trigger, waveform.sequence);
+        let part = (sequence, waveform.points as u16);
         if !channels[channel] {
             return Err(Unread::Error(NO_DATA));
         }
@@ -1276,7 +1294,7 @@ impl Scpi {
         if channels == [true; 2] {
             // CH1 had no capture though it is on.
             if channel == 1 {
-                return Err(Unread::Lost(sequence));
+                return Err(Unread::Lost(part));
             }
             let mut copy = FIRST.lock().await;
             let n = last.points;
@@ -1286,12 +1304,12 @@ impl Scpi {
             drop(last);
             last = match self.waveform(1, false).await {
                 Ok(waveform) => waveform,
-                Err(_) => return Err(Unread::Lost(sequence)),
+                Err(_) => return Err(Unread::Lost(part)),
             };
             // A key changed a setting, or `fpga::LEASE` ended and another
             // capture was read.
             if last.sequence != sequence || points(&last).as_ref() != Ok(&reduction) {
-                return Err(Unread::Lost(sequence));
+                return Err(Unread::Lost(part));
             }
         }
         Ok(Frame {
@@ -1301,18 +1319,18 @@ impl Scpi {
             channels,
             settings,
             trigger,
-            sequence,
+            part,
         })
     }
 
     /// Sends what `frame` read, as OpenOSC does: a block with a line of
     /// the number of the capture and the number of channels, a line for
     /// each channel with its name and its preamble, and then the points
-    /// of each. Its number.
-    async fn send_frame(&mut self, frame: Frame) -> u32 {
+    /// of each. Which capture it was, and how much of it.
+    async fn send_frame(&mut self, frame: Frame) -> Part {
         let mut head: Out<160> = Out::new();
         let count = frame.channels.iter().filter(|&&on| on).count();
-        let _ = writeln!(head, "{},{}", frame.sequence, count);
+        let _ = writeln!(head, "{},{}", frame.part.0, count);
         for channel in (0..2).filter(|&ch| frame.channels[ch]) {
             let _ = write!(head, "CHAN{},", channel + 1);
             preamble(
@@ -1332,7 +1350,7 @@ impl Scpi {
             send(&first[..], &frame.points).await;
         }
         send(&frame.last.samples, &frame.points).await;
-        frame.sequence
+        frame.part
     }
 
     /// Sends the spectrum that `Remote::Spectrum` put into `spectrum`, as
@@ -1465,32 +1483,41 @@ impl Scpi {
                     crate::VERSION
                 );
             }
-            // `PIN` is what zoyi_gui knows for a square wave of which only
-            // the frequency and the duty cycle can be set; OpenOSC itself
-            // has `DAC` and `SERIAL`. `AWG`, `FRAM` and what follows
-            // `DATA` are this firmware's own. `FRAM` is what programs
-            // know this firmware by that were made before `WAVE` was in
-            // the list.
+            // The fields and their words are those of OpenOSC Panel's
+            // `COMMANDS.md`, as of 2026-12-20. `FW`, `GEN`, `CODES`,
+            // `BWL`, `TRIGREC` and `WAVE`, `ENV`, `FRAM`, `SPEC` in `DATA`
+            // are for other programs: `PIN` is what zoyi_gui knows for a
+            // square wave of which only the frequency and the duty cycle
+            // can be set, OpenOSC itself has `DAC` and `SERIAL`. No
+            // `HPOS`: there `TRIG:POS` is where the trigger is in the
+            // record, here where it is on the screen. No `TRI`, which
+            // is a ramp of 50 % here. The levels of the generator are
+            // in mV of the peak: 2 mV peak-to-peak.
             (Cmd::Capabilities, true) => {
                 let (letter, digit) = model(status.serial.as_ref().map_or("0", |s| s.as_str()));
+                let generator = fpga::generator().present;
                 let _ = write!(
                     self.answer(),
-                    "MODEL=2{}{}2,FW={},CHAN=2,GEN={},DATA=WAVE;ENV;FRAM;MEAS;SPEC",
+                    "MODEL=2{}{}2,FW={},CHAN=2,GEN={},DATA=WIN;SHOT;MEAS;WAVE;ENV;FRAM;SPEC",
                     letter,
                     digit,
                     crate::VERSION,
-                    if fpga::generator().present {
-                        "AWG"
-                    } else {
-                        "PIN"
-                    }
+                    if generator { "AWG" } else { "PIN" }
                 );
                 self.out.flush().await;
                 for more in [
                     ",CODES=25,TIMEBASE=5e-9..500",
                     ",VDIV=0.01;0.02;0.05;0.1;0.2;0.5;1;2;5;10,PROBE=1;10;100;1000",
                     ",COUP=DC;AC;GND,BWL=20M,SLOPE=POS;NEG;RFAL",
-                    ",ROLL=MODE;0.1,REM=1,TRIGREC=FIXED",
+                    ",ROLL=0.1,REM=1,TRIGREC=FIXED,TRIG=FORCE,SCOPE=AUTO;HOFF",
+                    ",DMMF=VDC;VAC;RES;CONT;DIOD;CAP;ADC;AAC;MVDC;MADC;MAAC",
+                    ",DMMX=HOLD;REL,MODE=1",
+                    if generator {
+                        ",GENF=SIN:1..2.5e7;SQU:1..1e7;RAMP:1..1e6,DUTY=0..100:1\
+                         ,GENLEV=0..5:0.002,GENOFF=-2.5..2.5:0.001"
+                    } else {
+                        ",GENF=SQU:1..1e7,DUTY=0..100:1"
+                    },
                 ] {
                     let _ = self.out.write_str(more);
                     self.out.flush().await;
@@ -2015,12 +2042,19 @@ impl Scpi {
             }
             (Cmd::WaveStart | Cmd::WaveStop, false) => {
                 let point = number(value()?, &[], 0)?;
-                if !(1..=fpga::DEPTH as i64).contains(&point) {
+                let depth = fpga::DEPTH as i64;
+                // A last point after the end of the capture is its end.
+                let most = if cmd == Cmd::WaveStop {
+                    i64::MAX
+                } else {
+                    depth
+                };
+                if !(1..=most).contains(&point) {
                     return Err(OUT_OF_RANGE);
                 }
                 match cmd {
                     Cmd::WaveStart => self.wave_start = point as usize,
-                    _ => self.wave_stop = point as usize,
+                    _ => self.wave_stop = point.min(depth) as usize,
                 }
             }
             (Cmd::WaveStart, true) => {
@@ -2117,7 +2151,7 @@ impl Scpi {
                 self.snapped().await?;
                 let _ = write!(self.answer(), "{}", fpga::status().sequence);
             }
-            (Cmd::Snap, false) => self.snapped = Some(status.sequence),
+            (Cmd::Snap, false) => self.snapped = Some((status.sequence, status.points)),
             // As OpenOSC has it: frequency, peak to peak, RMS, period,
             // mean, minimum, maximum, RMS without the mean, duty cycle,
             // rising edges, a field kept free, the counter, amplitude,
@@ -2650,10 +2684,16 @@ impl Scpi {
                 let short = name.trim_end_matches(|c: char| c.is_ascii_lowercase());
                 let _ = self.answer().write_str(short);
             }
-            // Voltages in mV, the others in percent.
+            // Voltages in mV, the others in percent. `SOUR:VOLT` is the
+            // peak-to-peak voltage, and the setting the peak: half of
+            // it, a whole number of mV.
             (Cmd::Generator(parameter), false) => {
                 let number = match parameter {
-                    Parameter::Amplitude | Parameter::Offset => number(value()?, &VOLTS, -3)?,
+                    Parameter::Amplitude => match number(value()?, &VOLTS, -3)? {
+                        negative if negative < 0 => return Err(OUT_OF_RANGE),
+                        mv => (mv + 1) / 2,
+                    },
+                    Parameter::Offset => number(value()?, &VOLTS, -3)?,
                     _ => number(value()?, &PERCENT, 0)?,
                 };
                 let number = i32::try_from(number).map_err(|_| OUT_OF_RANGE)?;
@@ -2663,9 +2703,8 @@ impl Scpi {
             (Cmd::Generator(parameter), true) => {
                 let number = i64::from(fpga::generator().settings.get(parameter));
                 let _ = match parameter {
-                    Parameter::Amplitude | Parameter::Offset => {
-                        write!(self.answer(), "{}", Sci(number, -3))
-                    }
+                    Parameter::Amplitude => write!(self.answer(), "{}", Sci(2 * number, -3)),
+                    Parameter::Offset => write!(self.answer(), "{}", Sci(number, -3)),
                     _ => write!(self.answer(), "{}", number),
                 };
             }
