@@ -18,6 +18,9 @@ The UFM has all three flags set, so no copy was made at the start:
 a copy with a flag of 2 gave `-222` and changed nothing.
 After the restart the console had `from the copy in the flash: CaliParam true, current ranges true`, the factors of the current ranges as from the UFM (1125/1024, 1024/1024, 1024/1024), the serial number in `*IDN?`, and the page `Info` had `Flash` and `Flash, 2 of 3`.
 After `CAL:FACT:CLE` and a restart, `UFM` and `UFM, 2 of 3` again and `CAL:FACT?` `-230`.
+On a 2D42 (2026-12-20, `c8c6c2e`) the page `Info` had `UFM` for the gains and the generator and `UFM, 2 of 3` for the multimeter;
+`CAL:FACT?` gave `-230` and `CAL:FACT:STOC?` 252 bytes of `0xff`.
+`0x08059800` and `0x0805c000` are blank in each of its three backups of the whole flash, the first from the stock firmware.
 The first build took a flag of 0 or 1 only and did not use the current ranges of the copy:
 this device has `0xff` for the flag of the AC mA range, which the factory did not measure, next to 1 for the DC one.
 `0xff` is a flag now, of a part that is not there.
@@ -72,6 +75,9 @@ A box that one bit a pixel leaves a whole column or more wider than the outline'
 Blank columns that are all on one side are shared as those bearings are (F, b, p and w in the large font).
 Seen on the 2D42: "AWG On", "Test signal AWG" and "Waveform" without a gap at the W; "Amplitude", "1.0 V (2.0 Vpp)" and "Freq. step" evenly spaced.
 
+`Scope`, `DMM` and `AWG` with the settings list open, on a 2D42 (2026-12-20, `b4b0a70`) over `SYST:KEY`:
+the key of what is on the screen closed the list, and the oscilloscope, the multimeter and the generator screen were drawn again, in the same mode.
+
 ## The generator and arbitrary waves
 
 Arbitrary waves (2026-12-17, `src/arbitrary.rs`): seen on a 2D42 with the output to CH1: every command and its errors;
@@ -122,6 +128,10 @@ With `SYST:KEY` on the generator screen, `F2` goes through the nine types, and `
 `Scope` leaves the screen with the output on.
 The LED of `Run/Stop` on the generator screen was green with the output on and red with it off, and the screen of the generator, its settings and the output on were there again after the device was off.
 
+`SOUR:ARB:DATA? <slot>` for a slot without a table, on a 2D42 (2026-12-20, `b4b0a70`), the four slots blank (`SOUR:ARB:CAT?` `0,0,0,0`):
+512 codes each, the steps up and down, the decaying sine and the eight pulses, the shapes of `awg::slot_sample`.
+They are not the tables that the stock firmware played on this 2D42, see "Arbitrary waveforms" in `docs/fpga.md`.
+
 ## The flasher
 
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`) was run on Linux with a 2C72 (2026-12-15), the command line and the window: `list`;
@@ -140,6 +150,11 @@ The check after a write, read in one for pages that follow each other (2026-12-1
 before, 140 pages were checked in 14.8 s, about 100 ms a page for the set address of each read;
 after, 144 pages in 0.6 s, as long as the read before the write (0.5 s).
 Writing took 44 s both times.
+On a 2D42 (2026-12-20, macOS), `flash --erase-settings --no-leave` of `71a313d` wrote 145 pages and erased the 2 pages in use of the 8 of the settings and the zero calibration, and checked them blank.
+A backup before and one after differ in the image and in `0x0807c000` and `0x0807e000` only, both blank after:
+the bootloader, the slots at `0x0807a000` and the rest of the flash are the same.
+`leave` by itself started the firmware, which had the default settings, `SYST:STOR?` `blank,blank,blank,blank`, `CAL:ZERO:INT?` all `NAN` and the row `Probes off, Enter`;
+a zero calibration with the inputs open passed after it, the halves within 0.2 counts of the run before.
 
 ## The multimeter
 

@@ -13,8 +13,6 @@ Not seen: what a processor of another make answers at `0x1ffff7e0` (below 512 KB
 The slots of `ARB1` to `ARB4` (2026-12-19): `SOUR:ARB:SAVE`, `LOAD`, `CLE`, `CAT?` and `DATA? <slot>`, the tables in the pages at `0x0807a000`.
 Seen on the computer only, with the tests of `src/record.rs` and `tools/test-sim.py`:
 not the write of a page of 771 words on a scope, how long it holds the remote control, nor a saved table on the output of a D model.
-Nor `SOUR:ARB:DATA? <slot>` for a slot without a table, which answers its built-in shape as 512 codes (`awg::sample_code`):
-on the computer it is the shape at CH1 of the virtual device.
 
 The settings and the zero calibration in the flash (`src/storage.rs`):
 
@@ -47,12 +45,10 @@ and a reading taken after `CAL:FACT:CLE` and before the next start, when no fact
 
 ## The screen and the keys
 
-`Scope`, `DMM` and `AWG` with the settings list open (2026-12-19): the key of what is on the screen closes the list as `Menu` does.
-Seen on the computer only, with `list_keys` of `tools/test-sim.py`.
-
 The rows `Gain factors`, `Generator factors` and `Multimeter factors` of the page `Info` (2026-12-18), how many of the factors the UFM has:
 seen only in the virtual device, `UFM`, `None` and `None`, as its UFM has them.
-Not seen: a 2C72 (`UFM` for the gains, its other factors not known) and a D model, whose generator factors the UFM should have; `UFM, n of m` and `Not read`.
+Seen on a D model, see `HISTORY.md`.
+Not seen: a 2C72 (`UFM` for the gains, its other factors not known), and `Not read`.
 
 The split of the drivers from what uses them (2026-12-17).
 Not tried on a D model: the other keys by hand.
@@ -77,10 +73,9 @@ It needs a battery that is empty.
 The flasher (`flasher/`, `hantek-flash` and `hantek-flash-gui`).
 Not tried:
 
-- `leave` by itself and its refusal with no firmware.
+- The refusal of `leave` with no firmware.
   (`restore` with `--calibration` was taken out with the layout of 2026-12-19.)
-- `flash --erase-settings` (the box in the window's question before a write):
-  that it erases `0x0807c000..0x08080000` and nothing else, and that the firmware then starts with the default settings.
+- The box in the window's question before a write that erases the settings, as `flash --erase-settings` does.
 - Windows with WinUSB put on by Zadig; the builds of Windows and macOS in CI, and `Hantek Flasher.app`.
 - The window on Windows with Direct3D 12, and the software adapter.
 
