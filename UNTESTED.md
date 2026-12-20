@@ -219,6 +219,7 @@ The zero calibration (`Zero calibration` in the settings list, `CAL:ZERO`):
   the halves the same as with two captures;
   that no fast clock is refused by `CLOCK_AGREE` with nothing connected (the console prints `the captures differ`);
   and the row `Failed`.
+- The row `Zero calibration` of the settings list from the start (`Event::Fpga`, 2026-12-19): `Done` for a record of the battery, on the virtual device only.
 - On a 2D42: both channels at once, the two halves of the ADC measured too.
   The zero calibration before this one did not measure them there, see `HISTORY.md`.
 - The correction of 0 V on external power ("On external power" in `docs/calibration.md`, `Fpga::power_shift`, 2026-12-18).

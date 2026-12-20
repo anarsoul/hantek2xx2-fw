@@ -63,13 +63,14 @@ pub enum Event {
     },
     /// The version the FPGA gave at start, `None` if it did not answer,
     /// the serial number from its UFM, `None` if there is none, how many
-    /// of the factors the UFM has, `None` if it was not read, and
-    /// whether a zero calibration was saved.
+    /// of the factors the UFM has, `None` if it was not read, and the
+    /// supply that the saved zero calibration ran on, external power or
+    /// not, `Some(None)` if it does not say: `None` if none is saved.
     Fpga {
         version: Option<[u8; 8]>,
         serial: Option<Serial>,
         found: Option<Found>,
-        calibrated: bool,
+        zero: Option<Option<bool>>,
     },
     /// The status of the FPGA, `None` if it did not answer, and how the
     /// reads went so far.
@@ -1183,7 +1184,7 @@ struct Info {
     /// Whether the FPGA answered the last time, and how its reads went.
     link: Option<(bool, fpga::Counters)>,
     /// How the last zero calibration went, and whether it ran on
-    /// external power.
+    /// external power: at start, that of the one that is saved.
     zero: Option<(fpga::Zeroed, bool)>,
 }
 
@@ -2008,13 +2009,19 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 version,
                 serial,
                 found,
-                calibrated,
+                zero,
             } => {
                 info.fpga = Some(version);
                 info.serial = serial;
                 info.found = found;
-                if !calibrated && message.is_none() {
-                    message = Some((UNCALIBRATED, Some(time::now() + UNCALIBRATED_TIME)));
+                match zero {
+                    Some(power) => {
+                        info.zero = Some((fpga::Zeroed::Done, power == Some(true)));
+                    }
+                    None if message.is_none() => {
+                        message = Some((UNCALIBRATED, Some(time::now() + UNCALIBRATED_TIME)));
+                    }
+                    None => {}
                 }
                 view.answered = version.is_some();
                 draw_bars(&mut lcd, &mut bars, &view, &settings);

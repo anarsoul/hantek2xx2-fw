@@ -345,7 +345,8 @@ The 0 V level moves by a few ADC counts when the scope is powered by USB, from a
 The scope corrects this by itself: it knows which supply the zero calibration ran on, and on the other supply it moves the 0 V level by a typical amount.
 One zero calibration, on either supply, is enough.
 If the zero calibration is run again on the other supply, it also measures how far 0 V moves on this scope, and the scope then uses that value.
-After a zero calibration the row `Zero calibration` shows `Done`, or `Done on USB power` if it ran on USB power, and after a failure `Failed`.
+The row `Zero calibration` shows `Done` when a zero calibration is saved, or `Done on USB power` if it ran on USB power, also after the scope is turned on again.
+Without a zero calibration it shows `Probes off, Enter`, and after a failure `Failed` until the scope is turned off.
 Do not connect or disconnect the USB cable while the zero calibration runs: it then fails and keeps nothing.
 
 ## Multimeter

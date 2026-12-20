@@ -4637,7 +4637,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
             })
         });
     }
-    let calibrated = fpga.load_zero();
+    let calibrated = fpga.load_zero().then_some(fpga.zero.power);
     fpga.external = crate::usb::external_power();
     let saved = crate::storage::settings();
     if let Some(saved) = saved {
@@ -4702,7 +4702,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
             version,
             serial,
             found,
-            calibrated,
+            zero: calibrated,
         })
         .await;
     match fpga.status() {

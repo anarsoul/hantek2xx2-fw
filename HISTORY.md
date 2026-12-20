@@ -310,6 +310,8 @@ The zero calibration (`Zero calibration` in the settings list, `CAL:ZERO`):
   `CAL:ZERO` passing in 68 s after a zero calibration and in 70 to 72 s after `CAL:ZERO:CLE`, 0 V within 0.25 counts at 10 mV/div afterwards, each channel alone and both;
   the row after `CAL:ZERO:CLE`;
   after a run that failed, all of `CAL:ZERO:*` as before it, and `SYST:STAC?` 2736 in place of 3272.
+- The row `Zero calibration` says from the start what the saved record is, not only after a run (`Event::Fpga`, 2026-12-19).
+  Seen on a 2C72 on USB power, after it was flashed and turned on, with a record of USB power (`CAL:ZERO:POW?` `EXT,EXT,NAN,NAN`): the row `Done on USB power`.
 - With the inputs open, all or nothing (2026-12-18): `ZERO_NOISE` 4 counts in place of 16, the first failure ends the run and both channels keep everything they had, nothing saved;
   one capture for the halves of the ADC, whose `INTERLEAVE_AGREE` is now `CLOCK_AGREE` in `measure_clocks`, which fails the run, as samples that are not flat at a fast clock do (they gave no value for that clock before);
   `101` and `102` gone, every failure `-340`, the row `Failed`.

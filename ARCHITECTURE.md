@@ -400,7 +400,8 @@ Keep this file in step with the code when a module is added or changes what it d
   The task looks at the supply in every pass and writes the offsets again when it changes (`Fpga::external`).
   A run first takes what was found before over to its supply, and after it, if that was found on the other supply, `Fpga::measure_shift` measures the shift of each channel from the differences of the middles, weighted by the inverse square of the span;
   if the supply changed while it ran, it failed.
-  `CAL:ZERO:POW?` tells the supplies and the shifts; the row `Zero calibration` says after a run `Done`, or `Done on USB power` for external power, or `Failed`.
+  `CAL:ZERO:POW?` tells the supplies and the shifts;
+  the row `Zero calibration` says after a run `Done`, or `Done on USB power` for external power, or `Failed`, and from the start that of the record that is saved (`Event::Fpga`).
   At the fast clocks of the FPGA, from 5 us/div down (`FAST_CLOCKS`: 125, 100, 71.4 and 38.5 MHz), 0 V is lower than at the 10 MHz where the middle is found, by a number of offset DAC steps and a number of counts ("At the fast clocks" in `docs/calibration.md`):
   at every V/div, after `find_offset`, `Fpga::measure_clocks` takes the means at each of them, at 200 ns/div with each limit and without the interleaved sampling, and after the last V/div `Fpga::fit_clocks` fits the two numbers by channel mode, channel and clock (`record::Shift::fit`, `Zero::clock`).
   `Fpga::bias` adds them to the middle for the clock that is set (`Settings::fast_clock`, `Fpga::clock_shift`), not with the interleaved sampling, whose halves have it in them;
