@@ -212,6 +212,9 @@ Do not wrap at a fixed width: a word added at the start of a paragraph would mov
 A continuation line in a list item is indented as the text of the item, and never starts with `-`, `+`, `*`, `>`, `#` or a number and a dot, which would start another block.
 Tables stay one row to a line.
 No line of a paragraph or a heading has more than 400 characters: split a longer sentence into several.
+Before every commit that changes a Markdown file, run the check that CI runs, and commit only when it prints nothing:
+`tools/semlines.py --check 400 $(git ls-files '*.md' ':!CLAUDE.md')`.
+Where it names a file, run `tools/semlines.py <file>` and check again.
 `tools/semlines.py` does this to a file without changing what Markdown renders;
 check a large change with `git diff --word-diff`, which should show no changed word.
 Files reformatted as a whole are listed by their commit in `.git-blame-ignore-revs`.
