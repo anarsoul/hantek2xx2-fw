@@ -7,6 +7,8 @@ Write what was seen here when an entry leaves `UNTESTED.md`, and what lasts of i
 ## The drivers and the flash
 
 The new layout of the flash (2026-12-19): the settings at `0x0807c000` and the zero calibration at `0x0807e000` were saved and read again after a restart on a device.
+On a 2D42 (2026-12-20), `hantek-flash flash` wrote an image past `0x0804b000`, `c8c6c2e`, 295 032 bytes up to `0x0804d078`:
+145 pages written and checked, and the firmware started.
 
 The copy of the calibration of the factory on a 2C72 (2026-12-19), with the image ending at `0x08079000` and the two new pages below the twelve:
 the settings and the zero calibration of before were read at the start (`SYST:STOR?` gave `0:260,blank,0:264,blank`).
@@ -320,6 +322,12 @@ The zero calibration (`Zero calibration` in the settings list, `CAL:ZERO`):
   The mean at 10 mV/div is within 0.7 counts of 0 V at 1 ms/div and at 200 ns/div, each channel alone (interleaved) and both.
   A first build failed at coupling GND with the interleaved sampling, by the standard deviation of all samples, which the 8 counts between the halves make 4 (now that of each half, `raw_means`):
   `-340`, and all five `CAL:ZERO:*` queries the same afterwards.
+  Seen on a 2D42 (2026-12-20, `c8c6c2e`) on the USB of a laptop, after the new layout of the flash, with no zero calibration (`CAL:ZERO:INT?` all `NAN`), inputs open:
+  the run passes in 72 s and is saved, with no channel refused by `ZERO_NOISE` or `CLOCK_AGREE`;
+  both channels calibrated alone and together, and the two halves of the ADC measured for both, odd less even 4.4, 3.2 and 3.2 counts for CH1 and 4.9, 3.3 and 3.3 for CH2 at 200, 142.9 and 76.9 MS/s, within 0.2 counts of the zero calibration before it did without `CaliResult`.
+  Afterwards 0 V within 0.3 counts at every V/div with both channels on at 1 ms/div (up to 14 counts off before), and within 0.5 counts at 10 mV/div and 200 ns/div with each channel alone (interleaved).
+  With a probe on CH1 shorted with its clip, which picks up 77 mV peak to peak of the bursts of the laptop at 10 mV/div and 200 ns/div, the run fails after 1 s with `zero of CH1: too noisy`:
+  `-340`, the row `Failed`, and `CAL:ZERO:INT?` the same afterwards.
 - The correction of 0 V on external power ("On external power" in `docs/calibration.md`, `Fpga::power_shift`, 2026-12-18).
   Seen on a 2C72 with both channels: a run on USB, then on the battery with the default of -23, the shift measured by a run on the battery (-23, -24), and USB again;
   the trace stays at 0 V within a count, and the rows `Done: CH1, CH2, USB` and `Done: CH1, CH2`.
@@ -355,7 +363,7 @@ Whether the leads catch that much or a 2D42 has more noise there is not known: n
 `CAL:ZERO:INT?` was `NAN` before and after.
 That was the zero calibration before it did without `CaliResult` (`INTERLEAVE_FLAT` is gone):
 the one of now runs with the inputs open, and shorted clip leads that pick up that much fail it by `ZERO_NOISE`.
-Not tried on a 2D42 yet, see `UNTESTED.md`.
+It was run on the 2D42 on 2026-12-20, see "With the inputs open, all or nothing" above.
 
 ## USB and the remote control
 

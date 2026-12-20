@@ -295,6 +295,9 @@ Powered by its battery or by a phone charger the scope had none; from a laptop, 
 The standard deviation was 16 to 19 counts at 1 ms/div and 16 to 23 at 200 ns/div, and at 200 ns/div, where a capture holds a part of a burst, the mean was up to 2.5 counts off that with nothing connected.
 Such an input is refused, rightly.
 With nothing connected the inputs had 1 to 5 mV peak to peak at every rate, and the whole run passed on USB.
+Seen on it again (2026-12-20, `c8c6c2e`) with the inputs open on the USB of a laptop:
+the run passed, the halves 4.4, 3.2 and 3.2 counts apart for CH1 and 4.9, 3.3 and 3.3 for CH2 at 200, 142.9 and 76.9 MS/s;
+a probe on CH1 shorted with its clip caught the bursts, 77 mV peak to peak at 10 mV/div, and the run failed by `ZERO_NOISE`.
 
 Until 2026-12-18 `ZERO_NOISE` was 16 counts, for shorted clip leads, and a run that failed by it ended with `Zeroed::Noisy`, `CAL:ZERO` error `102`.
 Since then the inputs are left open, whose standard deviation is 0.5 counts on the 2C72 and about 2 on the 2D42 of issue 9 from its 1 to 5 mV peak to peak;

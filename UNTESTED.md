@@ -8,7 +8,7 @@ What was seen already of the entries here is in `HISTORY.md`; what is to be done
 ## The flash and the saved records
 
 The new layout of the flash (2026-12-19).
-Not seen: what a processor of another make answers at `0x1ffff7e0` (below 512 KB nothing is saved), the change to the second page and the erase at the new addresses, the four shapes of `Arb 1` to `Arb 4` on the output of a D model, and an image past `0x0804b000` written by the flasher.
+Not seen: what a processor of another make answers at `0x1ffff7e0` (below 512 KB nothing is saved), the change to the second page and the erase at the new addresses, and the four shapes of `Arb 1` to `Arb 4` on the output of a D model.
 
 The slots of `ARB1` to `ARB4` (2026-12-19): `SOUR:ARB:SAVE`, `LOAD`, `CLE`, `CAT?` and `DATA? <slot>`, the tables in the pages at `0x0807a000`.
 Seen on the computer only, with the tests of `src/record.rs` and `tools/test-sim.py`:
@@ -214,14 +214,8 @@ The zero calibration (`Zero calibration` in the settings list, `CAL:ZERO`):
 - A voltage at an input by coupling AC, in place of the middle held against the nominal one (`ZERO_DC` for `ZERO_FAR`, `Fpga::voltage`, 2026-12-19) and what came with it.
   Not seen: 20 mV DC at an input (`-340`; on the virtual device only), the battery.
 - With the inputs open, all or nothing (2026-12-18).
-  To see on a device: that open inputs pass on a 2D42 powered by the USB of a laptop (a failure by `ZERO_NOISE` prints `too noisy` on the console);
-  that a probe shorted with its clip fails;
-  the halves the same as with two captures;
-  that no fast clock is refused by `CLOCK_AGREE` with nothing connected (the console prints `the captures differ`);
-  and the row `Failed`.
+  To see on a device: the halves the same as with two captures.
 - The row `Zero calibration` of the settings list from the start (`Event::Fpga`, 2026-12-19): `Done` for a record of the battery, on the virtual device only.
-- On a 2D42: both channels at once, the two halves of the ADC measured too.
-  The zero calibration before this one did not measure them there, see `HISTORY.md`.
 - The correction of 0 V on external power ("On external power" in `docs/calibration.md`, `Fpga::power_shift`, 2026-12-18).
   Not seen: a run during which the cable is put in or pulled out (`-340`, the zero kept), a channel calibrated alone (`Done: CH2`), the means on the battery better than the console's whole counts, a 2D42 or other devices, for which -23 is not known to be right.
 - The level with coupling GND by channel mode ("The level with coupling GND by channel mode" in `docs/calibration.md`, 2026-12-18).
