@@ -2116,7 +2116,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             }
             // Keys are printed on the console by the scan.
             Event::Key { key, down } => {
-                let name = keys::name(key);
+                let mut name = keys::name(key);
                 if !down {
                     if held.as_ref().is_some_and(|held| held.key == key) {
                         held = None;
@@ -2156,7 +2156,18 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         let mode = GeneratorSet::Mode(name == "AWG");
                         let _ = fpga::COMMANDS.try_send(Command::Generator(mode));
                     }
-                    continue;
+                    // The key of what is on the screen closes the settings
+                    // list as `Menu` does, further down. That of another
+                    // closes it when its screen comes, at `Event::Meter`.
+                    let shown = match (&meter, &awg) {
+                        (Some(_), _) => "DMM",
+                        (None, Some(_)) => "AWG",
+                        (None, None) => "Scope",
+                    };
+                    if menu.is_none() || name != shown {
+                        continue;
+                    }
+                    name = "Menu";
                 }
                 // The keys of the generator: `Up` and `Down` choose a
                 // row, `Left` and `Right`, further down, change it. The

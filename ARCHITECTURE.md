@@ -179,6 +179,7 @@ Keep this file in step with the code when a module is added or changes what it d
   A field or a label is drawn only when it changed.
 
   `Menu` opens the settings list (`menu.rs`) where the traces are, and closes it.
+  `Scope`, `DMM` and `AWG` close it too: the key of what is on the screen as `Menu` does, that of another when its screen comes (`Event::Meter`, `Event::Generator`).
   It has two pages, which `F1` turns (`Menu::turn`; its label says `Settings` or `Info`), each a table of lines (`PAGES`: headings with a line under them, and rows whose values begin at one column, `VALUE_LEFT`);
   the labels of `F1` to `F4` are drawn from `Menu::cells` while it is open, not by `draw_bars`.
   The first page has the settings: under `Screen and sound` the backlight, the persistence and the sound;

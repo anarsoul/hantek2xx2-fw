@@ -50,7 +50,7 @@ The screen stays dark in DFU mode.
 | Arrow keys, `Enter` | Change what is selected. Hold an arrow key to repeat it; it goes faster after 2 s. |
 | `Run/Stop` | Start or stop the captures. One LED of the key is on while the scope runs, the other while it is stopped. |
 | `Auto` | Find V/div, the vertical position, the time base and the trigger level for the signals at the inputs. |
-| `Menu` | Open or close the settings list. |
+| `Menu` | Open or close the settings list. `Scope`, `DMM` and `AWG` close it too. |
 
 The key beep can be turned off in the settings list.
 
@@ -262,6 +262,7 @@ After cursor A was moved with the arrow keys, `F4` starts again at the highest p
 ![The settings list](screenshots/manual/settings.png)
 
 Press `Menu` to open the list, and again to close it.
+`Scope`, `DMM` and `AWG` close the list too, and show the oscilloscope, the multimeter or the generator.
 The list has two pages: `Settings`, and `Info` with information about the device.
 Press `F1` to show the other page.
 On the `Settings` page, `Up` and `Down` select a row, and `Left`, `Right` and `Enter` change it.

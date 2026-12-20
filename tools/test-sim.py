@@ -470,6 +470,37 @@ def generator(program, folder):
         d.no_errors("the multimeter")
 
 
+def labels(d):
+    """The pixels of the labels of `F1` to `F4`, at the bottom of the
+    screen."""
+    time.sleep(0.5)
+    rows = d.scope.block("DISP:DATA?")[-2 * 320 * 240:]
+    return rows[2 * 320 * 2:2 * 320 * 22]
+
+
+def list_keys(program, folder):
+    """`Scope`, `DMM` and `AWG` close the settings list: the key of what
+    is on the screen as `Menu` does, that of another for its screen."""
+    with Device(program, "--ch1", "sine,1000,2") as d:
+        d.settle("*RST", "SYST:KEY Trig")
+        shown = {}
+        for key in ("Scope", "DMM", "AWG"):
+            d.scope.write("SYST:KEY " + key)
+            shown[key] = labels(d)
+            d.scope.write("SYST:KEY Menu")
+            opened = labels(d)
+            check("the list over the screen of %s" % key, opened != shown[key], True)
+            d.scope.write("SYST:KEY " + key)
+            check("%s closes the list" % key, labels(d) == shown[key], True)
+            d.scope.write("SYST:KEY " + key)
+            check("%s again leaves it closed" % key, labels(d) == shown[key], True)
+        for key in ("Scope", "DMM", "AWG", "Scope"):
+            d.scope.write("SYST:KEY Menu")
+            d.scope.write("SYST:KEY " + key)
+            check("%s from the list of another" % key, labels(d) == shown[key], True)
+        d.no_errors("the keys with the list open")
+
+
 def auto_set(program, folder):
     """Signals at a multiple of 50 kHz, the sample rate of 2 ms/div,
     where a capture of them is a flat line: the auto set looks for the
@@ -1115,7 +1146,8 @@ def web_pages(program, folder):
 # `help_text` starts no device.
 TESTS = (help_text, calibrate, zero_power, scope_mode, remote_stopped, remote_measurements,
          time_bases, sample_rates, generator, auto_set, zero_failed, zero_noisy, spectrum,
-         after_spectrum, arbitrary, slots, factory, generator_snap, connections, web_pages)
+         after_spectrum, arbitrary, slots, factory, generator_snap, list_keys, connections,
+         web_pages)
 NAMES = {test.__name__: test for test in TESTS}
 ALONE = ("help_text", "calibrate")
 

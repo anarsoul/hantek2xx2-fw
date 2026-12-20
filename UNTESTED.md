@@ -47,6 +47,9 @@ and a reading taken after `CAL:FACT:CLE` and before the next start, when no fact
 
 ## The screen and the keys
 
+`Scope`, `DMM` and `AWG` with the settings list open (2026-12-19): the key of what is on the screen closes the list as `Menu` does.
+Seen on the computer only, with `list_keys` of `tools/test-sim.py`.
+
 The rows `Gain factors`, `Generator factors` and `Multimeter factors` of the page `Info` (2026-12-18), how many of the factors the UFM has:
 seen only in the virtual device, `UFM`, `None` and `None`, as its UFM has them.
 Not seen: a 2C72 (`UFM` for the gains, its other factors not known) and a D model, whose generator factors the UFM should have; `UFM, n of m` and `Not read`.
