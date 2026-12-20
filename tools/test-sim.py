@@ -728,14 +728,26 @@ def slots(program, folder):
         d.settle("SOUR:ARB:SAVE 2")
         check("ARB2 saved, mean", d.measure("VAVG"), 0.5, 0.1)
         check("slots, one", d.scope.query("SOUR:ARB:CAT?"), "0,4,0,0")
+        check("slot read back", d.scope.block("SOUR:ARB:DATA? 2"), codes)
+        check("slot with its shape read back", d.scope.block("SOUR:ARB:DATA? 1"), b"")
         d.no_errors("saving a slot")
+        for slot in ("0", "5"):
+            check("slot %s read back" % slot, d.scope.query("SOUR:ARB:DATA? " + slot), "NAN")
+            check("slot %s read back, error" % slot,
+                  [e.split(",")[0] for e in d.scope.errors()], ["-222"])
     with Device(program, "--ch1", "out", "--flash", flash) as d:
         check("slots after a restart", d.scope.query("SOUR:ARB:CAT?"), "0,4,0,0")
         check("no table after a restart", d.scope.query("SOUR:ARB:POIN?"), "0")
+        check("slot read after a restart", d.scope.block("SOUR:ARB:DATA? 2"), codes)
+        check("slot read, not loaded", d.scope.query("SOUR:ARB:POIN?"), "0")
         d.settle("SOUR:FUNC ARB2", *output)
         check("ARB2 after a restart, mean", d.measure("VAVG"), 0.5, 0.1)
         d.scope.write("SOUR:ARB:LOAD 2")
         check("loaded from the slot", d.scope.block("SOUR:ARB:DATA?"), codes)
+        # The slot is read, not the loaded table.
+        check("another table", errors(d, b"SOUR:ARB:DATA #14" + codes[:4]), [])
+        check("slot read, another table loaded", d.scope.block("SOUR:ARB:DATA? 2"), codes)
+        check("the other table kept", d.scope.block("SOUR:ARB:DATA?"), codes[:4])
         d.settle("SOUR:ARB:CLE 2")
         check("ARB2 erased, mean", d.measure("VAVG"), 0, 0.1)
         check("slots, erased", d.scope.query("SOUR:ARB:CAT?"), "0,0,0,0")

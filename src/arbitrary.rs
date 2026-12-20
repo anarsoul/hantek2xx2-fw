@@ -53,6 +53,12 @@ pub fn slot_points(slot: usize) -> usize {
     points
 }
 
+/// The code `n` of the table saved in `slot`, 0 to 3, which
+/// `slot_points` counts; read from the flash.
+pub fn slot_code(slot: usize, n: usize) -> u16 {
+    storage::table_code(slot, n)
+}
+
 /// What a slot holds now, and the picture is drawn again.
 fn set_slot(slot: usize, points: usize) {
     TABLE.lock(|table| {

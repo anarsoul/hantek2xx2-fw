@@ -519,6 +519,15 @@ fn find(header: &str) -> Option<(Cmd, usize)> {
     })
 }
 
+/// A slot of `ARB1` to `ARB4`, 1 to 4 in `text`, as 0 to 3.
+fn slot(text: &str) -> Result<usize, i16> {
+    let slot = number(text, &[], 0)?;
+    usize::try_from(slot - 1)
+        .ok()
+        .filter(|&slot| slot < arbitrary::SLOTS)
+        .ok_or(OUT_OF_RANGE)
+}
+
 /// `a / b` to the nearest whole number; `b` is above 0.
 fn div_round(a: i64, b: i64) -> i64 {
     if a >= 0 {
@@ -1390,10 +1399,10 @@ impl Scpi {
         port::reply_block(bytes).await;
     }
 
-    /// The table of the arbitrary wave as a block of codes of 16 bits,
-    /// the low byte first, as it was loaded; `#10` without one.
-    async fn send_table(&mut self) {
-        let points = arbitrary::points();
+    /// A table of an arbitrary wave as a block of codes of 16 bits, the
+    /// low byte first: `points` of them, which `code` gives; `#10` for
+    /// none.
+    async fn send_table(&mut self, points: usize, code: impl Fn(usize) -> u16) {
         let length = 2 * points;
         let digits = if length == 0 { 1 } else { length.ilog10() + 1 };
         let _ = write!(self.answer(), "#{}{}", digits, length);
@@ -1403,7 +1412,7 @@ impl Scpi {
         for first in (0..points).step_by(per_chunk) {
             let codes = (first..points).zip(chunk.as_chunks_mut::<2>().0);
             for (n, bytes) in codes {
-                *bytes = arbitrary::code(n).to_le_bytes();
+                *bytes = code(n).to_le_bytes();
             }
             let n = 2 * per_chunk.min(points - first);
             if !port::reply_block(&chunk[..n]).await {
@@ -2576,16 +2585,19 @@ impl Scpi {
                     arbitrary::Refused::Short => INVALID_BLOCK,
                 })?;
             }
-            (Cmd::ArbData, true) => self.send_table().await,
+            // With a slot, the table saved there, and the loaded one
+            // stays as it is; none for a slot that plays its shape.
+            (Cmd::ArbData, true) if !arg.is_empty() => {
+                let slot = slot(arg)?;
+                let points = arbitrary::slot_points(slot);
+                self.send_table(points, |n| arbitrary::slot_code(slot, n)).await
+            }
+            (Cmd::ArbData, true) => self.send_table(arbitrary::points(), arbitrary::code).await,
             (Cmd::ArbPoints, true) => {
                 let _ = write!(self.answer(), "{}", arbitrary::points());
             }
             (Cmd::ArbSave | Cmd::ArbLoad | Cmd::ArbClear, false) => {
-                let slot = number(value()?, &[], 0)?;
-                let slot = usize::try_from(slot - 1)
-                    .ok()
-                    .filter(|&slot| slot < arbitrary::SLOTS)
-                    .ok_or(OUT_OF_RANGE)?;
+                let slot = slot(value()?)?;
                 let failed = |e| match e {
                     arbitrary::SlotError::Empty => CONFLICT,
                     arbitrary::SlotError::Flash => MASS_STORAGE,

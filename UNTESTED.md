@@ -10,7 +10,7 @@ What was seen already of the entries here is in `HISTORY.md`; what is to be done
 The new layout of the flash (2026-12-19).
 Not seen: what a processor of another make answers at `0x1ffff7e0` (below 512 KB nothing is saved), the change to the second page and the erase at the new addresses, the four shapes of `Arb 1` to `Arb 4` on the output of a D model, and an image past `0x0804b000` written by the flasher.
 
-The slots of `ARB1` to `ARB4` (2026-12-19): `SOUR:ARB:SAVE`, `LOAD`, `CLE` and `CAT?`, the tables in the pages at `0x0807a000`.
+The slots of `ARB1` to `ARB4` (2026-12-19): `SOUR:ARB:SAVE`, `LOAD`, `CLE`, `CAT?` and `DATA? <slot>`, the tables in the pages at `0x0807a000`.
 Seen on the computer only, with the tests of `src/record.rs` and `tools/test-sim.py`:
 not the write of a page of 771 words on a scope, how long it holds the remote control, nor a saved table on the output of a D model.
 
