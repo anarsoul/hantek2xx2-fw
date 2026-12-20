@@ -12,12 +12,13 @@ Not seen: what a processor of another make answers at `0x1ffff7e0` (below 512 KB
 
 The slots of `ARB1` to `ARB4` (2026-12-19): `SOUR:ARB:SAVE`, `LOAD`, `CLE`, `CAT?` and `DATA? <slot>`, the tables in the pages at `0x0807a000`.
 Seen on the computer only, with the tests of `src/record.rs` and `tools/test-sim.py`:
-not the write of a page of 771 words on a scope, how long it holds the remote control, nor a saved table on the output of a D model.
+a saved table on the output of a D model, nor one after the scope was turned off.
+The save and its read back were seen on a 2D42, see `HISTORY.md`.
 
 The settings and the zero calibration in the flash (`src/storage.rs`):
 
-- The way back to the first page of a pair, which is the first time a page is erased.
-  The change to the second page was seen for both pairs.
+- The way back to the first page of the pair of the settings, which is the first time a page is erased.
+  The change to the second page was seen for both pairs, and the way back for the pair of the zero calibration, see `HISTORY.md`.
 - That a build from before, given a record of version 3, uses the stock self-calibration as it did without one.
 - A page with something else in it, a record cut short, and a record that is shorter or longer than that of the build:
   on the computer only, with the tests of `src/record.rs`.
@@ -127,8 +128,6 @@ Not tried:
   To try: after an odd number of packets each way, `CLEAR_FEATURE(ENDPOINT_HALT)` as a plain control transfer to the IN and to the OUT endpoint, then `*IDN?`, which has to be answered;
   not `libusb_clear_halt`, which loses packets of its own on a Linux host with xHCI.
 - That a program written for OpenOSC reads the preamble and a frame right: the forms are from its documents, not from a run against it.
-- `CAL:ZERO:CLE` in this run; it was run before.
-  `CAL:ZERO` was run on a 2D42 (2026-12-18), see "The zero calibration" in `HISTORY.md`.
 
 The model and the serial number in `*IDN?`.
 Not tried: a device without a serial number.
@@ -146,12 +145,6 @@ Not tried:
 - The number of the capture going round, after 2^32 captures; two hours of frames on a 2D42 are in `docs/scpi.md`.
 - The stack before a release, with the signal at the input changed meanwhile:
   on a 2C72 (2026-12-17) the stack in use went from 6588 to 6796 bytes with the scope running, no key and no command, while the probe was moved from a short to the test signal, and what used them is not known (`least` in `tools/size.sh`).
-
-What a program left of its line is not executed for the next one that opens the port (2026-12-18, `Scpi::line` and `scpi::task`):
-run on the virtual device only (`tools/test-sim.py`, `connections`).
-To see on a device: after `*RST;TRIG:SWE NORM;TRIG:EDGE:LEV 1` with no signal, send `SING;*WAI;CHAN1:SCAL 2;OUTP ON`, close the port and open it anew;
-`CHAN1:SCAL?` is to answer `5.0e-01` and `OUTP?` `0`, with no error.
-And `NONE`, then `SYST:KEY Time,10000`, close and open: `*IDN?` is to answer at once, `*ESR?` `0` and `SYST:ERR?` no error.
 
 ## The scope
 
@@ -213,8 +206,6 @@ The zero calibration (`Zero calibration` in the settings list, `CAL:ZERO`):
   and how long a run takes.
 - A voltage at an input by coupling AC, in place of the middle held against the nominal one (`ZERO_DC` for `ZERO_FAR`, `Fpga::voltage`, 2026-12-19) and what came with it.
   Not seen: 20 mV DC at an input (`-340`; on the virtual device only), the battery.
-- With the inputs open, all or nothing (2026-12-18).
-  To see on a device: the halves the same as with two captures.
 - The row `Zero calibration` of the settings list from the start (`Event::Fpga`, 2026-12-19): `Done` for a record of the battery, on the virtual device only.
 - The correction of 0 V on external power ("On external power" in `docs/calibration.md`, `Fpga::power_shift`, 2026-12-18).
   Not seen: a run during which the cable is put in or pulled out (`-340`, the zero kept), a channel calibrated alone (`Done: CH2`), the means on the battery better than the console's whole counts, a 2D42 or other devices, for which -23 is not known to be right.
