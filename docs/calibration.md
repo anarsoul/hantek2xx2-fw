@@ -259,6 +259,10 @@ at the other rates the means stay within 0.7 counts.
 In one run, with clip leads, the difference of the halves was 6.0 to 7.9 counts by V/div at 250 MS/s and 7.8 to 8.3 at 200 MS/s, and the mean of the two at 250 MS/s 0.15 to 1.0 counts above that at 200 MS/s.
 With the values of 200 MS/s, after a run with the BNC shorted, the trace at 250 MS/s was 0.5 to 1.9 counts below 0 V in five captures, and the even samples 1.3 to 2.0 counts below the odd ones, at 10 and at 500 mV/div;
 at the three rates that are measured, within 0.75 counts of 0 V, and the halves within 0.7 counts of each other.
+On a 2D42 (2026-12-20), inputs open, at 10 mV/div, 12 captures each:
+at 250 MS/s the odd samples less the even ones were -2.61 counts for CH1 and -1.82 for CH2, against -4.99 and -5.14 at 200 MS/s;
+they did not jump as on the 2C72, standard deviation 0.24 and 0.28 counts, against 0.05 to 0.18 at the other rates.
+So the values of 200 MS/s put the halves 1.7 and 3.1 counts apart the other way at 250 MS/s on this device.
 
 It takes one capture at each sample rate and V/div.
 A half whose samples have a standard deviation of more than `ZERO_NOISE` ends the run, as any failure does.

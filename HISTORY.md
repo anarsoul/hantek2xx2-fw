@@ -9,6 +9,10 @@ Write what was seen here when an entry leaves `UNTESTED.md`, and what lasts of i
 The new layout of the flash (2026-12-19): the settings at `0x0807c000` and the zero calibration at `0x0807e000` were saved and read again after a restart on a device.
 On a 2D42 (2026-12-20), `hantek-flash flash` wrote an image past `0x0804b000`, `c8c6c2e`, 295 032 bytes up to `0x0804d078`:
 145 pages written and checked, and the firmware started.
+The way back to the first page of a pair, on the pair of the zero calibration of a 2D42 (2026-12-20, `b4b0a70`), by `CAL:ZERO:CLE` and `CAL:ZERO` in turn, a record of 260 bytes each:
+`SYST:STOR?` went from `0:264,blank` to `0:1824,blank`, then `0:1824,1:264` to `0:1824,1:1824`, and the next save erased the first page and wrote `2:264,1:1824`.
+`CAL:ZERO:CLE` twice in a row wrote nothing the second time, and a failed `CAL:ZERO` wrote nothing either.
+Every record read back as saved: after each `CAL:ZERO:CLE` `CAL:ZERO:POW?` `EXT,NONE,NAN,NAN` and `CAL:ZERO:INT?` `NAN`, after each run `EXT,EXT,NAN,NAN`.
 
 The copy of the calibration of the factory on a 2C72 (2026-12-19), with the image ending at `0x08079000` and the two new pages below the twelve:
 the settings and the zero calibration of before were read at the start (`SYST:STOR?` gave `0:260,blank,0:264,blank`).
@@ -131,6 +135,14 @@ The LED of `Run/Stop` on the generator screen was green with the output on and r
 `SOUR:ARB:DATA? <slot>` for a slot without a table, on a 2D42 (2026-12-20, `b4b0a70`), the four slots blank (`SOUR:ARB:CAT?` `0,0,0,0`):
 512 codes each, the steps up and down, the decaying sine and the eight pulses, the shapes of `awg::slot_sample`.
 They are not the tables that the stock firmware played on this 2D42, see "Arbitrary waveforms" in `docs/fpga.md`.
+
+`SOUR:ARB:SAVE` to the pages of the slots, on the same 2D42 (2026-12-20, `b4b0a70`):
+a table of 512 codes to slot 1 and one of 1024 to slot 2, `SOUR:ARB:CAT?` `512,1024,0,0`;
+each read back the same with `SOUR:ARB:DATA? <slot>`, and with `SOUR:ARB:LOAD` and `SOUR:ARB:DATA?`.
+A `*IDN?` sent right after the save was answered 186 ms after the save was sent for 512 codes and 332 ms for 1024, also when the slot held the same table already.
+A table of 512 codes over the one of 1024 in slot 2 read back the same, `ARB1` was selected with no error, and `SOUR:ARB:CLE` took 26 ms to 33 ms;
+after it `SOUR:ARB:CAT?` `0,0,0,0` and `SOUR:ARB:DATA? 1` the 512 codes of the built-in shape.
+Not seen: the saved table on the output, nor after the scope was turned off.
 
 ## The flasher
 
@@ -343,6 +355,15 @@ The zero calibration (`Zero calibration` in the settings list, `CAL:ZERO`):
   Afterwards 0 V within 0.3 counts at every V/div with both channels on at 1 ms/div (up to 14 counts off before), and within 0.5 counts at 10 mV/div and 200 ns/div with each channel alone (interleaved).
   With a probe on CH1 shorted with its clip, which picks up 77 mV peak to peak of the bursts of the laptop at 10 mV/div and 200 ns/div, the run fails after 1 s with `zero of CH1: too noisy`:
   `-340`, the row `Failed`, and `CAL:ZERO:INT?` the same afterwards.
+  On the same 2D42 (2026-12-20, `b4b0a70`), on the USB of the laptop, inputs open: `CAL:ZERO:CLE` and `CAL:ZERO` in turn, 11 runs in 70 s to 72 s; 10 passed.
+  The first, right after `CAL:ZERO:CLE`, failed after 64 s with `-340` and wrote nothing; the console was not read, so why is not known.
+  Two runs after it with the console, one after `CAL:ZERO:CLE`, passed with no channel refused.
+  The halves the same as with two captures (one capture since 2026-12-18):
+  after the last run, CH1 and CH2 each alone at 10 mV/div and 200 ns/div, 12 captures of `WAV:RAW?` at each rate;
+  the odd samples less the even ones were steady from capture to capture (standard deviation 0.05 to 0.18 counts at 200, 142.9 and 76.9 MS/s);
+  their mean within 0.7 counts of what `CAL:ZERO:INT?` adds, -4.99, -3.40 and -3.47 for CH1 against 4.3, 3.4 and 3.4 added, and -5.14, -3.19 and -3.79 for CH2 against 4.9, 3.4 and 3.5.
+  At 250 MS/s, which gets the values of 200 MS/s, the halves were -2.61 counts apart for CH1 and -1.82 for CH2 (standard deviation 0.24 and 0.28), 1.7 and 3.1 counts less than what is added;
+  see "How it is applied" in `docs/calibration.md`.
 - The correction of 0 V on external power ("On external power" in `docs/calibration.md`, `Fpga::power_shift`, 2026-12-18).
   Seen on a 2C72 with both channels: a run on USB, then on the battery with the default of -23, the shift measured by a run on the battery (-23, -24), and USB again;
   the trace stays at 0 V within a count, and the rows `Done: CH1, CH2, USB` and `Done: CH1, CH2`.
@@ -408,6 +429,11 @@ one with a byte `0xff` and three queries `NAN;NAN;NAN` and `-101`;
 a long line without a query no reply and `-223`;
 `OUTP?` before a block whose bytes stopped `NAN` after 2.0 s, and `-161`.
 `*IDN?` answered after each.
+
+What a program left of its line is not executed for the next one that opens the port (`Scpi::line` and `scpi::task`), on a 2D42 (2026-12-20, `b4b0a70`), on macOS:
+after `*RST`, `TRIG:SWE NORM` and `TRIG:EDGE:LEV 1` with no signal, `SING;*WAI;CHAN1:SCAL 2;OUTP ON`, the port closed and opened anew;
+`CHAN1:SCAL?` answered `5.0e-01` at once, `OUTP?` `0`, and no error.
+`NONE`, then `SYST:KEY Time,10000`, closed and opened: `*IDN?` answered in 10 ms, `*ESR?` `0`, no error.
 
 Frames and the remote mode (`WAV:FRAM?`, `WAV:SEQ?`, `WAV:SNAP`, `SYST:REM`) were run with a script, see "Frames" in `docs/scpi.md` for the rates.
 A host that stops reading for 0.8 s in the middle of the first channel was tried on a 2C72, both channels at 100 us/div in the remote mode, by leaving about 3.5 KB of replies to `*IDN?` unread before `WAV:FRAM?`:
