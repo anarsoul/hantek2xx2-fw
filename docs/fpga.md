@@ -902,7 +902,9 @@ The slots of `2D72_dump.bin`, as samples from -32767 to 32767 at `i` of 512: eig
 the same with the other sign;
 `32767 * exp(-3 * i / 512) * sin(2 * pi * 10 * i / 512 - 45°)`;
 eight pulses of 16 samples every 32 from sample 128, at 0.32, 0.60, 0.847, 1, 1, 0.847, 0.60 and 0.32 of the span, the least between them and elsewhere.
-The shapes seen on the 2D42 look the same; whether its slots hold the same bytes is not known.
+The 2D42 of `HISTORY.md` does not hold these tables (seen on a device, from its backup of 2026-12-07):
+in each slot its own wave starts 220 to 280 samples in, negated, after a part of another one.
+The stock firmware put out these mixed shapes for `Arb1` to `Arb4` (seen on a device, 2026-12-07), and this firmware's built-in shapes differ from them.
 The open firmware makes these four by formula, as `Arb 1` to `Arb 4` (`awg::slot_sample`), the third within 1 count of the dump and the others exactly, and does not read the slots:
 its image may cover them.
 A table saved in a slot of its own (`SOUR:ARB:SAVE`, "This firmware" in [storage.md](storage.md)) takes the place of the shape.
