@@ -1141,19 +1141,51 @@ def web_pages(program, folder):
         check("a program after a page", d.scope.query("*IDN?").split(",")[0], "hantek2xx2-fw")
 
 
+def frame_lines(d):
+    """The lines of a reply to `WAV:FRAM?`, asked again while the reply is
+    `NAN`: there was no capture to send within a second."""
+    for _ in range(20):
+        try:
+            return d.scope.block("WAV:FRAM?").split(b"\n")
+        except ValueError:
+            pass
+    raise ValueError("WAV:FRAM?: NAN 20 times")
+
+
 def frame(d):
     """A reply to `WAV:FRAM?`: the number of the capture, and of its first
     channel the points, the x increment and the x origin."""
-    head = d.scope.block("WAV:FRAM?").split(b"\n")
+    head = frame_lines(d)
     fields = head[1].decode().split(",")
     return int(head[0].split(b",")[0]), int(fields[3]), float(fields[5]), float(fields[6])
 
 
+def frame_head(d):
+    """The first line of a reply to `WAV:FRAM?`: the number of the
+    capture, the channels, the samples it has so far, the time between
+    two of them and the samples of a complete capture."""
+    fields = frame_lines(d)[0].decode().split(",")
+    return (int(fields[0]), int(fields[1]), int(fields[2]), float(fields[3]), int(fields[4]))
+
+
+def no_frame(d):
+    """`NAN` if `WAV:FRAM?` answers that and not a block, and how long
+    the reply took in s."""
+    began = time.monotonic()
+    try:
+        d.scope.block("WAV:FRAM?")
+        reply = "a block"
+    except ValueError as error:
+        reply = str(error).rpartition(" ")[2]
+    return reply, time.monotonic() - began
+
+
 def contract(program, folder):
-    """What OpenOSC Panel's `COMMANDS.md` asks for, as of 2026-12-20: the
-    fields of `SYST:CAP?`, the parts of a capture that is still taken
-    under one number, the x origin of a capture without a trigger,
-    `WAV:STOP` after the end and `SOUR:VOLT` peak to peak."""
+    """What OpenOSC Panel's `COMMANDS.md` asks for, as of 2026-12-21: the
+    fields of `SYST:CAP?`, the first line of a frame, the parts of a
+    capture that is still taken under one number, the x origin of a
+    capture without a trigger, `WAV:STOP` after the end, `NAN` without an
+    error within a second and `SOUR:VOLT` peak to peak."""
     with Device(program, "--no-generator") as d:
         fields = dict(f.split("=") for f in d.scope.query("SYST:CAP?").split(","))
         check("fields without a generator",
@@ -1204,7 +1236,37 @@ def contract(program, folder):
         check("x origin of WAV:PRE?", d.scope.query("WAV:PRE?").split(",")[5], "0.0e+00")
         d.scope.write("WAV:STAR 101")
         check("x origin from point 101", frame(d)[1:], (2972, 1e-5, 1e-3))
+        # The first line is of the capture, not of the points sent.
+        d.scope.write("WAV:POIN 320")
+        check("the first line", frame_head(d)[1:], (1, 3072, 1e-5, 3072))
+        d.scope.write("WAV:POIN 0")
+        # Nothing to send is `NAN` and no error: a first sample after
+        # the end of the capture. One channel is always on.
+        d.scope.write("WAV:STAR 5000")
+        check("WAV:STAR after the end", d.scope.query("WAV:STAR?"), "5000")
+        check("no sample from there", no_frame(d)[0], "NAN")
+        d.scope.write("WAV:STAR 16777217")
+        check("WAV:STAR above the last sample",
+              [e.split(",")[0] for e in d.scope.errors()], ["-222"])
         d.scope.write("WAV:STAR 1")
+        # No capture comes in the normal sweep without an edge: `NAN`
+        # within a second, and a `STOP` behind it is not held up longer.
+        d.scope.write("TRIG:SWE NORM")
+        d.scope.query("*OPC?")
+        waits = [no_frame(d) for _ in range(3)]
+        check("no new capture", waits[-1][0], "NAN")
+        check("within a second", 0.5 < waits[-1][1] < 1.3, True)
+        began = time.monotonic()
+        d.scope.write("WAV:FRAM?")
+        d.scope.write("STOP")
+        # The reply of the frame comes first.
+        replies = [d.scope.query("TRIG:STAT?"), d.scope.port.readline().decode().strip()]
+        check("a STOP behind the wait", replies, ["NAN", "STOP"])
+        check("is done within a second", time.monotonic() - began < 1.3, True)
+        d.no_errors("NAN of WAV:FRAM?")
+        d.scope.write("TRIG:SWE AUTO")
+        d.scope.write("RUN")
+        d.scope.query("*OPC?")
 
         # A slow acquisition: its parts have one number and more points
         # each, the next capture another number.
@@ -1223,11 +1285,16 @@ def contract(program, folder):
         check("the last part is whole", first[-1][1], 3072)
         check("x origin of the parts", {p[3] for p in first}, {0})
         check("the capture after it", parts[-1][0], first[0][0] + 1)
-        # No part is sent for points after `WAV:STOP` alone.
+        # A part that has more samples after `WAV:STOP` alone is sent
+        # too: its first line tells how far the capture is.
         d.scope.write("WAV:STOP 700")
-        parts = [frame(d) for _ in range(2)]
-        check("a part up to WAV:STOP", parts[1][1], 700)
-        check("of another capture", parts[0][0] != parts[1][0], True)
+        heads = [frame_head(d) for _ in range(12)]
+        after = [h for h in heads if h[0] == heads[-1][0] and h[2] > 700]
+        check("parts after WAV:STOP", len(after) > 2, True)
+        check("each with more samples",
+              all(a[2] < b[2] for a, b in zip(after, after[1:])), True)
+        check("of a capture of 3072", {h[4] for h in heads}, {3072})
+        check("a part up to WAV:STOP", frame(d)[1], 700)
         d.scope.write("WAV:STOP 3072")
 
         # The roll: one capture while it grows, from 0 s; then each
@@ -1244,6 +1311,7 @@ def contract(program, folder):
         parts = [frame(d) for _ in range(3)]
         check("the full roll", [p[1] for p in parts], [3072] * 3)
         check("is another capture each time", len({p[0] for p in parts}), 3)
+        check("the first line in the full roll", frame_head(d)[2:], (3072, 1e-3, 3072))
         d.no_errors("the contract")
 
 

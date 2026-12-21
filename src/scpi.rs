@@ -34,10 +34,14 @@ const LINE: usize = 128;
 const ERRORS: usize = 8;
 /// How often `*OPC?` and `*WAI` look whether the single sweep is over.
 const WAIT_PERIOD: Duration = Duration::from_millis(20);
-/// How long `WAV:FRAM?`, `WAV:ENV?` and a query after `WAV:SNAP` wait for
-/// another capture, besides the time one takes, and how often they look
-/// for it.
+/// How long `WAV:ENV?` and a query after `WAV:SNAP` wait for another
+/// capture, besides the time one takes, and how often they look for it.
 const FRESH_PATIENCE: Duration = Duration::from_secs(1);
+/// How long `WAV:FRAM?` waits for another capture or more of the one it
+/// sent, whatever the time one takes: OpenOSC Panel wants the reply to
+/// start within 1 s of the query, and the channels are read after the
+/// wait.
+const FRAME_PATIENCE: Duration = Duration::from_millis(900);
 const FRESH_PERIOD: Duration = Duration::from_millis(2);
 /// The longest `SYST:KEY` holds a key, in ms.
 const KEY_HOLD_MS: i64 = 10_000;
@@ -47,7 +51,8 @@ const KEY_HOLD_MS: i64 = 10_000;
 const POINTS: core::ops::RangeInclusive<i64> = 1..=524_288;
 const ENVELOPE_POINTS: usize = 1500;
 /// Captures `WAV:FRAM?` and `WAV:ENV?` try to read, one after another,
-/// before they give up with `NO_DATA`.
+/// before they give up with `NO_DATA`. `WAV:FRAM?` tries them within
+/// `FRAME_PATIENCE`.
 const FRAME_TRIES: usize = 3;
 /// Bytes of reduced points that are sent at a time.
 const CHUNK: usize = 256;
@@ -64,6 +69,12 @@ const OUT_OF_RANGE: i16 = -222;
 const TOO_MUCH_DATA: i16 = -223;
 const ILLEGAL_VALUE: i16 = -224;
 const NO_DATA: i16 = -230;
+/// No error: the query answers `NAN` and nothing is kept for `SYST:ERR?`.
+/// Of `WAV:FRAM?` without a capture to send, which a program asks again.
+const NOTHING: i16 = 0;
+/// The last sample that `WAV:STAR` and `WAV:STOP` take, as OpenOSC Panel
+/// sends it for the end of whatever a capture has.
+const LAST_SAMPLE: i64 = 16_777_216;
 const HARDWARE_MISSING: i16 = -241;
 const MASS_STORAGE: i16 = -250;
 const CALIBRATION_FAILED: i16 = -340;
@@ -1168,30 +1179,29 @@ impl Scpi {
     /// After a `WAV:SNAP`: waits for the capture that it wants.
     async fn snapped(&mut self) -> Result<(), i16> {
         if self.snapped.is_some() {
-            self.fresh(self.snapped, fpga::DEPTH).await?;
+            self.fresh(self.snapped, None).await?;
             self.snapped = None;
         }
         Ok(())
     }
 
-    /// Waits for a capture other than `than`, or for more points of it
-    /// among the first `stop`, as long as one takes and `FRESH_PATIENCE`
-    /// more. A scope that is stopped has no other: the one it holds
-    /// will do.
-    async fn fresh(&self, than: Option<Part>, stop: usize) -> Result<(), i16> {
+    /// Waits for a capture other than `than`, or for more points of it,
+    /// for `patience`, or without one as long as a capture takes and
+    /// `FRESH_PATIENCE` more. A scope that is stopped has no other: the
+    /// one it holds will do.
+    async fn fresh(&self, than: Option<Part>, patience: Option<Duration>) -> Result<(), i16> {
         let session = port::session();
         let began = time::now();
-        let within = |(sequence, points): Part| (sequence, usize::from(points).min(stop));
-        let than = than.map(within);
         loop {
             let status = fpga::status();
-            if status.held && Some(within((status.sequence, status.points))) != than {
+            if status.held && Some((status.sequence, status.points)) != than {
                 return Ok(());
             }
             if !status.running {
                 return if status.held { Ok(()) } else { Err(NO_DATA) };
             }
-            let patience = FRESH_PATIENCE + status.settings.capture_time();
+            let patience =
+                patience.unwrap_or_else(|| FRESH_PATIENCE + status.settings.capture_time());
             if began.elapsed() >= patience || port::session() != session {
                 return Err(NO_DATA);
             }
@@ -1236,14 +1246,20 @@ impl Scpi {
     /// sent: another is waited for, `FRAME_TRIES` times at the most.
     async fn next_frame(&mut self, envelope: Option<usize>) -> Result<(), i16> {
         let mut than = self.snapped.or(self.frame_sent);
-        // Of an envelope every point counts, of a frame those up to
-        // `WAV:STOP`: a part that only has more after it is not sent.
-        let stop = match envelope {
-            Some(_) => fpga::DEPTH,
-            None => self.wave_stop,
-        };
+        // A part that only has more points after `WAV:STOP` is sent too:
+        // its first line tells a program how far the capture is.
+        let began = time::now();
         for _ in 0..FRAME_TRIES {
-            self.fresh(than, stop).await?;
+            // A frame has `FRAME_PATIENCE` for all its tries.
+            let patience = match envelope {
+                Some(_) => None,
+                None => Some(
+                    FRAME_PATIENCE
+                        .checked_sub(began.elapsed())
+                        .unwrap_or(Duration::from_ticks(0)),
+                ),
+            };
+            self.fresh(than, patience).await?;
             self.snapped = None;
             remote(Remote::Lease(true)).await?;
             let read = match self.frame(envelope).await {
@@ -1326,11 +1342,22 @@ impl Scpi {
     /// Sends what `frame` read, as OpenOSC does: a block with a line of
     /// the number of the capture and the number of channels, a line for
     /// each channel with its name and its preamble, and then the points
-    /// of each. Which capture it was, and how much of it.
+    /// of each. After the number of channels the line has what OpenOSC
+    /// Panel places `WAV:STAR` and `WAV:STOP` by: the samples that the
+    /// capture has so far, the time between two of them and the samples
+    /// of a complete one. Which capture it was, and how much of it.
     async fn send_frame(&mut self, frame: Frame) -> Part {
         let mut head: Out<160> = Out::new();
         let count = frame.channels.iter().filter(|&&on| on).count();
-        let _ = writeln!(head, "{},{}", frame.part.0, count);
+        let _ = writeln!(
+            head,
+            "{},{},{},{},{}",
+            frame.part.0,
+            count,
+            frame.part.1,
+            Sci(frame.settings.sample_period() as i64, -12),
+            fpga::DEPTH
+        );
         for channel in (0..2).filter(|&ch| frame.channels[ch]) {
             let _ = write!(head, "CHAN{},", channel + 1);
             preamble(
@@ -1484,7 +1511,7 @@ impl Scpi {
                 );
             }
             // The fields and their words are those of OpenOSC Panel's
-            // `COMMANDS.md`, as of 2026-12-20. `FW`, `GEN`, `CODES`,
+            // `COMMANDS.md`, as of 2026-12-21. `FW`, `GEN`, `CODES`,
             // `BWL`, `TRIGREC` and `WAVE`, `ENV`, `FRAM`, `SPEC` in `DATA`
             // are for other programs: `PIN` is what zoyi_gui knows for a
             // square wave of which only the frequency and the duty cycle
@@ -2042,19 +2069,19 @@ impl Scpi {
             }
             (Cmd::WaveStart | Cmd::WaveStop, false) => {
                 let point = number(value()?, &[], 0)?;
-                let depth = fpga::DEPTH as i64;
-                // A last point after the end of the capture is its end.
+                // A last point after the end of the capture is its end,
+                // and a first one there has no point to send.
                 let most = if cmd == Cmd::WaveStop {
                     i64::MAX
                 } else {
-                    depth
+                    LAST_SAMPLE
                 };
                 if !(1..=most).contains(&point) {
                     return Err(OUT_OF_RANGE);
                 }
                 match cmd {
                     Cmd::WaveStart => self.wave_start = point as usize,
-                    _ => self.wave_stop = point.min(depth) as usize,
+                    _ => self.wave_stop = point.min(fpga::DEPTH as i64) as usize,
                 }
             }
             (Cmd::WaveStart, true) => {
@@ -2126,7 +2153,12 @@ impl Scpi {
                 self.out.flush().await;
                 send(&waveform.samples, &points).await;
             }
-            (Cmd::Frame, true) => self.next_frame(None).await?,
+            // Without a capture to send the reply is `NAN` and no error:
+            // OpenOSC Panel asks again.
+            (Cmd::Frame, true) => self.next_frame(None).await.map_err(|code| match code {
+                NO_DATA => NOTHING,
+                code => code,
+            })?,
             (Cmd::Envelope, true) => {
                 let buckets = if arg.is_empty() {
                     ENVELOPE_POINTS
@@ -2840,7 +2872,9 @@ impl Scpi {
             None => Err(UNDEFINED_HEADER),
         };
         if let Err(code) = result {
-            self.error(code);
+            if code != NOTHING {
+                self.error(code);
+            }
             // So that the program that asked does not wait for nothing.
             if query {
                 let _ = self.answer().write_str("NAN");

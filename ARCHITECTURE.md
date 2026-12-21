@@ -97,10 +97,10 @@ Keep this file in step with the code when a module is added or changes what it d
   `WAV:SNAP` only notes the number of the capture there is and how many points it has (`Scpi::snapped`), and the next query of a capture waits for another, or for more points of that one, as with OpenOSC.
   `TRIG:POS` is `TIM:OFFS` in percent of ten divisions.
   `WAV:FRAM?`, the way a program on the host reads captures as fast as they come, sends all channels of one capture as OpenOSC does:
-  it waits for a capture it did not send yet, or for more points of it up to `WAV:STOP`, by `Status::sequence` and `Status::points`, since the parts of a slow acquisition have one number;
+  it waits for a capture it did not send yet, or for more points of it, by `Status::sequence` and `Status::points`, since the parts of a slow acquisition have one number, for `FRAME_PATIENCE` at the most, and then answers `NAN` without an error (`NOTHING`), as OpenOSC Panel asks;
   it has the task keep it (`fpga::Remote::Lease`, during which no other is read, for `LEASE` at the most), and takes the channels through `fpga::WAVEFORM` one after the other, the first copied into `FIRST` (3 KB) meanwhile (`Scpi::frame`), and sends them from there (`Scpi::send_frame`);
   the lease lasts until the block is sent, since in the remote mode the reads of the next captures would take the processor from the USB.
-  If the second channel's `Waveform::sequence` or its `Reduction` is not that of the first, nothing is sent and another capture is waited for, `FRAME_TRIES` times at the most, so a block is always of one capture.
+  If the second channel's `Waveform::sequence` or its `Reduction` is not that of the first, nothing is sent and another capture is waited for, `FRAME_TRIES` times at the most and within the same `FRAME_PATIENCE`, so a block is always of one capture.
 
   `SYST:REM ON` is the remote mode (`ui::set_remote`): the traces are not drawn, a message says so, and `fpga::task` reads every capture as soon as it is complete in place of one every `SCREEN_PERIOD`, which takes a program from 20 frames a second to 45;
   the key scan drops the keys while a program has the port open (`usb::open`, the DTR line), the mode ends when the port is closed or the cable taken out (`usb::closed`, from PC1: DTR does not go low then), and with a key if nobody has it open.

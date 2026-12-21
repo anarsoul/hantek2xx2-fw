@@ -105,14 +105,6 @@ In the order to be done.
   This firmware answers as `COMMANDS.md` asks, see "OpenOSC Panel" in `docs/scpi.md`:
   what is left is a change of the panel that knows these IDs and this `*IDN?`.
   Not the IDs and the name of OpenOSC in this firmware.
-- `WAV:FRAM?` holds up the remote control while a capture grows after `WAV:STOP`.
-  Since the parts of a capture have one number, the query waits for the next capture once a part has reached `WAV:STOP`, for the time of a capture and 1 s at the most (`Scpi::fresh`), and in roll mode until the capture has 3072 points.
-  The lines that the program sends meanwhile wait with it, a `STOP` too.
-  Seen on the virtual device at 500 ms/div with `WAV:STOP 600`: a frame every 15.9 s, a `STOP` sent during the wait done 15.9 s later, 12.4 s later in roll mode.
-  OpenOSC Panel sets `WAV:STOP` to the end of its window before each `WAV:FRAM?` (`src/io/scope.ts`).
-  Its `COMMANDS.md` allows the wait and does not say what a line that comes meanwhile does: asked in https://github.com/Fyfar/openosc-panel/discussions/107.
-  Two ways, to be chosen by the answer: a line from the program ends the wait at once with `NAN` and `-230`, as it ends `*OPC?`, which also ends a `WAV:FRAM?` that has a query behind it in one batch;
-  or such a line limits the wait to 1 s from the query.
 - More frames a second than `WAV:FRAM?` gives now, see "Frames" in `docs/scpi.md`:
   45 of one channel and 26 of both in the remote mode, 20 and 17 with the traces drawn.
   The patched stock firmware sends 26 to 36 captures of 1200 bytes a second and 15 to 18 of 6000 bytes.

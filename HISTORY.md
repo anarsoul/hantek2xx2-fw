@@ -449,6 +449,19 @@ Releasing the lease before the block was sent made that 14.8: the task then read
 768 bytes, the same as the hex dump (`ufm 000` to `ufm 2f0`) that the console printed at that start.
 The serial number at 688, the three flags at 756 to 758 set, and `9c c6 00 20` twice at 760, as in "Reading the UFM" in `docs/calibration.md`.
 
+`WAV:FRAM?` as OpenOSC Panel's `COMMANDS.md` of 2026-12-21 asks, on a 2C72 (2026-12-21, `5e9e86a` with the change), CH1 on a signal from 0 V to 1.96 V, with `WAV:STOP 16777216`, `WAV:POIN 1024` and `WAV:POIN:MODE PEAK`:
+
+- At 1 ms/div the first line was `852,1,3072,1.0e-05,3072`, and 64 frames came in 3 s, none repeated.
+- At 50 ms/div a reply of `NAN` after 0.90 s and a frame 0.66 s to 0.70 s after the next query, in turn, each frame with the next number.
+- At 200 ms/div a `NAN` after 0.91 s, then the parts of one capture every 0.25 s under one number, with 760, 886, 1012 samples and so on, 126 or 128 more each, and one x origin, -1.264 s.
+  With `WAV:STOP 600` the parts went on every 0.25 s with 600 points each and the samples in the first line from 1892 to 2522.
+- `WAV:STAR 5000` was taken, and the reply was `NAN`.
+- In roll mode at 200 ms/div the parts had one number, the x origin 0 and 106, 232, 358 and 486 samples.
+  At 100 ms/div the record was full after 3 s, and each of the four frames after that had the next number and `3072,1.0e-03,3072`.
+- In the normal sweep with the level above the signal (`TRIG:STAT?` `WAIT`), the capture that was held came once, then three replies of `NAN` after 0.90 s each.
+  A `STOP` sent right behind a `WAV:FRAM?` was done 0.90 s after the query, and the stopped scope answered the held capture at once.
+- `SYST:ERR?` had no error after all of it, and `SYST:STAC?` answered 2840.
+
 ## The stack
 
 The margin of the stack in `tools/size.sh` is from a run through the settings list, both channels with cursors and persistence, the X-Y mode, the roll, the auto set, the multimeter, the generator with `SYST:AWG:FORC ON` and 523 frames of the remote mode:

@@ -252,7 +252,7 @@ A model without a signal generator ends with `GENF=SQU:1..1e7,DUTY=0..100:1`, th
 The command, `MODEL`, `FW`, `CHAN`, `GEN` and `DATA` follow OpenOSC, and so do `WAVE`, `ENV`, `MEAS` and `SPEC`.
 OpenOSC's values for `GEN` are `DAC` and `SERIAL`; `PIN` is the value that zoyi_gui, a program for OpenOSC, knows for such an output.
 `AWG`, `FRAM`, `CODES`, `BWL` and `TRIGREC` are this firmware's own.
-The other fields and their words are those of [OpenOSC Panel](https://github.com/Fyfar/openosc-panel/blob/main/COMMANDS.md), as of 2026-12-20:
+The other fields and their words are those of [OpenOSC Panel](https://github.com/Fyfar/openosc-panel/blob/main/COMMANDS.md), as of 2026-12-21:
 see "OpenOSC Panel" below.
 The fields of the generator follow `SYST:AWG:FORC`.
 Ignore the fields and the values that your program does not know: later versions may add some.
@@ -352,7 +352,7 @@ A new V/div rounds the level to the nearest 1/25 of a division.
 | --- | --- |
 | `WAV:SOUR CHAN1\|CHAN2` | Channel to read. |
 | `WAV:MODE RAW`, `WAV:FORM BYTE` | Accepted for compatibility. How many points are sent is set with `WAV:STAR`, `WAV:STOP` and `WAV:POIN`. `WAV:MODE NORM` and `MAX` are accepted and mean the same. |
-| `WAV:STAR <n>`, `WAV:STOP <n>` | First and last point to read, 1 to 3072. A last point above 3072 is set to 3072, without an error; another number gives `-222`. After power-on and `*RST`: all of them. If the capture has no point in this range, `WAV:DATA?`, `WAV:RAW?`, `WAV:FRAM?` and `WAV:MEAS?` give `-230`, and `WAV:PRE?` too while `WAV:POIN` is not 0. |
+| `WAV:STAR <n>`, `WAV:STOP <n>` | First and last point to read, of the 3072 of a capture. A last point above 3072 is set to 3072, without an error. The first point can be up to 16777216, and one above 3072 is after every capture. Another number gives `-222`. After power-on and `*RST`: all points. If the capture has no point in this range, `WAV:DATA?`, `WAV:RAW?` and `WAV:MEAS?` give `-230`, and `WAV:PRE?` too while `WAV:POIN` is not 0; `WAV:FRAM?` answers `NAN` without an error. |
 | `WAV:POIN <n>` | Send at most this many points: 1 to 524288, or 0 for every point. Another number gives `-222`. See "Fewer points" below. |
 | `WAV:POIN:MODE STR\|PEAK\|MEAN` | What is sent if `WAV:POIN` is not 0. `STR` is short for `STRide`. Another word gives `-224`. |
 | `WAV:PRE?` | Preamble: `<format>,<type>,<points>,<count>,<x increment>,<x origin>,<x reference>,<y increment>,<y origin>,<y reference>`. |
@@ -430,46 +430,57 @@ The command and the format are those of OpenOSC.
 The reply is a block: `#9`, the number of bytes as 9 digits, the bytes, LF.
 The bytes are:
 
-    <sequence>,<channels> LF
+    <sequence>,<channels>,<samples>,<interval>,<record> LF
     CHAN<n>,<preamble> LF          one line for each channel that is on
     <points of the first channel><points of the second channel>
 
 `<sequence>` is the number of the capture, as `WAV:SEQ?` gives it.
 `<channels>` is 1 or 2.
+`<samples>` is the number of points that the capture has so far, whatever `WAV:STAR`, `WAV:STOP` and `WAV:POIN` are.
+`<interval>` is the time between two of them in seconds.
+`<record>` is the number of points of a complete capture, 3072.
+The last three are those of OpenOSC Panel, which sets `WAV:STAR` and `WAV:STOP` by them; OpenOSC sends the first two only.
+A program should ignore what follows the fields that it knows.
 `<preamble>` has the ten fields of `WAV:PRE?`; its third field is the number of points of that channel.
 The points follow without a separator, in the order of the lines, as many bytes for each point as its type says.
 `WAV:STAR`, `WAV:STOP` and `WAV:POIN` choose the points, as for `WAV:DATA?`.
 
-    #9000006257
-    4711,2
+    #9000006275
+    4711,2,3072,1.0e-05,3072
     CHAN1,0,0,3072,1,1.0e-05,-1.536e-02,0,2.0e-02,0,128
     CHAN2,0,0,3072,1,1.0e-05,-1.536e-02,0,4.0e-02,-25,128
     <3072 bytes of CH1><3072 bytes of CH2>
 
 While the scope runs, the query waits for a capture that it has not sent yet, or for more points of the one it sent.
-`WAV:ENV?` waits in the same way, and each of the two waits for a capture that neither of them has sent.
-The wait ends 1 s after the time that a capture takes; then the reply is `NAN` and the error is `-230`.
-Set the read timeout of the program accordingly.
-OpenOSC waits longer, by a quarter of that time and at least 1 s.
+The wait ends after 0.9 s, so that the reply starts within 1 s of the query; then the reply is `NAN`.
+This `NAN` is not an error: `SYST:ERR?` has nothing for it.
+Send the query again.
+At 50 ms/div, where a capture takes 1.5 s, and in the normal sweep while no trigger comes, some replies are therefore `NAN`.
 Other commands are not executed during the wait.
 
+`WAV:ENV?` waits in the same way, and each of the two waits for a capture that neither of them has sent.
+Its wait ends 1 s after the time that a capture takes; then the reply is `NAN` and the error is `-230`.
+Set the read timeout of the program accordingly.
+OpenOSC waits longer, by a quarter of that time and at least 1 s.
+
 While the scope is stopped, and after a single sweep, the reply is the capture that the scope holds, every time.
-If it holds none, the reply is `NAN` and the error `-230`.
+If it holds none, or none of its points is between `WAV:STAR` and `WAV:STOP`, the reply is `NAN`, without an error.
 
 At 100 ms/div and slower, and in roll mode, the scope reads the part of the capture that exists four times a second.
 Each of these parts is a frame with the number of its capture and more points than the part before; the last one has 3072.
 A new number is a new capture: discard the parts of the one before.
-Only the points up to `WAV:STOP` count: after the part that reaches `WAV:STOP`, `WAV:FRAM?` waits for the next capture.
+A part that only has more points after `WAV:STOP` is a frame too: it has the same points as the one before, and `<samples>` tells how far the capture is.
+While the capture has no point at `WAV:STAR` yet, the reply is `NAN`.
 In roll mode the capture grows until it has 3072 points.
 From then on the trace only moves, and each part is a capture with a new number.
-Seen on the virtual device only, not on a scope.
+Seen on a device.
 
 All channels of a frame are of one capture.
 The scope reads them all into its memory before it sends the block.
 It does not read a new capture while it sends a frame, so the screen is updated less often while a program reads frames; it waits 500 ms at the most.
 If a key changes a setting while the channels are read, the scope does not send that capture and waits for the next one, as above.
-It tries three captures at the most.
-If none of them could be read whole, the reply is `NAN` and the error `-230`.
+It tries three captures at the most, within the same 0.9 s.
+If none of them could be read whole, the reply is `NAN`.
 A block that was sent always has the points of all its channels.
 
 The scope reads a capture for its screen every 33 ms at the most, and drawing the traces takes time too, so a program gets about 20 frames a second of one channel and 17 of both.
@@ -749,14 +760,18 @@ They answer `-113`.
 ## OpenOSC Panel
 
 [OpenOSC Panel](https://fyfar.github.io/openosc-panel/) works with a device that answers as its [COMMANDS.md](https://github.com/Fyfar/openosc-panel/blob/main/COMMANDS.md) says.
-This firmware follows that file as of 2026-12-20, seen on the virtual device only.
-It differs in these points:
+This firmware follows that file as of 2026-12-21.
+`WAV:FRAM?` was seen on a 2C72, the rest on the virtual device only.
+These points are its own:
 
 - `SYST:CAP?` has no `HPOS`: `TRIG:POS` is the position of the trigger on the screen here, not in the record.
   Use `TIM:OFFS` (`HOFF`).
-- If a capture that is still taken has no point at `WAV:STAR` yet, `WAV:FRAM?` answers `NAN` at once, with the error `-230`, and does not wait for the capture to reach it.
-- In roll mode a capture has a new number each time it is read once it has 3072 points, since it gets no more.
-- The fourth field of a preamble is 1, not 0.
+- A capture has 1536 points before the trigger, so the trigger is point 1537 with `TIM:OFFS 0`, one point after the place that the file gives.
+  At 100 ms/div and slower it has fewer before the trigger.
+  Take the place of the trigger from the x origin.
+- One channel is always on: `CHAN<n>:DISP OFF` for the last one gives `-221`.
+- `WAV:MEAS?` measures the capture that the scope holds when the query comes, which may be the one after the last `WAV:FRAM?`.
+- When a program opens the port, `WAV:POIN` is 0 and the mode is `STR`; `WAV:STAR` and `WAV:STOP` are as the program before left them.
 - `GENF` has no `TRI`: the triangle is `SOUR:FUNC RAMP` with `SOUR:FUNC:RAMP:SYMM 50`.
   `SOUR:FUNC?` also answers `TRAP`, `ARB` and `ARB1` to `ARB4`, which a key can select.
 - Without a signal generator `OUTP OFF` gives `-241`: the test signal cannot be turned off.
@@ -774,8 +789,10 @@ A program that is written for OpenOSC has to know these, besides the fields of `
   A `WAV:STOP` above 3072 is set to 3072.
   OpenOSC gives `-222` for a range that is not in the record.
   At 100 ms/div and slower the parts of a capture begin with few points:
-  a program that sets `WAV:STAR` for a whole capture gets `NAN` and `-230` until there are enough.
+  a program that sets `WAV:STAR` for a whole capture gets `NAN` until there are enough, with `-230` from `WAV:DATA?` and none from `WAV:FRAM?`.
   Set `WAV:STAR 1` there.
+- The first line of `WAV:FRAM?` has three fields more than in OpenOSC, see "Frames".
+  `WAV:FRAM?` waits 0.9 s at the most for a capture and then answers `NAN` without an error; OpenOSC waits for the time of a capture too.
 - The scope does not keep a capture for a program between two queries: a `WAV:DATA?` after a `WAV:PRE?` may be of the next capture.
   Use `WAV:FRAM?`.
 - The captures are not aligned: the trigger may be a few points earlier or later from one capture to the next, and the x origin changes with it.
