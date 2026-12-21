@@ -1058,6 +1058,10 @@ struct Scpi {
     /// The capture there was at `WAV:SNAP`, until a query waited for
     /// another.
     snapped: Option<Part>,
+    /// What a spectrum has to be after for a `WAV:SPEC?` that follows
+    /// that `WAV:SNAP`: the capture there was, or without one the
+    /// spectrum there was.
+    snapped_spectrum: Part,
     /// How the block of the line that is executed went, if it has one:
     /// it is read before the line is, see `task`.
     block: Option<(Kind, Result<usize, arbitrary::Refused>)>,
@@ -1080,17 +1084,22 @@ impl Scpi {
             wave_points: 0,
             wave_points_mode: Mode::Stride,
             snapped: None,
+            snapped_spectrum: (0, 0),
             block: None,
         }
     }
 
     /// Forgets what a program that opens the port may not know of: one
-    /// that does not know `WAV:POIN` wants every point.
+    /// that does not know `WAV:POIN`, `WAV:STAR` and `WAV:STOP` wants
+    /// every point, and `WAV:FRAM?` has no error to tell it that the
+    /// window of the program before is after the capture.
     fn begin_session(&mut self) {
         // The errors and events of the program before, those of a wait
         // that this one cut short too, are not for it.
         self.count = 0;
         self.esr = 0;
+        self.wave_start = 1;
+        self.wave_stop = fpga::DEPTH;
         self.wave_points = 0;
         self.wave_points_mode = Mode::Stride;
         self.snapped = None;
@@ -1209,9 +1218,10 @@ impl Scpi {
         }
     }
 
-    /// After a `WAV:SNAP` when there was the capture `snap`: waits for
-    /// a spectrum of a capture after it, or of a later part of it, as
-    /// `fresh` waits for the capture. Not every capture that is read
+    /// After a `WAV:SNAP` when there was the capture `snap`, or without
+    /// a capture the spectrum of `snap`: waits for a spectrum of a
+    /// capture after it, or of a later part of it, as `fresh` waits for
+    /// the capture. Not every capture that is read
     /// makes a spectrum: in the remote mode the scope reads them all and
     /// makes a spectrum at most every 33 ms. Without the spectrum on, or
     /// with the scope stopped, there is nothing to wait for:
@@ -1323,8 +1333,11 @@ impl Scpi {
                 Err(_) => return Err(Unread::Lost(part)),
             };
             // A key changed a setting, or `fpga::LEASE` ended and another
-            // capture was read.
-            if last.sequence != sequence || points(&last).as_ref() != Ok(&reduction) {
+            // capture was read, or another part of this one, which has
+            // its number.
+            if (last.sequence, last.points as u16) != part
+                || points(&last).as_ref() != Ok(&reduction)
+            {
                 return Err(Unread::Lost(part));
             }
         }
@@ -2172,7 +2185,7 @@ impl Scpi {
                 self.next_frame(Some(buckets)).await?;
             }
             (Cmd::Spectrum, true) => {
-                let snap = self.snapped;
+                let snap = self.snapped.map(|_| self.snapped_spectrum);
                 self.snapped().await?;
                 Self::fresh_spectrum(snap).await?;
                 remote(Remote::Spectrum).await?;
@@ -2183,7 +2196,14 @@ impl Scpi {
                 self.snapped().await?;
                 let _ = write!(self.answer(), "{}", fpga::status().sequence);
             }
-            (Cmd::Snap, false) => self.snapped = Some((status.sequence, status.points)),
+            (Cmd::Snap, false) => {
+                let part = (status.sequence, status.points);
+                self.snapped = Some(part);
+                // Without a capture the spectrum there is may be of
+                // this number, with more points than none: only one
+                // made after it is new.
+                self.snapped_spectrum = if status.held { part } else { status.spectrum };
+            }
             // As OpenOSC has it: frequency, peak to peak, RMS, period,
             // mean, minimum, maximum, RMS without the mean, duty cycle,
             // rising edges, a field kept free, the counter, amplitude,

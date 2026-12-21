@@ -420,6 +420,7 @@ For example, 1000 points with `WAV:POIN 300` are 250 buckets of 4.
 Another number gives `-222`.
 
 `WAV:POIN` is 0 and the mode is `STR` after power-on, after `*RST` and whenever a program opens the port.
+`WAV:STAR` and `WAV:STOP` are all points again then too.
 
 ### Frames
 
@@ -473,6 +474,8 @@ A part that only has more points after `WAV:STOP` is a frame too: it has the sam
 While the capture has no point at `WAV:STAR` yet, the reply is `NAN`.
 In roll mode the capture grows until it has 3072 points.
 From then on the trace only moves, and each part is a capture with a new number.
+The part that fills the capture has a new number too if its first point is no longer the first point of the parts before:
+the parts of one number always begin at the same sample.
 Seen on a device.
 
 All channels of a frame are of one capture.
@@ -771,7 +774,7 @@ These points are its own:
   Take the place of the trigger from the x origin.
 - One channel is always on: `CHAN<n>:DISP OFF` for the last one gives `-221`.
 - `WAV:MEAS?` measures the capture that the scope holds when the query comes, which may be the one after the last `WAV:FRAM?`.
-- When a program opens the port, `WAV:POIN` is 0 and the mode is `STR`; `WAV:STAR` and `WAV:STOP` are as the program before left them.
+- When a program opens the port, `WAV:POIN` is 0, the mode is `STR`, and `WAV:STAR` and `WAV:STOP` are all points.
 - `GENF` has no `TRI`: the triangle is `SOUR:FUNC RAMP` with `SOUR:FUNC:RAMP:SYMM 50`.
   `SOUR:FUNC?` also answers `TRAP`, `ARB` and `ARB1` to `ARB4`, which a key can select.
 - Without a signal generator `OUTP OFF` gives `-241`: the test signal cannot be turned off.
@@ -805,7 +808,7 @@ A program that is written for OpenOSC has to know these, besides the fields of `
   `<averaged>` is `MAX` with max hold, and `<window>` may be `FLAT`, which OpenOSC does not have.
 - `SOUR:ARB:DATA` empties the table when a block is refused; OpenOSC keeps the one before.
   The table is played at the frequency of `SOUR:FREQ`, 512 samples a period, not at a sample rate (`SOUR:ARB:SRAT`), and `SOUR:FREQ` works without a table.
-- `WAV:SOUR`, `WAV:STAR`, `WAV:STOP` and `*ESE` keep their values when a program opens the port.
+- `WAV:SOUR` and `*ESE` keep their values when a program opens the port.
   OpenOSC sets them anew.
   Set them at the start, or send `WAV:STAR 1` and `WAV:STOP 3072`.
 

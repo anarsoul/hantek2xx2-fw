@@ -93,7 +93,7 @@ Keep this file in step with the code when a module is added or changes what it d
   `WAV:PRE?` and `WAV:DATA?` have the task copy one channel of the capture it holds into `fpga::WAVEFORM`.
   `WAV:RAW?` has it copy the bytes as the FPGA gave them, without the corrections.
   `WAV:POIN` and `WAV:ENV?` send fewer points than there are (`Reduction` of `src/reduce.rs`, made in pieces while they are sent);
-  `WAV:POIN` is 0 again when a program opens the port (`Scpi::begin_session`), since one that does not know it wants every point.
+  `WAV:POIN` is 0 again when a program opens the port (`Scpi::begin_session`), and `WAV:STAR` and `WAV:STOP` are all points, since one that does not know them wants every point.
   `WAV:SNAP` only notes the number of the capture there is and how many points it has (`Scpi::snapped`), and the next query of a capture waits for another, or for more points of that one, as with OpenOSC.
   `TRIG:POS` is `TIM:OFFS` in percent of ten divisions.
   `WAV:FRAM?`, the way a program on the host reads captures as fast as they come, sends all channels of one capture as OpenOSC does:

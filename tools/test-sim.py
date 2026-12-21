@@ -1041,6 +1041,16 @@ def connections(program, folder):
         d.no_errors("a program that went away")
         d.scope.port.close()
 
+        # Nor is its window: `WAV:FRAM?` would answer `NAN` without an
+        # error to a program that does not know `WAV:STAR`.
+        with socket.create_connection((host, int(port)), 5) as s:
+            s.sendall(b"*RST\nWAV:STAR 5000\nWAV:STOP 100\n")
+            time.sleep(0.5)
+        d.scope = scpi.Scope("socket://" + d.address, 5)
+        check("window after a program that went away",
+              (d.scope.query("WAV:STAR?"), d.scope.query("WAV:STOP?")), ("1", "3072"))
+        d.scope.port.close()
+
 
 class WebSocket:
     """The same port as a web page uses it."""
@@ -1308,6 +1318,11 @@ def contract(program, folder):
         check("x origin in the roll", {p[3] for p in parts[1:]}, {0})
         while parts[-1][1] < 3072:
             parts.append(frame(d))
+        # The part that fills the capture has dropped samples, but for
+        # the rare one that fills it to the sample: it does not begin
+        # where the parts before did.
+        check("the part that fills the roll is another capture",
+              parts[-1][0] != parts[-2][0], True)
         parts = [frame(d) for _ in range(3)]
         check("the full roll", [p[1] for p in parts], [3072] * 3)
         check("is another capture each time", len({p[0] for p in parts}), 3)

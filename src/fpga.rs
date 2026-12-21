@@ -1706,9 +1706,9 @@ pub struct Status {
     pub clocks: [[Option<i32>; CLOCKS]; 2],
     /// Counts the captures that were read: another number is another
     /// capture. The parts of a slow acquisition, and those of the roll
-    /// until it has all its points, have the number of their capture
-    /// and more points each time; the roll that has all its points is
-    /// another capture each time it is read.
+    /// while they begin at its first sample, have the number of their
+    /// capture and more points each time; the roll that has all its
+    /// points is another capture each time it is read.
     pub sequence: u32,
     /// How many points the capture that is held has: with `sequence`,
     /// which part of a capture it is.
@@ -1978,6 +1978,10 @@ struct Fpga {
     /// bytes, and the samples taken since the start, `DEPTH` at most.
     roll_at: usize,
     rolled: usize,
+    /// In the roll: samples of the part that was numbered last are no
+    /// more in the newest `DEPTH`, so that the next part does not begin
+    /// where that one did.
+    roll_moved: bool,
     /// A register was written since the last start.
     wrote: bool,
     /// The last start came after other writes and may not have been
@@ -2012,6 +2016,7 @@ impl Fpga {
             numbered: false,
             roll_at: 0,
             rolled: 0,
+            roll_moved: false,
             wrote: false,
             unsure: false,
             zero: Zero::NONE,
@@ -3629,6 +3634,7 @@ impl Fpga {
         // The write address begins at 0 with every start.
         self.roll_at = 0;
         self.rolled = 0;
+        self.roll_moved = false;
         let auto = self.settings.trigger.sweep == Sweep::Auto;
         let roll = if self.settings.roll() { START_ROLL } else { 0 };
         // Seen on a device: a start that comes after other writes is
@@ -3752,6 +3758,9 @@ impl Fpga {
         let per_pair = if self.started.mode() == 1 { 1 } else { 2 };
         let new = (written + pairs - self.roll_at) % pairs * per_pair;
         self.roll_at = written;
+        // Kept over a read that gives no capture, until a part is
+        // numbered.
+        self.roll_moved |= self.rolled + new > DEPTH;
         self.rolled = (self.rolled + new).min(DEPTH);
         if self.rolled < EDGE_WINDOW {
             return None;
@@ -5777,12 +5786,17 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                 if let Some(capture) = read.flatten() {
                     // Another capture when the roll began anew, and
                     // when the one before had all its points: it grows
-                    // no more, the trace only moves.
+                    // no more, the trace only moves. So it does in the
+                    // part that fills the capture with more samples
+                    // than it had room for: its first point is not that
+                    // of the parts before, which a program that puts
+                    // the parts of a number together relies on.
                     let full = |c: Capture| usize::from(c.valid.1 - c.valid.0) == DEPTH;
-                    if !fpga.numbered || last.is_some_and(full) {
+                    if !fpga.numbered || last.is_some_and(full) || fpga.roll_moved {
                         sequence = sequence.wrapping_add(1);
                         fpga.numbered = true;
                     }
+                    fpga.roll_moved = false;
                     last = Some(capture);
                     heard = time::now();
                     state = State::Roll;
