@@ -97,13 +97,11 @@ In the order to be done.
   After other writes the status is not believed until the start was written again, since a single sweep started while stopped gave the capture of before at 200 us/div;
   72 such sweeps were right after that.
 - The line of the console once a second still has `first edge` and `even less odd`, which were for finding out the interleaved sampling.
-- OpenOSC Panel (https://fyfar.github.io/openosc-panel/) does not find the scope: "No compatible devices found".
-  Read from its source (`Fyfar/openosc-panel`, 2026-12-20), not tried further:
-  - It asks the browser for ports of vendor `0483` and takes only `0483:572a` (`src/io/index.ts`, `src/link.ts`); this firmware is `1209:0001`.
-  - It waits for an `*IDN?` reply that begins with `OpenOSC` (`src/link.ts`).
-
-  This firmware answers as `COMMANDS.md` asks, see "OpenOSC Panel" in `docs/scpi.md`:
-  what is left is a change of the panel that knows these IDs and this `*IDN?`.
+- Try OpenOSC Panel (https://fyfar.github.io/openosc-panel/) with a scope, see "The remote control for OpenOSC Panel" in `UNTESTED.md`.
+  Since its version 0.55.2 (`Fyfar/openosc-panel`, pull request 113, 2026-12-22) it works with a device that answers as its `COMMANDS.md` asks, as this firmware does, see "OpenOSC Panel" in `docs/scpi.md`.
+  It was tried with the virtual device only.
+  The browser offers the port of this firmware (`1209:0001`) after "Show all serial ports (other firmware)" on the panel's connect card:
+  without it the panel asks for the ports of OpenOSC only.
   Not the IDs and the name of OpenOSC in this firmware.
 - More frames a second than `WAV:FRAM?` gives now, see "Frames" in `docs/scpi.md`:
   45 of one channel and 26 of both in the remote mode, 20 and 17 with the traces drawn.
