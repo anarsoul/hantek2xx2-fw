@@ -475,6 +475,10 @@ On a 2C72 on USB power with the inputs open (2026-12-19, `cfdafe1`), after power
 6164 bytes of 9260 before the first step, 6372 after the first queries of `tools/stack.py`, and no step of it deeper;
 in a second run without a power-on between, 6420 after the step of the spectrum, which is the most, with 2840 left.
 The zero calibration at the end of that run gave `-340`; run by itself after it, it passed in 68 s and went no deeper.
+On a 2C72 (2026-12-21, on `74c1059`), after the future of the SCPI task was made 584 bytes smaller, which leaves 9780 bytes for the stack:
+6388 bytes after `tools/stack.py`, the multimeter with its menu deepest, and 6396 after the queries below.
+`SYST:CAP?`, `WAV:MEAS?`, `MEAS:ITEM?`, `DISP:DATA?`, `WAV:ENV?` and `WAV:FRAM?`, also with `WAV:POIN 600`, answered as they should with the test signal.
+In the remote mode at 200 us/div, 571 frames of one channel came at 47.5 a second and 339 of both at 28.2, all of the right length and none repeated.
 The save at power off cannot be seen with `SYST:STAC?`.
 
 ## The spectrum

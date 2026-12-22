@@ -1277,7 +1277,7 @@ impl Scpi {
                 // channels are in RAM: in the remote mode the task would
                 // read the next capture meanwhile, which takes the time
                 // of the processor from the USB, and fewer frames come.
-                Ok(frame) => Ok(self.send_frame(frame).await),
+                Ok(frame) => Ok(self.send_frame(&frame).await),
                 Err(unread) => Err(unread),
             };
             let _ = remote(Remote::Lease(false)).await;
@@ -1359,7 +1359,19 @@ impl Scpi {
     /// Panel places `WAV:STAR` and `WAV:STOP` by: the samples that the
     /// capture has so far, the time between two of them and the samples
     /// of a complete one. Which capture it was, and how much of it.
-    async fn send_frame(&mut self, frame: Frame) -> Part {
+    async fn send_frame(&mut self, frame: &Frame) -> Part {
+        self.send_frame_head(frame).await;
+        if let Some(first) = &frame.first {
+            send(&first[..], &frame.points).await;
+        }
+        send(&frame.last.samples, &frame.points).await;
+        frame.part
+    }
+
+    /// The lines of `send_frame` before the points. Apart from it, so
+    /// that the RAM of the task has no room for `head` besides that for
+    /// the chunks of the points, which are sent after it.
+    async fn send_frame_head(&mut self, frame: &Frame) {
         let mut head: Out<160> = Out::new();
         let count = frame.channels.iter().filter(|&&on| on).count();
         let _ = writeln!(
@@ -1386,11 +1398,6 @@ impl Scpi {
         let _ = write!(self.answer(), "#9{:09}", length);
         self.out.flush().await;
         head.flush().await;
-        if let Some(first) = &frame.first {
-            send(&first[..], &frame.points).await;
-        }
-        send(&frame.last.samples, &frame.points).await;
-        frame.part
     }
 
     /// Sends the spectrum that `Remote::Spectrum` put into `spectrum`, as
@@ -1498,6 +1505,61 @@ impl Scpi {
         })
     }
 
+    /// A measurement as OpenOSC has it: frequency, peak to peak, RMS,
+    /// period, mean, minimum, maximum, RMS without the mean, duty cycle,
+    /// rising edges, a field kept free, the counter, amplitude, top and
+    /// base, which are not measured here, whether a sample is at the end
+    /// of the range, and where the frequency is from.
+    async fn send_measurement(&mut self, m: &Measurement) {
+        let _ = write!(
+            self.answer(),
+            "{},{},{},{},",
+            m.frequency(),
+            m.volts(i32::from(m.of.max) * 10 - i32::from(m.of.min) * 10),
+            m.volts(m.of.rms as i32),
+            m.time(m.of.period),
+        );
+        self.out.flush().await;
+        let _ = write!(
+            self.out,
+            "{},{},{},{},",
+            m.level(m.of.mean),
+            m.level(i32::from(m.of.min) * 10),
+            m.level(i32::from(m.of.max) * 10),
+            m.volts(m.of.ac_rms as i32),
+        );
+        self.out.flush().await;
+        let _ = write!(
+            self.out,
+            "{},{},NAN,NAN,NAN,NAN,NAN,{},{}",
+            m.duty(),
+            m.of.edges,
+            u8::from(m.of.clipped),
+            if m.of.period.is_some() {
+                "EDGE"
+            } else {
+                "NONE"
+            }
+        );
+    }
+
+    /// The screen as a BMP file in a block as that of `WAV:DATA?`: the
+    /// header from here, and `ui` reads the panel and sends the rows.
+    async fn send_screen(&mut self) {
+        let header = bmp_header();
+        let pixels = 2 * usize::from(lcd::WIDTH) * usize::from(lcd::HEIGHT);
+        let _ = write!(self.answer(), "#9{:09}", header.len() + pixels);
+        self.out.flush().await;
+        port::reply(&header).await;
+        ui::SCREEN_SENT.reset();
+        ui::EVENTS.send(ui::Event::Screen).await;
+        ui::SCREEN_SENT.wait().await;
+    }
+
+    /// Executes one command. What is kept over more than one wait here
+    /// has a place of its own in the RAM of the task for good, whichever
+    /// command is executed: a command with a large one has a function
+    /// of its own.
     async fn execute(&mut self, cmd: Cmd, n: usize, query: bool, arg: &str) -> Result<(), i16> {
         // A value for every command that sets something.
         let value = || {
@@ -1534,7 +1596,13 @@ impl Scpi {
             // is a ramp of 50 % here. The levels of the generator are
             // in mV of the peak: 2 mV peak-to-peak.
             (Cmd::Capabilities, true) => {
-                let (letter, digit) = model(status.serial.as_ref().map_or("0", |s| s.as_str()));
+                // Not the `status` from above: borrowed here, all of its
+                // 272 bytes would be kept over the waits below, in the
+                // RAM of the task for good.
+                let (letter, digit) = {
+                    let serial = fpga::status().serial;
+                    model(serial.as_ref().map_or("0", |s| s.as_str()))
+                };
                 let generator = fpga::generator().present;
                 let _ = write!(
                     self.answer(),
@@ -2204,12 +2272,6 @@ impl Scpi {
                 // made after it is new.
                 self.snapped_spectrum = if status.held { part } else { status.spectrum };
             }
-            // As OpenOSC has it: frequency, peak to peak, RMS, period,
-            // mean, minimum, maximum, RMS without the mean, duty cycle,
-            // rising edges, a field kept free, the counter, amplitude,
-            // top and base, which are not measured here, whether a
-            // sample is at the end of the range, and where the
-            // frequency is from.
             (Cmd::WaveMeasure, true) => {
                 let record = if arg.is_empty() || keyword("SCReen", arg).is_some() {
                     false
@@ -2220,36 +2282,7 @@ impl Scpi {
                 };
                 self.snapped().await?;
                 let m = self.measure(self.wave_source, record).await?;
-                let _ = write!(
-                    self.answer(),
-                    "{},{},{},{},",
-                    m.frequency(),
-                    m.volts(i32::from(m.of.max) * 10 - i32::from(m.of.min) * 10),
-                    m.volts(m.of.rms as i32),
-                    m.time(m.of.period),
-                );
-                self.out.flush().await;
-                let _ = write!(
-                    self.out,
-                    "{},{},{},{},",
-                    m.level(m.of.mean),
-                    m.level(i32::from(m.of.min) * 10),
-                    m.level(i32::from(m.of.max) * 10),
-                    m.volts(m.of.ac_rms as i32),
-                );
-                self.out.flush().await;
-                let _ = write!(
-                    self.out,
-                    "{},{},NAN,NAN,NAN,NAN,NAN,{},{}",
-                    m.duty(),
-                    m.of.edges,
-                    u8::from(m.of.clipped),
-                    if m.of.period.is_some() {
-                        "EDGE"
-                    } else {
-                        "NONE"
-                    }
-                );
+                self.send_measurement(&m).await;
             }
             // As a Rigol DS1000Z has it, of the whole capture.
             (Cmd::Item, true) => {
@@ -2325,17 +2358,8 @@ impl Scpi {
                 }
                 ui::EVENTS.send(ui::Event::Key { key, down: false }).await;
             }
-            // A BMP file in a block as that of `WAV:DATA?`: the header
-            // from here, and `ui` reads the panel and sends the rows.
             (Cmd::Screen, true) => {
-                let header = bmp_header();
-                let pixels = 2 * usize::from(lcd::WIDTH) * usize::from(lcd::HEIGHT);
-                let _ = write!(self.answer(), "#9{:09}", header.len() + pixels);
-                self.out.flush().await;
-                port::reply(&header).await;
-                ui::SCREEN_SENT.reset();
-                ui::EVENTS.send(ui::Event::Screen).await;
-                ui::SCREEN_SENT.wait().await;
+                self.send_screen().await;
             }
             // In percent, in the ten steps of the setting.
             (Cmd::Brightness, false) => {
