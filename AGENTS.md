@@ -90,6 +90,10 @@ Keep it in step when a module gets host tests or a build step is added.
 - A new setting goes at the end of `record::Settings` with its default in `Saved::START`;
   nothing there is removed, moved or given another meaning, and `SETTINGS_VERSION` stays.
 - Every new setting gets a SCPI command, listed in `docs/scpi.md`.
+- The remote control has no version number of its own: the version of the firmware in `*IDN?` and the fields of `SYST:CAP?` tell a program what it talks to.
+  Avoid changes that break a program written for the last release:
+  add a field at the end of a reply, or a new command beside the old one, and a word in `SYST:CAP?` for a new function that a program has to know of.
+  From the first release on, the release notes list the changes of the remote control, those that break programs apart, and a release with such a change raises the major version of the firmware (`v1.x` to `v2.0`).
 - Every write to the FPGA is sent twice (`Fpga::write`), except the start, register `17` (`Fpga::write_start`).
   Reads go through `Fpga::receive`.
 - The copy of the factory calibration (`calibration::Factory`) is read where it is in the flash and not kept in RAM, which has no 256 bytes to spare for it:
