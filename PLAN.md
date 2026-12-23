@@ -8,6 +8,8 @@ What was run on a device and seen is in [HISTORY.md](HISTORY.md).
 
 - USB IDs of our own in place of the test number `1209:0001`, which is not to be given out:
   a PID of pid.codes, asked for with a pull request to `pidcodes/pidcodes.github.com` (`org/<name>/index.md` and `1209/<PID>/index.md`; any free PID but `0xxx` and `1xxx`).
+  Asked for: https://github.com/pidcodes/pidcodes.github.com/pull/1471 (2026-12-23, waits to be merged).
+  To do once it is: the new number in the firmware and in what finds the scope by it.
   `tools/scpi.py`, `tools/flash.sh` and the programs on the host find the scope by them.
 - Worth doing, not needed: the auto power off and the backlight timer of the stock firmware;
   an empty battery seen once at the stock threshold of 3.1 V (`docs/power.md`);
