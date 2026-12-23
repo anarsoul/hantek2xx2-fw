@@ -632,6 +632,8 @@ It writes through Hantek's bootloader; see "The bootloader as a USB device" in `
 - `flasher/gui`: `hantek-flash-gui`, the window on eframe and wgpu.
   On Windows it takes the adapter by rank, Direct3D 12 first (`windows_adapter`, as in rusty6022), and a software adapter when wgpu fails.
   The device is looked for once a second in a thread; the work runs in another and tells the window through a channel.
+  The question before a write names the device it was asked for and keeps it (`Asking`):
+  with that one gone, the write is refused, also when another device is in DFU mode.
   The window is not closed while a write runs.
   `config.rs` keeps whether a backup was saved and whether the user chose to write without one, in a file of its own in the system's folder for settings, saved at each change:
   until a backup is saved, the window shows a reminder, and the question before a write warns and offers `Write without a backup` until that is chosen once.

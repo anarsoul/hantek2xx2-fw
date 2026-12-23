@@ -31,8 +31,14 @@ enum Work {
     Start,
 }
 
-/// What waits for the user to say yes.
-enum Asking {
+/// What waits for the user to say yes, and the device it was asked for:
+/// `App::chosen` can become another one meanwhile (`App::receive`).
+struct Asking {
+    location: String,
+    write: Write,
+}
+
+enum Write {
     /// The file, the firmware in it, and whether to erase the settings
     /// and the zero calibration of this firmware: no unless the user
     /// ticks it.
@@ -161,10 +167,14 @@ impl App {
         }
     }
 
-    fn spawn(&mut self, ctx: &egui::Context, work: Work) {
-        let Some(location) = self.chosen.clone() else {
-            return;
-        };
+    /// Asks before `write` goes to the device chosen now.
+    fn ask(&mut self, write: Write) {
+        if let Some(location) = self.chosen.clone() {
+            self.asking = Some(Asking { location, write });
+        }
+    }
+
+    fn spawn(&mut self, ctx: &egui::Context, location: String, work: Work) {
         let sender = self.sender.clone();
         let ctx = ctx.clone();
         let start_after = self.start_after;
@@ -183,6 +193,9 @@ impl App {
     }
 
     fn ask_backup(&mut self, ctx: &egui::Context) {
+        let Some(location) = self.chosen.clone() else {
+            return;
+        };
         let Some(path) = rfd::FileDialog::new()
             .set_title("Save the backup of the flash")
             .set_file_name(format!("hantek2xx2-backup-{}.bin", today()))
@@ -191,7 +204,7 @@ impl App {
         else {
             return;
         };
-        self.spawn(ctx, Work::Backup(path));
+        self.spawn(ctx, location, Work::Backup(path));
     }
 
     fn ask_flash(&mut self) {
@@ -206,7 +219,7 @@ impl App {
             .map_err(|e| e.to_string())
             .and_then(|bytes| dfu::Image::parse(&bytes).map_err(|e| e.to_string()))
         {
-            Ok(image) => self.asking = Some(Asking::Flash(path, image, false)),
+            Ok(image) => self.ask(Write::Flash(path, image, false)),
             Err(text) => self.note(Kind::Error, format!("{}: {text}", name(&path))),
         }
     }
@@ -220,7 +233,7 @@ impl App {
             return;
         };
         match std::fs::read(&path) {
-            Ok(bytes) => self.asking = Some(Asking::Restore(path, bytes)),
+            Ok(bytes) => self.ask(Write::Restore(path, bytes)),
             Err(e) => self.note(Kind::Error, format!("{}: {e}", name(&path))),
         }
     }
@@ -299,8 +312,9 @@ impl App {
                     .button("Start the firmware")
                     .on_hover_text("Leave DFU mode without writing anything.")
                     .clicked()
+                    && let Some(location) = self.chosen.clone()
                 {
-                    self.spawn(ui.ctx(), Work::Start);
+                    self.spawn(ui.ctx(), location, Work::Start);
                 }
             });
             ui.checkbox(&mut self.start_after, "Start the firmware after a write");
@@ -309,12 +323,21 @@ impl App {
 
     fn confirm(&mut self, ctx: &egui::Context) {
         let warn = self.warn_no_backup();
-        let Some(asking) = &mut self.asking else {
+        let Some(Asking { location, write }) = &mut self.asking else {
             return;
         };
+        let gone = gone(&self.devices, location);
+        let device = if gone {
+            format!(
+                "The scope at USB {location} is no longer in DFU mode. \
+                 Cancel, and choose the device again."
+            )
+        } else {
+            format!("The scope at USB {location} is written.")
+        };
         let mut warning = None;
-        let (title, text, button, tick) = match asking {
-            Asking::Flash(path, image, erase) => (
+        let (title, text, button, tick) = match write {
+            Write::Flash(path, image, erase) => (
                 format!("Write {}?", name(path)),
                 format!(
                     "{} bytes are written from {:#010x}. The firmware in the scope is replaced.",
@@ -339,7 +362,7 @@ impl App {
                      calibration of the scope is not touched.",
                 )),
             ),
-            Asking::Restore(path, _) => (
+            Write::Restore(path, _) => (
                 format!("Restore {}?", name(path)),
                 format!(
                     "Everything from {:#010x} to the end of the flash becomes what the backup holds: \
@@ -360,6 +383,12 @@ impl App {
                 ui.colored_label(ui.visuals().warn_fg_color, warning);
             }
             ui.add_space(6.0);
+            if gone {
+                ui.colored_label(ui.visuals().error_fg_color, device);
+            } else {
+                ui.label(device);
+            }
+            ui.add_space(6.0);
             ui.label(text);
             if let Some((value, label, hover)) = tick {
                 ui.add_space(6.0);
@@ -367,7 +396,7 @@ impl App {
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button(button).clicked() {
+                if ui.add_enabled(!gone, egui::Button::new(button)).clicked() {
                     answer = Some(true);
                 }
                 if ui.button("Cancel").clicked() {
@@ -377,17 +406,19 @@ impl App {
         });
         match answer {
             Some(true) => {
-                let work = match self.asking.take() {
-                    Some(Asking::Flash(_, image, erase)) => {
+                let Some(Asking { location, write }) = self.asking.take() else {
+                    return;
+                };
+                let work = match write {
+                    Write::Flash(_, image, erase) => {
                         if warn {
                             self.configure(|c| c.write_without_backup = true);
                         }
                         Work::Flash(image, erase)
                     }
-                    Some(Asking::Restore(_, bytes)) => Work::Restore(bytes),
-                    None => return,
+                    Write::Restore(_, bytes) => Work::Restore(bytes),
                 };
-                self.spawn(ctx, work);
+                self.spawn(ctx, location, work);
             }
             Some(false) => self.asking = None,
             None => {}
@@ -455,6 +486,14 @@ fn name(path: &Path) -> String {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     )
+}
+
+/// Whether the device at `location` went away. Not known while the
+/// devices cannot be listed: `open` looks for it again before a write.
+fn gone(devices: &Result<Vec<String>, String>, location: &str) -> bool {
+    devices
+        .as_ref()
+        .is_ok_and(|found| !found.iter().any(|f| f == location))
 }
 
 /// The device at `location`, opened.
@@ -569,4 +608,19 @@ fn today() -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     format!("{year:04}-{month:02}-{day:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gone;
+
+    #[test]
+    fn device_of_the_question() {
+        let both = Ok(vec!["1:4".to_string(), "1:5".to_string()]);
+        assert!(!gone(&both, "1:5"));
+        // Another device is left: not the one that was asked for.
+        assert!(gone(&Ok(vec!["1:4".to_string()]), "1:5"));
+        assert!(gone(&Ok(Vec::new()), "1:5"));
+        assert!(!gone(&Err("no permission".to_string()), "1:5"));
+    }
 }

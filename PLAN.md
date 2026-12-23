@@ -20,10 +20,6 @@ Read from the code at `c3266a2`, none of it seen on a device.
 What the first review had already found is left out.
 In the order to be done.
 
-- The window of the flasher writes to the device that is chosen when the write is confirmed, not to the one it was asked for:
-  when the chosen device goes away, `receive` (`flasher/gui/src/app.rs`) chooses the first of the others.
-  With two devices in DFU mode, a restore can go to the other one.
-  To do: keep the device in `Asking`, and refuse if it is no longer there.
 - `tools/scpi.py`, `csv`: the two channels, and the preamble and the data of each, are read by separate queries, which can be of different captures while the scope runs (see "Frames" in `docs/scpi.md`), and the times are those of the first channel only.
   To do: read both with `WAV:FRAM?`, or stop the scope first.
 - `Lcd::blit` starts the DMA with a volatile write, which the compiler may put before the plain writes of the pixels that come before it.
