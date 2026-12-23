@@ -155,6 +155,18 @@ pub fn end_remote() {
     }
 }
 
+/// The zero calibration or the auto set runs, and the keys do nothing.
+static LOCKED: AtomicBool = AtomicBool::new(false);
+
+/// The keys are locked while the zero calibration or the auto set runs:
+/// `fpga` takes no command meanwhile, and the multimeter would measure
+/// next to it. The loop of `run` leaves them out, those of `SYST:KEY`
+/// too, and the key scan does not beep for them. The power key is not
+/// one of them, see `power`.
+pub fn locked() -> bool {
+    LOCKED.load(Ordering::Relaxed)
+}
+
 /// A set of measurements is on the screen, so `fpga` is to measure the
 /// edges of every capture too.
 pub fn measuring() -> bool {
@@ -1214,14 +1226,13 @@ fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; m
     values[menu::RATE_LIMIT] = Label::of(format_args!("{}", settings.rate_limit.name()));
     values[menu::INTERLEAVE] = Label::of(format_args!("{}", on_off(settings.interleave)));
     // `Done on USB power` if the zero calibration ran on it.
-    values[menu::ZERO] = match (view.state, info.zero) {
-        (fpga::State::Calibrating, _) => Label::of(format_args!("Running")),
-        (_, Some((fpga::Zeroed::Done, external))) => Label::of(format_args!(
+    values[menu::ZERO] = match info.zero {
+        Some((fpga::Zeroed::Done, external)) => Label::of(format_args!(
             "Done{}",
             if external { " on USB power" } else { "" },
         )),
-        (_, Some(_)) => Label::of(format_args!("Failed")),
-        (_, None) => Label::of(format_args!("Probes off, Enter")),
+        Some(_) => Label::of(format_args!("Failed")),
+        None => Label::of(format_args!("Probes off, Enter")),
     };
     values[menu::FIRMWARE] = Label::of(format_args!("{}", crate::VERSION));
     values[menu::PROCESSOR] = Label::of(format_args!(
@@ -1746,8 +1757,23 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let mut message: Option<(scope::Message, Option<Instant>)> = None;
     // What `scope` was told to show.
     let mut message_set: Option<scope::Message> = None;
+    // The list is to be closed: a message is to be seen over the traces.
+    let mut close_list = false;
 
     loop {
+        if core::mem::take(&mut close_list) && menu.take().is_some() {
+            view.focus = before;
+            draw_bars(&mut lcd, &mut bars, &view, &settings);
+            scope.invalidate();
+            if let Some(meter) = &mut meter {
+                meter.invalidate();
+            }
+            if let Some(awg) = &mut awg {
+                awg.invalidate();
+            }
+            message_set = None;
+            scope.set_message(None);
+        }
         // The persistence, if the list or the remote control set
         // another: the next redraw has it.
         if scope.persistence() != persistence() {
@@ -1948,6 +1974,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
             Event::Calibrated(zeroed) => {
+                LOCKED.store(false, Ordering::Relaxed);
                 info.zero = Some((zeroed, crate::usb::external_power()));
                 let text = match zeroed {
                     fpga::Zeroed::Done => CALIBRATED,
@@ -1957,6 +1984,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             }
             Event::Uncalibrated => info.zero = None,
             Event::AutoSet(ok) => {
+                LOCKED.store(false, Ordering::Relaxed);
                 message = (!ok).then(|| (NO_SIGNAL, Some(time::now() + MESSAGE_TIME)));
             }
             // Over the traces: the list is closed for it.
@@ -1975,19 +2003,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     }
                     continue;
                 }
-                if menu.take().is_some() {
-                    view.focus = before;
-                    draw_bars(&mut lcd, &mut bars, &view, &settings);
-                    scope.invalidate();
-                    if let Some(meter) = &mut meter {
-                        meter.invalidate();
-                    }
-                    if let Some(awg) = &mut awg {
-                        awg.invalidate();
-                    }
-                    message_set = None;
-                    scope.set_message(None);
-                }
+                close_list = true;
             }
             Event::FpgaStatus { status, counters } => {
                 info.link = Some((status.is_some(), counters));
@@ -2034,6 +2050,14 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     fpga::State::Searching => message = Some((SEARCHING, None)),
                     fpga::State::Calibrating => message = Some((CALIBRATING, None)),
                     _ => {}
+                }
+                // Until `Event::AutoSet` or `Event::Calibrated`, which
+                // always comes. Not when the key is pressed: `fpga` may
+                // drop its command. The list would hide the message.
+                if let fpga::State::Searching | fpga::State::Calibrating = new {
+                    LOCKED.store(true, Ordering::Relaxed);
+                    held = None;
+                    close_list = true;
                 }
                 // A new run begins without what the last one left.
                 if view.state == fpga::State::Stopped {
@@ -2121,6 +2145,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     if held.as_ref().is_some_and(|held| held.key == key) {
                         held = None;
                     }
+                    continue;
+                }
+                if locked() {
                     continue;
                 }
                 held = None;

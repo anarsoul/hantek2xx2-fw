@@ -101,7 +101,9 @@ pub async fn task(pins: matrix::Pins) {
                     }
                     continue;
                 }
-                if now & 1 << n != 0 {
+                // `ui` leaves the key out then: no beep, which would say
+                // that it did something.
+                if now & 1 << n != 0 && !ui::locked() {
                     buzzer::beep();
                 }
                 EVENTS

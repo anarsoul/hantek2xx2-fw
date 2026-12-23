@@ -40,6 +40,9 @@ failed = 0
 # every device starts with: made by `calibrate`, in the folder that all
 # the tests of a run share.
 CALIBRATED = None
+# How often `Down` goes from the first row of the settings list to
+# `Zero calibration`, in the order of `menu::PAGES`.
+ZERO_ROW = 5
 
 
 def check(what, value, expected, tolerance=None):
@@ -63,7 +66,7 @@ def find_program():
 class Device:
     """The program, and a connection to it."""
 
-    def __init__(self, program, *options):
+    def __init__(self, program, *options, waits=False):
         self.folder = tempfile.TemporaryDirectory()
         if CALIBRATED and "--flash" not in options and "--no-flash" not in options:
             flash = os.path.join(self.folder.name, "flash.bin")
@@ -72,7 +75,8 @@ class Device:
         self.log = os.path.join(self.folder.name, "log.txt")
         with open(self.log, "w") as log:
             self.process = subprocess.Popen(
-                [program, "--headless", "--no-waits", "--listen", "127.0.0.1:0", *options],
+                [program, "--headless", *(() if waits else ("--no-waits",)),
+                 "--listen", "127.0.0.1:0", *options],
                 stdout=log, stderr=subprocess.STDOUT)
         # The port it took: `SCPI on 127.0.0.1:PORT`.
         self.address = None
@@ -121,6 +125,14 @@ class Device:
                 return
             time.sleep(0.02)
         raise TimeoutError("no captures")
+
+    def wait_log(self, text, start=0):
+        """Waits for a line of the console after `start` characters."""
+        for _ in range(2000):
+            if text in self.read_log()[start:]:
+                return
+            time.sleep(0.01)
+        raise TimeoutError("not on the console: " + text)
 
     def measure(self, item, ch=1):
         return self.scope.query("MEAS:ITEM? %s,CHAN%d" % (item, ch))
@@ -499,6 +511,45 @@ def list_keys(program, folder):
             d.scope.write("SYST:KEY " + key)
             check("%s from the list of another" % key, labels(d) == shown[key], True)
         d.no_errors("the keys with the list open")
+
+
+def locked_keys(d, what, keys, runs, over):
+    """Starts something with the keys, and checks that the keys do nothing
+    until it is over, and work again after it. With the keys, since
+    `CAL:ZERO` and `AUT` keep the remote control until they are over.
+    `runs` and `over` are what the console says at its start and end."""
+    d.settle("*RST", "SYST:KEY Trig")
+    shown = labels(d)
+    start = len(d.read_log())
+    for key in keys:
+        d.scope.write("SYST:KEY " + key)
+    d.wait_log(runs, start)
+    for key in ("Channel", "Menu", "AWG", "DMM"):
+        d.scope.write("SYST:KEY " + key)
+    check("the screen during " + what, d.scope.query("SYST:MODE?"), "SCOP")
+    check("%s is over before the keys" % what, over in d.read_log()[start:], False)
+    d.wait_log(over, start)
+    check("the labels after %s are those of before" % what, labels(d) == shown, True)
+    check("the screen after " + what, d.scope.query("SYST:MODE?"), "SCOP")
+    d.scope.write("SYST:KEY Channel")
+    check("a key works after " + what, labels(d) != shown, True)
+    d.no_errors("the keys during " + what)
+
+
+def zero_locks(program, folder):
+    """The keys during the zero calibration, from the settings list, which
+    it closes."""
+    with Device(program, "--ch1", "dc,0", "--ch2", "dc,0") as d:
+        locked_keys(d, "the zero calibration", ["Menu"] + ["Down"] * ZERO_ROW + ["Enter"],
+                    "scope: zero calibration\n", "scope: zero calibration done")
+
+
+def auto_locks(program, folder):
+    """The keys during the auto set, with the waits of a scope: without
+    them it is over before a key comes."""
+    with Device(program, "--ch1", "sine,1000,2", "--ch2", "dc,0", waits=True) as d:
+        locked_keys(d, "the auto set", ["Auto"],
+                    "scope: auto set\n", "scope: auto set: trigger on")
 
 
 def auto_set(program, folder):
@@ -1481,7 +1532,8 @@ def csv_export(program, folder):
 # test runs at a time. `calibrate` makes the flash of the others, and
 # `help_text` starts no device.
 TESTS = (help_text, calibrate, zero_power, scope_mode, remote_stopped, remote_measurements,
-         time_bases, sample_rates, generator, auto_set, zero_failed, zero_noisy, spectrum,
+         time_bases, sample_rates, generator, auto_set, zero_locks, auto_locks,
+         zero_failed, zero_noisy, spectrum,
          after_spectrum, arbitrary, slots, factory, generator_snap, list_keys, connections,
          web_pages, contract, contract_parts, csv_export)
 NAMES = {test.__name__: test for test in TESTS}

@@ -1430,7 +1430,8 @@ pub enum Command {
 
 impl Command {
     /// Whether it is a key of the scope, which is dropped when it was
-    /// pressed while the zero calibration or the auto set ran. The rest
+    /// pressed while the zero calibration or the auto set ran: just
+    /// before `ui` heard of it and locked the keys. The rest
     /// is done as ever: the remote control waits for the answer, the
     /// multimeter for the scope to stand still, and the screen of the
     /// generator follows what the task tells.

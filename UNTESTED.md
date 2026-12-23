@@ -182,6 +182,7 @@ Not tried: a figure of two sine waves.
 
 The auto set (`Auto`, `AUT`).
 Not tried: a signal on both channels.
+The keys locked while it runs (`ui::locked`, 2026-12-23): on the virtual device only.
 
 Time base and trigger:
 
@@ -227,6 +228,8 @@ The zero calibration (`Zero calibration` in the settings list, `CAL:ZERO`):
   and how long a run takes.
 - A voltage at an input by coupling AC, in place of the middle held against the nominal one (`ZERO_DC` for `ZERO_FAR`, `Fpga::voltage`, 2026-12-19) and what came with it.
   Not seen: 20 mV DC at an input (`-340`; on the virtual device only), the battery.
+- The keys locked while it runs (`ui::locked`, 2026-12-23), without a beep, the list closed, and the power key working meanwhile:
+  on the virtual device only, which has no beep and no power key.
 - The row `Zero calibration` of the settings list from the start (`Event::Fpga`, 2026-12-19): `Done` for a record of the battery, on the virtual device only.
 - The correction of 0 V on external power ("On external power" in `docs/calibration.md`, `Fpga::power_shift`, 2026-12-18).
   Not seen: a run during which the cable is put in or pulled out (`-340`, the zero kept), a channel calibrated alone (`Done: CH2`), the means on the battery better than the console's whole counts, a 2D42 or other devices, for which -23 is not known to be right.

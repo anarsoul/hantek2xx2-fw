@@ -156,6 +156,7 @@ Press `Auto` to set the scope up for the signals at the inputs.
 The scope shows `Searching for a signal...` and then sets V/div and the vertical position of each channel that is on, the time base (three periods on the screen), and the trigger level.
 A channel without a signal keeps its settings.
 If no channel has a signal, the scope shows `No signal was found.` and keeps all its settings.
+The keys are locked during the search, except the power key.
 
 ### Measurements and cursors
 
@@ -331,6 +332,8 @@ It shows this message also after an update of the firmware whose zero calibratio
 
 The calibration is of both channels, also of a channel that is off.
 Disconnect the probes from both inputs, select `Zero calibration` and press `Enter`.
+The settings list closes, and the calibration takes about 70 s.
+The keys are locked during that time, except the power key.
 Leave nothing connected to the inputs until the scope shows `The zero calibration is done.` Do not short the probe tip to its ground clip instead:
 the loop of the leads picks up noise, most of all when the scope is connected to a computer by USB, and the calibration fails.
 
@@ -441,10 +444,10 @@ The USB port is not isolated from the inputs: the probe ground is connected to t
 
 | Message | Meaning |
 | --- | --- |
-| `Searching for a signal...` | `Auto` is running. |
+| `Searching for a signal...` | `Auto` is running. The keys are locked until it ends, except the power key. |
 | `No signal was found. Check the probe and the input.` | `Auto` found no signal and changed nothing. |
 | `The scope is not calibrated. Run Zero calibration in the settings.` | No zero calibration is saved. Disconnect the probes and run `Zero calibration`. |
-| `The zero calibration is running. Leave the inputs as they are.` | Wait for it to end. |
+| `The zero calibration is running. Leave the inputs as they are.` | Wait for it to end, about 70 s. The keys are locked until then, except the power key. |
 | `The zero calibration is done.` | The new zero calibration is saved. |
 | `The zero calibration failed. Disconnect the probes and run it again.` | An input had noise or a signal, or was not at 0 V, or no capture came. Both channels keep their zero calibration from before. |
 | `The battery is empty. Connect the charger.` | The scope turns off. |
