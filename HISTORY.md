@@ -305,6 +305,11 @@ With the test signal on CH2 and CH1 on and open, from 5 V/div and 1 us/div:
 On a 2D42 (2026-12-18): a sine of 100 mVpp gave 20 mV/div and 500 us/div; with AC coupling and an offset of 1 V the coupling stayed AC, 200 mV/div.
 With `AUT` over SCPI no message is shown: `100,"No signal found"` goes into the error queue.
 
+The keys locked while it runs (`ui::locked`, 2026-12-23).
+Seen on a 2C72 (`3ff0ade`), the test signal on CH1 through a 10X probe, three times:
+`Channel`, `Menu`, `AWG` and `DMM`, sent with `SYST:KEY` 0.4 s after `Auto`, with `Searching for a signal...` on the screen, did nothing, then or after it.
+The auto set found the signal each time, 1 kHz and 2 Vpp, and `Channel` and `DMM` worked after it.
+
 ## The messages and the battery icon
 
 The messages in a box over the traces.
@@ -400,6 +405,17 @@ Whether the leads catch that much or a 2D42 has more noise there is not known: n
 That was the zero calibration before it did without `CaliResult` (`INTERLEAVE_FLAT` is gone):
 the one of now runs with the inputs open, and shorted clip leads that pick up that much fail it by `ZERO_NOISE`.
 It was run on the 2D42 on 2026-12-20, see "With the inputs open, all or nothing" above.
+- The keys locked while it runs (`ui::locked`) and the bar of its progress (`Event::Progress`), 2026-12-23.
+  Seen on a 2C72 on USB power (`3ff0ade`), the inputs open: started from the settings list with `SYST:KEY`, the list closed, and `Channel`, `Menu`, `AWG` and `DMM` did nothing, during the run and after it.
+  With the keys of the front panel there was no beep, and the power key turned the scope off during a run.
+  The bar grew evenly, by 5 to 16 pixels of 168 every 4 s, and was gone at the end.
+  `CAL:ZERO` passed in 69.4 s.
+  The means at 10 mV/div in counts from 0 V, before it, with the zero calibration of an earlier build, and after it, without the interleaved sampling:
+  - at 1 ms/div, CH1 alone 0.45 and 0.00, CH2 alone 1.12 and 0.18, with both on CH1 0.47 and 0.08, CH2 0.97 and 0.38;
+  - at 200 ns/div, CH1 alone 0.47 and 0.18, CH2 alone -0.72 and -1.47, with both on CH1 0.22 and -0.87, CH2 -0.75 and -1.70.
+
+  CH2 is low at 125 MHz as in the entry of `PLAN.md` from before the bar.
+  No run of a build without the bar was made next to it.
 
 ## USB and the remote control
 
