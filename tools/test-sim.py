@@ -1386,13 +1386,104 @@ def contract_parts(program, folder):
         d.no_errors("the parts")
 
 
+class LateScope(scpi.Scope):
+    """Waits before each line, so that a scope that runs has another
+    capture for each."""
+
+    def write(self, line):
+        time.sleep(0.1)
+        super().write(line)
+
+
+def read_csv(path):
+    """The names of the columns, and the columns."""
+    with open(path) as file:
+        names = file.readline().strip().split(",")
+        return names, [list(c) for c in zip(*([float(f) for f in r.split(",")] for r in file))]
+
+
+def csv_export(program, folder):
+    """`--csv` of `tools/scpi.py`: both channels are of one capture while
+    the scope runs. Both inputs have the same sine and nothing triggers,
+    so every capture begins at another phase: the channels are the same
+    at each sample of one capture, whatever its phase, and not in two."""
+    path = os.path.join(folder, "capture.csv")
+    with Device(program, "--ch1", "sine,1000,2", "--ch2", "sine,1000,2") as d:
+        d.settle("*RST", "CHAN2:DISP ON", "CHAN2:SCAL 0.5", "TRIG:EDGE:LEV 1.8")
+        check("state without a trigger", d.scope.query("TRIG:STAT?"), "AUTO")
+        d.scope = LateScope("socket://" + d.address, 10)
+        for n in range(1, 4):
+            scpi.write_csv(d.scope, path)
+            names, (times, ch1, ch2) = read_csv(path)
+            check("columns, %d" % n, names, ["time_s", "ch1_v", "ch2_v"])
+            check("points, %d" % n, len(times), 3072)
+            check("CH1 peak to peak, %d" % n, max(ch1) - min(ch1), 2, 0.1)
+            # 0.15 V are 7.5 counts; the noise and the zero are 2 or 3.
+            check("greatest difference of the channels in V, %d" % n,
+                  max(abs(a - b) for a, b in zip(ch1, ch2)), 0, 0.15)
+
+        # A capture of the time base set just before, not one of before
+        # that was not sent yet, and a whole one at 100 ms/div, where it
+        # comes in parts.
+        for scale, step in ((1e-4, 1e-6), (1e-3, 1e-5), (0.1, 1e-3), (1e-3, 1e-5)):
+            d.scope.write("TIM:SCAL %g" % scale)
+            scpi.write_csv(d.scope, path)
+            times = read_csv(path)[1][0]
+            check("points at %g s/div" % scale, len(times), 3072)
+            check("time between two points at %g s/div" % scale,
+                  times[1] - times[0], step, step / 1000)
+
+        # The capture that is held, with a scale and a position of its
+        # own for each channel, is that of WAV:PRE? and WAV:DATA?.
+        d.settle("CHAN2:SCAL 1", "CHAN2:OFFS 1", "TRIG:EDGE:LEV 0")
+        d.scope.write("STOP")
+        check("stopped", d.scope.query("TRIG:STAT?"), "STOP")
+        for n in (1, 2):
+            check("saved while stopped, %d" % n, scpi.write_csv(d.scope, path), True)
+            columns = read_csv(path)[1]
+            for ch in (1, 2):
+                times, volts = d.scope.waveform(ch)
+                check("points of CH%d, %d" % (ch, n), len(columns[ch]), len(volts))
+                check("times as of WAV:PRE? of CH%d, %d" % (ch, n),
+                      max(abs(a - b) for a, b in zip(columns[0], times)), 0, 1e-9)
+                check("volts as of WAV:DATA? of CH%d, %d" % (ch, n),
+                      max(abs(a - b) for a, b in zip(columns[ch], volts)), 0, 1e-5)
+        d.scope.write("CHAN1:DISP OFF")
+        d.scope.write("RUN")
+        d.settle()
+        scpi.write_csv(d.scope, path)
+        check("CH2 alone", read_csv(path)[0], ["time_s", "ch2_v"])
+
+        # No trigger in the normal sweep: once the capture that is held
+        # was sent, there is none to save.
+        d.scope.write("CHAN1:DISP ON")
+        d.settle()
+        d.scope.write("TRIG:SWE NORM")
+        d.scope.write("TRIG:EDGE:LEV 1.8")
+        d.no_errors("saving")
+        for _ in range(10):
+            if no_frame(d)[0] == "NAN":
+                break
+        os.remove(path)
+        # The device serves one connection at a time.
+        d.scope.port.close()
+        done = subprocess.run(
+            [sys.executable, os.path.join(TOP, "tools", "scpi.py"), "-p",
+             "socket://" + d.address, "-t", "2", "--csv", path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+        check("no capture, exit status", done.returncode, 1)
+        check("no capture, message", done.stderr.strip(),
+              "No capture to save. Send STOP first to save the capture that the scope holds.")
+        check("no capture, file", os.path.exists(path), False)
+
+
 # In the order of the runs of before, which the lines follow when one
 # test runs at a time. `calibrate` makes the flash of the others, and
 # `help_text` starts no device.
 TESTS = (help_text, calibrate, zero_power, scope_mode, remote_stopped, remote_measurements,
          time_bases, sample_rates, generator, auto_set, zero_failed, zero_noisy, spectrum,
          after_spectrum, arbitrary, slots, factory, generator_snap, list_keys, connections,
-         web_pages, contract, contract_parts)
+         web_pages, contract, contract_parts, csv_export)
 NAMES = {test.__name__: test for test in TESTS}
 ALONE = ("help_text", "calibrate")
 

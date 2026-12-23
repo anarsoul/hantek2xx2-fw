@@ -22,8 +22,6 @@ Read from the code at `c3266a2`, none of it seen on a device.
 What the first review had already found is left out.
 In the order to be done.
 
-- `tools/scpi.py`, `csv`: the two channels, and the preamble and the data of each, are read by separate queries, which can be of different captures while the scope runs (see "Frames" in `docs/scpi.md`), and the times are those of the first channel only.
-  To do: read both with `WAV:FRAM?`, or stop the scope first.
 - `Lcd::blit` starts the DMA with a volatile write, which the compiler may put before the plain writes of the pixels that come before it.
   Not seen, and unlikely with the strip handed over by reference, but nothing keeps it so.
   To do: a `compiler_fence(SeqCst)` before the DMA is enabled, and one after `wait` has seen it end.

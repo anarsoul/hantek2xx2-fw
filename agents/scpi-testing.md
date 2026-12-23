@@ -59,7 +59,12 @@ To know that the new build runs, look at the console output after flashing or tr
 - Lines and `--csv` are done in the order given.
 - At the end it reads the error queue, prints what is in it on stderr and exits with 1 if there was an error.
   So one call is one check: `tools/scpi.py 'CHAN1:SCAL 0.5' 'CHAN1:SCAL?'` prints `5.0e-01` and exits with 0.
-- `--csv FILE` saves the capture of the channels that are on, as `time_s,ch1_v[,ch2_v]`; `-` is the standard output.
+- `--csv FILE` saves one capture of all channels that are on, as `time_s,ch1_v[,ch2_v]`; `-` is the standard output.
+  It reads them with `WAV:SNAP` and `WAV:FRAM?`, so it needs no `STOP` before it:
+  while the scope runs it saves a whole capture that is newer than the lines before it, with the settings of those lines.
+  At 100 ms/div and slower it waits while the points of that capture come, 6 s at 200 ms/div.
+  If no capture or no more points come within the time of `-t`, as in the normal sweep without a trigger, it saves nothing and the exit status is 1;
+  send `STOP` first to save the capture that the scope holds.
 - `-t SECONDS` is how long a reply is waited for (5).
   Give more for `*OPC?` at slow time bases: a capture at 100 ms/div takes 3 s, at 1 s/div 30 s.
 
@@ -94,7 +99,7 @@ With the test signal on CH1 the capture tells whether the sample rate and the ga
         print('period %.6g s' % ((rising[-1] - rising[0]) / (len(rising) - 1)))
     EOF
 
-Use `SING` and `*OPC?`, or `STOP`, before reading: while it runs, `WAV:PRE?` and `WAV:DATA?` may be of two captures.
+Use `SING` and `*OPC?`, or `STOP`, before reading with `WAV:PRE?` and `WAV:DATA?`: while the scope runs, they may be of two captures.
 
 A time base other than 1 ms/div: set the test signal so that a few periods fit, `SOUR:FREQ 1e6` for the fast ones (below 10 us/div), `SOUR:FREQ 1e5` up to 100 us/div, `SOUR:FREQ 1` from 100 ms/div on.
 

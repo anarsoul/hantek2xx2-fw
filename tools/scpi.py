@@ -2,7 +2,7 @@
 """Talks SCPI to the firmware over its USB serial port. See docs/scpi.md.
 
     tools/scpi.py '*IDN?' 'TIM:SCAL 1e-3' 'TIM:SCAL?'
-    tools/scpi.py --csv capture.csv            # the capture that is held
+    tools/scpi.py --csv capture.csv            # one capture, all channels
     tools/scpi.py STOP --csv capture.csv RUN   # commands first, in order
     tools/scpi.py --screen screen.png          # the picture on the screen
     tools/scpi.py 'SYST:KEY Trig' --screen screen.png
@@ -11,7 +11,7 @@
 
 Every argument is one line. The reply of a line with a query in it is
 printed. After the last one the error queue is read and printed, and the
-exit status is 1 if there was an error in it.
+exit status is 1 if there was an error in it or no capture for --csv.
 
 Needs pyserial.
 """
@@ -80,8 +80,61 @@ class Scope:
                 return found
             found.append(error)
 
+    def stopped(self):
+        return self.query("TRIG:STAT?") == "STOP"
+
+    def frame(self):
+        """The times in s and, by channel, the voltages in V of all
+        channels that are on, of one capture. While the scope runs it is
+        a whole one that is newer than the lines sent before, so that it
+        has their settings: it is waited for while its points come, and
+        as long as for a reply without any. Stopped, it is the capture
+        that the scope holds. `None` if there is none."""
+        # Every point; another session has this setting anew anyway.
+        self.write("WAV:POIN 0")
+        # A capture of before this, which was not sent yet, is not taken.
+        self.write("WAV:SNAP")
+        until = time.monotonic() + self.port.timeout
+        seen = None
+        while True:
+            try:
+                data = self.block("WAV:FRAM?")
+            except ValueError:
+                # "NAN", which is no error: nothing to send within 0.9 s.
+                if self.stopped() or time.monotonic() >= until:
+                    return None
+                continue
+            sequence, _, samples, _, record = data.split(b"\n", 1)[0].split(b",")[:5]
+            # At 100 ms/div and slower a frame is the part of a capture
+            # that exists: the next ones have more of it.
+            if int(samples) >= int(record) or self.stopped():
+                break
+            if (sequence, samples) != seen:
+                seen = (sequence, samples)
+                until = time.monotonic() + self.port.timeout
+            elif time.monotonic() >= until:
+                return None
+        head, data = data.split(b"\n", 1)
+        times, channels = None, {}
+        for _ in range(int(head.split(b",")[1])):
+            line, data = data.split(b"\n", 1)
+            name, *fields = line.decode("ascii").split(",")
+            points = int(fields[2])
+            x_increment, x_origin, x_reference = (float(f) for f in fields[4:7])
+            y_increment, y_origin, y_reference = (float(f) for f in fields[7:10])
+            # The same for both channels.
+            times = [x_origin + (i - x_reference) * x_increment for i in range(points)]
+            channels[int(name[4:])] = (points, y_increment, y_origin + y_reference)
+        # The points follow after the lines of all channels.
+        for n, (points, increment, zero) in channels.items():
+            channels[n] = [(b - zero) * increment for b in data[:points]]
+            data = data[points:]
+        return times, channels
+
     def waveform(self, channel):
-        """The times in s and the voltages in V of a channel's capture."""
+        """The times in s and the voltages in V of a channel's capture.
+        The preamble and the data can be of two captures while the scope
+        runs; `frame` has them of one."""
         self.write("WAV:SOUR CHAN%d" % channel)
         # Every point; another session has this setting anew anyway.
         self.write("WAV:POIN 0")
@@ -101,24 +154,25 @@ class Scope:
 
 
 def write_csv(scope, path):
-    channels = {}
-    for n in (1, 2):
-        if scope.query("CHAN%d:DISP?" % n) == "1":
-            waveform = scope.waveform(n)
-            if waveform:
-                channels[n] = waveform
-    if not channels:
-        print("No capture to save.", file=sys.stderr)
-        return
-    times = next(iter(channels.values()))[0]
+    """Saves the channels that are on, of one capture. Whether there was
+    one."""
+    frame = scope.frame()
+    if frame is None:
+        advice = "" if scope.stopped() else " Send STOP first to save the capture that the scope holds."
+        print("No capture to save." + advice, file=sys.stderr)
+        return False
+    times, channels = frame
     out = sys.stdout if path == "-" else open(path, "w")
-    with out:
+    try:
         out.write("time_s," + ",".join("ch%d_v" % n for n in channels) + "\n")
-        for i, t in enumerate(times):
-            row = ["%.6g" % v[1][i] if i < len(v[1]) else "" for v in channels.values()]
-            out.write("%.9g,%s\n" % (t, ",".join(row)))
+        for t, *volts in zip(times, *channels.values()):
+            out.write("%.9g,%s\n" % (t, ",".join("%.6g" % v for v in volts)))
+    finally:
+        if out is not sys.stdout:
+            out.close()
     if path != "-":
         print("%s: %d points of %s" % (path, len(times), ", ".join("CH%d" % n for n in channels)))
+    return True
 
 
 def write_screen(scope, path):
@@ -225,8 +279,10 @@ USAGE = """usage: scpi.py [-p PORT] [-t SECONDS] [--log] [LINE | --csv FILE | --
                 | --factory FILE | --factory-stock FILE | --factory-load FILE]...
 
   LINE          a line to send; its reply is printed if it has a query in it
-  --csv FILE    save the capture of the channels that are on; - is the
-                standard output
+  --csv FILE    save one capture of all channels that are on: a whole one
+                taken after the lines before it while the scope runs,
+                the one it holds while it is stopped; - is the standard
+                output
   --screen FILE save the picture on the screen: a BMP file if the name
                 ends in .bmp, a PNG otherwise
   --ufm FILE    save the calibration record that the device read from
@@ -275,9 +331,10 @@ def main():
             steps.append(("line", arg))
 
     scope = Scope(port or find_port(), timeout)
+    saved = True
     for kind, value in steps:
         if kind == "csv":
-            write_csv(scope, value)
+            saved = write_csv(scope, value) and saved
         elif kind == "screen":
             write_screen(scope, value)
         elif kind == "ufm":
@@ -297,7 +354,7 @@ def main():
         print("error: " + error, file=sys.stderr)
     if show_log:
         log(scope)
-    sys.exit(1 if errors else 0)
+    sys.exit(1 if errors or not saved else 0)
 
 
 if __name__ == "__main__":

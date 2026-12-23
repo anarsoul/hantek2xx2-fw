@@ -153,6 +153,7 @@ Not tried: a device without a serial number.
 Frames and the remote mode (`WAV:FRAM?`, `WAV:SEQ?`, `WAV:SNAP`, `SYST:REM`).
 Not tried:
 
+- `tools/scpi.py --csv` with `WAV:FRAM?` (2026-12-23), on the virtual device only, with `csv_export` of `tools/test-sim.py`.
 - Whether a key ever came between the reads of the two channels of a frame in the runs of `HISTORY.md`, so that the next capture was read (`FRAME_TRIES`):
   nothing tells it from the host.
 - A packet that the host never takes: `put` in `src/usb.rs` gives up the write after `REPLY_PATIENCE`, but the packet that was put into the endpoint before stays VALID, and every packet after it waits for it.

@@ -667,6 +667,10 @@ Take one capture of the 1 kHz test signal on CH1 and read it:
     tools/scpi.py '*IDN?' 'TIM:SCAL 1e-3' 'TIM:SCAL?'
     tools/scpi.py SING '*OPC?' --csv capture.csv
 
+The file has all channels that are on, of one capture, also while the scope runs: they are read with `WAV:SNAP` and `WAV:FRAM?`.
+The capture is a whole one and newer than the lines before `--csv`, so it has their settings;
+at 100 ms/div and slower the program reads the parts of it until it is whole.
+
 ## Multimeter
 
 The names are those of OpenOSC.
