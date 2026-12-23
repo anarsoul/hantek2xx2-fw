@@ -212,6 +212,10 @@ Keep this file in step with the code when a module is added or changes what it d
   Under the settings list it is not seen.
   With the multimeter on the screen the box is drawn over the reading (`Meter::set_message`), so that the empty battery is told there too.
 
+  Under the message of the zero calibration is a bar of its progress (`Scope::set_progress`), in `fpga::ZERO_STEPS` steps, every V/div with each channel alone and with both.
+  `Fpga::find_zero` sends `Event::Progress` at the start of each, before its captures, so that the screen is drawn while the offset settles, and does not wait when the queue is full;
+  only the strips where the bar grew are drawn.
+
   While the zero calibration or the auto set runs, `fpga` takes no command, and the keys are locked (`ui::locked`):
   from `Event::State` with `Calibrating` or `Searching`, which also closes the settings list, to `Event::Calibrated` or `Event::AutoSet`, which come after a failure too.
   The loop of `ui` leaves the keys out, those of `SYST:KEY` too, and the key scan does not beep for them.

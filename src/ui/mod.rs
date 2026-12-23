@@ -84,6 +84,8 @@ pub enum Event {
     Settings(fpga::Settings),
     /// What the scope is doing changed.
     State(fpga::State),
+    /// How many of `fpga::ZERO_STEPS` the zero calibration has done.
+    Progress(u8),
     /// The zero calibration is over, and how it went.
     Calibrated(fpga::Zeroed),
     /// What the zero calibration found was discarded.
@@ -1757,6 +1759,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let mut message: Option<(scope::Message, Option<Instant>)> = None;
     // What `scope` was told to show.
     let mut message_set: Option<scope::Message> = None;
+    // The steps the zero calibration has done, for the bar under its
+    // message.
+    let mut progress = 0;
     // The list is to be closed: a message is to be seen over the traces.
     let mut close_list = false;
 
@@ -1809,9 +1814,11 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
         // The message, if it is another one now. Under the list it is
         // drawn when that is closed.
         let now = message.map(|(text, _)| text);
-        if now != message_set {
+        let bar = (now == Some(CALIBRATING)).then_some(progress);
+        if now != message_set || bar != scope.progress() {
             message_set = now;
             scope.set_message(now);
+            scope.set_progress(bar);
             if menu.is_none() && meter.is_none() && awg.is_none() {
                 let measured = scope.measured();
                 redraws.add(scope.draw(&mut lcd, &settings, channel, measured).await);
@@ -1973,6 +1980,8 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 CURSORS.lock(|c| c.set(view.cursors));
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
+            // Drawn at the top of the loop.
+            Event::Progress(steps) => progress = steps,
             Event::Calibrated(zeroed) => {
                 LOCKED.store(false, Ordering::Relaxed);
                 info.zero = Some((zeroed, crate::usb::external_power()));
@@ -2048,7 +2057,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             Event::State(new) => {
                 match new {
                     fpga::State::Searching => message = Some((SEARCHING, None)),
-                    fpga::State::Calibrating => message = Some((CALIBRATING, None)),
+                    fpga::State::Calibrating => {
+                        progress = 0;
+                        message = Some((CALIBRATING, None));
+                    }
                     _ => {}
                 }
                 // Until `Event::AutoSet` or `Event::Calibrated`, which

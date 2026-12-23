@@ -155,6 +155,9 @@ const TEST_FREQUENCIES: [u32; 4] = [1, 1_000, 100_000, 1_000_000];
 
 /// V/div settings, 10 mV/div to 10 V/div.
 pub const SCALES: usize = 10;
+/// The steps of the zero calibration for `Event::Progress`: every V/div
+/// with each channel alone and with both, see `Fpga::find_zero`.
+pub const ZERO_STEPS: u8 = 3 * SCALES as u8;
 const SCALE_NAMES: [&str; SCALES] = [
     "10 mV", "20 mV", "50 mV", "100 mV", "200 mV", "500 mV", "1 V", "2 V", "5 V", "10 V",
 ];
@@ -2408,6 +2411,7 @@ impl Fpga {
         // meanwhile.
         let mut clocks = self.zero.clock;
         self.zero.clock = Zero::NONE.clock;
+        let mut step = 0;
         for on in [[true, false], [false, true], [true, true]] {
             // The channel that is on alone, and what is found of the two
             // halves of the ADC with it.
@@ -2420,6 +2424,11 @@ impl Fpga {
                 mean: [0; SCALES],
             }; RATES];
             for scale in 0..SCALES as u8 {
+                // Before the captures of the step, so that the screen is
+                // drawn while the offset settles. The screen can do
+                // without one if it is busy.
+                let _ = EVENTS.try_send(Event::Progress(step));
+                step += 1;
                 let mut settings = Settings::START;
                 // No trigger comes from a flat line.
                 settings.trigger.force = true;

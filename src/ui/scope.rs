@@ -488,6 +488,10 @@ pub type Message = [&'static str; MESSAGE_LINES];
 /// below.
 const MESSAGE_PAD: (i32, i32) = (8, 6);
 
+/// The bar of the progress under the lines of a message: its height, and
+/// the space above it. It is as wide as the text.
+const PROGRESS: (i32, i32) = (4, 6);
+
 /// The left, the width, the top and the height of the box of a message.
 pub fn message_place(message: &Message) -> (i32, i32, i32, i32) {
     let text = message
@@ -506,8 +510,22 @@ pub fn message_place(message: &Message) -> (i32, i32, i32, i32) {
     )
 }
 
-fn message_box(strip: &mut Strip, message: &Message) {
-    let (left, width, top, height) = message_place(message);
+/// The columns of the bar that are filled after `steps` of
+/// `fpga::ZERO_STEPS`, in the box of `message`: from, to.
+fn progress_columns(message: &Message, steps: u8) -> (i32, i32) {
+    let (left, width, ..) = message_place(message);
+    let from = left + MESSAGE_PAD.0;
+    let full = width - 2 * MESSAGE_PAD.0;
+    let steps = i32::from(steps.min(fpga::ZERO_STEPS));
+    (from, from + full * steps / i32::from(fpga::ZERO_STEPS))
+}
+
+fn message_box(strip: &mut Strip, message: &Message, progress: Option<u8>) {
+    let (left, width, top, mut height) = message_place(message);
+    // The lines stay where they are without the bar.
+    if progress.is_some() {
+        height += PROGRESS.0 + PROGRESS.1;
+    }
     if !strip.has(left, left + width) {
         return;
     }
@@ -522,6 +540,14 @@ fn message_box(strip: &mut Strip, message: &Message) {
         let x = left + (width - text_width(line)) / 2;
         let y = top + MESSAGE_PAD.1 + n as i32 * CHAR_HEIGHT;
         text(strip, (x, y), line, TEXT, BAR);
+    }
+    if let Some(steps) = progress {
+        let (from, to) = progress_columns(message, steps);
+        let bottom = bottom - MESSAGE_PAD.1;
+        for x in from..right - MESSAGE_PAD.0 {
+            let colour = if x < to { TEXT } else { GRID_LINES };
+            strip.line(x, bottom - PROGRESS.0, bottom, colour);
+        }
     }
 }
 
@@ -677,6 +703,10 @@ pub struct Scope {
     /// The message to show, and the one that is on the screen.
     message: Option<Message>,
     message_shown: Option<Message>,
+    /// The steps done of what the message tells of, for the bar under
+    /// it, and what the bar on the screen has.
+    progress: Option<u8>,
+    progress_shown: Option<u8>,
     /// The cursors to show, and those that are on the screen.
     overlay: Overlay,
     overlay_shown: Overlay,
@@ -693,6 +723,8 @@ impl Scope {
             measured: None,
             message: None,
             message_shown: None,
+            progress: None,
+            progress_shown: None,
             overlay: Overlay::NONE,
             overlay_shown: Overlay::NONE,
             afterglow: Afterglow::new(),
@@ -733,6 +765,17 @@ impl Scope {
         self.message = message;
     }
 
+    /// The steps of `fpga::ZERO_STEPS` that the next `draw` shows as a
+    /// bar under the message, or no bar. Set with the message.
+    pub fn set_progress(&mut self, progress: Option<u8>) {
+        self.progress = progress;
+    }
+
+    /// The steps that were set.
+    pub fn progress(&self) -> Option<u8> {
+        self.progress
+    }
+
     /// The cursors that the next `draw` shows.
     pub fn set_overlay(&mut self, overlay: Overlay) {
         self.overlay = overlay;
@@ -766,10 +809,22 @@ impl Scope {
         self.measured = measured;
         // The strips of the message that was there and of the one that
         // is now, if they are not the same.
-        let boxes = [self.message_shown, self.message].map(|m| {
-            m.filter(|_| self.message != self.message_shown)
-                .map(|m| message_place(&m))
-        });
+        let other = self.message != self.message_shown
+            || self.progress.is_some() != self.progress_shown.is_some();
+        let boxes = [self.message_shown, self.message]
+            .map(|m| m.filter(|_| other).map(|m| message_place(&m)));
+        // Of the bar only those between where it ended and where it ends.
+        let grown = match (&self.message, self.progress_shown, self.progress) {
+            (Some(message), Some(was), Some(now)) if was != now => {
+                let (was, now) = (was.min(now), was.max(now));
+                Some((
+                    progress_columns(message, was).1,
+                    progress_columns(message, now).1,
+                ))
+            }
+            _ => None,
+        };
+        self.progress_shown = self.progress;
         self.message_shown = self.message;
         // A copy: the trace may be another one after a strip.
         let mut new = fpga::picture();
@@ -833,7 +888,8 @@ impl Scope {
             let of_message = boxes
                 .iter()
                 .flatten()
-                .any(|&(left, width, ..)| x < left + width && x + strip::WIDTH > left);
+                .any(|&(left, width, ..)| x < left + width && x + strip::WIDTH > left)
+                || grown.is_some_and(|(from, to)| x < to && x + strip::WIDTH > from);
             let of_cursor =
                 x_changed && (was.has_x(x, strip::WIDTH) || overlay.has_x(x, strip::WIDTH));
             let of_readout = readouts
@@ -891,7 +947,7 @@ impl Scope {
             }
             overlay.readout(strip);
             if let Some(message) = &self.message {
-                message_box(strip, message);
+                message_box(strip, message, self.progress);
             }
             self.strips.send(lcd);
             redraw.strips += 1;

@@ -513,11 +513,21 @@ def list_keys(program, folder):
         d.no_errors("the keys with the list open")
 
 
-def locked_keys(d, what, keys, runs, over):
+def bar(d):
+    """How many pixels of the bar of the progress under the message of the
+    zero calibration are filled: row 135 of the screen, whose rows come
+    from the bottom, in the colour of the text."""
+    rows = d.scope.block("DISP:DATA?")[-2 * 320 * 240:]
+    row = struct.unpack("<320H", rows[2 * 320 * (239 - 135):][:2 * 320])
+    return row.count(0xd69a)
+
+
+def locked_keys(d, what, keys, runs, over, during=None):
     """Starts something with the keys, and checks that the keys do nothing
     until it is over, and work again after it. With the keys, since
     `CAL:ZERO` and `AUT` keep the remote control until they are over.
-    `runs` and `over` are what the console says at its start and end."""
+    `runs` and `over` are what the console says at its start and end;
+    `during` is called while it runs."""
     d.settle("*RST", "SYST:KEY Trig")
     shown = labels(d)
     start = len(d.read_log())
@@ -527,6 +537,8 @@ def locked_keys(d, what, keys, runs, over):
     for key in ("Channel", "Menu", "AWG", "DMM"):
         d.scope.write("SYST:KEY " + key)
     check("the screen during " + what, d.scope.query("SYST:MODE?"), "SCOP")
+    if during:
+        during()
     check("%s is over before the keys" % what, over in d.read_log()[start:], False)
     d.wait_log(over, start)
     check("the labels after %s are those of before" % what, labels(d) == shown, True)
@@ -538,10 +550,18 @@ def locked_keys(d, what, keys, runs, over):
 
 def zero_locks(program, folder):
     """The keys during the zero calibration, from the settings list, which
-    it closes."""
+    it closes, and the bar of its progress."""
     with Device(program, "--ch1", "dc,0", "--ch2", "dc,0") as d:
+        def progress():
+            filled = [bar(d)]
+            for _ in range(3):
+                time.sleep(0.7)
+                filled.append(bar(d))
+            check("the bar grows, pixels %s" % filled,
+                  all(a < b for a, b in zip(filled, filled[1:])), True)
+
         locked_keys(d, "the zero calibration", ["Menu"] + ["Down"] * ZERO_ROW + ["Enter"],
-                    "scope: zero calibration\n", "scope: zero calibration done")
+                    "scope: zero calibration\n", "scope: zero calibration done", progress)
 
 
 def auto_locks(program, folder):
