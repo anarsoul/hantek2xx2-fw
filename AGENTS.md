@@ -182,7 +182,7 @@ Trying the firmware on a device from the command line: [agents/scpi-testing.md](
 - `UNTESTED.md` lists what is in the code and was not run on a device.
   Add to it when something is committed untried; take an entry out when it was seen, and write what was seen in `HISTORY.md`.
 - `HISTORY.md` has what was run on a device and what was seen there, by subject, the reviews that are closed and the plans that were carried out.
-- `PLAN.md` lists what is to be done: before the first release, what the reviews found, what is known and was put off, and what is planned.
+- `PLAN.md` lists what is to be done: before the first release, what is known and was put off, and what is planned.
   Take an entry out when it is in the code.
 
 ## Writing user-facing text

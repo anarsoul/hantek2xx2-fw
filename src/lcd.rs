@@ -6,6 +6,7 @@
 //! takes its pixels column by column, upwards.
 
 use core::convert::Infallible;
+use core::sync::atomic::{Ordering, compiler_fence};
 use embassy_stm32::Peri;
 
 use embassy_stm32::gpio::{AfType, AfioRemap, AnyPin, Flex, Level, Output, OutputType, Speed};
@@ -277,6 +278,10 @@ impl Lcd {
         let dma = pac::DMA2.ch(DMA_CHANNEL);
         dma.mar().write_value(pixels.as_ptr() as u32);
         dma.ndtr().write_value(Ndtr(pixels.len() as u32));
+        // The compiler may move plain writes, as those of the pixels, past
+        // a volatile one: here they have to be in the memory before the
+        // DMA reads it.
+        compiler_fence(Ordering::SeqCst);
         dma.cr().write_value(DmaCr(DMA_CONTROL | DMA_ENABLE));
     }
 
@@ -321,6 +326,8 @@ impl Lcd {
                 left -= 1;
             }
             dma.cr().write_value(DmaCr(DMA_CONTROL));
+            // And the pixels that are composed next only now.
+            compiler_fence(Ordering::SeqCst);
             if left == 0 {
                 self.dma_stuck = true;
                 println!("LCD: the DMA did not finish, not used any more");

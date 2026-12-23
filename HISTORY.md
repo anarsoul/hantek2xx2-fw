@@ -593,6 +593,12 @@ The roll and the spectrum are two values of `TIM:MODE`: there is no roll with th
 
 ## Reviews that are closed
 
+### The second review of 2026-12-15
+
+A review of `c3266a2`, read from the code.
+The last three of its findings were done on 2026-12-23, none of them run on a device (see `UNTESTED.md`):
+the device that the window of the flasher writes to, both channels of one capture in `tools/scpi.py --csv`, and the order of the writes before the DMA of the screen.
+
 ### The review of 2026-12-18
 
 A review of `f35d225`: three findings, all of them there in the code.

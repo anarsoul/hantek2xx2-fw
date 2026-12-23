@@ -1,6 +1,6 @@
 # Plan
 
-What is to be done: before the first release, what the reviews found, what is known and was put off, and what is planned.
+What is to be done: before the first release, what is known and was put off, and what is planned.
 Take an entry out when it is in the code, and put what of it was not tried on a device into [UNTESTED.md](UNTESTED.md).
 What was run on a device and seen is in [HISTORY.md](HISTORY.md).
 
@@ -15,16 +15,6 @@ What was run on a device and seen is in [HISTORY.md](HISTORY.md).
   an empty battery seen once at the stock threshold of 3.1 V (`docs/power.md`);
   kind 3 turned off at 3.3 V on the corrected reading, seen;
   now 3.35 V, not seen.
-
-## Found in the second review of 2026-12-15
-
-Read from the code at `c3266a2`, none of it seen on a device.
-What the first review had already found is left out.
-In the order to be done.
-
-- `Lcd::blit` starts the DMA with a volatile write, which the compiler may put before the plain writes of the pixels that come before it.
-  Not seen, and unlikely with the strip handed over by reference, but nothing keeps it so.
-  To do: a `compiler_fence(SeqCst)` before the DMA is enabled, and one after `wait` has seen it end.
 
 ## Known and not done
 

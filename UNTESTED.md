@@ -79,6 +79,8 @@ the strokes over a box are given the colour of the box.
 Seen on the virtual device: the scope, the settings, the generator and the multimeter.
 Not seen on a device: how the two colours between look on the panel, and whether a redraw of all strips still takes 14 ms.
 
+The fences of the compiler around the DMA of the screen (`Lcd::blit`, `Lcd::wait`, 2026-12-23): built only.
+
 The screen (`src/ui/`): not tried, `DISP:DATA?` on a panel that is an ILI9341.
 
 The messages in a box over the traces.
