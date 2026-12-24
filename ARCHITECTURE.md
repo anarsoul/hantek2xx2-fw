@@ -659,8 +659,8 @@ It is not the model of the FPGA of the virtual device, `src/sim/fpga.rs`, which 
 
 - `design.rs`: the tiles of the configuration and their nets.
   A wire is a row, a column and a name;
-  `wire` gives the wire that a tile means by a name of the database, with the three things that prjtrellis leaves out:
-  the span wires that turn back at the edge of the chip, the secondary nets and the primary clocks.
+  `wire` gives the wire that a tile means by a name of the database, with the four things that prjtrellis leaves out:
+  the span wires that turn back at the edge of the chip, the secondary nets, the primary clocks and the input of a pad by way of its register block, which the designs of nextpnr use.
   `Design::source` goes from a wire back to the one that nothing drives, `Design::routed` tells whether a set bit is on that way, `Design::pads` lists the pads with a type.
 - `sim.rs`: the netlist of a design and its run.
   The cells of logic (LUT, carry chain, the read of the RAM of a tile, the muxes of a slice) are put in an order in which each one comes after those that feed it.

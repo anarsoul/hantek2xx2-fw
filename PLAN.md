@@ -250,11 +250,11 @@ Nothing was loaded into a device.
 
 Put off, to look into later, in this order:
 
-- Find what is wrong with the registers of the trial (`gateware/trial.v`): they read as zero in `xo2/`.
 - A command of `xo2/` that runs any configuration with transfers given on the command line: `xo2 sim` asks for the pads of Hantek's design.
 - Send the patch of nextpnr to its authors, and keep the tools somewhere that `cargo clean` does not empty: they were built in `target/tools/`.
 - Reach 250 MHz at the speed grade `-4`, which the chip of a 2C72 has (`docs/jtag.md`).
-  The trial gets to 173 MHz, with logic that was not written for speed.
+  The trial gets to 168 to 183 MHz, with logic that was not written for speed.
+  Its number for the generator goes from the clock of 62.5 MHz to that of 250 MHz without a synchronizer, on a path of about 11 ns.
 - Read the trigger, the dividers and the states of the acquisition from Hantek's configuration ("The gateware of the FPGA in the virtual device" above), or decide to do them another way.
 - Decide how a gateware gets into the FPGA.
   Lattice's guide has a way that writes only the SRAM, over the port of PB4, and leaves the flash as it is:
