@@ -182,6 +182,19 @@ On a 2D42 (2026-12-18, `76d651c`) fed by its own generator at V and COM, which p
 DC V of a flat `ARB` table at offsets -2 V to 2 V within 5 mV (`1998,3,0,V,DC AUTO`), DC mV at -200 mV to 300 mV within 2 mV (`2019,1,-3,V,DC`), and AC V of a sine at 1 kHz, 1.401 V for 1.414 V down to 0.169 V for 0.177 V, 0.065 V for 0.071 V at 0.2 Vpp, 8 % low at the bottom of the range;
 0.702 V to 0.704 V at 50 Hz to 400 Hz.
 
+The input path of DC V before A and mA when the multimeter is entered (`Function::entry_steps`, 2026-12-24, a build of changed files on `713eee4`), on a 2C72.
+A NiMH cell of 1.292 V through 5.08 kOhm, both measured with the same device, at the `mA` input: 0.254 mA expected.
+
+- Turned off and on with DC mA saved, so that it is the first function after power-on: 0.25 mA.
+- Entered in DC mA after it was left in resistance: 0.25 mA.
+- From resistance to DC mA within the multimeter, where the path stays that of resistance, as in the stock firmware:
+  0.25 mA too, after 0.13, 0.19, 0.22 and 0.24 mA in the first readings.
+  Seen once; whether the slow rise is from the path or from the contact was not found out.
+
+With nothing at the inputs all eleven functions came up with their units.
+On the console 0.75 s passed from `dmm: on` to the function for resistance, and 0.91 s for the currents, which have the steps of DC V before them.
+The firmware without the change was not tried with a current, so that it read wrong there is not known.
+
 The screen of the multimeter (`src/ui/meter.rs`; the `DMM` and `Scope` keys) was seen in every function, with the settings list over it and after that was closed.
 The Ω a row lower, where it was moved after it was seen a row above the letters beside it, was seen in "kΩ" on a 2C72 (2026-12-18), on the line of the k.
 

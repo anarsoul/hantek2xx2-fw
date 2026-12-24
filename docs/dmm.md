@@ -19,6 +19,10 @@ The CS7721 is said to be pin compatible with the FS9721_LP3 of Fortune Semicondu
 - The function code is the pins MEA4 to MEA1, open for 1: `1010` DC V, `1001` AC V, `1011` DC mV, `1000` A, `1110` mA, `1100` uA, `0111` capacitance, `1101` resistance, diode and continuity, which the SELECT key goes through in this order, `0101` frequency and duty cycle.
   These are bits 4 to 1 of register A below as the stock firmware writes them.
   In the current functions SELECT changes between DC and AC.
+- The input path is chosen by jumpers in the circuit of the datasheet (its table 10.1 and diagrams 6 and 7):
+  J4 for DC V and AC V, J3 for DC mV, J3 and J5 for resistance, diode, continuity and capacitance, J2 for the currents.
+  J3 connects the V/Ohm socket to the node that J2 brings the current signal to, so it has to be open for a current, as it is for DC V.
+  Whether register B below drives switches in the place of these jumpers is a guess (G): the board was not traced.
 - The keys are SELECT, RANGE (manual range: a press goes a range up, 2 s go back to auto; not for frequency and capacitance), REL, HOLD, Hz/DUTY and RESET, and an input ENTX that turns the serial output on while it is held.
   Of these the stock firmware drives SELECT and one more, bit 7 of register A (G: RESET).
   Bits 0 and 5 of register A may be two more of them (G); they were not tried.
@@ -116,7 +120,11 @@ No range relay is driven other than by the function.
 
 ## Entering the multimeter (C)
 
-`0x08036780`, also `0x08032f84` (USB) and `0x08036c42` (key): TIM1 channel 3 to 50 % (`0x0802a53c`, CCR3 = 300 of 651), 300 ms, pulse of A bit 7, 300 ms (50 and 50 ms from USB), then DC V.
+`0x08036780`, also `0x08032f84` (USB) and `0x08036c42` (key): TIM1 channel 3 to 50 % (`0x0802a53c`, CCR3 = 300 of 651), 300 ms, pulse of A bit 7, 300 ms (50 and 50 ms from USB), then DC V (`0x0802a9b4`), then the function of the UI.
+All of this only while the flag `0x2000cd11` is 0.
+It is set to 1 at the end, and nothing was found that clears it, so DC V is set once after power-on, on the first entry.
+Until then neither register is written: at start only their pins are set low.
+On a later entry, and from one function to another, A and mA keep the input path of the function before.
 `0x0802a590` (CCR3 = 651, output constant) is called once at start.
 
 TIM1_CH3N is PB15: a 110.6 kHz square wave that runs only while the multimeter is on (C).
@@ -134,6 +142,7 @@ The continuity tone must be the CS7721's own buzzer output (G; datasheet: 2.7 kH
 `src/dmm.rs` does the above: the same writes in the same order with the same waits, the pulse of bit 7 and the wave on PB15 when the multimeter is entered.
 Other than the stock firmware it
 
+- sets DC V before A and mA on every entry, not on the first one only, and not before the other functions, which set the input path themselves;
 - takes a byte into a frame only if its high nibble is the number it has there;
 - waits for a frame that came after a current function was set before it decides on SELECT;
 - starts the chip anew, pulse and function, when no frame came for 2 s, three times at the most;
@@ -154,4 +163,5 @@ No byte was out of step.
 The scope ran again after the multimeter was left.
 With the screen (`src/ui/meter.rs`) and the keys a voltage, a resistance, continuity, a capacitance and the drop of a p-n junction in the diode test were measured and found right;
 the values were not written down.
-Not seen yet: the current functions with a current, whether the pulse of bit 7 is needed, the level of PB15 while the multimeter is off.
+A current of 0.25 mA at the `mA` input was read right (2026-12-24, a 2C72), with the input path of DC V and with that of resistance, see "The input path of DC V" in [HISTORY.md](../HISTORY.md).
+Not seen yet: a current at the `A` input or an AC current, whether the pulse of bit 7 is needed, the level of PB15 while the multimeter is off.

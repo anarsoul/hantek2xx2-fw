@@ -176,6 +176,20 @@ impl Function {
         }
     }
 
+    /// What comes before `steps` when the multimeter is entered. A
+    /// current leaves the input path as it is, so that of DC V is set
+    /// first. Without it the path would be that of the function before,
+    /// or, after power-on, whatever the register came up with. See
+    /// "Entering the multimeter" in `docs/dmm.md`.
+    fn entry_steps(self) -> &'static [Step] {
+        match self {
+            Function::DcA | Function::AcA | Function::DcMa | Function::AcMa => {
+                Function::DcV.steps()
+            }
+            _ => &[],
+        }
+    }
+
     /// Whether it is to be AC, for the functions where the `SELECT` key
     /// of the chip chooses between AC and DC.
     fn selects_ac(self) -> Option<bool> {
@@ -697,11 +711,9 @@ impl Dmm {
         with_timeout(FRESH, FRAMES.wait()).await.ok()
     }
 
-    /// Sets the function, and drops what was read before.
-    async fn set_function(&mut self) {
-        println!("dmm: {}", self.function.name());
-        self.forget();
-        for &step in self.function.steps() {
+    /// Does the steps of a function, one after the other.
+    async fn take(&mut self, steps: &[Step]) {
+        for &step in steps {
             match step {
                 Step::A(code) => {
                     self.a = self.a & !A_FUNCTION | code;
@@ -715,6 +727,13 @@ impl Dmm {
                 Step::Select => self.press(A_SELECT, 50, 100).await,
             }
         }
+    }
+
+    /// Sets the function, and drops what was read before.
+    async fn set_function(&mut self) {
+        println!("dmm: {}", self.function.name());
+        self.forget();
+        self.take(self.function.steps()).await;
         // The current is AC or DC as it was left: the `SELECT` key
         // changes it. The stock firmware looks at the last frame it has;
         // here it is one that came after the function was set.
@@ -785,11 +804,15 @@ impl Dmm {
     }
 
     /// What the stock firmware does when the multimeter is entered
-    /// (`0x08036780`), from the pulse on: the pulse, a wait, the
-    /// function.
+    /// (`0x08036780`), from the pulse on: the pulse, a wait, DC V, the
+    /// function. The stock firmware sets DC V on the first entry after
+    /// power-on, whatever the function; here it is set on every entry,
+    /// and only for a current, as the others set the input path
+    /// themselves.
     async fn start(&mut self) {
         self.press(A_ENTER, 50, 50).await;
         time::after(Duration::from_millis(300)).await;
+        self.take(self.function.entry_steps()).await;
         self.set_function().await;
     }
 
@@ -972,6 +995,39 @@ pub async fn task(pins: cs7721::Pins) {
             Either::First(request) => dmm.request(request).await,
             Either::Second(Ok(frame)) => dmm.frame(frame),
             Either::Second(Err(_)) => dmm.silent().await,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The input path is set on the way into every function, and is that
+    /// of DC V for the currents.
+    #[test]
+    fn entry_sets_the_input_path() {
+        let path = |function: Function| {
+            function
+                .entry_steps()
+                .iter()
+                .chain(function.steps())
+                .filter_map(|step| match step {
+                    Step::B(path) => Some(*path),
+                    _ => None,
+                })
+                .next_back()
+        };
+        for function in Function::ALL {
+            let expected = match function {
+                Function::DcMv
+                | Function::Resistance
+                | Function::Continuity
+                | Function::Diode
+                | Function::Capacitance => 0x3e,
+                _ => 0xc0,
+            };
+            assert_eq!(path(function), Some(expected), "{}", function.name());
         }
     }
 }

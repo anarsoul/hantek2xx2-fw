@@ -106,7 +106,8 @@ The commands for zoyi_gui (`*ESE`, `SYST:CAP?`, `SYST:DMM:RES?`, `SYST:DMM:STAT?
 Not tried: a change of the range in the statistics (tried on the computer only), a frame without a number (14), a D model, and zoyi_gui itself.
 
 The multimeter (`src/dmm.rs`).
-Not tried: a current, in A or mA, DC or AC;
+Not tried: a current at the `A` input, an AC current, and more than 0.25 mA at the `mA` input;
+the input path of DC V that is set before A and mA when the multimeter is entered (`Function::entry_steps`), with a current in A or AC, or with a current after DC mV;
 whether frames come without the pulse of bit 7 of register A;
 what PB15 is at while the multimeter is off;
 a chip that stops sending, which is started anew;
