@@ -1369,8 +1369,13 @@ def contract(program, folder):
         # A part that has more samples after `WAV:STOP` alone is sent
         # too: its first line tells how far the capture is.
         d.scope.write("WAV:STOP 700")
-        heads = [frame_head(d) for _ in range(12)]
-        after = [h for h in heads if h[0] == heads[-1][0] and h[2] > 700]
+        # Up to the third such part of one capture, wherever in a capture
+        # the first reply is: about twelve parts make one. The capture
+        # then goes on, for the check of a part up to `WAV:STOP`.
+        heads, after = [], []
+        while len(heads) < 30 and len(after) < 3:
+            heads.append(frame_head(d))
+            after = [h for h in heads if h[0] == heads[-1][0] and h[2] > 700]
         check("parts after WAV:STOP", len(after) > 2, True)
         check("each with more samples",
               all(a[2] < b[2] for a, b in zip(after, after[1:])), True)
