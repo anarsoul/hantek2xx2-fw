@@ -1,16 +1,25 @@
 //! Puts `memory.x` where the linker finds it, passes cortex-m-rt's
 //! linker script and makes the version of the firmware, `FW_VERSION`.
+//! With the feature `fpga-load` it checks the gateware and puts it where
+//! `src/gateware.rs` takes it from.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "src/bitstream.rs"]
+mod bitstream;
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     // Not for the virtual device on the computer.
     if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "none") {
         link();
+    }
+
+    if env::var_os("CARGO_FEATURE_FPGA_LOAD").is_some() {
+        gateware();
     }
 
     version();
@@ -24,6 +33,18 @@ fn link() {
 
     println!("cargo:rustc-link-arg-bins=--nmagic");
     println!("cargo:rustc-link-arg-bins=-Tlink.x");
+}
+
+/// The part of the bitstream that goes to the FPGA, into `gateware.bin`.
+/// No build with one that `bitstream::check` refuses.
+fn gateware() {
+    println!("cargo:rerun-if-env-changed=FPGA_LOAD_BIT");
+    let path = env::var("FPGA_LOAD_BIT").unwrap_or_else(|_| "fpga/first.bit".to_string());
+    println!("cargo:rerun-if-changed={path}");
+    let file = fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    bitstream::check(&file).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("gateware.bin"), &file).unwrap();
 }
 
 /// What git prints, trimmed, or nothing if it fails or is not there.

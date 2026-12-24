@@ -17,6 +17,11 @@ dejavu = []
 # configuration flash read back through PB4 (src/ufm.rs, docs/fpga.md),
 # for a copy of it. Reads only. The image is 3.1 KB larger.
 fpga-readback = []
+# SCPI DIAG:FPGA:LOAD and DIAG:FPGA:REFR: the gateware fpga/first.bit, or
+# that of the environment variable FPGA_LOAD_BIT, loaded into the SRAM of
+# the FPGA through PB4 (src/gateware.rs, docs/fpga.md). Not for a release:
+# it has the erase of the SRAM in it. The image is about 15 KB larger.
+fpga-load = []
 
 [dependencies]
 embassy-sync = "0.9.0"

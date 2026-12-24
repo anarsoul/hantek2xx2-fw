@@ -286,10 +286,16 @@ Keep this file in step with the code when a module is added or changes what it d
 
 - `src/ufm.rs`: `Port`, which owns PB4 and can do one thing with it:
   read the 768 bytes of the UFM, with the frames of the stock read as constants and no way to pass an opcode in.
-  Keep it so: no erase, program or refresh opcode in this file or anywhere else.
+  Keep it so: no erase, program or refresh opcode in this file, nor anywhere but in `src/gateware.rs`.
   `link::Link` owns it and lends it the SPI once, when `fpga::task` reads the calibration at start, before the scope is set up.
   With the feature `fpga-readback`, its module `readback` adds reads, again as constants (`e0`, `c0`, `19`, `e7`, `fb`, `fa`, and `46` with `73` for the configuration flash, 64 pages at a time from page 0 on so that no `b4` sets the address), for SCPI `DIAG:FPGA:ID?` and `DIAG:FPGA:CONF?` through `Remote::ConfigIds` and `Remote::ConfigRead`, which put what was read into `WAVEFORM`;
   `src/sim/link.rs` answers zeros and nothing.
+- `src/gateware.rs`, with the feature `fpga-load` only: `load` and `refresh`, the frames that load the SRAM of the FPGA, as constants, over a `Port`.
+  That is `ufm::Wires` on the scope, PB4 and the SPI, and `src/sim/gateware.rs` on the computer, a model of the port that can do each thing wrong, for the tests.
+  `build.rs` puts the bitstream into the image after `src/bitstream.rs` has gone over it.
+  SCPI `DIAG:FPGA:LOAD` and `DIAG:FPGA:REFR` come as `Remote::Gateware` to `fpga::task`, which goes into `fpga::gateware` and does not come back:
+  no capture, no calibration and no write of a register until the next start.
+  `gateware::REPORT` has how it went.
 
 - `src/link.rs`: the wires to the FPGA, SPI1 with the chip select PA4, blocking, and `ufm::Port`.
   One call is one frame.

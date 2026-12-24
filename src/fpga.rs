@@ -15,6 +15,9 @@
 //! FPGA. It is in `ufm::Port`, which reads the calibration with it and can
 //! do nothing else; `link::Link` lends it the SPI once, at start.
 //! See "Not erasing the FPGA" in `docs/fpga.md`.
+//! With the feature `fpga-load` it is lent to `gateware.rs` too, which
+//! loads another design into the SRAM: `gateware` here, after which the
+//! scope stands still for good.
 
 use core::cell::{Cell, RefCell};
 use core::mem::MaybeUninit;
@@ -1640,6 +1643,11 @@ pub enum Remote {
     /// computer.
     #[cfg(feature = "fpga-readback")]
     ConfigRead(u8),
+    /// Loads the gateware into the SRAM of the FPGA, or the design of its
+    /// flash again: `gateware::REPORT` tells how it went.
+    /// The scope does nothing more until the next start.
+    #[cfg(feature = "fpga-load")]
+    Gateware(crate::gateware::Task),
 }
 
 /// Why a `Remote` was not done.
@@ -4689,6 +4697,48 @@ pub fn model(generator: bool, serial: &str) -> (char, char) {
     (letter, digit)
 }
 
+/// Loads the gateware, or the design of the flash again, and does
+/// nothing from then on but that again when it is asked: no capture, no
+/// calibration and no write of a register, which are for Hantek's design
+/// as `Fpga::set_up` left it. The next start of the firmware ends it.
+#[cfg(feature = "fpga-load")]
+async fn gateware(fpga: &mut Fpga, leds: &mut Leds, mut task: crate::gateware::Task) -> ! {
+    leds.set(false);
+    STATUS.lock(|s| {
+        s.set(Status {
+            running: false,
+            state: State::Stopped,
+            held: false,
+            ..s.get()
+        })
+    });
+    EVENTS.send(Event::State(State::Stopped)).await;
+    loop {
+        // While the FPGA has no design the chip selects of the input
+        // stages float, and their edge may take what is in the shift
+        // registers: DC and GND, no coil of the relay. The byte of any
+        // register goes there, so nothing is written after this.
+        for register in [REG_CH1, REG_CH2] {
+            fpga.write(register, &[STAGE_DC | STAGE_GAIN_GND]);
+            time::after(Duration::from_millis(1)).await;
+        }
+        let mut report = fpga.link.gateware(task).await;
+        time::after(Duration::from_millis(1)).await;
+        report.version = fpga.version().unwrap_or([0xff; 8]);
+        println!("gateware: {:08x?}", report);
+        crate::gateware::REPORT.lock(|r| r.set(Some(report)));
+        ANSWER.signal(Ok(()));
+
+        task = loop {
+            match COMMANDS.receive().await {
+                Command::Remote(Remote::Gateware(task)) => break task,
+                Command::Remote(_) => ANSWER.signal(Err(Refused::Conflict)),
+                _ => {}
+            }
+        };
+    }
+}
+
 /// Sets the scope up and runs it: reads every capture, sends some to the
 /// screen, starts the next. `Run/Stop` stops and starts it.
 #[embassy_executor::task]
@@ -4891,6 +4941,13 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                 if command.scope_key() {
                     continue;
                 }
+            }
+            // `gateware/first.v` was made for a model without a generator.
+            #[cfg(feature = "fpga-load")]
+            if let Command::Remote(Remote::Gateware(task)) = command
+                && !fpga.present()
+            {
+                gateware(&mut fpga, &mut leds, task).await;
             }
             // The keys of the scope are not for the multimeter nor for
             // the generator. The test signal is in the settings list,
@@ -5202,6 +5259,9 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                         Remote::ConfigIds => fpga.config_ids().await,
                         #[cfg(feature = "fpga-readback")]
                         Remote::ConfigRead(chunk) => fpga.config_read(chunk).await,
+                        // Done above, unless the device has a generator.
+                        #[cfg(feature = "fpga-load")]
+                        Remote::Gateware(_) => Err(Refused::Conflict),
                         Remote::Lease(on) => {
                             leased = on.then(Instant::now);
                             Ok(())

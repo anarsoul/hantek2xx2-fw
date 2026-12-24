@@ -1,0 +1,142 @@
+//! The configuration port of the FPGA as far as `gateware.rs` uses it,
+//! for its tests and for `DIAG:FPGA:LOAD` of the virtual device. Written
+//! from FPGA-TN-02155-5.1 and from the status that a 2C72 gave.
+
+use crate::gateware::{
+    BITSTREAM, BURST, DISABLE, ENABLE_SRAM, ERASE_SRAM, IDCODE, IDLE, Port, REFRESH, STATUS,
+};
+
+/// What the FPGA does wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code, reason = "for the tests"))]
+pub enum Fault {
+    OtherChip,
+    NoAnswer,
+    NotRefreshed,
+    /// The enable is taken for that of the flash.
+    Flash,
+    Transparent,
+    NotEnabled,
+    BusyAfterEnable,
+    NotErased,
+    FailAfterErase,
+    NotDone,
+    FailAfterLoad,
+    /// The status is 0 for a few times after the bitstream, or for good.
+    SilentAtFirst,
+    SilentAfterLoad,
+}
+
+/// What is in the SRAM.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sram {
+    /// The design of the flash.
+    Flash,
+    Erased,
+    Loaded,
+}
+
+pub struct Model {
+    fault: Option<Fault>,
+    sram: Sram,
+    /// The bits of the status but for DONE.
+    status: u32,
+    /// How often the status is asked for since the bitstream.
+    asked: u32,
+    /// The frames that were sent, but for those that ask.
+    pub sent: Vec<Vec<u8>>,
+}
+
+impl Model {
+    pub fn new(fault: Option<Fault>) -> Self {
+        Self {
+            fault,
+            sram: Sram::Flash,
+            // After the UFM was read: transparent, for the flash.
+            status: 0x0008_0009,
+            asked: 0,
+            sent: Vec::new(),
+        }
+    }
+
+    /// The gateware runs, and not the design of the flash.
+    pub fn loaded(&self) -> bool {
+        self.sram == Sram::Loaded
+    }
+
+    fn has(&self, fault: Fault) -> bool {
+        self.fault == Some(fault)
+    }
+}
+
+impl Port for Model {
+    fn send(&mut self, frame: &'static [u8]) {
+        self.sent.push(frame.to_vec());
+        if frame == REFRESH {
+            (self.sram, self.status) = (Sram::Flash, 0x0008_0000);
+        } else if frame == ENABLE_SRAM {
+            self.status = match self.fault {
+                Some(Fault::Flash) => 0x0008_0c08,
+                Some(Fault::Transparent) => 0x0008_0e01,
+                Some(Fault::NotEnabled) => 0x0008_0000,
+                Some(Fault::BusyAfterEnable) => 0x0008_1e00,
+                _ => 0x0008_0e00,
+            };
+        } else if frame == ERASE_SRAM {
+            if !self.has(Fault::NotErased) {
+                self.sram = Sram::Erased;
+            }
+            if self.has(Fault::FailAfterErase) {
+                self.status |= 1 << 13;
+            }
+        } else if frame == DISABLE {
+            self.status &= !0x0e00;
+        } else {
+            assert_eq!(frame, IDLE, "a frame that the model does not know");
+        }
+    }
+
+    fn send_with(&mut self, frame: &'static [u8; 4], data: &'static [u8]) -> bool {
+        assert_eq!((frame, data), (&BURST, BITSTREAM));
+        self.sent.push([frame, data].concat());
+        if self.has(Fault::FailAfterLoad) {
+            self.status |= 1 << 13;
+        } else if self.sram == Sram::Erased && !self.has(Fault::NotDone) {
+            self.sram = Sram::Loaded;
+        }
+        true
+    }
+
+    fn ask(&mut self, frame: &'static [u8; 4]) -> u32 {
+        if self.has(Fault::NoAnswer) {
+            return u32::MAX;
+        }
+        if *frame == IDCODE {
+            return if self.has(Fault::OtherChip) {
+                0x012b_b043
+            } else {
+                0x012b_a043
+            };
+        }
+        assert_eq!(*frame, STATUS, "a question that the model does not know");
+        if self.loaded() {
+            self.asked += 1;
+            if self.has(Fault::SilentAfterLoad) || self.has(Fault::SilentAtFirst) && self.asked < 4
+            {
+                return 0;
+            }
+        }
+        let done = self.sram != Sram::Erased && !self.has(Fault::NotRefreshed);
+        self.status | u32::from(done) << 8
+    }
+
+    fn version(&mut self) -> [u8; 8] {
+        match self.sram {
+            Sram::Flash => [0x02, 0x00, 0x01, 0x09, 0x13, 0x31, 0x07, 0x00],
+            Sram::Erased => [0xff; 8],
+            Sram::Loaded => [0x47, 0x57, 0x01, 0, 0, 0, 0xf1, 0],
+        }
+    }
+
+    async fn wait(&mut self, _ms: u32) {}
+}

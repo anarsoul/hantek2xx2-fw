@@ -75,6 +75,8 @@ const NOTHING: i16 = 0;
 /// The last sample that `WAV:STAR` and `WAV:STOP` take, as OpenOSC Panel
 /// sends it for the end of whatever a capture has.
 const LAST_SAMPLE: i64 = 16_777_216;
+#[cfg(feature = "fpga-load")]
+const HARDWARE_ERROR: i16 = -240;
 const HARDWARE_MISSING: i16 = -241;
 const MASS_STORAGE: i16 = -250;
 const CALIBRATION_FAILED: i16 = -340;
@@ -98,6 +100,8 @@ fn message(code: i16) -> &'static str {
         TOO_MUCH_DATA => "Too much data",
         ILLEGAL_VALUE => "Illegal parameter value",
         NO_DATA => "Data corrupt or stale",
+        #[cfg(feature = "fpga-load")]
+        HARDWARE_ERROR => "Hardware error",
         HARDWARE_MISSING => "Hardware missing",
         MASS_STORAGE => "Mass storage error",
         CALIBRATION_FAILED => "Calibration failed",
@@ -263,6 +267,12 @@ enum Cmd {
     /// A piece of the FPGA's configuration flash.
     #[cfg(feature = "fpga-readback")]
     FpgaConfig,
+    /// Loads the gateware into the SRAM of the FPGA; how that went.
+    #[cfg(feature = "fpga-load")]
+    FpgaLoad,
+    /// Has the FPGA load the design of its flash again.
+    #[cfg(feature = "fpga-load")]
+    FpgaRefresh,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
@@ -517,9 +527,18 @@ const DIAGNOSTICS: [(&str, Cmd); 2] = [
 #[cfg(not(feature = "fpga-readback"))]
 const DIAGNOSTICS: [(&str, Cmd); 0] = [];
 
+/// The headers of the feature `fpga-load`.
+#[cfg(feature = "fpga-load")]
+const GATEWARE: [(&str, Cmd); 2] = [
+    ("DIAGnostic:FPGA:LOAD", Cmd::FpgaLoad),
+    ("DIAGnostic:FPGA:REFResh", Cmd::FpgaRefresh),
+];
+#[cfg(not(feature = "fpga-load"))]
+const GATEWARE: [(&str, Cmd); 0] = [];
+
 /// The command of a header, without its `?`, and the number in it.
 fn find(header: &str) -> Option<(Cmd, usize)> {
-    let mut commands = COMMANDS.iter().chain(&DIAGNOSTICS);
+    let mut commands = COMMANDS.iter().chain(&DIAGNOSTICS).chain(&GATEWARE);
     commands.find_map(|&(pattern, cmd)| {
         let mut words = header.split(':');
         let mut number = 0;
@@ -2564,6 +2583,52 @@ impl Scpi {
                 let _ = write!(self.answer(), "#4{:04}", n);
                 self.out.flush().await;
                 port::reply_block(&data.samples[..n]).await;
+            }
+            #[cfg(feature = "fpga-load")]
+            (Cmd::FpgaLoad | Cmd::FpgaRefresh, false) => {
+                use crate::gateware::Task;
+                let task = match cmd {
+                    Cmd::FpgaRefresh => Task::Refresh,
+                    _ => Task::Load,
+                };
+                remote(Remote::Gateware(task)).await?;
+                let report = crate::gateware::REPORT.lock(|r| r.get());
+                if !report.is_some_and(|report| report.good()) {
+                    return Err(HARDWARE_ERROR);
+                }
+            }
+            // The outcome, then the status after each step, 0 if it was
+            // not reached, and the version, all in hexadecimal.
+            #[cfg(feature = "fpga-load")]
+            (Cmd::FpgaLoad, true) => {
+                let report = crate::gateware::REPORT.lock(|r| r.get()).ok_or(NO_DATA)?;
+                let _ = write!(
+                    self.answer(),
+                    "{},ID {:08X},START {:08X},REFR {:08X},ENAB {:08X}",
+                    report.outcome.name(),
+                    report.id,
+                    report.start,
+                    report.refreshed,
+                    report.enabled
+                );
+                self.out.flush().await;
+                let _ = write!(
+                    self.out,
+                    ",ERAS {:08X},SENT {},FIRST {:08X},LOAD {:08X},AFTER {:08X},REST {:08X}",
+                    report.erased,
+                    u8::from(report.sent),
+                    report.first,
+                    report.loaded,
+                    report.after,
+                    report.restored
+                );
+                self.out.flush().await;
+                for (name, version) in [("RUNS", report.runs), ("VERS", report.version)] {
+                    let _ = write!(self.out, ",{} ", name);
+                    for byte in version {
+                        let _ = write!(self.out, "{:02X}", byte);
+                    }
+                }
             }
             (Cmd::Zero, false) => remote(Remote::ZeroCalibration).await?,
             (Cmd::ZeroClear, false) => remote(Remote::ZeroClear).await?,

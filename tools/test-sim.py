@@ -1556,11 +1556,46 @@ def csv_export(program, folder):
 # In the order of the runs of before, which the lines follow when one
 # test runs at a time. `calibrate` makes the flash of the others, and
 # `help_text` starts no device.
+def gateware(program, folder):
+    """`DIAG:FPGA:LOAD` of the feature `fpga-load`; a build without the
+    feature does not know it."""
+    def errors(d, line):
+        d.scope.write(line)
+        return [e.split(",")[0] for e in d.scope.errors()]
+
+    with Device(program, "--no-generator") as d:
+        # A query that fails answers NAN.
+        check("DIAG:FPGA:LOAD? before a load", d.scope.query("DIAG:FPGA:LOAD?"), "NAN")
+        if [e.split(",")[0] for e in d.scope.errors()] == ["-113"]:
+            check("DIAG:FPGA:LOAD without the feature", errors(d, "DIAG:FPGA:LOAD"), ["-113"])
+            check("DIAG:FPGA:REFR without the feature", errors(d, "DIAG:FPGA:REFR"), ["-113"])
+            d.settle()
+            return
+        ufm = d.scope.block("DIAG:UFM?")
+        for line, outcome, version in (
+                ("DIAG:FPGA:REFR", "REFRESHED", "0200"),
+                ("DIAG:FPGA:LOAD", "LOADED", "475701000000F100"),
+                ("DIAG:FPGA:REFR", "REFRESHED", "0200")):
+            check(line, errors(d, line), [])
+            answer = d.scope.query("DIAG:FPGA:LOAD?").split(",")
+            check("outcome of " + line, answer[0], outcome)
+            fields = dict(f.split(" ") for f in answer[1:])
+            check("IDCODE after " + line, fields["ID"], "012BA043")
+            check("version after " + line, fields["VERS"][:len(version)], version)
+            # The scope stands still from then on.
+            for other in ("RUN", "CAL:ZERO", "TIM:SCAL 1e-3"):
+                check("%s after %s" % (other, line), errors(d, other), ["-221"])
+        check("the UFM as it was", d.scope.block("DIAG:UFM?"), ufm)
+    with Device(program) as d:
+        check("DIAG:FPGA:LOAD with a generator", errors(d, "DIAG:FPGA:LOAD"), ["-221"])
+        d.settle()
+
+
 TESTS = (help_text, calibrate, zero_power, scope_mode, remote_stopped, remote_measurements,
          time_bases, sample_rates, generator, auto_set, zero_locks, auto_locks,
          zero_failed, zero_noisy, spectrum,
          after_spectrum, arbitrary, slots, factory, generator_snap, list_keys, connections,
-         web_pages, contract, contract_parts, csv_export)
+         web_pages, contract, contract_parts, csv_export, gateware)
 NAMES = {test.__name__: test for test in TESTS}
 ALONE = ("help_text", "calibrate")
 

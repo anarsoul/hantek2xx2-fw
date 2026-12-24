@@ -8,11 +8,17 @@ pub struct Pins;
 
 pub struct Link {
     fpga: Fpga,
+    #[cfg(feature = "fpga-load")]
+    port: crate::sim::gateware::Model,
 }
 
 impl Link {
     pub fn new(_: Pins) -> Self {
-        Self { fpga: Fpga::new() }
+        Self {
+            fpga: Fpga::new(),
+            #[cfg(feature = "fpga-load")]
+            port: crate::sim::gateware::Model::new(None),
+        }
     }
 
     pub fn send(&mut self, frame: &[u8]) {
@@ -25,6 +31,18 @@ impl Link {
     }
 
     pub fn exchange(&mut self, head: &[u8], value: &mut [u8]) {
+        // As `gateware/first.v` answers, whatever the bitstream is.
+        #[cfg(feature = "fpga-load")]
+        if self.port.loaded() {
+            let version = [0x47, 0x57, 0x01, 0, 0, 0, 0xf1, 0];
+            for (n, byte) in value.iter_mut().enumerate() {
+                *byte = match head {
+                    [0xa0, 0x05, ..] => version.get(n).copied().unwrap_or(0),
+                    _ => 0,
+                };
+            }
+            return;
+        }
         self.fpga.read(head, value);
     }
 
@@ -49,5 +67,10 @@ impl Link {
     ) -> Result<usize, ufm::Error> {
         data.fill(0);
         Ok(0)
+    }
+
+    #[cfg(feature = "fpga-load")]
+    pub async fn gateware(&mut self, task: crate::gateware::Task) -> crate::gateware::Report {
+        crate::gateware::run(&mut self.port, task).await
     }
 }

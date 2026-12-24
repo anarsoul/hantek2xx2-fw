@@ -9,6 +9,8 @@
 
 pub mod files;
 pub mod fpga;
+#[cfg(feature = "fpga-load")]
+pub mod gateware;
 pub mod signal;
 pub mod websocket;
 #[cfg(feature = "window")]

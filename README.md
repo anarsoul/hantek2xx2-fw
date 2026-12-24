@@ -105,6 +105,10 @@ See "Reading the configuration back" in [docs/fpga.md](docs/fpga.md).
 
     cargo build --release --features fpga-readback
 
+The feature `fpga-load` is for trying a gateware of our own.
+It loads the one in `fpga/` into the SRAM of the FPGA, where it is until the power is turned off; the scope does not measure with it.
+**It erases the SRAM of the FPGA**, and was tried on one 2C72 only: read "Loading the SRAM" in [docs/fpga.md](docs/fpga.md) first.
+
 To try the firmware on the computer first, see [Running without a scope](#running-without-a-scope).
 
 ## Flashing

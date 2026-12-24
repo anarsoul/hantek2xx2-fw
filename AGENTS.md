@@ -45,7 +45,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
   Or one module without its dependencies (`cargo test` cannot build for this `no_std` target):
   `rustc --edition 2024 --test src/<m>.rs -o /tmp/<m> && /tmp/<m>` for `awg`, `cursors`, `fft`, `measure`, `record`, `reduce`.
 
-CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors (also with the feature `fpga-readback`), the build, `tools/size.sh` and `tools/build-dfu.sh`, once more with the feature `dejavu` for a second artifact;
+CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors (also with the features `fpga-readback` and `fpga-load`), the build, `tools/size.sh` and `tools/build-dfu.sh`, once more with the feature `dejavu` for a second artifact;
 its job `programs` builds the flasher and the virtual device for Linux, Windows and macOS, to download, and runs `tools/test-sim.py` on each;
 its job `flasher-check` runs the formatter's check, clippy and the tests of `flasher/`;
 its job `markdown` runs `tools/semlines.py --check 400` on the Markdown files.
@@ -61,6 +61,13 @@ Keep it in step when a module gets host tests or a build step is added.
   never an erase, a program or a refresh.
   The calibration and serial number live in that UFM, not in the processor's flash.
   See "Read this first" in `docs/README.md` and `docs/calibration.md`.
+- **One exception, allowed on 2026-12-24: the feature `fpga-load`**, which loads a gateware into the SRAM of the FPGA and leaves its flash as it is.
+  Its frames are the constants of `src/gateware.rs`: `79 00 00`, `c6 00 00 00`, `0e 01 00 00` and `7a 00 00 00`, beside those that ask.
+  `0e 02`, `0e 04` and `0e 08` erase the feature row, the flash and the UFM: a bit in that constant is the difference.
+  - The erase goes out only after the status says that the port works on the SRAM.
+    Keep that check, and its tests, whatever a device answers.
+  - The bitstream is put into the image by `build.rs`, which refuses one with a command that `src/bitstream.rs` does not know: nothing of it comes over USB.
+  - No frame takes a byte from anywhere else, and the feature is in no release and no artifact.
 - **The command `c8` on PA4 writes a register of the EFB of the FPGA**, whichever register follows it, and the EFB has a port to the flash of the FPGA among its registers.
   `c8 07`, the divider of the clock of the capture, is the only one the firmware sends, as the constant `CLOCK` in `src/fpga.rs`:
   keep it a constant, and give no function a register to send after `c8`.
@@ -88,7 +95,7 @@ Keep it in step when a module gets host tests or a build step is added.
 ## Rules the code relies on
 
 - `src/ufm.rs` can only read the UFM, with the frames of the stock read as constants:
-  no erase, program or refresh opcode there or anywhere, and no way to pass an opcode in.
+  no erase, program or refresh opcode there or anywhere but in `src/gateware.rs` with the feature `fpga-load`, and no way to pass an opcode in.
   The feature `fpga-readback` adds reads only, in its module `readback`, also as constants: nothing of it in the default build, which keeps `46` out too.
 - Pins are held by keeping their embassy `Output` alive: dropping one turns the pin into an input, which for PE1 means power off.
 - Only `ui` draws on the screen; other tasks send it an `Event` through `ui::EVENTS`.
@@ -147,6 +154,7 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
   `leds.rs`: the LEDs of `Run/Stop`.
   `fpga.rs`: the registers of the FPGA and the scope: settings, captures, auto set, zero calibration, generator.
   `timebase.rs`: the 34 time bases.
+- `gateware.rs`, with the feature `fpga-load` only: loads `fpga/first.bit` into the SRAM of the FPGA; `bitstream.rs` is what `build.rs` checks that file with.
 - `ufm.rs`: read-only UFM access on PB4; with the feature `fpga-readback`, reading the FPGA's IDs and configuration flash back.
   `calibration.rs`: the calibration record from the UFM, and the copy of the factory calibration in the flash that is used in place of it.
 - `measure.rs`: measurements of a channel.

@@ -17,6 +17,8 @@ mod cursors;
 mod dmm;
 mod fft;
 mod fpga;
+#[cfg(feature = "fpga-load")]
+mod gateware;
 mod keys;
 mod mcu;
 mod measure;
@@ -65,6 +67,10 @@ mod usb_driver;
 
 #[cfg(not(target_os = "none"))]
 mod sim;
+
+// Used by build.rs; here for its tests.
+#[cfg(all(test, feature = "fpga-load"))]
+mod bitstream;
 
 /// The version of the firmware, from `git describe`: see `build.rs`.
 pub const VERSION: &str = env!("FW_VERSION");

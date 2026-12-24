@@ -19,6 +19,10 @@
 //! start) and `73`; see "Reading the configuration back" in
 //! `docs/fpga.md`. Still no erase, program or refresh.
 //!
+//! With the feature `fpga-load`, `Wires` at the end lends the port to
+//! `gateware.rs`, which has the frames for loading the SRAM as constants
+//! of its own, an erase of the SRAM and a refresh among them.
+//!
 //! The frames are the MachXO2's: enable in transparent mode (the FPGA
 //! goes on working), read status, set the address to the start of the
 //! UFM, read pages, disable, no-op.
@@ -283,3 +287,56 @@ mod readback {
 
 #[cfg(feature = "fpga-readback")]
 pub use readback::{CHUNK, CHUNKS, IDS};
+
+/// The wires for `gateware::load`: the feature `fpga-load` only. What goes
+/// out are the constants of `gateware.rs`.
+#[cfg(feature = "fpga-load")]
+pub struct Wires<'a> {
+    pub port: &'a mut Port,
+    pub spi: &'a mut Spi<'static, Blocking, Master>,
+    /// The chip select of the registers, PA4: high but in `version`.
+    pub registers: &'a mut Output<'static>,
+}
+
+#[cfg(feature = "fpga-load")]
+impl crate::gateware::Port for Wires<'_> {
+    fn send(&mut self, frame: &'static [u8]) {
+        self.port.frame(self.spi, frame);
+    }
+
+    fn send_with(&mut self, frame: &'static [u8; 4], data: &'static [u8]) -> bool {
+        self.port.cs.set_low();
+        let sent = self.spi.blocking_write(frame).is_ok() && self.spi.blocking_write(data).is_ok();
+        self.port.cs.set_high();
+        sent
+    }
+
+    fn ask(&mut self, frame: &'static [u8; 4]) -> u32 {
+        let mut value = [0u8; 4];
+        self.port.cs.set_low();
+        let _ = self.spi.blocking_write(frame);
+        let _ = self.spi.blocking_transfer_in_place(&mut value);
+        self.port.cs.set_high();
+        u32::from_be_bytes(value)
+    }
+
+    fn version(&mut self) -> [u8; 8] {
+        let mut value = [0xff; 8];
+        // Hantek's design does not hear one frame in two hundred.
+        for _ in 0..4 {
+            value.fill(0xff);
+            self.registers.set_low();
+            let _ = self.spi.blocking_write(&[0xa0u8, 0x05, 0xa0]);
+            let _ = self.spi.blocking_transfer_in_place(&mut value);
+            self.registers.set_high();
+            if value != [0xff; 8] {
+                break;
+            }
+        }
+        value
+    }
+
+    async fn wait(&mut self, ms: u32) {
+        time::after(Duration::from_millis(ms.into())).await;
+    }
+}

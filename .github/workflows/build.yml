@@ -62,6 +62,7 @@ jobs:
           cargo clippy --release --locked -- -D warnings
           cargo clippy --release --locked --features dejavu -- -D warnings
           cargo clippy --release --locked --features fpga-readback -- -D warnings
+          cargo clippy --release --locked --features fpga-load -- -D warnings
 
       - name: Build
         run: cargo build --release --locked
@@ -161,9 +162,15 @@ jobs:
           cargo clippy --target host-tuple --all-targets --locked --no-default-features -- -D warnings
           cargo clippy --target host-tuple --all-targets --locked --features dejavu -- -D warnings
           cargo clippy --target host-tuple --all-targets --locked --features fpga-readback -- -D warnings
+          cargo clippy --target host-tuple --all-targets --locked --features fpga-load -- -D warnings
 
       - name: Test
         run: cargo test --target host-tuple --locked
+
+      # The frames that load a gateware, and that no other bitstream gets
+      # into the image. No artifact is made with this feature.
+      - name: Test the loader of the gateware
+        run: cargo test --target host-tuple --locked --features fpga-load
 
       - name: Build
         run: cargo build --profile sim --target host-tuple --locked

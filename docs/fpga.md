@@ -872,6 +872,7 @@ What can go wrong, and what a new firmware does about each:
   Have one function for the port, which reads the UFM and does nothing else, with its four commands as constants (`74 08 00 00`, `47 00 00 00`, `ca 10 00 31`, `26 00 00`) and no way to pass an opcode in.
   No `0e`, `70`, `c9`, `5e`, `ce`, `79` or `46` anywhere in the program;
   the feature `fpga-readback` adds reads only, `46` among them, and none of it is in the default build.
+  The feature `fpga-load` is the one exception, for the SRAM: see "Loading the SRAM" below.
 - **Writing the calibration.**
   The stock firmware erases the whole UFM and writes it again (`0e 08 00 00`, then 48 pages):
   power lost in between loses the factory's part too, which nothing can make again.
@@ -899,7 +900,65 @@ What can go wrong, and what a new firmware does about each:
 A copy of the configuration would make an erased FPGA repairable.
 The MachXO2 can read its configuration flash through the same port, unless that was locked when it was programmed:
 done on a 2C72 with the feature `fpga-readback`, see "Reading the configuration back" above.
-Writing it back needs the erase and program commands, which no firmware here has.
+Writing it back needs the erase of the flash and the program commands, which no firmware here has.
+
+### Loading the SRAM
+
+The feature `fpga-load` loads a gateware into the SRAM of the FPGA through PB4 and leaves the flash, the UFM and the feature row as they are.
+It works on a 2C72, seen on a device on 2026-12-24;
+no report was found of anyone else who did it with a MachXO2 over SPI:
+what speaks for and against it is under "Loading it over the SPI port" in `gateware/README.md` of [hantek2xx2-gw](https://github.com/anarsoul/hantek2xx2-gw).
+The steps are those of figure 9.3 of FPGA-TN-02155-5.1, in `src/gateware.rs`:
+
+| Step | Frame | Goes on if |
+| --- | --- | --- |
+| Which FPGA | `e0 00 00 00` | `012ba043` |
+| Refresh, 10 ms | `79 00 00` | DONE, not busy, no fault |
+| Enable, offline, for the SRAM | `c6 00 00 00` | The target is the SRAM, the port is enabled and not transparent, not busy, no fault |
+| Erase the SRAM, 1 ms | `0e 01 00 00` | Not DONE, not busy, no fault |
+| The whole `.bit` file, one chip select | `7a 00 00 00` | DONE within 100 ms, not busy, no fault |
+| The end | `26 00 00`, `ff ff ff ff` | Register 05 begins with `47 57`, or the step before was good |
+
+After a fault `26`, `ff` and `79` have Hantek's design loaded again.
+Before all this both input stages are set to DC and GND, `f0`, so that this is what their shift registers hold while the pads of the FPGA float.
+
+Seen on a device, a 2C72, on 2026-12-24:
+
+- `79` alone loads Hantek's design again: status `00080100`, and register 05 as before.
+- After `c6` the status is `00080f00`, the SRAM as the target, and after the erase `00080e00`, without DONE.
+- **The file has to be sent whole, with the texts before its preamble `ff ff bd b3`.**
+  Sent from the preamble on, the status was `00000000` right after it and `06880e00` later, without DONE.
+  By table 9.4 that is an execution error (bit 26) with the code 5 in bits 23 to 25, "configuration was aborted by the user".
+  Then `26`, `ff` and `79` had Hantek's design running again each time, status `00080100`.
+- None of these helped in place of the head, each tried alone: `46 00 00 00` before `7a`, 256 bytes `ff` after the file, a clock of 2.25 MHz in place of 18 MHz, 20 ms without a frame after the file.
+- With the head and nothing else the gateware was loaded and ran:
+  status `00280f00`, with DONE and the standard preamble (bit 21), and `00280100` after `26` and `ff`.
+- Register 05 of the gateware read `47 57 01 00 00 00 f1 00`, as it should.
+  A first version of it gave each byte a byte early: "Loading it over the SPI port" in `gateware/README.md` of hantek2xx2-gw.
+- The UFM was the same before and after.
+- After the power was off and on the scope showed `V07` and measured as before.
+- The relay of the input stages was not heard, neither during a load nor while the gateware ran.
+
+The third step is what keeps the erase from the flash: `0e` is not sent unless the status says that the SRAM is meant.
+
+`fpga/first.bit` is `gateware/first.v` of hantek2xx2-gw at its commit `530a87b`, built by `gateware/test.sh` with the seed 1, SHA-256 `2e65dae5193eaf9c752578e07a2d1f30056b93b91467dfa199407f075b8e5a52`.
+Its register 05 reads `47 57 01 00 00 00 f1 00`, and pins 2 and 3 of the FPGA have 7629 Hz, where Hantek's design has 3815 Hz.
+`FPGA_LOAD_BIT=FILE` at the build takes another file.
+
+To try it, on a 2C with a copy of its UFM and of its configuration kept:
+
+1. Take the probes off.
+   Flash the image of `tools/build-dfu.sh --features fpga-load`, with F1 held while the scope is turned on.
+2. `tools/scpi.py --ufm before.bin`, and compare it with the copy.
+3. `tools/scpi.py DIAG:FPGA:REFR 'DIAG:FPGA:LOAD?'`: `REFRESHED`, with a `VERS` that begins with `0200`.
+   This tries the port and the way back, and erases nothing.
+4. Turn the scope off and on, and see that it measures as before.
+5. `tools/scpi.py DIAG:FPGA:LOAD 'DIAG:FPGA:LOAD?'`: `LOADED`, and `VERS 475701000000F100`.
+6. Turn the scope off and on: `FPGA` is `V07` in the settings list again.
+   `tools/scpi.py --ufm after.bin` has to be the same as before.
+
+If a step fails, keep the line of `DIAG:FPGA:LOAD?` and turn the scope off and on.
+If the scope does not start then, the JTAG port is the way in, [jtag.md](jtag.md).
 
 ### Programming an erased FPGA from the ARM
 
