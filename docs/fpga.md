@@ -675,13 +675,16 @@ What the design uses, **[C]** as the database names it; what it is for is **[G]*
 #### The pins of the FPGA
 
 Read from the configuration of the 2C72 (`FPGA : V07`), 2026-12-23, in two steps.
-`tools/xo2trace.py` follows the routing of the decoded configuration from each pad to the logic behind it:
+The program of `xo2/`, built for the computer, does both.
+`xo2 trace` follows the routing of the decoded configuration from each pad to the logic behind it:
 
-    tools/xo2trace.py fpga.config --db prjtrellis-db
+    cd xo2 && cargo run --release -- trace fpga.config --db prjtrellis-db
 
-`tools/xo2sim.py` runs that logic, LUTs, flip-flops, RAM and the SPI of the EFB, writes the registers as the processor does and prints what the pads do:
+`xo2 sim` runs that logic, LUTs, flip-flops, RAM and the SPI of the EFB, writes the registers as the processor does and prints what the pads do, in two seconds:
 
-    tools/xo2sim.py fpga.config --db prjtrellis-db
+    cd xo2 && cargo run --release -- sim fpga.config --db prjtrellis-db
+
+It was written in Python first (`tools/xo2trace.py`, `tools/xo2sim.py`, five minutes for the same) and prints what those printed for the configuration of the 2C72, to the letter.
 
 Nothing of this was measured on a board.
 What speaks for the model: the simulated FPGA answers register 05 with `02 00 01 09 13 31 07 00` and the status with `13` after power-on, both as seen on a device.

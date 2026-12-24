@@ -22,8 +22,9 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 - `tools/fpga-readback.py`: the IDs of the FPGA and, with `--dump`, its configuration flash, from a device built with `--features fpga-readback`; reads only.
 - `tools/xo2unpack.py`: decodes such a copy, or Hantek's update file, into the `.config` text of prjtrellis, with the database of prjtrellis (`--db`);
   see "Decoding the configuration" in `docs/fpga.md`.
-- `tools/xo2trace.py`: follows the routing of such a `.config` from each pad of the FPGA to the logic behind it;
-  `tools/xo2sim.py`: runs that logic on the computer, writes the registers over its SPI and prints what the pads do (some minutes).
+- `xo2/`: a crate of its own built for the computer, as `flasher/`: `cd xo2 && cargo test && cargo clippy --all-targets`.
+  `cargo run --release -- trace fpga.config --db prjtrellis-db` follows the routing of such a `.config` from each pad of the FPGA to the logic behind it;
+  with `sim` in place of `trace` it runs that logic on the computer, writes the registers over its SPI and prints what the pads do (two seconds).
   See "The pins of the FPGA" in `docs/fpga.md`.
 - `tools/size.sh`: section sizes, the RAM left for the stack and the largest stack frame of a function; fails below `least`, or above `data` or `frame` in it.
   It also prints where the image ends and what is left before the stock firmware's copies of the factory calibration (`0x08059800`, `0x0805c000`), with a warning for the run in CI when the image has grown over one:
@@ -49,6 +50,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 
 CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors (also with the feature `fpga-readback`), the build, `tools/size.sh` and `tools/build-dfu.sh`, once more with the feature `dejavu` for a second artifact;
 its job `programs` builds the flasher and the virtual device for Linux, Windows and macOS, to download, and runs `tools/test-sim.py` on each;
+its jobs `flasher-check` and `xo2-check` run the formatter's check, clippy and the tests of `flasher/` and of `xo2/`;
 its job `markdown` runs `tools/semlines.py --check 400` on the Markdown files.
 Keep it in step when a module gets host tests or a build step is added.
 
@@ -161,6 +163,9 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
   `time.rs`: `Instant::now` and `Timer::after` in one place, to keep the image small.
 - `sim/`: the virtual device: the drivers of the computer, `sim/fpga.rs` the model of the FPGA, `sim/signal.rs` the inputs, `sim/window.rs` the window.
   `print.rs`: the macros `print!` and `println!`.
+- `xo2/`: the decoded configuration of the FPGA on the computer:
+  `design.rs` its nets, `sim.rs` the netlist and its run, `blocks.rs` the EFB and the block RAM, `pins.rs` what `xo2 trace` and `xo2 sim` print.
+  Not the model of the FPGA of the virtual device, which is `src/sim/fpga.rs`.
 - `flasher/`: the flasher on the computer, `dfu` (the library), `cli` and `gui`.
   Never anything below `0x08005000`: `Layout::writable` in `flasher/dfu/src/layout.rs`, asked by `Dfu::erase` and `Dfu::write`, the only places an erase or a write is sent.
 

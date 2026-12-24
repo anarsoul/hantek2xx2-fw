@@ -649,3 +649,30 @@ It writes through Hantek's bootloader; see "The bootloader as a USB device" in `
   until a backup is saved, the window shows a reminder, and the question before a write warns and offers `Write without a backup` until that is chosen once.
   `gui/macos/Info.plist` is that of `Hantek Flasher.app`, which CI makes for macOS.
 - `tools/flash.sh`, the runner of `cargo run --release`, makes the plain image and runs `hantek-flash flash` from `flasher/`, or the one `HANTEK_FLASH` names.
+
+## The configuration of the FPGA on the computer
+
+`xo2/` is a crate of its own, built for the computer as `flasher/` is.
+It reads a decoded configuration of the MachXO2-1200, the `.config` text of `tools/xo2unpack.py`, with the database of prjtrellis, and is how "The pins of the FPGA" in `docs/fpga.md` was found out.
+Hantek's configuration is not in the repository: the program takes the file of the user.
+It is not the model of the FPGA of the virtual device, `src/sim/fpga.rs`, which is written by hand from the documents.
+
+- `design.rs`: the tiles of the configuration and their nets.
+  A wire is a row, a column and a name;
+  `wire` gives the wire that a tile means by a name of the database, with the three things that prjtrellis leaves out:
+  the span wires that turn back at the edge of the chip, the secondary nets and the primary clocks.
+  `Design::source` goes from a wire back to the one that nothing drives, `Design::routed` tells whether a set bit is on that way, `Design::pads` lists the pads with a type.
+- `sim.rs`: the netlist of a design and its run.
+  The cells of logic (LUT, carry chain, the read of the RAM of a tile, the muxes of a slice) are put in an order in which each one comes after those that feed it.
+  A change of a signal marks the cells that read it, and only those are worked out again.
+  What has a clock (flip-flops, the write of a RAM, the ports of a block RAM, the Wishbone port of the EFB) is kept by the edge of its clock:
+  all of an edge take their inputs first, then change what they drive.
+  A step is 2 ns, half a period of the fastest clock of the PLL.
+  `Sim::spi`, `Sim::write` and `Sim::read` are the processor's side, a byte at a time through the EFB; `Sim::frame` writes down chosen pads at every change.
+  The top of the file lists what is modelled and from where.
+- `blocks.rs`: the SPI slave of the EFB behind its Wishbone port, and the block RAM with its widths.
+- `pins.rs`: `trace`, what each pad is routed to, and `run`, the writes of the registers and the captures behind the table of the pins.
+- `main.rs`: `xo2 trace` and `xo2 sim`.
+
+The first version was in Python (`tools/xo2trace.py`, `tools/xo2sim.py`).
+For the configuration of the 2C72 this one prints the same as those, in 1.8 s where they took 299 s.

@@ -236,8 +236,7 @@ The virtual device: the command answers and does nothing, or an error; say which
 
 ### The gateware of the FPGA in the virtual device
 
-Planned on 2026-12-23, not started.
-`tools/xo2sim.py` runs the decoded configuration of the FPGA, a millisecond of the computer for 2 ns of the FPGA, which is enough for the pins and too slow for more.
-To do: let it write the netlist that it builds as a flat list of cells, and write a program in Rust that runs such a list, a workspace of its own for the computer as `flasher/`.
-With that the trigger, the dividers of the sample rate and the states of the acquisition can be read from the gateware ("Not looked at" under "The pins of the FPGA" in `docs/fpga.md`), and `src/sim/fpga.rs` can be checked against it.
+Planned on 2026-12-23.
+The first step is done: `xo2/`, a crate of its own for the computer, reads the decoded configuration of the FPGA and runs it, about 6 µs of the computer for 2 ns of the FPGA, 170 times as fast as the Python it was written in first.
+To do with it: read the trigger, the dividers of the sample rate and the states of the acquisition from the gateware ("Not looked at" under "The pins of the FPGA" in `docs/fpga.md`), and check `src/sim/fpga.rs` against it.
 Hantek's configuration is not in this repository: the program takes the file of the user.

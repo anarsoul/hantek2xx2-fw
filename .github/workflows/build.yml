@@ -217,6 +217,37 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace
 
+  # The program that follows and runs a decoded configuration of the FPGA,
+  # a crate of its own for the computer: see xo2/. Hantek's configuration
+  # is not in the repository: the tests are those of its parts.
+  xo2-check:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: xo2
+    steps:
+      - uses: actions/checkout@v7
+
+      # The toolchain and its components are those of
+      # xo2/rust-toolchain.toml.
+      - name: Install the Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: xo2
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
   # The programs for the computer, to download: the flasher and the
   # virtual device, an artifact each for each system. The runner of macOS
   # is of ARM64 and builds for Intel too (`cross_name`, `cross_target`),
