@@ -641,7 +641,7 @@ The commands of the stream, **[C]** from the file:
 | `0x000a` | `02` LSC_WRITE_COMP_DIC | patterns 7..0 `90 30 03 05 28 50 48 ff` |
 | `0x0016` | `46` LSC_INIT_ADDRESS | |
 | `0x001a` | `b8 e0 01 4d` LSC_PROG_INCR_CMP | 333 compressed frames of 1080 bits, the LCMXO2-1200; one CRC16 after the last, which matches |
-| `0x58c0` | `72 10 54 0a`, 10 more bytes | not in prjtrellis; unknown |
+| `0x58c0` | `72 10 54 0a`, 10 more bytes | not in prjtrellis. **[G]** The start values of ten registers of the EFB from `54` on, those of its SPI: `00 80 00 00 ff 00 00 00 00 00`, with `80` in `55` (SPICR1), the SPI on |
 | `0x58ce` | `c2` ISC_PROGRAM_USERCODE | `00000000`, CRC matches |
 | `0x58d8` | `22` LSC_PROG_CNTRL0 | `c0000000` |
 | `0x58e4` | `f6`, `b2` six times | LSC_EBR_ADDRESS and LSC_EBR_WRITE: 1024 words of 9 bits to each of the EBRs 3 to 8 |

@@ -242,6 +242,26 @@ To do with it: read the trigger, the dividers of the sample rate and the states 
 Hantek's configuration is not in this repository: the program takes the file of the user.
 Not modelled in `xo2/src/sim.rs`, and needed for it: the divider of the PLL that `c8 07` writes, so the clock of the capture is 125 MHz there whatever the time base ("The clocks of the FPGA" in `docs/fpga.md`).
 
+### A gateware of our own
+
+Started on 2026-12-23; what was found is in [gateware/README.md](gateware/README.md).
+The open tools build a design with the PLL, the block RAM and the EFB for the LCMXO2-1200, with a patch of four lines to nextpnr, and `xo2/` runs the result.
+Nothing was loaded into a device.
+
+Put off, to look into later, in this order:
+
+- Find what is wrong with the registers of the trial (`gateware/trial.v`): they read as zero in `xo2/`.
+- A command of `xo2/` that runs any configuration with transfers given on the command line: `xo2 sim` asks for the pads of Hantek's design.
+- Send the patch of nextpnr to its authors, and keep the tools somewhere that `cargo clean` does not empty: they were built in `target/tools/`.
+- Look at the chip: its package and its speed grade (`-4`, `-5` or `-6`).
+  The trial misses 250 MHz at `-4` (173 MHz), with logic that was not written for speed.
+- Read the trigger, the dividers and the states of the acquisition from Hantek's configuration ("The gateware of the FPGA in the virtual device" above), or decide to do them another way.
+- Decide how a gateware gets into the FPGA.
+  Lattice's guide has a way that writes only the SRAM, over the port of PB4, and leaves the flash as it is:
+  the design of Hantek is back after the power was off.
+  It needs `0e 01`, the erase of the SRAM, which differs from the erase of the flash (`0e 04`) and of the UFM (`0e 08`) in one bit, and so a change of the rule that no erase is in any program here.
+  Not tried, and the older texts of Lattice say that this port cannot write the SRAM.
+
 ### The wave table at the slower clocks of the capture
 
 Found on 2026-12-23 in the configuration of the FPGA, not seen on a device ("The clocks of the FPGA" in `docs/fpga.md`):
