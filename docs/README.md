@@ -235,8 +235,9 @@ the scope path in [fpga.md](fpga.md), the multimeter in [dmm.md](dmm.md), the fl
 
 ## What is not known about the hardware
 
-- Everything inside the FPGA: how it makes the offset voltages, drives the generator's DAC, what its clocks are.
-  Only its registers are known, and not every bit of them.
+- Most of the inside of the FPGA: the trigger, the dividers of the sample rate, the states of the acquisition.
+  Its registers are known, not every bit of them, and so are its pins, its clocks and how it makes the offset voltages and drives the generator's DAC:
+  "The pins of the FPGA" in [fpga.md](fpga.md), from its configuration and not measured on a board.
 - The analog side: which relay and which switch does what, beyond the bits that drive them.
 - PA1, PA2, PB8, PC2: configured and never used.
 - Whether PE1, PB9, PC0, PC1, PB7 and PC15 are what the code suggests.

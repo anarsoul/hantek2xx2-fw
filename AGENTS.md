@@ -22,6 +22,9 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 - `tools/fpga-readback.py`: the IDs of the FPGA and, with `--dump`, its configuration flash, from a device built with `--features fpga-readback`; reads only.
 - `tools/xo2unpack.py`: decodes such a copy, or Hantek's update file, into the `.config` text of prjtrellis, with the database of prjtrellis (`--db`);
   see "Decoding the configuration" in `docs/fpga.md`.
+- `tools/xo2trace.py`: follows the routing of such a `.config` from each pad of the FPGA to the logic behind it;
+  `tools/xo2sim.py`: runs that logic on the computer, writes the registers over its SPI and prints what the pads do (some minutes).
+  See "The pins of the FPGA" in `docs/fpga.md`.
 - `tools/size.sh`: section sizes, the RAM left for the stack and the largest stack frame of a function; fails below `least`, or above `data` or `frame` in it.
   It also prints where the image ends and what is left before the stock firmware's copies of the factory calibration (`0x08059800`, `0x0805c000`), with a warning for the run in CI when the image has grown over one:
   `flash::stock` reads nothing there then.

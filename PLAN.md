@@ -233,3 +233,11 @@ Write that into `docs/bootloader.md`, which says "nothing runs".
 
 Documents: `docs/bootloader.md` (the way in, what was found above), `docs/scpi.md`, `MANUAL.md` and `README.md` (updating without `F1`), `FLASHING.md`, `ARCHITECTURE.md` (`board.rs`, `power.rs` or a new module), and an entry in `UNTESTED.md`.
 The virtual device: the command answers and does nothing, or an error; say which in `SIMULATOR.md`.
+
+### The gateware of the FPGA in the virtual device
+
+Planned on 2026-12-23, not started.
+`tools/xo2sim.py` runs the decoded configuration of the FPGA, a millisecond of the computer for 2 ns of the FPGA, which is enough for the pins and too slow for more.
+To do: let it write the netlist that it builds as a flat list of cells, and write a program in Rust that runs such a list, a workspace of its own for the computer as `flasher/`.
+With that the trigger, the dividers of the sample rate and the states of the acquisition can be read from the gateware ("Not looked at" under "The pins of the FPGA" in `docs/fpga.md`), and `src/sim/fpga.rs` can be checked against it.
+Hantek's configuration is not in this repository: the program takes the file of the user.

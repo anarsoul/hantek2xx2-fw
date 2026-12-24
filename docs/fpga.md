@@ -306,7 +306,7 @@ Status, register 00:
 | 1 | The capture is complete | C |
 | 2 to 4 | State of the acquisition, a number. In scan mode nothing is read below 3 and nothing at 5 and above | C that it is so used, G what the states are |
 | 5 | G: the write address has gone round the ring since the start. Seen on a device: clear in a roll until it has, set from then on; set, with state 2, while a sweep waits long for its trigger (`28`); and in other states, `2c`, `2d`, `32`, `33`, most with both channels on | G |
-| 6 | Read once at start-up, 10 ms after the generator bit of register 02 was written; if 0 the generator is given its defaults | C, meaning not found |
+| 6 | Read once at start-up, 10 ms after the generator bit of register 02 was written; if 0 the generator is given its defaults. It is the level of the pad `PB9B`, see "The pins of the FPGA" | C |
 
 `0xff` is taken for "no capture" everywhere: that is the FPGA not answering (see [../README.md](../README.md)).
 
@@ -626,6 +626,8 @@ Neither is kept in this repository: they are Hantek's.
 the routing, the LUTs, the settings of each tile and the initial contents of the block RAM.
 It needs only the database of prjtrellis (prjtrellis-db, the `database/` folder of prjtrellis), which it reads;
 the decoder is its own, written from prjtrellis's `Bitstream.cpp` and `BitDatabase.cpp`.
+As prjtrellis, it leaves a word out when it has the default of the database, which for the contents of a LUT is all ones:
+a LUT printed without `INIT` gives 1 always, and one that gives 0 always is printed as sixteen zeros.
 
     tools/xo2unpack.py fpga-config.bin --db prjtrellis-db > fpga.config
 
@@ -652,15 +654,86 @@ Of the 42842 bits set in the frames, the database names all but 157.
 What the design uses, **[C]** as the database names it; what it is for is **[G]** or not known:
 
 - 981 LUT4 of the 1280, in 160 tiles of logic.
-  255 slices are in `CCU2` mode, carry chains of counters and adders;
-  48 in `DPRAM` and 24 in `RAMW`, distributed RAM, which looks like 24 blocks of 16x4 **[G]**.
-- All seven EBRs, each as `PDPW8KC` (pseudo dual port, one port writes, the other reads), of several widths, some 9 and 18 bits wide.
-  The initial contents of six of them repeat a pattern, as a table would; what the table is for is not known yet.
+  255 slices are in `CCU2` mode, carry chains of counters and adders; 48 in `DPRAM` and 24 in `RAMW`, distributed RAM: 24 blocks of 16x4.
+  Each is written on every clock and read at the address of the same counter, a delay line of 16 clocks for 4 bits; the bytes of the ADC go through such lines.
+- All seven EBRs, each as `PDPW8KC` (pseudo dual port, one port writes, the other reads).
+  Six are the memory of the capture, 6144 bytes, written at 125 MHz and read at 62.5 MHz:
+  for each half of the ADC two EBRs written 4 bits wide and one written 8 bits wide, 3072 bytes.
+  The seventh, 18 bits wide with 12 used, is the wave table of the generator, read at 250 MHz.
 - The PLL, `EHXPLLJ`, its four outputs (CLKOP, CLKOS, CLKOS2, CLKOS3) on, feedback from its internal divider.
-  The dividers are in the output as raw fields; the frequencies are not worked out yet.
+  The raw fields of the dividers are 9 for the feedback and 1, 3, 7 and 1 for the outputs.
+  **[G]** Each is the divider less one and the reference is 25 MHz:
+  250 MHz (CLKOP), 125 MHz (CLKOS), 62.5 MHz (CLKOS2), 250 MHz (CLKOS3), which fits the `2^32 / 250e6` of the generator's frequency word and the 125 MS/s of each half of the ADC.
+  CLKOS clocks the ADC and the capture, CLKOS2 the registers and the SPI, CLKOP the generator and the offset outputs, CLKOS3 the clock pad of the DAC.
+- The EFB, the hard block with the SPI slave of the user mode: the design is a Wishbone master to it.
+  It polls the status of the SPI (`0x5a`), reads the byte received (`0x5b`) and writes the byte to send (`0x59`).
 - 47 pins: 19 inputs LVTTL33, 12 outputs LVTTL33, 10 outputs SSTL25_I, 5 outputs `MIPI`, 1 bidirectional LVTTL33.
-  Which pin of the package each one is (`iodb.json` of the database) and what is wired to it on the board is not worked out yet.
+  What each one is for is in "The pins of the FPGA" below.
+  **[G]** `SSTL25_I` and `MIPI` on outputs in a bank of 3.3 V are two names of the database for one setting that it cannot tell apart, not what the design asked for.
 - `SYSCONFIG.SLAVE_SPI_PORT ENABLE` and `SDM_PORT PROGRAMN`: the design keeps the slave SPI port, PB4, in user mode, as "Programming an erased FPGA from the ARM" below supposes.
+
+#### The pins of the FPGA
+
+Read from the configuration of the 2C72 (`FPGA : V07`), 2026-12-23, in two steps.
+`tools/xo2trace.py` follows the routing of the decoded configuration from each pad to the logic behind it:
+
+    tools/xo2trace.py fpga.config --db prjtrellis-db
+
+`tools/xo2sim.py` runs that logic, LUTs, flip-flops, RAM and the SPI of the EFB, writes the registers as the processor does and prints what the pads do:
+
+    tools/xo2sim.py fpga.config --db prjtrellis-db
+
+Nothing of this was measured on a board.
+What speaks for the model: the simulated FPGA answers register 05 with `02 00 01 09 13 31 07 00` and the status with `13` after power-on, both as seen on a device.
+
+A pin is named as the pad of the die (`PL2C`: left edge, row 2, pad C), which is how the data sheet of the LCMXO2-1200 lists the pins of every package.
+In the table, **C** is read from the routing or seen in the simulation; what the pad is wired to on the board is **G** everywhere, from what the register does.
+
+| Pad | Direction | What | Mark |
+| --- | --- | --- | --- |
+| `PB6C`, `PB20D`, `PB6D` | in, in, out | SCK, MOSI, MISO of the processor's SPI1 (PA5, PA7, PA6): the pins MCLK/CCLK, SI/SISPI and SO/SPISO, which the configuration port and the SPI slave of the EFB share | C, fixed pins of the EFB |
+| `PB4C` | in | Chip select of the registers, the processor's PA4: the pin CSSPIN, to the SPI slave of the EFB. High, it also resets the logic that takes a command apart | C |
+| `PB20C` | in | Chip select of the configuration port and of the UFM, the processor's PB4: the pin SN | C |
+| `PL2C` | in | Reference clock of the PLL | C; G: 25 MHz |
+| `PR2A`, `PR2B`, `PR3A`, `PR3B`, `PR4A`, `PR4B`, `PR4C`, `PR4D` | in | Bits 0 to 7 of the half of the AD9288 that is channel 1, the bytes at the even addresses of a capture of both channels | C |
+| `PR5A` | out | Clock of that half, 125 MHz. Held while bit 2 of register 0e (channel 1 on) is clear | C |
+| `PT15B`, `PT15A`, `PT12D`, `PT12C`, `PT12B`, `PT12A`, `PT10B`, `PT10A` | in | Bits 0 to 7 of the half that is channel 2, the bytes at the odd addresses | C |
+| `PT9B` | out | Clock of that half, 125 MHz, the inverse of `PR5A`: the two halves sample in turn, which gives the 250 MS/s of one channel on both. Held while bit 3 of register 0e (channel 2 on) is clear | C |
+| `PL3B` | out | Bit 4 of register 0e, only channel 1 on at 200 or 250 MS/s. G: the switch that puts channel 1 on the half of channel 2 as well | C |
+| `PT9A` | out | Bit 5 of register 0e, the same for channel 2 | C |
+| `PL4A`, `PL4B`, `PL3D` | out | Input stage of channel 1: select (low for the eight bits), clock and data of a serial frame that carries the byte of register 00, bit 7 first, the data valid at the rising clock. G: a shift register with a latch, as a 74HC595, whose outputs are the relays, the coupling and the bandwidth limit of the register's bits | C |
+| `PR5C`, `PR5B`, `PR5D` | out | Input stage of channel 2, register 01. Clock and data are the same signals as those of channel 1 on other pads; only the select differs | C |
+| `PL3A` | out | Offset of channel 1, register 0a: a pulse train of 3815 Hz (250 MHz / 65536), low for the value plus one clocks of 250 MHz, high for the rest. G: filtered to the offset voltage | C |
+| `PL2D` | out | Offset of channel 2, register 0c, the same | C |
+| `PB11C`, `PB11D`, `PB11A`, `PB11B`, `PB15A`, `PB15B`, `PB18A`, `PB18B`, `PB18C`, `PR10D`, `PR10C`, `PR9D` | out | Bits 0 to 11 of the generator's DAC, registered at 250 MHz | C |
+| `PR9C` | out | Clock of the DAC, 250 MHz. Held while bit 6 of register 02 (generator output on) is clear | C |
+| `PR8C` | out | The top bit of the sample read from the wave table: high during the negative half of the wave. G: a square wave in step with the output, for a comparator or a sync output; what uses it is not known | C |
+| `PR8A` | out | Driven low while bit 6 of register 02 is set, not driven otherwise. G: turns the output stage of the generator on | C |
+| `PB9B` | both | Driven low as `PR8A`; its level is bit 6 of the status, "the unit has a generator", which the stock firmware reads with the output off. G: pulled up on a board with the generator fitted, and to ground on a 2C | C |
+
+What the simulation shows beyond the pads, all **[C]** in the sense above:
+
+- The frame to the input stages starts 1.6 us after the write of the register and takes eight clocks of 128 ns.
+  The eight clock pulses come after the write of any register, with the data of that write, but the select goes low only after a write to register 00 or 01.
+  Nothing is sent after a read.
+- The DAC gets `(offset + table * amplitude / 32768) / 16` as 12 bits without a sign:
+  a ramp of -16384 to 16320 in the table with the amplitude `7fff` and the offset `7fff` gives 1023 to 3038, around 2047.
+  So only the top 12 bits of the three count.
+  The phase accumulator and the DAC run at 250 MHz, not at 125 MHz with a doubled word.
+- The FPGA takes a capture by itself after power-on, as on the device, and with a normal sweep (register 17 `00`) it waits for an edge on the pads of the ADC.
+  With both channels on, the byte of the pads `PR2A` to `PR4D` is at the even address.
+
+What prjtrellis and its database do not say, and the two tools had to find:
+
+- A wire that spans tiles (`H02`, `H06`, `V02`, `V06`) and would leave the chip turns back at the edge and goes on under the name of the opposite direction with the same number.
+  With that rule every one of the 5393 span wires in use has a driver and a load; without it 522 have no driver and 504 no load.
+- An input of a LUT with nothing routed to it reads 0, a clock enable 1.
+- The carry of a slice in `CCU2` mode is as in yosys's `CCU2D` for the MachXO2, not as in the ECP5:
+  the carry out is the carry in where the LUT4 gives 1, and else the LUT2 of A and B with the contents `~INIT[15:12]`.
+- The data of the RAM of a tile is on the inputs A to D of the second LUT of slice C, bits 0 to 3 in that order, and the address on those of its first LUT.
+- A port of an EBR is on while its three chip selects are as the word `CSDECODE` has them.
+
+Not looked at: the trigger, the dividers of the sample rate (`c8 07`, register 0f) and the states of the acquisition, which are all in the same netlist and can be run the same way.
 
 ### Not erasing the FPGA
 
@@ -782,7 +855,7 @@ The MCU side is: a 512-point table, a 32-bit frequency word, a 16-bit amplitude 
 ### Formulas (C)
 
 - Frequency (`0x08019b7e`, Hz as integer): `word = freq * 42.94967296 / 2.5` = `freq * 2^32 / 250e6`.
-  So the phase accumulator is 32 bits at an effective 250 MHz (G: 125 MHz DAC clock with the word doubled, or both clock edges).
+  So the phase accumulator is 32 bits at 250 MHz, which is also the clock of the DAC (C from the configuration, see "The pins of the FPGA").
 - Amplitude (`0x08019bd4`, volts as float): `code = amp * dds_cali_data / 2.5
   * 32767`, as 16 bits. `dds_cali_data` = `CaliParam + 0xa8`, default 1.0.
 - Offset (`0x08019c36`): `code = 32767 + (-1.0) * f(dds_horiz_cali_data, offset) * dds_cali_data / 2.5 * 32767`, where `f` is `0x0801354c` on `CaliParam + 0xac` (default 0) and the offset:
@@ -938,7 +1011,8 @@ No output relay is driven by the MCU: output on/off is the FPGA bit only (C that
 ## Not found, or not looked at
 
 - The display path, `0x08010638` to `0x0801115e`.
-- What status bits 2 to 4 and 6, register 02 bits 1 and 2 and register 0e bits 1, 4 and 5 mean to the FPGA, beyond how the firmware uses them.
-- How the FPGA makes the offset voltage and drives the DAC of the generator.
+- What status bits 2 to 4, register 02 bits 1 and 2 and register 0e bit 1 mean to the FPGA, beyond how the firmware uses them.
+  The configuration can be run to find out, see "The pins of the FPGA".
+- What is wired to each pin of the FPGA on the board: the pins and their signals are known, the parts behind them are guessed.
 - `ce` on the configuration port: not a command of the MachXO2 known to me.
 - The generator beyond its registers: frequency word is `freq * 2^32 / 250e6` (`0x08019b7e`), amplitude `amp * dds_cali_data / 2.5 * 32767` (`0x08019bd4`), offset from `-(offset + dds_horiz_cali_data) * dds_cali_data / 2.5 * 32767` (`0x08019c36`).
