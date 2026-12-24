@@ -260,7 +260,8 @@ Put off, to look into later, in this order:
   Lattice's guide has a way that writes only the SRAM, over the port of PB4, and leaves the flash as it is:
   the design of Hantek is back after the power was off.
   It needs `0e 01`, the erase of the SRAM, which differs from the erase of the flash (`0e 04`) and of the UFM (`0e 08`) in one bit, and so a change of the rule that no erase is in any program here.
-  Not tried, and the older texts of Lattice say that this port cannot write the SRAM.
+  Lattice's guide says since its revision 5.1 that this port can write the SRAM; no report of it on a MachXO2 was found, and it was not tried.
+  First try it on another board with the same chip: "Trying it on another board" in [gateware/README.md](gateware/README.md).
 
 ### The wave table at the slower clocks of the capture
 
