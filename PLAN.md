@@ -250,7 +250,6 @@ Nothing was loaded into a device.
 
 Put off, to look into later, in this order:
 
-- A command of `xo2/` that runs any configuration with transfers given on the command line: `xo2 sim` asks for the pads of Hantek's design.
 - Send the patch of nextpnr to its authors, and keep the tools somewhere that `cargo clean` does not empty: they were built in `target/tools/`.
 - Give the generator of the trial what Hantek's has and it has not: the wave table, the amplitude and the offset, at 250 MHz at the speed grade `-4`.
   The block RAM and the multiplication are what is slow there, and were not tried.

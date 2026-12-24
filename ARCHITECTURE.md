@@ -681,7 +681,10 @@ It is not the model of the FPGA of the virtual device, `src/sim/fpga.rs`, which 
   `select` is the experiment with the chip select: `Sim::copy` gives chosen flip-flops a copy of a pad, which `transfer` moves a clock after the pad on one edge.
   `divider` shows which register of the EFB the command `c8` writes.
   It knows no delays.
-- `main.rs`: `xo2 trace`, `xo2 sim`, `xo2 cdc` and `xo2 select`.
+- `run.rs`: `run`, the steps of the command line (transfers, levels of pads, waits) with any configuration that has the chip select on `PB4C`.
+- `trial.rs`: `check`, whether the configuration made of `gateware/trial.v` does what it should.
+  Its parts run on threads, each with a `Sim` of its own; `gateware/test.sh` builds the trial and calls it.
+- `main.rs`: the command line, `xo2 trace`, `xo2 sim`, `xo2 cdc`, `xo2 select`, `xo2 run` and `xo2 trial`.
 
 The first version was in Python (`tools/xo2trace.py`, `tools/xo2sim.py`).
 For the configuration of the 2C72 this one prints the same as those, in 1.8 s where they took 299 s.
