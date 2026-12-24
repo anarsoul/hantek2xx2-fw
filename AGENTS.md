@@ -114,11 +114,14 @@ Keep it in step when a module gets host tests or a build step is added.
   A good part of a saved copy is used in place of that of the UFM, and a part that it does not have is taken from the UFM.
 - A gateware (`gateware/`) is written for the speed grade `-4`, the slowest of the MachXO2 HC, which the FPGA of a 2C72 has by its marking (`docs/jtag.md`):
   - Give nextpnr the device `LCMXO2-1200HC-4TG100C`, never a faster grade.
-  - Keep the logic between two flip-flops short, a LUT or two on the fast clocks, and split long adders, comparisons and wide multiplexers over several clocks.
+  - Keep the logic between two flip-flops short, and split adders, comparisons and wide multiplexers over several clocks.
+    At 250 MHz that is one LUT of 4 inputs, with no carry chain and no function of 5 inputs, which yosys makes of two LUTs:
+    see the generator of `gateware/trial.v`.
   - Every clock passes at its frequency with several values of `--seed`, and with some margin: the delays of nextpnr are estimates.
-    `--timing-allow-fail` hides a clock that does not pass: read the "Max frequency" lines, and write a clock that is known to fail into `gateware/README.md`.
+    Do not use `--timing-allow-fail`, which hides a clock that does not pass.
   - nextpnr gives a path from one clock to another as "Max delay" and does not say whether it passes:
-    take such a signal through a synchronizer, or a handshake for more than one bit, or check that delay by hand.
+    take such a signal through a synchronizer, and a number of more than one bit as one that stands still while a synchronized bit tells of it.
+    The clocks of the PLL are not in step with each other on the chip: nextpnr takes them to the global nets over ordinary routing.
   - Run the result in `xo2/` before anything else is done with it; it knows no delays, so it says nothing about the timing.
 - No floats where whole numbers do: numbers are whole units of a power of ten.
 - The version string (`FW_VERSION`, from `build.rs`) has to fit into a `Label`, 20 characters.

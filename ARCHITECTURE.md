@@ -667,7 +667,7 @@ It is not the model of the FPGA of the virtual device, `src/sim/fpga.rs`, which 
   A change of a signal marks the cells that read it, and only those are worked out again.
   What has a clock (flip-flops, the write of a RAM, the ports of a block RAM, the Wishbone port of the EFB) is kept by the edge of its clock:
   all of an edge take their inputs first, then change what they drive.
-  A step is 2 ns, half a period of the fastest clock of the PLL.
+  A step is 2 ns, half a period of the fastest clock of the PLL; which output of the PLL a primary clock is, `Design::source` tells.
   `Sim::spi`, `Sim::write` and `Sim::read` are the processor's side, a byte at a time through the EFB; `Sim::frame` writes down chosen pads at every change.
   The top of the file lists what is modelled and from where.
 - `blocks.rs`: the SPI slave of the EFB behind its Wishbone port, and the block RAM with its widths.
