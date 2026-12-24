@@ -79,7 +79,9 @@ For an FT2232H or an FT232H:
 
 ## First steps
 
-**Do not erase or write the FPGA over JTAG.**
+**Do not erase or write the flash, the UFM or the feature row of the FPGA over JTAG.**
+The one exception is a load of the SRAM, which leaves them as they are, with the erase of the SRAM alone, `0e 01`:
+see "Loading the first design over JTAG" in `gateware/README.md` of [hantek2xx2-gw](https://github.com/anarsoul/hantek2xx2-gw).
 Its configuration can be read out and kept ("Reading the configuration back" in [fpga.md](fpga.md)), but writing it to an erased FPGA was never tried.
 The UFM has the calibration and the serial number of the unit, which nothing can make again: keep a copy of it as well ([calibration.md](calibration.md)).
 
