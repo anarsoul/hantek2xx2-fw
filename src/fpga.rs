@@ -48,6 +48,11 @@ use crate::{print, println};
 const WRITE: u8 = 0xa8;
 const READ: u8 = 0xa0;
 const READ_SAMPLES: [u8; 2] = [0xa4, 0x01];
+/// `c8` writes the byte after its register to that register of the EFB of
+/// the FPGA, whichever it is, and the EFB has a port to the flash of the
+/// FPGA among them: 07, the divider of the PLL for the clock of the
+/// capture, is the only one ever sent. See "The clocks of the FPGA" and
+/// "Not erasing the FPGA" in `docs/fpga.md`.
 const CLOCK: [u8; 2] = [0xc8, 0x07];
 const WAVE_TABLE: [u8; 2] = [0x50, 0x00];
 

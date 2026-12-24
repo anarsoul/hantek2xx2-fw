@@ -653,7 +653,7 @@ It writes through Hantek's bootloader; see "The bootloader as a USB device" in `
 ## The configuration of the FPGA on the computer
 
 `xo2/` is a crate of its own, built for the computer as `flasher/` is.
-It reads a decoded configuration of the MachXO2-1200, the `.config` text of `tools/xo2unpack.py`, with the database of prjtrellis, and is how "The pins of the FPGA" in `docs/fpga.md` was found out.
+It reads a decoded configuration of the MachXO2-1200, the `.config` text of `tools/xo2unpack.py`, with the database of prjtrellis, and is how "The pins of the FPGA" and "The clocks of the FPGA" in `docs/fpga.md` were found out.
 Hantek's configuration is not in the repository: the program takes the file of the user.
 It is not the model of the FPGA of the virtual device, `src/sim/fpga.rs`, which is written by hand from the documents.
 
@@ -672,7 +672,16 @@ It is not the model of the FPGA of the virtual device, `src/sim/fpga.rs`, which 
   The top of the file lists what is modelled and from where.
 - `blocks.rs`: the SPI slave of the EFB behind its Wishbone port, and the block RAM with its widths.
 - `pins.rs`: `trace`, what each pad is routed to, and `run`, the writes of the registers and the captures behind the table of the pins.
-- `main.rs`: `xo2 trace` and `xo2 sim`.
+- `cdc.rs`: what crosses between the clocks.
+  `Cdc::new` takes the netlist of a `Sim`: everything with a clock is a sink, and each of its inputs is followed back through the cells of logic to its leaves, the outputs of other things with a clock and the pads.
+  A leaf whose clock is not that of the sink crosses, and `Cdc::taken` says how:
+  by a synchronizer (alone on the D of a flip-flop whose output goes to flip-flops of the same clock without logic), alone on a D, or otherwise.
+  A flip-flop without a clock, or with nothing on its output, is left out.
+  `Cdc::watch` runs the design as the processor does and notes when each flip-flop changes, which names the registers in what `Cdc::print` and `Cdc::about` print.
+  `select` is the experiment with the chip select: `Sim::copy` gives chosen flip-flops a copy of a pad, which `transfer` moves a clock after the pad on one edge.
+  `divider` shows which register of the EFB the command `c8` writes.
+  It knows no delays.
+- `main.rs`: `xo2 trace`, `xo2 sim`, `xo2 cdc` and `xo2 select`.
 
 The first version was in Python (`tools/xo2trace.py`, `tools/xo2sim.py`).
 For the configuration of the 2C72 this one prints the same as those, in 1.8 s where they took 299 s.

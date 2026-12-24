@@ -54,6 +54,12 @@ So the clock stays at 18 MHz without gaps, and the retries stay.
 Not tried: another SPI mode, and a logic analyser on the four wires.
 **[G]** That the clock, its edges and the length of the transfer do not matter speaks for the FPGA missing the chip select, or being busy with something of its own for a moment, and not for bits read wrong.
 
+**[G]** Read from the configuration of the FPGA since (2026-12-23, "The clocks of the FPGA" in [fpga.md](fpga.md)):
+the chip select goes to the reset of 35 flip-flops without a synchronizer, and PA4 has nothing to do with their clock.
+In a simulation of that configuration, a falling edge of the chip select that one of two of these flip-flops takes a clock after the other gives a read that is not answered and a write that is not heard, and the next transfer is as it should be.
+One in 208 is then 77 ps of the 16 ns of that clock.
+Nothing the processor does can move its edge against a clock that it does not see, which is what the table above found.
+
 What comes of an unanswered read depends on which one it is:
 
 | Read | What the stock firmware makes of `0xff` | Seen as |

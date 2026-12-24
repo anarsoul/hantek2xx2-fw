@@ -240,3 +240,12 @@ Planned on 2026-12-23.
 The first step is done: `xo2/`, a crate of its own for the computer, reads the decoded configuration of the FPGA and runs it, about 6 µs of the computer for 2 ns of the FPGA, 170 times as fast as the Python it was written in first.
 To do with it: read the trigger, the dividers of the sample rate and the states of the acquisition from the gateware ("Not looked at" under "The pins of the FPGA" in `docs/fpga.md`), and check `src/sim/fpga.rs` against it.
 Hantek's configuration is not in this repository: the program takes the file of the user.
+Not modelled in `xo2/src/sim.rs`, and needed for it: the divider of the PLL that `c8 07` writes, so the clock of the capture is 125 MHz there whatever the time base ("The clocks of the FPGA" in `docs/fpga.md`).
+
+### The wave table at the slower clocks of the capture
+
+Found on 2026-12-23 in the configuration of the FPGA, not seen on a device ("The clocks of the FPGA" in `docs/fpga.md`):
+the wave table of the generator is written on the clock of the capture, with an address that comes from another clock, so with `c8 07` other than 3 a word of the table could get the data of a later one now and then.
+To do, on a 2D42 or a 2D72: write a table that tells every word apart, a ramp, some thousand times at 500 ns/div (100 MHz) and at 1 ms/div (10 MHz), and look at the output in a capture after each for a sample that is not its own;
+the same at 200 ns/div (125 MHz), where none is expected.
+If they come: write the table with the clock of the capture at 125 MHz and put the clock of the time base back after it, or write it twice and see whether that is enough.

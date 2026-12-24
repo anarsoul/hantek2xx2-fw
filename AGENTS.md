@@ -26,6 +26,8 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
   `cargo run --release -- trace fpga.config --db prjtrellis-db` follows the routing of such a `.config` from each pad of the FPGA to the logic behind it;
   with `sim` in place of `trace` it runs that logic on the computer, writes the registers over its SPI and prints what the pads do (two seconds).
   See "The pins of the FPGA" in `docs/fpga.md`.
+  With `cdc` it prints the clocks and what crosses from one to another (`--all`, `--about R9C10_Q1`), with `select` what a chip select that comes too near the clock does:
+  see "The clocks of the FPGA" there.
 - `tools/size.sh`: section sizes, the RAM left for the stack and the largest stack frame of a function; fails below `least`, or above `data` or `frame` in it.
   It also prints where the image ends and what is left before the stock firmware's copies of the factory calibration (`0x08059800`, `0x0805c000`), with a warning for the run in CI when the image has grown over one:
   `flash::stock` reads nothing there then.
@@ -64,6 +66,10 @@ Keep it in step when a module gets host tests or a build step is added.
   never an erase, a program or a refresh.
   The calibration and serial number live in that UFM, not in the processor's flash.
   See "Read this first" in `docs/README.md` and `docs/calibration.md`.
+- **The command `c8` on PA4 writes a register of the EFB of the FPGA**, whichever register follows it, and the EFB has a port to the flash of the FPGA among its registers.
+  `c8 07`, the divider of the clock of the capture, is the only one the firmware sends, as the constant `CLOCK` in `src/fpga.rs`:
+  keep it a constant, and give no function a register to send after `c8`.
+  See "The clocks of the FPGA" and "Not erasing the FPGA" in `docs/fpga.md`.
 - **Flash layout** (`memory.x`, which asserts these at link time; `tools/elf2bin.sh`, `tools/mkdfu.py` and the flasher in `flasher/` check them again):
   - `0x08000000..0x08005000`: Hantek's bootloader.
     Not write-protected; never in an image.
@@ -164,7 +170,7 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
 - `sim/`: the virtual device: the drivers of the computer, `sim/fpga.rs` the model of the FPGA, `sim/signal.rs` the inputs, `sim/window.rs` the window.
   `print.rs`: the macros `print!` and `println!`.
 - `xo2/`: the decoded configuration of the FPGA on the computer:
-  `design.rs` its nets, `sim.rs` the netlist and its run, `blocks.rs` the EFB and the block RAM, `pins.rs` what `xo2 trace` and `xo2 sim` print.
+  `design.rs` its nets, `sim.rs` the netlist and its run, `blocks.rs` the EFB and the block RAM, `pins.rs` what `xo2 trace` and `xo2 sim` print, `cdc.rs` what `xo2 cdc` and `xo2 select` print.
   Not the model of the FPGA of the virtual device, which is `src/sim/fpga.rs`.
 - `flasher/`: the flasher on the computer, `dfu` (the library), `cli` and `gui`.
   Never anything below `0x08005000`: `Layout::writable` in `flasher/dfu/src/layout.rs`, asked by `Dfu::erase` and `Dfu::write`, the only places an erase or a write is sent.

@@ -40,7 +40,7 @@ All with PA4 low for the whole transfer.
 | Write a register | `a8`, register, 1 to 4 bytes of value, low byte first |
 | Read a register | `a0`, register, one more byte that is ignored (the code sends `a0` again), then N bytes read while sending `ff` |
 | Read samples | `a4 01`, address low, address high, four more bytes that are ignored (the code sends the first two twice), then the samples, read while sending `ff` |
-| Clock divider | `c8`, register (only 7 is used), one byte |
+| Clock divider | `c8`, register (only 7 is used), one byte: a write to a register of the EFB, see "The clocks of the FPGA" |
 | Wave table of the generator | `50 00`, then 1024 bytes: 512 samples of 16 bits |
 
 The address of a sample read is in bytes, 0 to 6143.
@@ -67,7 +67,7 @@ The firmware keeps the last value written to each register in RAM, from `0x2000c
 | `18` | 4 | `0x0801e5c2` | `0x2000ccf3..6` | Generator: phase increment, 32 bit |
 | `1c` | 2 | `0x0801e624` | `0x2000ccf7..8` | Generator: amplitude |
 | `1e` | 2 | `0x0801e664` | `0x2000ccf9..a` | Generator: offset |
-| `c8 07` | 1 | `0x0801e50a` | none | Divider of the 500 MHz clock, less 1 |
+| `c8 07` | 1 | `0x0801e50a` | none | Divider of the 500 MHz clock, less 1: the divider of the PLL for the clock of the capture, see "The clocks of the FPGA" |
 | `50 00` | 1024 | `0x0801e56e` | none | Generator: one period, 512 samples of 16 bit, high byte first |
 
 **Registers 00 and 01, input stage [C]** (built in `0x0800ed9e`, `0x0800ef2c`, `0x0800ef66`, `0x0800efa2`, `0x0800efce`, `0x0800ec52`):
@@ -218,7 +218,7 @@ Bits 1, 4 and 5 were not tried one by one, nor channel 2 alone.
     rate = 500 MS/s / (c8_07 + 1) / (reg_0f + 1), times 2 if register 0e bit 0
 
 `0x0800fe80` writes `c8 07`, waits 50 ms, writes register 0f and then 0e.
-The 50 ms is after the change of the clock divider: G, for the clock to settle or a PLL to lock.
+The 50 ms is after the change of the clock divider, which is a divider of the PLL ("The clocks of the FPGA"): G, for its output to settle.
 
 | Index | Time/div | `c8 07` | reg 0f | Rate, two channels |
 | --- | --- | --- | --- | --- |
@@ -736,7 +736,128 @@ What prjtrellis and its database do not say, and the two tools had to find:
 - The data of the RAM of a tile is on the inputs A to D of the second LUT of slice C, bits 0 to 3 in that order, and the address on those of its first LUT.
 - A port of an EBR is on while its three chip selects are as the word `CSDECODE` has them.
 
-Not looked at: the trigger, the dividers of the sample rate (`c8 07`, register 0f) and the states of the acquisition, which are all in the same netlist and can be run the same way.
+Not looked at: the trigger, the divider of register 0f and the states of the acquisition, which are all in the same netlist and can be run the same way.
+What `c8 07` is, is in "The clocks of the FPGA" below.
+
+#### The clocks of the FPGA
+
+Read from the configuration of the 2C72 (`FPGA : V07`), 2026-12-23, with two more commands of `xo2/`.
+`xo2 cdc` lists what has a clock (the flip-flops, the RAMs of the tiles, the ports of the block RAMs, the Wishbone port of the EFB), follows each of their inputs back through the logic to the outputs and pads that it is made of, and prints what goes from one clock to another and how it is taken:
+in groups, with `--all` signal by signal, with `--about R9C10_Q1` what one flip-flop is made of and what reads it.
+It also runs the design as the processor would, a write of each register, a start, a capture and the reads, and notes when each flip-flop changes, which tells the registers apart:
+
+    cd xo2 && cargo run --release -- cdc fpga.config --db prjtrellis-db
+
+`xo2 select` is the experiment with the chip select below.
+
+Nothing of this was measured on a board, and the program knows no delays: it says which signals cross and how they are taken, not whether the timing holds.
+**C** here is read from the routing or seen in the simulation.
+
+**Three clocks, all from the PLL, all used on the rising edge.**
+**[C]** No clock is made by logic, and nothing is clocked on a falling edge.
+
+| Clock | Rate | On it |
+| --- | --- | --- |
+| CLKOS | 500 MHz / (`c8 07` + 1), 125 MHz as configured | The capture: 360 flip-flops, 12 RAMs of a tile (the delay lines behind the pads of the ADC), the write ports of the six block RAMs of the capture, and the write port of the wave table |
+| CLKOP | 250 MHz | The generator and the offset outputs: 184 flip-flops, 7 RAMs of a tile, the read port of the wave table |
+| CLKOS2 | 62.5 MHz | The registers and the SPI: 559 flip-flops, 5 RAMs of a tile, the read ports of the capture, the Wishbone port of the EFB |
+
+CLKOS3 goes to the clock pad of the DAC only.
+177 flip-flops have no clock or nothing on their output: the halves of slices that the design does not use.
+The four outputs of the PLL have no phase shift (`CLKOS_CPHASE` is the same number as `CLKOS_DIV`, and so for the others):
+as configured, every edge of a slower clock is an edge of the faster ones.
+
+**`c8` writes a register of the EFB, and `c8 07` is the divider of CLKOS.**
+**[C]** Seen in the simulation: the logic hands the two bytes after `c8` to the Wishbone port of the EFB, the first as the address and the second as the data, 184 ns after the last byte, and only if the chip select is still low then.
+`c8 07 04` writes `04` to register `07`, and `c8 71 a5` writes `a5` to register `71`: the address is not checked.
+The configuration has `PLL_USE_WB ENABLED`, and the address, the data and the strobe of the PLL's own port are wired to the EFB.
+**[G]** By Lattice's map of the EFB its registers `00` to `1f` are those of the PLL, and `07` is the divider of CLKOS less one.
+For that speaks: the divider is 3 in the configuration, which is what the stock firmware writes for 125 MS/s, and the rates seen on a device are 500 MHz / (`c8 07` + 1) for each half of the ADC, whose clock pads are CLKOS.
+So the 500 MHz of the formula of the sample rate is the oscillator of the PLL, and the 50 ms that the stock firmware waits after `c8 07` are for the PLL.
+
+What follows from it:
+
+- CLKOS is 125 MHz only with `c8 07` 3.
+  With 4 it is 100 MHz, with 49 10 MHz, while the other two clocks stay as they are.
+  At 100 MHz an edge of CLKOS comes 2 ns before or after an edge of CLKOS2 in every 80 ns.
+  **[G]** The timing of the design was checked for the 125 MHz of the configuration, if at all:
+  what goes between CLKOS and the other two clocks is best taken as going between clocks that have nothing to do with each other.
+- `xo2 sim` does not model the divider: CLKOS is 125 MHz there whatever is written.
+  Its `Sim::spi` also raises the chip select 128 ns after the last byte, so a `c8` sent with it writes nothing.
+- `c8` with another register than `07` writes that register.
+  **[G]** `70` to `75` are the EFB's port to the flash, the configuration and the UFM, through which both can be erased: see "Not erasing the FPGA".
+
+**What crosses from one clock to another.**
+**[C]** but for what the signals are for, which is **[G]** where it says so.
+
+| From | To | Signals | How they are taken |
+| --- | --- | --- | --- |
+| CLKOS | CLKOS2 | 62 | Each one through two flip-flops in a row, a synchronizer, bit by bit. G: the status and the two addresses, registers 01 and 03 |
+| CLKOS2 | CLKOS | 1 | The start, register 17: through a synchronizer |
+| CLKOS2 | CLKOS | 99 | Registers 02, 03, 06, 08, 0e and 0f, a bit of 00 and 01, and two that the run did not move: as levels, straight into the logic of the capture, 38 of them alone on the D of a flip-flop |
+| CLKOS2 | CLKOS | 22 | The data (12), the address (9) and the select of the write port of the wave table, see below |
+| CLKOS2 | CLKOP | 88 | Registers 0a, 0c, 18, 1c and 1e, as levels. These two clocks are 1 to 4 whatever is written |
+| CLKOP | CLKOS | 1 | The carry of the counter of 16 bits of the offset outputs, 3815 Hz, through two flip-flops. G: a measure of time for the capture, as the wait of the auto sweep |
+| The pads of the ADC | CLKOS | 16 | Straight to the data inputs of the RAMs of four tiles, the delay lines. The pads have no register of their own |
+| `PB4C`, the chip select | CLKOS2 | 1 | Straight to the reset of 35 flip-flops and, through logic, to the clock enable of one more, see below |
+| `PB9B` | CLKOS2 | 1 | Alone on the D of a flip-flop: a level that does not change |
+
+What it means, all **[G]**:
+
+- From the capture to the registers the design is careful: nothing goes without a synchronizer.
+  But a number goes bit by bit, so one that is read at the moment it changes can be a mix of the old and the new one.
+  Registers 01 and 03 change while a roll or a scan runs, a thousand times a second at the most:
+  a read of them is wrong one time in a million or less, and what the firmware does with an end address that is out of range covers it.
+- A register that the capture reads as a level is seen with some bits old and some new for one clock, when it is written at the wrong moment while an acquisition runs.
+  A trigger level, a count of samples or a divider is then wrong for one sample.
+  The start is the one thing that could not be repeated, and it has its synchronizer.
+- The ADC's bits get to their first RAM through the routing, each with its own delay, and with CLKOS at 125 MHz they have 8 ns less what the ADC needs (up to 6 ns by its data sheet).
+  That fits the codes that a half of the ADC leaves out at 125 MS/s and not at 100 MS/s, "7a" in [quirks.md](quirks.md), no more than that.
+
+**The chip select of the registers is not synchronized.**
+**[C]** `PB4C`, the processor's PA4, goes to the synchronous reset of 35 flip-flops of CLKOS2, the logic that takes a command apart and talks to the EFB, as it comes from the pad.
+PA4 has nothing to do with the clock of the FPGA, so its falling edge comes at any time in the 16 ns of that clock, and each of the 35 decides by itself whether it was before or after the edge of the clock.
+`xo2 select` runs a read of the version and a write of register 0e with one of them at a time a clock later than the others, or a clock earlier, for each edge of the chip select:
+
+    cd xo2 && cargo run --release -- select fpga.config --db prjtrellis-db
+
+Two of the 35 matter, `R5C11_Q5` and `R4C11_Q2`, two bits of the state of that logic, each with the acknowledge of the EFB on its D:
+when `R5C11_Q5` leaves the reset a clock before `R4C11_Q2`, the read is not answered and the write is not heard, and the transfer after it is as it should be.
+The other 33 can be late or early by a clock and nothing is lost, and so can all of them at the rising edge.
+
+**[G]** That is the transfer in two hundred that is not answered or not heard, "1" and "2" in [quirks.md](quirks.md).
+What speaks for it:
+
+- A transfer is lost as a whole and the next one is not: the fault is at the falling edge of the chip select and is gone with the next one.
+- Reads and writes are lost equally often, one in 208, and a lost write is lost, not late.
+- The clock of the SPI, its gaps, the time that PA4 is high before a transfer, the drive of the pins and the length of the transfer make no difference:
+  none of them moves the falling edge of PA4 against the clock of the FPGA.
+- One in 208 of 16 ns is 77 ps: the edge has to reach one of the two flip-flops that much before the other, or the two have to differ by that much in what they take for a late edge.
+  Two flip-flops a tile apart can differ by that.
+
+What it does not show: the experiment makes a flip-flop a whole clock late, which is what a flip-flop does that makes up its mind about an edge too near its clock, but the time between the two was not measured, on a board or from the delays of the chip.
+Nothing on the processor's side can prevent it, as the processor does not see the clock of the FPGA.
+Sending a write twice and reading again what was not answered, as the open firmware does, is the cure, and it is as good for a long transfer as for a short one:
+a transfer is lost at its start.
+
+**The wave table is written on the clock of the capture.**
+**[C]** The block RAM of the wave table is read on CLKOP and written on CLKOS, with its data, its address and its select straight from flip-flops of CLKOS2.
+The select is a level, high from the `50` to the end of the transfer, and the write enable is not routed, which is on:
+on every edge of CLKOS in that time the word at the address is written with the data, whether they have changed or not.
+With CLKOS at 10 MHz that is still eight writes for each word that comes at the 18 MHz of the SPI.
+
+**[G]** With CLKOS at 125 MHz every edge of CLKOS2 is one of CLKOS, and the address is taken a whole clock after it has changed.
+At any other rate an edge of CLKOS can come while the address goes from one word to the next.
+An address that is taken with some bits old and some new is another word, and that word gets the data of this one.
+Where it is a later word, it is written again in its turn; where it is an earlier one, it stays wrong until the table is written again.
+Two addresses that differ in one bit cannot mix, which is every second step, and of the earlier words a step that changes the two lowest bits can only hit the one before.
+So what would be seen is a sample of a wave that is the one of a few places later, now and then after the wave was changed at a time base other than the fastest:
+small on a smooth wave, nothing on a square wave.
+Not looked for on a device: see [../PLAN.md](../PLAN.md).
+
+What the program does not see: the delays of the routing, so no setup or hold time;
+the insides of the EFB, where the clock of the SPI meets the Wishbone clock;
+and the PLL, whose outputs it takes as given.
 
 ### Not erasing the FPGA
 
@@ -762,6 +883,11 @@ What can go wrong, and what a new firmware does about each:
   A frame for the registers begins with `a8`, `a0`, `a4`, `c8` or `50`, none of them an erase, but do not rely on it:
   set PB4 high as an output before SPI1 is turned on, and never have PA4 and PB4 low together.
   After reset PB4 is the JTAG reset with its pull-up, high, until `AFIO_MAPR` gives it back.
+- **The command `c8` on PA4.**
+  It writes the byte that follows its register to that register of the EFB, whichever it is (C, seen in the simulation: "The clocks of the FPGA" above).
+  **[G]** By Lattice's map the registers `70` to `75` of the EFB are its port to the flash:
+  what the configuration port takes on PB4, the erase too, can be sent through them.
+  Send `c8` with the register `07` and nothing else, the two bytes as a constant, and have no way to pass a register in.
 - **USB.**
   Do not take the stock device settings 2, 3 and 4 over: answer them as unknown commands.
 - **Noise and crashes.**
