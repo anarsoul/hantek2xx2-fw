@@ -15,6 +15,7 @@ The names in `code style` that look like C identifiers (`CaliResult`, `volt_cali
 | This file | The processor, its clock, memory, pins, and the start-up. |
 | [bootloader.md](bootloader.md) | The bootloader, what it hands to an application, DFU, the `.dfu` file. |
 | [fpga.md](fpga.md) | The link to the FPGA, its registers, the capture, the generator, the delays of that path. |
+| [jtag.md](jtag.md) | The JTAG pads of the FPGA, with photos of the board and its parts. |
 | [quirks.md](quirks.md) | What goes wrong when capturing, what the patch does about it, what a new firmware should do. |
 | [models.md](models.md) | How the four models are told apart. |
 | [clones.md](clones.md) | Processors that are not from ST: how they are told apart and what is done differently. |
@@ -86,7 +87,7 @@ The log is [uart-2c72.log](uart-2c72.log), with the serial number masked, and [u
 | --- | --- | --- |
 | STM32F103VET6, or a copy | 512 KB flash, 64 KB RAM, 100 pins | |
 | Lattice MachXO2-1200HC | Acquisition, trigger, sample memory, offset DACs, generator | SPI1, two chip selects |
-| AD9288 | Two 8-bit ADCs. Made for 40, 80 or 100 MS/s each, by the suffix. An AD9288-40 was noted here first, most likely from a 2C42; the one of a 2C72 was not read yet | Through the FPGA only |
+| AD9288 | Two 8-bit ADCs. Made for 40, 80 or 100 MS/s each, by the suffix. That of one 2C72 is marked AD9288BSTZ-40, 40 MS/s each ([jtag.md](jtag.md)) | Through the FPGA only |
 | 3PD5651E | DAC of the generator, D models | Through the FPGA only |
 | CS7721 | Multimeter | Two shift registers out, USART2 in |
 | ST7789V, 240 by 320 | LCD | FSMC, 16 bits |

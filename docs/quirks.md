@@ -298,7 +298,8 @@ C, page 3): the maximum conversion rate of a half is 100 MS/s for the AD9288BST-
 The encode pulse has to be 4.3 ns high and 4.3 ns low at the least for the -100, 5.0 ns for the -80 and 8.0 ns for the -40;
 a half of a period at 125 MS/s is 4 ns.
 So 200 MS/s with one channel is within the rating of a -100 only.
-Which one a 2C72 has was not read from the part.
+The ADC of one 2C72 is marked AD9288BSTZ-40 ([jtag.md](jtag.md)):
+on that device 200 MS/s and 142.9 MS/s are above the rating too, and only the limit of 76.9 MS/s is within it.
 **[G]** That the rate is the cause: the FPGA latching the outputs too late, which come up to 6 ns after the clock by the same table, is not ruled out.
 
 The open firmware keeps each half at 100 MS/s unless told otherwise (`Max sample rate` in the settings list, `ACQ:SRAT:LIM`, `ACQ:SRAT:MAX`).

@@ -1,6 +1,7 @@
 # The FPGA: registers, capture, generator
 
-The scope and the generator are in the FPGA, a Lattice MachXO2-1200HC (IDCODE `012ba043`, seen on a device; the 640UHC, the same die, has the same IDCODE, and the marking of the chip was not looked at).
+The scope and the generator are in the FPGA, a Lattice MachXO2-1200HC (IDCODE `012ba043`, seen on a device; the 640UHC, the same die, has the same IDCODE).
+That of a 2C72 is marked LCMXO2-1200HC-4TG100C, see [jtag.md](jtag.md).
 The processor sets registers over SPI and reads samples back.
 This is what the stock firmware sends, read from its code.
 
@@ -930,8 +931,8 @@ Two ways, neither tried:
   `79 00 00` (refresh).
   No `ce`, so that the flash can still be read.
 
-Not known: what the PROGRAMN pin of the FPGA is wired to on this board (in the HW default mode it is on, and held low it turns the SSPI port off, section 5.14.1; the FPGA starts, so it is not held low);
-whether the JTAG pins of the FPGA can be reached on the board, a way that does not need the ARM.
+Not known: what the PROGRAMN pin of the FPGA is wired to on this board (in the HW default mode it is on, and held low it turns the SSPI port off, section 5.14.1; the FPGA starts, so it is not held low).
+The JTAG pins of the FPGA are on the pads P2 of the board, a way that does not need the ARM; not tried yet, see [jtag.md](jtag.md).
 The erase is the one step that cannot be undone, and there is no device to spare for trying it.
 
 ## Delays
