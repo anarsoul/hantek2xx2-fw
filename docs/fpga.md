@@ -623,7 +623,7 @@ Neither is kept in this repository: they are Hantek's.
 
 #### Decoding the configuration
 
-`tools/xo2unpack.py` turns such a copy into the `.config` text of prjtrellis:
+`tools/xo2unpack.py` of [hantek2xx2-gw](https://github.com/anarsoul/hantek2xx2-gw) turns such a copy into the `.config` text of prjtrellis:
 the routing, the LUTs, the settings of each tile and the initial contents of the block RAM.
 It needs only the database of prjtrellis (prjtrellis-db, the `database/` folder of prjtrellis), which it reads;
 the decoder is its own, written from prjtrellis's `Bitstream.cpp` and `BitDatabase.cpp`.
@@ -676,7 +676,8 @@ What the design uses, **[C]** as the database names it; what it is for is **[G]*
 #### The pins of the FPGA
 
 Read from the configuration of the 2C72 (`FPGA : V07`), 2026-12-23, in two steps.
-The program of `xo2/`, built for the computer, does both.
+The program `xo2` of [hantek2xx2-gw](https://github.com/anarsoul/hantek2xx2-gw), built for the computer, does both;
+the commands below are run in a checkout of it.
 `xo2 trace` follows the routing of the decoded configuration from each pad to the logic behind it:
 
     cd xo2 && cargo run --release -- trace fpga.config --db prjtrellis-db
@@ -742,7 +743,7 @@ What `c8 07` is, is in "The clocks of the FPGA" below.
 
 #### The clocks of the FPGA
 
-Read from the configuration of the 2C72 (`FPGA : V07`), 2026-12-23, with two more commands of `xo2/`.
+Read from the configuration of the 2C72 (`FPGA : V07`), 2026-12-23, with two more commands of `xo2`, see "The pins of the FPGA".
 `xo2 cdc` lists what has a clock (the flip-flops, the RAMs of the tiles, the ports of the block RAMs, the Wishbone port of the EFB), follows each of their inputs back through the logic to the outputs and pads that it is made of, and prints what goes from one clock to another and how it is taken:
 in groups, with `--all` signal by signal, with `--about R9C10_Q1` what one flip-flop is made of and what reads it.
 It also runs the design as the processor would, a write of each register, a start, a capture and the reads, and notes when each flip-flop changes, which tells the registers apart:

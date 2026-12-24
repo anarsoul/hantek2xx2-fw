@@ -237,29 +237,9 @@ The virtual device: the command answers and does nothing, or an error; say which
 ### The gateware of the FPGA in the virtual device
 
 Planned on 2026-12-23.
-The first step is done: `xo2/`, a crate of its own for the computer, reads the decoded configuration of the FPGA and runs it, about 6 µs of the computer for 2 ns of the FPGA, 170 times as fast as the Python it was written in first.
-To do with it: read the trigger, the dividers of the sample rate and the states of the acquisition from the gateware ("Not looked at" under "The pins of the FPGA" in `docs/fpga.md`), and check `src/sim/fpga.rs` against it.
-Hantek's configuration is not in this repository: the program takes the file of the user.
-Not modelled in `xo2/src/sim.rs`, and needed for it: the divider of the PLL that `c8 07` writes, so the clock of the capture is 125 MHz there whatever the time base ("The clocks of the FPGA" in `docs/fpga.md`).
-
-### A gateware of our own
-
-Started on 2026-12-23; what was found is in [gateware/README.md](gateware/README.md).
-The open tools build a design with the PLL, the block RAM and the EFB for the LCMXO2-1200, with a patch of four lines to nextpnr, and `xo2/` runs the result.
-Nothing was loaded into a device.
-
-Put off, to look into later, in this order:
-
-- Send the patch of nextpnr to its authors, and keep the tools somewhere that `cargo clean` does not empty: they were built in `target/tools/`.
-- Give the generator of the trial what Hantek's has and it has not: the wave table, the amplitude and the offset, at 250 MHz at the speed grade `-4`.
-  The block RAM and the multiplication are what is slow there, and were not tried.
-- Read the trigger, the dividers and the states of the acquisition from Hantek's configuration ("The gateware of the FPGA in the virtual device" above), or decide to do them another way.
-- Decide how a gateware gets into the FPGA.
-  Lattice's guide has a way that writes only the SRAM, over the port of PB4, and leaves the flash as it is:
-  the design of Hantek is back after the power was off.
-  It needs `0e 01`, the erase of the SRAM, which differs from the erase of the flash (`0e 04`) and of the UFM (`0e 08`) in one bit, and so a change of the rule that no erase is in any program here.
-  Lattice's guide says since its revision 5.1 that this port can write the SRAM; no report of it on a MachXO2 was found, and it was not tried.
-  First try it on another board with the same chip: "Trying it on another board" in [gateware/README.md](gateware/README.md).
+Read the trigger, the dividers of the sample rate and the states of the acquisition from Hantek's configuration ("Not looked at" under "The pins of the FPGA" in `docs/fpga.md`), and check `src/sim/fpga.rs` against it.
+The program that runs the configuration is `xo2` of [hantek2xx2-gw](https://github.com/anarsoul/hantek2xx2-gw), and its part of this is in the plan there.
+A gateware of our own is planned there too.
 
 ### The wave table at the slower clocks of the capture
 

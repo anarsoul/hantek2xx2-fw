@@ -20,17 +20,9 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
   Ask the user; never flash without them knowing.
 - `tools/build-dfu.sh`: pack `target/hantek2xx2-fw.dfu` (DfuSe format); its arguments go to `cargo build`, as `--features dejavu`.
 - `tools/fpga-readback.py`: the IDs of the FPGA and, with `--dump`, its configuration flash, from a device built with `--features fpga-readback`; reads only.
-- `tools/xo2unpack.py`: decodes such a copy, or Hantek's update file, into the `.config` text of prjtrellis, with the database of prjtrellis (`--db`);
-  see "Decoding the configuration" in `docs/fpga.md`.
-- `xo2/`: a crate of its own built for the computer, as `flasher/`: `cd xo2 && cargo test && cargo clippy --all-targets`.
-  `cargo run --release -- trace fpga.config --db prjtrellis-db` follows the routing of such a `.config` from each pad of the FPGA to the logic behind it;
-  with `sim` in place of `trace` it runs that logic on the computer, writes the registers over its SPI and prints what the pads do (two seconds).
-  See "The pins of the FPGA" in `docs/fpga.md`.
-  With `cdc` it prints the clocks and what crosses from one to another (`--all`, `--about R9C10_Q1`), with `select` what a chip select that comes too near the clock does:
-  see "The clocks of the FPGA" there.
-  `run` does transfers over the SPI given on the command line with any configuration, and `trial` checks that of `gateware/trial.v`.
-- `gateware/test.sh DB SEED...`: builds the trial gateware with these seeds of nextpnr and checks the clocks and, with `xo2 trial`, what it does;
-  see "Checking it" in `gateware/README.md`.
+- The FPGA's own configuration is in another repository, hantek2xx2-gw (<https://github.com/anarsoul/hantek2xx2-gw>), usually checked out beside this one:
+  `tools/xo2unpack.py`, which decodes a copy of it, `xo2/`, which follows its routing and runs it on the computer, and the trial of a gateware of our own.
+  What is found with them about Hantek's design goes into `docs/fpga.md` here.
 - `tools/size.sh`: section sizes, the RAM left for the stack and the largest stack frame of a function; fails below `least`, or above `data` or `frame` in it.
   It also prints where the image ends and what is left before the stock firmware's copies of the factory calibration (`0x08059800`, `0x0805c000`), with a warning for the run in CI when the image has grown over one:
   `flash::stock` reads nothing there then.
@@ -55,7 +47,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 
 CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors (also with the feature `fpga-readback`), the build, `tools/size.sh` and `tools/build-dfu.sh`, once more with the feature `dejavu` for a second artifact;
 its job `programs` builds the flasher and the virtual device for Linux, Windows and macOS, to download, and runs `tools/test-sim.py` on each;
-its jobs `flasher-check` and `xo2-check` run the formatter's check, clippy and the tests of `flasher/` and of `xo2/`;
+its job `flasher-check` runs the formatter's check, clippy and the tests of `flasher/`;
 its job `markdown` runs `tools/semlines.py --check 400` on the Markdown files.
 Keep it in step when a module gets host tests or a build step is added.
 
@@ -115,18 +107,6 @@ Keep it in step when a module gets host tests or a build step is added.
   It is made from the stock firmware's pages only when no copy is saved, of the parts that the UFM does not have, as the stock firmware reads them;
   a copy that is saved is never added to from there.
   A good part of a saved copy is used in place of that of the UFM, and a part that it does not have is taken from the UFM.
-- A gateware (`gateware/`) is written for the speed grade `-4`, the slowest of the MachXO2 HC, which the FPGA of a 2C72 has by its marking (`docs/jtag.md`):
-  - Give nextpnr the device `LCMXO2-1200HC-4TG100C`, never a faster grade.
-  - Keep the logic between two flip-flops short, and split adders, comparisons and wide multiplexers over several clocks.
-    At 250 MHz that is one LUT of 4 inputs, with no carry chain and no function of 5 inputs, which yosys makes of two LUTs:
-    see the generator of `gateware/trial.v`.
-  - Every clock passes at its frequency with several values of `--seed`, and with some margin: the delays of nextpnr are estimates.
-    Do not use `--timing-allow-fail`, which hides a clock that does not pass.
-  - nextpnr gives a path from one clock to another as "Max delay" and does not say whether it passes:
-    take such a signal through a synchronizer, and a number of more than one bit as one that stands still while a synchronized bit tells of it.
-    The clocks of the PLL are not in step with each other on the chip: nextpnr takes them to the global nets over ordinary routing.
-  - Run `gateware/test.sh` with several seeds after a change, and extend `xo2/src/trial.rs` with what the gateware is to do.
-    The simulation knows no delays, so it says nothing about the timing.
 - No floats where whole numbers do: numbers are whole units of a power of ten.
 - The version string (`FW_VERSION`, from `build.rs`) has to fit into a `Label`, 20 characters.
 - Timers: TIM1 (backlight, multimeter wave), TIM4 and TIM8 (buzzer) are taken; embassy's time driver is on TIM2.
@@ -184,9 +164,6 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
   `time.rs`: `Instant::now` and `Timer::after` in one place, to keep the image small.
 - `sim/`: the virtual device: the drivers of the computer, `sim/fpga.rs` the model of the FPGA, `sim/signal.rs` the inputs, `sim/window.rs` the window.
   `print.rs`: the macros `print!` and `println!`.
-- `xo2/`: the decoded configuration of the FPGA on the computer:
-  `design.rs` its nets, `sim.rs` the netlist and its run, `blocks.rs` the EFB and the block RAM, `pins.rs` what `xo2 trace` and `xo2 sim` print, `cdc.rs` what `xo2 cdc` and `xo2 select` print, `run.rs` the steps of `xo2 run`, `trial.rs` the check of the trial gateware.
-  Not the model of the FPGA of the virtual device, which is `src/sim/fpga.rs`.
 - `flasher/`: the flasher on the computer, `dfu` (the library), `cli` and `gui`.
   Never anything below `0x08005000`: `Layout::writable` in `flasher/dfu/src/layout.rs`, asked by `Dfu::erase` and `Dfu::write`, the only places an erase or a write is sent.
 
