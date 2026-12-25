@@ -300,7 +300,8 @@ a half of a period at 125 MS/s is 4 ns.
 So 200 MS/s with one channel is within the rating of a -100 only.
 The ADC of one 2C72 is marked AD9288BSTZ-40 ([jtag.md](jtag.md)):
 on that device 200 MS/s and 142.9 MS/s are above the rating too, and only the limit of 76.9 MS/s is within it.
-**[G]** That the rate is the cause: the FPGA latching the outputs too late, which come up to 6 ns after the clock by the same table, is not ruled out.
+**[G]** That the rate is the cause: the FPGA latching the outputs too late, which come up to 6 ns after the clock by the same table, is not ruled out for Hantek's design.
+It is not likely: a gateware of our own that took channel 1 at 125 MS/s at either of two moments 4 ns apart had no wrong bits at both, and left out the same codes at both, `86` among them (seen on a 2C72, 2026-12-24, "The second design" in `gateware/README.md` of hantek2xx2-gw).
 
 The open firmware keeps each half at 100 MS/s unless told otherwise (`Max sample rate` in the settings list, `ACQ:SRAT:LIM`, `ACQ:SRAT:MAX`).
 For the -80 it has a limit of 142.9 MS/s: each half at 500 MHz / 7, 71.4 MS/s, the fastest at or below 80 MS/s (`c8 07` 6, register `0f` 0), for every time base of 1 us/div and faster.

@@ -1068,9 +1068,8 @@ Its register 05 reads `47 57 01 00 00 00 f1 00`, and pins 2 and 3 of the FPGA ha
 `fpga/second.bit` is `gateware/second.v` at the commit `5126341`, built the same way, SHA-256 `f3ed7263b33d259096ed0f9ee14c5edaa59bb22721d2fb3360a7c0b2e093523b`:
 a capture of channel 1 at 125 MS/s with no trigger, the inputs at GND, or at DC and 500 mV/div by bit 2 of its register 16.
 Its register 05 reads `47 57 02 01 00 00 f2 00`.
-It was not loaded into a device yet.
-The one before it, of the commit `e83433c`, with the version `02 00` and the inputs at GND only, was loaded into a 2C72 with these steps (2026-12-24):
-the pattern was right and the codes were 13 to 17 at any offset, see "The second design" in `gateware/README.md` of hantek2xx2-gw.
+It was loaded into a 2C72 with these steps (2026-12-24), and so was the one before it, of the commit `e83433c`, with the version `02 00` and the inputs at GND only:
+the pattern is right, the offset moves the code from 0 to 255, and both edges of the clock of the ADC give right data, see "The second design" in `gateware/README.md` of hantek2xx2-gw.
 The UFM was the same afterwards.
 Its bitstream has the start values of six blocks of RAM, the commands `f6` (which block) and `b2` (1152 bytes and a checksum), which `src/bitstream.rs` takes only as `ecppack` writes them.
 Build it with `FPGA_LOAD_BIT=fpga/second.bit`, do the steps below with `VERS 475702010000F200`, and in place of the step 5 run `tools/check-gateware.py --load`:
