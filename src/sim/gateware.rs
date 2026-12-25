@@ -31,7 +31,7 @@ impl Design {
 
     pub fn version(&self) -> [u8; 8] {
         if self.second {
-            [0x47, 0x57, 0x02, 0, 0, 0, 0xf2, 0]
+            [0x47, 0x57, 0x02, 0x01, 0, 0, 0xf2, 0]
         } else {
             [0x47, 0x57, 0x01, 0, 0, 0, 0xf1, 0]
         }
@@ -47,10 +47,16 @@ impl Design {
         }
         if from == 0x17 {
             self.taking = true;
-            // The code goes down as the offset goes up, with a step of noise;
-            // the edge of the clock makes no difference.
+            // At GND the offset does nothing. At 500 mV/div the code goes
+            // up by one for 5 steps of it, from the middle at 33400, as the
+            // calibration of a 2C72 has it. A step of noise; the
+            // edge of the clock makes no difference.
             let offset = u16::from_le_bytes([self.registers[0x0a], self.registers[0x0b]]);
-            let code = 255 - offset / 257;
+            let code = if self.registers[0x16] & 4 != 0 {
+                (128 + (i32::from(offset) - 33_400) / 5).clamp(0, 255)
+            } else {
+                15
+            };
             let pattern = self.registers[0x16] & 2 != 0;
             for (a, byte) in self.ring.iter_mut().enumerate() {
                 *byte = if pattern {

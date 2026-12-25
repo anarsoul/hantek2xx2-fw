@@ -13,12 +13,17 @@ It looks at three things:
 
     pattern   the FPGA writes a known pattern in place of the ADC: whether
               the memory and the way to the computer are right
-    offset    the mean code against the offset DAC of channel 1, with both
-              edges of the clock of the ADC: whether the ADC is read at all
-    edges     captures around the code 128, where all bits change at once.
-              Both inputs are at GND, so a code far from the others is a
-              bit that was taken too early or too late. The edge with no
-              such codes is the right one.
+    offset    the mean code at GND, and at 500 mV/div against the offset DAC
+              of channel 1, with both edges of the clock of the ADC
+    edges     captures over the whole range of codes, and closer ones around
+              the code 128, where all bits change at once. Nothing is at the
+              inputs, so a code far from the others is a bit that was taken
+              too early or too late. The edge with no such codes is the
+              right one.
+
+With --load it sets both channels to 500 mV/div first: the gateware never
+moves the relay, and its gain is that of 500 mV/div only with the relay as
+that scale has it.
 
 The exit status is 1 if the pattern is wrong. Needs pyserial.
 """
@@ -33,11 +38,12 @@ import scpi
 
 RING = 6144
 # Bits of register 16.
-INVERTED, PATTERN = 1, 2
+INVERTED, PATTERN, AMPLIFIER = 1, 2, 4
 # Codes further than this from the median of a capture are counted as wrong.
 NEAR = 6
-# The captures around the middle, and the offset from one to the next.
-CAPTURES, STEP = 24, 32
+# Captures around the code 128, and the offset from one to the next: a code is
+# about 5 steps of the offset, and the lowest bit of it does nothing.
+PASSES = (("all codes", 64, 24), ("near 128", 40, 2))
 
 
 def capture(scope, offset, test, save=None):
@@ -70,23 +76,35 @@ def far(data):
     return [code for code in data if abs(code - middle) > NEAR]
 
 
+def show(data):
+    return "%6.1f (%3d..%3d, %4d)" % (statistics.fmean(data), min(data), max(data), len(far(data)))
+
+
 def sweep(scope, save):
     """The mean code at a few offsets. Returns the offset for the code 128
     with each edge, `None` if there is none."""
+    print("GND: %s   inverted %s" % tuple(
+        show(capture(scope, 32768, test, save)) for test in (0, INVERTED)))
     offsets = [0, *range(4096, 65536, 4096), 65535]
     found = []
     print("offset: mean code (lowest..highest, codes far from the median)")
     rows = []
-    for test in (0, INVERTED):
+    for test in (AMPLIFIER, AMPLIFIER | INVERTED):
         means = []
         for offset in offsets:
             data = capture(scope, offset, test, save)
             means.append(statistics.fmean(data))
-            rows.append("%6.1f (%3d..%3d, %4d)" % (means[-1], min(data), max(data), len(far(data))))
+            rows.append(show(data))
         place = None
         for (a, low), (b, high) in zip(zip(offsets, means), zip(offsets[1:], means[1:])):
-            if (low - 128) * (high - 128) <= 0 and low != high:
-                place = round(a + (128 - low) / (high - low) * (b - a))
+            if (low < 128) != (high < 128):
+                # The whole range of codes is within one of these steps.
+                while b - a > 2:
+                    middle = (a + b) // 2
+                    mean = statistics.fmean(capture(scope, middle, test, save))
+                    a, b = (middle, b) if (mean < 128) == (low < 128) else (a, middle)
+                place = a
+                break
         found.append(place)
     for n, offset in enumerate(offsets):
         print("  %5d: %s   inverted %s" % (offset, rows[n], rows[n + len(offsets)]))
@@ -99,18 +117,18 @@ def edges(scope, places, save):
         if place is None:
             print("edges, %s: the code 128 was not found" % name)
             continue
-        codes = collections.Counter()
-        wrong = collections.Counter()
-        for n in range(CAPTURES):
-            offset = place + (n - CAPTURES // 2) * STEP
-            data = capture(scope, min(max(offset, 0), 65535), test, save)
-            codes.update(data)
-            wrong.update(far(data))
-        total = CAPTURES * RING
-        print("edges, %s, around offset %d: %d codes of %d far from the median%s"
-              % (name, place, sum(wrong.values()), total,
-                 ": " + " ".join("%d*%d" % c for c in wrong.most_common(8)) if wrong else ""))
-        print("  the codes: " + " ".join("%d*%d" % c for c in sorted(codes.most_common(12))))
+        for what, captures, step in PASSES:
+            codes, wrong = collections.Counter(), collections.Counter()
+            for n in range(captures):
+                offset = place + (n - captures // 2) * step
+                data = capture(scope, min(max(offset, 0), 65535), AMPLIFIER | test, save)
+                codes.update(data)
+                wrong.update(far(data))
+            print("edges, %s, %s, around offset %d: %d codes of %d far from the median%s"
+                  % (name, what, place, sum(wrong.values()), captures * RING,
+                     ": " + " ".join("%d*%d" % c for c in wrong.most_common(8)) if wrong else ""))
+            print("  %d codes, %d to %d; " % (len(codes), min(codes), max(codes))
+                  + " ".join("%d*%d" % (c, codes[c]) for c in range(125, 132)))
 
 
 def main():
@@ -126,11 +144,19 @@ def main():
     print(scope.query("*IDN?"))
     scope.errors()
     if args.load:
+        for ch in (1, 2):
+            scope.write("CHAN%d:PROB 1" % ch)
+            scope.write("CHAN%d:SCAL 0.5" % ch)
+        scope.query("*OPC?")
+        scales = [float(scope.query("CHAN%d:SCAL?" % ch)) for ch in (1, 2)]
+        errors = scope.errors()
+        if errors or scales != [0.5, 0.5]:
+            sys.exit("Not loaded: the scales are %s. %s" % (scales, "; ".join(errors)))
         scope.write("DIAG:FPGA:LOAD")
     answer = scope.query("DIAG:FPGA:LOAD?")
     print(answer)
     errors = scope.errors()
-    if errors or "VERS 475702" not in answer:
+    if errors or "VERS 47570201" not in answer:
         sys.exit("gateware/second.v does not run. " + "; ".join(errors))
     right = pattern(scope, args.save)
     edges(scope, sweep(scope, args.save), args.save)

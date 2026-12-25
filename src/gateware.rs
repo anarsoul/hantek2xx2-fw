@@ -63,13 +63,15 @@ const POLLS: u32 = 100;
 const OURS: [u8; 2] = [0x47, 0x57];
 
 /// `gateware/second.v`, the one with a capture that `Remote::GatewareTake`
-/// asks for: its number after "GW".
-pub const SECOND: [u8; 3] = [0x47, 0x57, 0x02];
+/// asks for: its number after "GW", and 1 for the one with the last of
+/// `TEST_BITS`.
+pub const SECOND: [u8; 4] = [0x47, 0x57, 0x02, 0x01];
 /// Its register that Hantek's design does not have.
 pub const REG_TEST: u8 = 0x16;
 /// The bits of it: the clock of the ADC inverted, the pattern in place of
-/// the ADC.
-pub const TEST_BITS: u8 = 0x03;
+/// the ADC, the inputs at DC and 500 mV/div and not at GND. The design has
+/// the two bytes of the input stages as constants, with no coil.
+pub const TEST_BITS: u8 = 0x07;
 /// Its status while the samples are taken, 49 us, and when they are there.
 pub const TAKING: u8 = 0x0c;
 pub const FULL: u8 = 0x32;

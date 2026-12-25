@@ -1578,7 +1578,7 @@ def gateware(program, folder):
         second = False
         for line, outcome, version in (
                 ("DIAG:FPGA:REFR", "REFRESHED", "0200"),
-                ("DIAG:FPGA:LOAD", "LOADED", ("475701000000F100", "475702000000F200")),
+                ("DIAG:FPGA:LOAD", "LOADED", ("475701000000F100", "475702010000F200")),
                 ("DIAG:FPGA:REFR", "REFRESHED", "0200")):
             check(line, errors(d, line), [])
             answer = d.scope.query("DIAG:FPGA:LOAD?").split(",")
@@ -1594,7 +1594,14 @@ def gateware(program, folder):
                 check("a capture of the pattern", errors(d, "DIAG:FPGA:CAPT 32768,2"), [])
                 got = b"".join(d.scope.block("DIAG:FPGA:CAPT? %d" % n) for n in (0, 1))
                 check("the pattern", got == bytes((a ^ a >> 8) & 255 for a in range(6144)), True)
-                for wrong, error in (("65536,0", "-222"), ("0,4", "-222"), ("0", "-109")):
+                # At GND the offset does nothing, at 500 mV/div it moves the trace.
+                for test, same in ((0, True), (4, False)):
+                    codes = []
+                    for offset in (33300, 33500):
+                        d.scope.write("DIAG:FPGA:CAPT %d,%d" % (offset, test))
+                        codes.append(d.scope.block("DIAG:FPGA:CAPT? 0")[0])
+                    check("the offset with test %d" % test, codes[0] == codes[1], same)
+                for wrong, error in (("65536,0", "-222"), ("0,8", "-222"), ("0", "-109")):
                     check("DIAG:FPGA:CAPT " + wrong, errors(d, "DIAG:FPGA:CAPT " + wrong), [error])
                 check("half 2", errors(d, "DIAG:FPGA:CAPT? 2")[-1:], ["-222"])
                 d.scope.read_line()

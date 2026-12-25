@@ -8,9 +8,8 @@ What was seen already of the entries here is in `HISTORY.md`; what is to be done
 ## The second gateware
 
 `DIAG:FPGA:CAPT` and `fpga/second.bit` (2026-12-24), of the feature `fpga-load`:
-on the virtual device only, with `gateware` of `tools/test-sim.py` and with `tools/check-gateware.py`.
-The frames of the load were seen on a 2C72 with `fpga/first.bit`, from a build that had them as variants;
-a bitstream with start values of the block RAM was never sent to a device.
+the load, the pattern and the captures at GND were seen on a 2C72 with the design before, which had no bit 2 in its register 16.
+The captures at DC and 500 mV/div (`<test>` 4), and the present `fpga/second.bit`, on the virtual device only, with `gateware` of `tools/test-sim.py` and with `tools/check-gateware.py`.
 
 ## The remote control for OpenOSC Panel
 

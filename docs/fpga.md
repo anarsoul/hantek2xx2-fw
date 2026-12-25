@@ -1065,12 +1065,15 @@ The third step is what keeps the erase from the flash: `0e` is not sent unless t
 Its register 05 reads `47 57 01 00 00 00 f1 00`, and pins 2 and 3 of the FPGA have 7629 Hz, where Hantek's design has 3815 Hz.
 `FPGA_LOAD_BIT=FILE` at the build takes another file.
 
-`fpga/second.bit` is `gateware/second.v` at the commit `e83433c`, built the same way, SHA-256 `71872bac825884aadb4407114b7d2165fd2ebe718361f1ae6bbfb460e7b3a455`:
-a capture of channel 1 at 125 MS/s with no trigger, the inputs at GND.
-Its register 05 reads `47 57 02 00 00 00 f2 00`.
+`fpga/second.bit` is `gateware/second.v` at the commit `5126341`, built the same way, SHA-256 `f3ed7263b33d259096ed0f9ee14c5edaa59bb22721d2fb3360a7c0b2e093523b`:
+a capture of channel 1 at 125 MS/s with no trigger, the inputs at GND, or at DC and 500 mV/div by bit 2 of its register 16.
+Its register 05 reads `47 57 02 01 00 00 f2 00`.
 It was not loaded into a device yet.
+The one before it, of the commit `e83433c`, with the version `02 00` and the inputs at GND only, was loaded into a 2C72 with these steps (2026-12-24):
+the pattern was right and the codes were 13 to 17 at any offset, see "The second design" in `gateware/README.md` of hantek2xx2-gw.
+The UFM was the same afterwards.
 Its bitstream has the start values of six blocks of RAM, the commands `f6` (which block) and `b2` (1152 bytes and a checksum), which `src/bitstream.rs` takes only as `ecppack` writes them.
-Build it with `FPGA_LOAD_BIT=fpga/second.bit`, do the steps below with `VERS 475702000000F200`, and in place of the step 5 run `tools/check-gateware.py --load`:
+Build it with `FPGA_LOAD_BIT=fpga/second.bit`, do the steps below with `VERS 475702010000F200`, and in place of the step 5 run `tools/check-gateware.py --load`:
 it loads the gateware, takes captures with `DIAG:FPGA:CAPT` and tells whether the memory, the clock of the ADC and the moment its data is taken are right.
 
 To try it, on a 2C with a copy of its UFM and of its configuration kept:
