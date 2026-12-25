@@ -939,6 +939,12 @@ With one channel the samples go into the ring in pairs, and it is sample `pre` o
 Registers 01 and 03 tell which: with `bak` even and a divider of 100, the address of register 01 was two samples further from the start of the capture for the one than for the other, right for 38 of 40 places of the edge.
 With a small divider it is right less often.
 
+**Seen on a device**, the same 2C72, 2026-12-24, with the open firmware at 100 ms/div and `tools/check-parts.py`, which finds the bytes of a part again in the complete capture:
+with channel 1 alone a complete capture ended `bak` after register 01 in 7 captures of 16 and a pair of bytes less in 9, and with both channels on a pair less in all of 16.
+In the simulation, with a divider of 10, it was `bak` less a pair in 19 captures of 24 with both channels and less two in 5, and with one channel `bak` or a pair less;
+in a capture without an edge, forced with bit 2 of register 02, one channel gave `bak` only.
+So the open firmware takes a capture at these time bases to end a pair less than `bak` after register 01 (`Fpga::end_from`), the parts and the complete one alike.
+
 **The sweep.**
 An auto sweep counts to 2048 from the beginning of state 2 and then goes on without a trigger.
 What it counts goes by the capture before:
@@ -947,6 +953,9 @@ What it counts goes by the capture before:
   The capture after power-on is one of these.
 - After one without, the clocks of the divider: 2048 samples, twice as many with the interleaved sampling.
   That is 20.5 ms at 100 kS/s and 2 s at 1 kS/s.
+
+**Seen on a device**, the same 2C72 with channel 1 alone and a trigger level that the signal does not reach:
+one capture of 3072 samples to the next took 5.13 s at 1 kS/s and 10.25 s at 500 S/s, which is 2063 and 2055 samples more than the capture.
 
 Neither a start, a roll, another register nor a signal that passes a threshold without a trigger changes it.
 The 3815 Hz were run faster here (`tick=`), not over the whole 0.54 s.

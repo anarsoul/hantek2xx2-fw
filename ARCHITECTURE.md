@@ -384,6 +384,7 @@ Keep this file in step with the code when a module is added or changes what it d
   the screen is a part of the capture, which has the trigger in its middle (`pre` and `bak` stay 1536), so nothing is written to the FPGA and a capture that is held while stopped can be moved too.
   From 100 ms/div on it is otherwise: `pre` is what is left of the trigger on the screen and a little more (`Settings::pre`), so that the wait before the scan shows something is short, `bak` is the rest of the 3072, and a move of the trigger writes both and starts anew;
   a capture whose end is not `bak` after its trigger is dropped and both are written again (`Fpga::wrong_post`), since such a write was seen not to be heard.
+  The parts of such a capture and the complete one are taken to end a pair of bytes less than `bak` after the trigger (`Fpga::end_from`), as the FPGA ends some there and some a pair later.
 
   The generator is set to the test signal of the C models, a square wave.
 

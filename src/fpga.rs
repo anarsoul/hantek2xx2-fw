@@ -3701,12 +3701,44 @@ impl Fpga {
             self.counters.dropped += 1;
             return None;
         };
+        let end = self.slow_end(end);
         let capture = self.capture_to(samples, end, 0..DEPTH);
         match capture {
             Some(_) => self.counters.captures += 1,
             None => self.counters.dropped += 1,
         }
         capture
+    }
+
+    /// Where a capture ends for the firmware, in pairs of bytes, by the
+    /// address of its trigger: a pair less than `bak` after it. The FPGA
+    /// writes that pair always, and with one channel one more in about
+    /// every second capture, which is not known before the capture is
+    /// complete. Seen on a device, see "The acquisition in the
+    /// configuration" in `docs/fpga.md`.
+    fn end_from(&self, trigger: usize) -> usize {
+        let per_pair = if self.started.mode() == 1 { 1 } else { 2 };
+        (trigger + (DEPTH - self.started.pre()) / per_pair - 1) % (MEMORY / 2)
+    }
+
+    /// The end of a complete capture, `end` as the FPGA gives it: where its
+    /// parts were taken to end, if there were parts, so that a sample has
+    /// the same number in all of them.
+    fn slow_end(&mut self, end: u16) -> u16 {
+        if self.started.timebase < timebase::SCAN_FROM {
+            return end;
+        }
+        let pairs = MEMORY / 2;
+        let Some(trigger) = self.register16(REG_TRIGGER_ADDRESS).map(usize::from) else {
+            return end;
+        };
+        let by_trigger = self.end_from(trigger);
+        // No more than was written.
+        if trigger <= pairs && (usize::from(end) + pairs - by_trigger) % pairs <= 1 {
+            by_trigger as u16
+        } else {
+            end
+        }
     }
 
     /// What there is so far of a capture that was triggered and is not
@@ -3718,8 +3750,9 @@ impl Fpga {
     /// Seen on a device: the write address begins at 0 with every start
     /// and counts pairs of bytes, the address of the trigger is the write
     /// address at the trigger, and the capture is complete `bak` samples
-    /// after it. So the capture begins `pre` samples before the trigger
-    /// and what is written of it is known.
+    /// after it, or a pair of bytes less. So the capture begins `pre`
+    /// samples and a pair before the trigger (`end_from`) and what is
+    /// written of it is known.
     fn partial(&mut self, samples: &mut Memory) -> Option<Option<Capture>> {
         let pairs = MEMORY / 2;
         let valid = |address: u16| Some(usize::from(address)).filter(|&a| a <= pairs);
@@ -3729,9 +3762,9 @@ impl Fpga {
         // that is on.
         let per_pair = if self.started.mode() == 1 { 1 } else { 2 };
         let pre = self.started.pre();
-        let end = (trigger + (DEPTH - pre) / per_pair) % pairs;
+        let end = self.end_from(trigger);
         let since_trigger = (written + pairs - trigger) % pairs * per_pair;
-        let available = (pre + since_trigger).min(DEPTH);
+        let available = (pre + per_pair + since_trigger).min(DEPTH);
         if available < pre + EDGE_WINDOW {
             return None;
         }

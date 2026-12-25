@@ -237,13 +237,8 @@ The virtual device: the command answers and does nothing, or an error; say which
 ### What the configuration of the FPGA showed
 
 Found on 2026-12-24 with `xo2 capture` of [hantek2xx2-gw](https://github.com/anarsoul/hantek2xx2-gw), see "The acquisition in the configuration" in `docs/fpga.md`.
-All of it is from the simulation: try each on a device first.
+All of it is from the simulation, but for the length of the wait in the last entry, which was seen on a device: try each there first.
 
-- The parts of a capture at 100 ms/div and slower may lie one pair of bytes from where the complete one has them:
-  `Fpga::partial` takes the end for the address of register `01` plus `bak`, and the end is one pair less in every second capture of one channel and in all of two, the 767 and 768 seen on a device.
-  So the trace moves by two samples, or one with both channels, when the capture is complete, and the x origin over the remote control changes under one number.
-  With register `01` of the virtual device as in Hantek's design, `contract_parts` of `tools/test-sim.py` fails for it;
-  the virtual device has it `bak` before the end until this is mended.
 - Trigger at the level only: write the high threshold of register `03` as 255 for a rising edge, and the low one as 0 for a falling one.
   A small signal then does not trigger at all, unless the other threshold is nearer to the level.
   Not for both edges.

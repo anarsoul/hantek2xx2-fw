@@ -116,18 +116,21 @@ impl Acquisition {
     fn taken(&self, now: f64) -> u64 {
         let taken = ((now - self.began) * self.rate).max(0.0) as u64;
         let taken = match self.state {
-            // A pair of bytes is always written whole.
-            State::Triggered { at, .. } | State::Complete { at, .. } => {
-                let end = at + self.post;
-                taken.min(if self.both {
-                    end
-                } else {
-                    end.next_multiple_of(2)
-                })
-            }
+            State::Triggered { at, .. } | State::Complete { at, .. } => taken.min(self.end(at)),
             _ => taken,
         };
         if self.both { taken } else { taken & !1 }
+    }
+
+    /// The samples of an acquisition that was triggered at `at`: a pair of
+    /// bytes is always written whole.
+    fn end(&self, at: u64) -> u64 {
+        let end = at + self.post;
+        if self.both {
+            end
+        } else {
+            end.next_multiple_of(2)
+        }
     }
 
     /// How many samples an auto sweep waits, after a capture with a trigger
@@ -365,16 +368,13 @@ impl Fpga {
             if let Some((at, edge)) = found {
                 a.state = State::Triggered { at, edge };
                 self.after_trigger = edge;
-                // `bak` before the end, as `Fpga::partial` of the firmware
-                // takes it. Hantek's design has it a pair later in every
-                // second capture of one channel and in all of two, see
-                // `PLAN.md`.
-                let address = (at * a.bytes_per_sample()).div_ceil(2);
+                // The address after the pair of the edge.
+                let address = at * a.bytes_per_sample() / 2 + 1;
                 self.trigger_address = (address % PAIRS) as u16;
             }
         }
         if let State::Triggered { at, edge } = a.state
-            && ((now - a.began) * a.rate) as u64 >= at + a.post
+            && ((now - a.began) * a.rate) as u64 >= a.end(at)
         {
             a.state = State::Complete { at, edge };
         }
