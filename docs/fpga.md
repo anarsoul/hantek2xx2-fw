@@ -142,7 +142,7 @@ Bit 4 is a level that stays in the register, not a pulse, so what it drives is n
 | Bit | What |
 | --- | --- |
 | 0 | Trigger source: 1 for channel 1, 0 for channel 2 |
-| 1 | Set when the channel the trigger is on is off, clear otherwise (`0x0801ee98`, from the run function and from channel on/off). G: free run, no trigger wanted |
+| 1 | Set when the channel the trigger is on is off, clear otherwise (`0x0801ee98`, from the run function and from channel on/off). No edge triggers while it is set, see "The acquisition in the configuration" |
 | 2 | Copy of the trigger item at `0x2000c990+30` (0 or 1). The self-calibration sets it to 1. G: an item of the trigger menu, not identified |
 | 3, 4 | Trigger edge: 0 rising, 1 (`08`) falling, 2 (`10`) both. The firmware prints the whole byte as `sweep = %d` when it writes this (`0x0801eeea`), which is not the sweep. Seen on a device: `sweep = 1` with rising, `sweep = 9` with falling, source channel 1 |
 | 5 | Set for the time of the min/max measurement of the auto set (`0x0801efb4` around `0x08034984`) |
@@ -157,6 +157,7 @@ Seen on a device, a 2C72, with the open firmware, the test signal of 1 kHz on ch
   Each time the bit was cleared the captures stopped, each time it was set they came again.
   So bit 2 makes the FPGA capture without a trigger.
   **[G]** It is the `Force` item of the trigger menu.
+  In the simulation it is so too, once the samples before the trigger are taken.
 - `50`, the trigger on channel 2 with both channels on and nothing on channel 2, auto sweep:
   captures without an edge, 15 a second, while channel 1 had the test signal.
   So bit 0 does choose the channel.
@@ -194,6 +195,7 @@ they add up to 6144.
 With channel 2 turned off again they were 1536 each, and stayed so.
 Over USB, with both channels on at 500 ns to 100 us/div, they added up to 3072.
 What makes the depth 6144, the X-Y mode or something else, was not found out.
+It is a choice of the stock firmware: the FPGA has no mode for it, see "The acquisition in the configuration".
 
 **Registers 0a and 0c [C]** (`0x0800effc`, `0x0800f244`): see calibration.
 
@@ -202,7 +204,7 @@ What makes the depth 6144, the X-Y mode or something else, was not found out.
 | Bit | What |
 | --- | --- |
 | 0 | Set when exactly one channel is on and the time base index is below 7 (5 ns to 500 ns): both halves of the AD9288 sample the one channel in turn, twice the rate |
-| 1 | Set when the time base index is below 6 (5 ns to 200 ns) |
+| 1 | Set when the time base index is below 6 (5 ns to 200 ns). It goes nowhere in the FPGA, see "The acquisition in the configuration" |
 | 2 | Channel 1 on |
 | 3 | Channel 2 on |
 | 4 | Set when only channel 1 is on and the sample rate is 200 or 250 MS/s |
@@ -277,7 +279,8 @@ Captures a second, read whole and started again at once: 17 at 1 ms/div without 
 But 7 to 10 a second at 1 us to 5 us/div with a signal that only just reached the level, 100 kHz going up to 180 with the level at 180 and the high threshold at 190:
 every one of these captures had its edge at the trigger, and the status read `28` between them, state 2 with bit 5, which is what a normal sweep that waits for its trigger reads (below).
 So an auto sweep does not always go on without a trigger.
-**[G]** It waits some 1500 sample periods for one, which is the 18 ms that a capture without a trigger takes longer than one with a trigger at 1 ms/div, and a signal that passes one of the thresholds starts the wait anew.
+How long it waits goes by the capture before: 0.54 s after one with a trigger, 2048 samples after one without, see "The sweep" in "The acquisition in the configuration".
+That is the 18 ms, 20.5 ms by the count, that a capture without a trigger takes longer than one with a trigger at 1 ms/div, and the `28` above, each of those captures coming after one with a trigger.
 
 **Register 17 [C]** (`0x08010320`, `0x08010382`, `0x080103d8`, `0x0801ef8a`): bit 0 is the sweep, 1 for auto and 0 for normal, left as it was for single;
 bit 1 is set while the mode word at `0x2000ca4c+0` is 1 (roll).
@@ -297,7 +300,7 @@ A single sweep, which the open firmware does as a normal one that it does not st
 | `01` | 2 | `0x0801e6f4` | `0x2000ccfc..d` | G: address of the trigger ("TriggerAddress" in a debug text). Read in the display and scan paths |
 | `03` | 2 | `0x0801e748` | `0x2000ccfe..f` | Write address of the sample memory in pairs of bytes, 0 to 3072: where the capture ends |
 | `05` | 8 | `0x0801e796` | `0x2000cbf4` | Version of the FPGA, shown as `FPGA :` in Sys Info and sent over USB (`0x080340d6`). Seen on a device, a 2C72 that shows `FPGA : V07`: `02 00 01 09 13 31 07 00`, so byte 6 is the number shown; what the others are is not known |
-| `0c` | 4 | `0x0801e93c` | four ints, each byte less 128 | Extremes of the two channels as the FPGA saw them, for the auto set (`0x08034500`, "max1/min1/max2/min2"). The order of the four is G |
+| `0c` | 4 | `0x0801e93c` | four ints, each byte less 128 | Extremes of the two channels as the FPGA saw them, for the auto set (`0x08034500`, "max1/min1/max2/min2"), in this order |
 
 Status, register 00:
 
@@ -305,8 +308,8 @@ Status, register 00:
 | --- | --- | --- |
 | 0 | Triggered: drives the trigger mark on the screen (`0x08006786`) | C |
 | 1 | The capture is complete | C |
-| 2 to 4 | State of the acquisition, a number. In scan mode nothing is read below 3 and nothing at 5 and above | C that it is so used, G what the states are |
-| 5 | G: the write address has gone round the ring since the start. Seen on a device: clear in a roll until it has, set from then on; set, with state 2, while a sweep waits long for its trigger (`28`); and in other states, `2c`, `2d`, `32`, `33`, most with both channels on | G |
+| 2 to 4 | State of the acquisition, a number. In scan mode nothing is read below 3 and nothing at 5 and above | C that it is so used; what the states are is in "The acquisition in the configuration" |
+| 5 | The write address has gone round the ring since the start ("The acquisition in the configuration"). Seen on a device: clear in a roll until it has, set from then on; set, with state 2, while a sweep waits long for its trigger (`28`); and in other states, `2c`, `2d`, `32`, `33`, most with both channels on | G |
 | 6 | Read once at start-up, 10 ms after the generator bit of register 02 was written; if 0 the generator is given its defaults. It is the level of the pad `PB9B`, see "The pins of the FPGA" | C |
 
 `0xff` is taken for "no capture" everywhere: that is the FPGA not answering (see [../README.md](../README.md)).
@@ -498,8 +501,9 @@ The open firmware now takes the two addresses of a complete capture at these tim
 
 At 200 ms/div, 500 S/s, the auto sweep went on without a trigger in about every second capture of the 1 Hz signal, status `0c`, with the last rising edge some 310 samples, 0.62 s, before the point it took for the trigger.
 An edge comes every 505 samples there, so the wait is shorter than that.
-**[G]** The wait of the auto sweep is a time, the 0.53 s that were 536 samples at 1 kS/s, not a count of samples.
-A signal slower than 2 Hz needs the normal sweep.
+The wait after a capture with a trigger is 0.54 s, the 536 samples at 1 kS/s, and after one without it is 2048 samples, 4 s here, in which the edge comes:
+so every second one ("The sweep" in "The acquisition in the configuration").
+A signal slower than 2 Hz needs the normal sweep to trigger every time.
 
 **The roll, seen on the same device**, with 3 written to register `17` at 1 s/div and at 200 ms/div, and the same reads four times a second:
 the write address is 0 at the start and goes up with the sample rate, 50 and 251 pairs a second, for as long as was waited, 45 s, round the ring from 3072 to 0;
@@ -701,9 +705,9 @@ In the table, **C** is read from the routing or seen in the simulation; what the
 | `PB20C` | in | Chip select of the configuration port and of the UFM, the processor's PB4: the pin SN | C |
 | `PL2C` | in | Reference clock of the PLL | C; G: 25 MHz |
 | `PR2A`, `PR2B`, `PR3A`, `PR3B`, `PR4A`, `PR4B`, `PR4C`, `PR4D` | in | Bits 0 to 7 of the half of the AD9288 that is channel 1, the bytes at the even addresses of a capture of both channels | C |
-| `PR5A` | out | Clock of that half, 125 MHz. Held while bit 2 of register 0e (channel 1 on) is clear | C |
+| `PR5A` | out | Clock of that half, 125 MHz. Held while bits 2 (channel 1 on) and 0 (interleaved) of register 0e are both clear | C |
 | `PT15B`, `PT15A`, `PT12D`, `PT12C`, `PT12B`, `PT12A`, `PT10B`, `PT10A` | in | Bits 0 to 7 of the half that is channel 2, the bytes at the odd addresses | C |
-| `PT9B` | out | Clock of that half, 125 MHz, the inverse of `PR5A`: the two halves sample in turn, which gives the 250 MS/s of one channel on both. Held while bit 3 of register 0e (channel 2 on) is clear | C |
+| `PT9B` | out | Clock of that half, 125 MHz, the inverse of `PR5A`: the two halves sample in turn, which gives the 250 MS/s of one channel on both. Held while bits 3 (channel 2 on) and 0 of register 0e are both clear | C |
 | `PL3B` | out | Bit 4 of register 0e, only channel 1 on at 200 or 250 MS/s. G: the switch that puts channel 1 on the half of channel 2 as well | C |
 | `PT9A` | out | Bit 5 of register 0e, the same for channel 2 | C |
 | `PL4A`, `PL4B`, `PL3D` | out | Input stage of channel 1: select (low for the eight bits), clock and data of a serial frame that carries the byte of register 00, bit 7 first, the data valid at the rising clock. G: a shift register with a latch, as a 74HC595, whose outputs are the relays, the coupling and the bandwidth limit of the register's bits | C |
@@ -735,11 +739,13 @@ What prjtrellis and its database do not say, and the two tools had to find:
 - An input of a LUT with nothing routed to it reads 0, a clock enable 1.
 - The carry of a slice in `CCU2` mode is as in yosys's `CCU2D` for the MachXO2, not as in the ECP5:
   the carry out is the carry in where the LUT4 gives 1, and else the LUT2 of A and B with the contents `~INIT[15:12]`.
+  With `INJECT1` `YES` the carry out is 1 where the LUT4 gives 0, and not 0 as in that `CCU2D`.
+  **[G]** Hantek's configuration has it in one chain, the comparison of the divider of register 0f with its counter:
+  with 0 the divider would do nothing, and on a device it divides.
 - The data of the RAM of a tile is on the inputs A to D of the second LUT of slice C, bits 0 to 3 in that order, and the address on those of its first LUT.
 - A port of an EBR is on while its three chip selects are as the word `CSDECODE` has them.
 
-Not looked at: the trigger, the divider of register 0f and the states of the acquisition, which are all in the same netlist and can be run the same way.
-What `c8 07` is, is in "The clocks of the FPGA" below.
+What `c8 07` is, is in "The clocks of the FPGA" below, and the trigger, the divider of register 0f and the states of the acquisition are in "The acquisition in the configuration".
 
 #### The clocks of the FPGA
 
@@ -784,8 +790,9 @@ What follows from it:
   At 100 MHz an edge of CLKOS comes 2 ns before or after an edge of CLKOS2 in every 80 ns.
   **[G]** The timing of the design was checked for the 125 MHz of the configuration, if at all:
   what goes between CLKOS and the other two clocks is best taken as going between clocks that have nothing to do with each other.
-- `xo2 sim` does not model the divider: CLKOS is 125 MHz there whatever is written.
-  Its `Sim::spi` also raises the chip select 128 ns after the last byte, so a `c8` sent with it writes nothing.
+- `xo2` divides CLKOS as `c8 07` says, at once and always locked.
+  `xo2 sim` stays at 125 MHz: `Sim::spi` raises the chip select 128 ns after the last byte, so a `c8` sent with it writes nothing.
+  `xo2 capture` holds it long enough.
 - `c8` with another register than `07` writes that register.
   **[G]** `70` to `75` are the EFB's port to the flash, the configuration and the UFM, through which both can be erased: see "Not erasing the FPGA".
 
@@ -860,6 +867,108 @@ Not looked for on a device: see [../PLAN.md](../PLAN.md).
 What the program does not see: the delays of the routing, so no setup or hold time;
 the insides of the EFB, where the clock of the SPI meets the Wishbone clock;
 and the PLL, whose outputs it takes as given.
+
+#### The acquisition in the configuration
+
+Read from the configuration of the 2C72 (`FPGA : V07`), 2026-12-24, with `xo2 capture`:
+it puts a signal on the pads of the ADC, writes the registers, starts an acquisition and prints the status, registers 01, 03 and 0c, and the samples.
+
+    cd xo2 && cargo run --release -- capture fpga.config --db prjtrellis-db 0e=0c 0f=9 "ch1=16*3000,20..240*2210"
+
+All of it is seen in the simulation, **[C]** in the sense of "The pins of the FPGA", and nothing on a device unless it says so.
+What rests on the divider of register 0f rests on the guess about `INJECT1` there.
+Checked with `c8 07` 1, 2, 3, 4, 9 and 49: counted in clocks and samples it is all the same.
+
+**The divider, register 0f.**
+
+- It divides by the value plus one and leaves the other samples out.
+- It has 28 bits: bits 28 to 31 are not used.
+  The largest value of the stock firmware, 499999999 in the table for X-Y, so becomes 231564543, and the rate 2.16 times what was meant.
+- It runs freely: a start does not reset it.
+- After a write of register 0f it is held in reset, and a sample is taken every clock, until another register is written.
+  Registers 02, 0e and 17 were tried and end it; a read, `c8 07` and register 0f again do not.
+  Both firmwares write register 0e after it.
+- Each of the four bytes counts from when it comes, and the reset comes with the fourth.
+  With fewer the counter can be past the new value already, and goes on to 2^28 clocks.
+
+**The states**, bits 2 to 4 of the status:
+
+| State | What | Goes on |
+| --- | --- | --- |
+| 0 | Roll: writes round the ring | At a start only |
+| 1 | Takes the samples before the trigger | With `pre` samples or more |
+| 2 | Waits for the trigger | With the trigger, bit 2 of register 02, or the end of the wait of an auto sweep |
+| 3 | Takes the samples after it | With `bak` samples or more |
+| 4 | Complete | At a start only |
+
+- A start, a write of register 17, begins anew from any state: the write address goes to 0, and register 01 keeps its value until the next trigger.
+- Bit 5 of the status is set when the write address has gone round since the start, in every state, also in 4.
+- The numbers of registers 06 and 08 have 16 bits, and a change of them counts at once, also in the middle of an acquisition.
+  `pre` above 3072 only makes the wait longer; with `bak` above 3072 the samples before the trigger are written over.
+  `pre` 0 leaves out state 1, and `bak` 0 is as 1.
+- The sample of the edge is the first that `bak` counts.
+  Register 03 is the address after the last sample.
+- The last sample is written once more a clock later, with what the ADC has then.
+  With one channel and no divider this hits the last but one, which is then two samples late.
+- The start reaches the capture as a pulse of some 450 ns.
+  It is heard at every phase of the clock with `c8 07` up to 49, and was lost 6 times of 60 with 255.
+
+**The trigger** looks at the ADC at every clock, not at the samples that the divider leaves: a pulse of one clock is enough, and may not be in the capture.
+It is a comparator with a memory, up or down:
+
+- Down, it goes up when the code is at the high threshold or above, or already at the level or above if it was below the low threshold since it went down.
+- Up, it goes down when the code is below the low threshold, or already below the level if it was at the high threshold or above since it went up.
+
+A rising edge is the change to up, a falling one that to down.
+220 random signals gave the same edges in the simulation as these two rules, each at the same clock.
+
+- A signal that does not reach the threshold on the one side triggers at the threshold on the other, not at the level.
+  **[G]** That is the edge up to 15 samples from `pre` that was seen on a device with a signal of 16 counts.
+- With the high threshold at 255 a rising edge triggers at the level only, and so a falling one with the low threshold at 0.
+  A signal that does not pass the other threshold then does not trigger.
+- The comparator goes on through a start and a write of registers 02 and 03.
+  An edge in another state than 2 is not kept.
+- Bits 3 and 4 of register 02: neither is rising, bit 3 falling, bit 4 both, and the two together rising.
+- With bit 1 of register 02 no edge triggers: a normal sweep waits for ever, an auto sweep ends with its wait.
+  Bit 2 still triggers.
+
+**Where the edge is.**
+With both channels on it is sample `pre`, counted from 0, or once in as many clocks as the divider has the one before;
+without a divider it is always the one before.
+With one channel the samples go into the ring in pairs, and it is sample `pre` or the one before, about as often, both as seen on a device.
+Registers 01 and 03 tell which: with `bak` even and a divider of 100, the address of register 01 was two samples further from the start of the capture for the one than for the other, right for 38 of 40 places of the edge.
+With a small divider it is right less often.
+
+**The sweep.**
+An auto sweep counts to 2048 from the beginning of state 2 and then goes on without a trigger.
+What it counts goes by the capture before:
+
+- After one with a trigger, bit 0 of the status, the periods of 3815 Hz (250 MHz / 65536): 0.54 s at any time base.
+  The capture after power-on is one of these.
+- After one without, the clocks of the divider: 2048 samples, twice as many with the interleaved sampling.
+  That is 20.5 ms at 100 kS/s and 2 s at 1 kS/s.
+
+Neither a start, a roll, another register nor a signal that passes a threshold without a trigger changes it.
+The 3815 Hz were run faster here (`tick=`), not over the whole 0.54 s.
+It agrees with what was seen on a device: see registers 0f and 17 above and "Scan and roll".
+
+**Register 0e**, all values of its six bits:
+
+- Bit 0 turns both clocks of the ADC on and writes both halves in pairs, that of channel 2 first, whichever channel is on.
+- Bit 1 changes nothing.
+- Bits 2 and 3 turn on the clock of the half of channel 1 and 2, and choose what is written: channel 1 and 2 in pairs, or the one that is on.
+  With neither it is the half of channel 2, whose clock stands.
+- Bits 4 and 5 change their pads, `PL3B` and `PT9A`, and nothing else.
+- The ring has 6144 bytes in every mode, and the length of a capture is what registers 06 and 08 say.
+  One channel without the interleaved sampling has room for 6144 samples: 3072 and 3072 gave a whole capture.
+  Two channels, or the interleaved sampling, have room for 3072 pairs: with 3072 and 3072 nothing from before the trigger is left.
+
+**Register 0c** is the largest and the smallest code of channel 1, then those of channel 2, with or without bit 5 of register 02.
+
+**The clocks of the two halves.**
+**[G]** By the inverted clock of the registers of their pads, `PR5A` rises with CLKOS and `PT9B` half a clock later, and the bytes of both are taken at the same edge of CLKOS.
+So the half of channel 2 has half a clock less for its data to be there.
+It fits that at 250 MS/s the even addresses, that half, are the worse ones ("7a" in [quirks.md](quirks.md)), and does not prove it.
 
 ### Not erasing the FPGA
 
@@ -1201,8 +1310,6 @@ No output relay is driven by the MCU: output on/off is the FPGA bit only (C that
 ## Not found, or not looked at
 
 - The display path, `0x08010638` to `0x0801115e`.
-- What status bits 2 to 4, register 02 bits 1 and 2 and register 0e bit 1 mean to the FPGA, beyond how the firmware uses them.
-  The configuration can be run to find out, see "The pins of the FPGA".
 - What is wired to each pin of the FPGA on the board: the pins and their signals are known, the parts behind them are guessed.
 - `ce` on the configuration port: not a command of the MachXO2 known to me.
 - The generator beyond its registers: frequency word is `freq * 2^32 / 250e6` (`0x08019b7e`), amplitude `amp * dds_cali_data / 2.5 * 32767` (`0x08019bd4`), offset from `-(offset + dds_horiz_cali_data) * dds_cali_data / 2.5 * 32767` (`0x08019c36`).

@@ -5,8 +5,10 @@
 //! It is what the documents say, with their guesses: that the firmware
 //! works with it says that the two agree, not that a scope does the same.
 //! Keep it in step with the documents. What it leaves out: transfers that
-//! are not heard (`docs/quirks.md`), codes the ADC leaves out, and that
-//! relays and offsets take a while to settle.
+//! are not heard (`docs/quirks.md`), codes the ADC leaves out, that
+//! relays and offsets take a while to settle, a write of register `0f`
+//! that no other follows, and the last sample of a capture, which Hantek's
+//! design writes twice.
 //!
 //! Nothing runs between two frames: each works out first what has
 //! happened by its time.
@@ -22,11 +24,14 @@ const MEMORY: usize = 6144;
 const PAIRS: u64 = MEMORY as u64 / 2;
 
 /// How long an auto sweep looks for a trigger before it goes on without:
-/// some 1500 samples, 0.53 s at the most. A guess that fits what was
-/// seen at 1 ms/div, 100 ms/div and 200 ms/div, see "Register 17" and
-/// "Scan and roll".
-const AUTO_SAMPLES: f64 = 1500.0;
-const AUTO_LONGEST: f64 = 0.53;
+/// so many periods of `AUTO_CLOCK` after a capture with a trigger, and so
+/// many samples after one without. See "The sweep" in `docs/fpga.md`.
+const AUTO_COUNT: u32 = 2048;
+/// In Hz, the top bit of a counter of 16 bits at 250 MHz.
+const AUTO_CLOCK: f64 = 250e6 / 65536.0;
+
+/// The bits of register `0f` that the divider has.
+const DIVIDER: u32 = 0x0fff_ffff;
 
 /// Samples looked at for the trigger in one go. With more to look at,
 /// as after a long time without a frame, those between are left out.
@@ -59,12 +64,24 @@ enum State {
 #[derive(Clone, Copy, Debug)]
 struct Trigger {
     channel: usize,
+    rising: bool,
     falling: bool,
-    either: bool,
     forced: bool,
+    /// No edge triggers.
+    ignored: bool,
     low: f64,
     level: f64,
     high: f64,
+}
+
+/// The comparator of the trigger: whether the signal is taken as up, and
+/// whether it went past the threshold on its side since it came there. If it
+/// did, the level brings it to the other side, and else only the threshold
+/// there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Comparator {
+    up: bool,
+    far: bool,
 }
 
 /// An acquisition, with what was set when it began.
@@ -82,8 +99,7 @@ struct Acquisition {
     state: State,
     /// Samples looked at for the trigger so far.
     looked: u64,
-    /// The signal was below the low threshold, or above the high one.
-    armed: (bool, bool),
+    comparator: Comparator,
     /// Bytes that are in the ring.
     written: u64,
     /// Tells its noise from that of the others.
@@ -100,10 +116,28 @@ impl Acquisition {
     fn taken(&self, now: f64) -> u64 {
         let taken = ((now - self.began) * self.rate).max(0.0) as u64;
         let taken = match self.state {
-            State::Triggered { at, .. } | State::Complete { at, .. } => taken.min(at + self.post),
+            // A pair of bytes is always written whole.
+            State::Triggered { at, .. } | State::Complete { at, .. } => {
+                let end = at + self.post;
+                taken.min(if self.both {
+                    end
+                } else {
+                    end.next_multiple_of(2)
+                })
+            }
             _ => taken,
         };
         if self.both { taken } else { taken & !1 }
+    }
+
+    /// How many samples an auto sweep waits, after a capture with a trigger
+    /// or without.
+    fn wait(&self, after_trigger: bool) -> u64 {
+        if after_trigger {
+            (f64::from(AUTO_COUNT) / AUTO_CLOCK * self.rate) as u64
+        } else {
+            u64::from(AUTO_COUNT) * if self.interleaved { 2 } else { 1 }
+        }
     }
 
     fn time(&self, sample: u64) -> f64 {
@@ -126,6 +160,8 @@ pub struct Fpga {
     count: u64,
     /// Register `01`, which keeps the trigger of before.
     trigger_address: u16,
+    /// The last capture had a trigger, as the one after power-on has.
+    after_trigger: bool,
     signals: [Signal; 2],
     inputs: [Input; 2],
     /// There is a generator, and not the test signal alone.
@@ -163,6 +199,7 @@ impl Fpga {
             acquisition: None,
             count: 0,
             trigger_address: 0,
+            after_trigger: true,
         }
     }
 
@@ -257,12 +294,18 @@ impl Fpga {
 
     fn start(&mut self, value: u8, now: f64) {
         let (both, interleaved) = (self.both(), self.interleaved());
-        let divider = u32::from_le_bytes(*self.registers[0x0f..].first_chunk().unwrap());
+        let divider = u32::from_le_bytes(*self.registers[0x0f..].first_chunk().unwrap()) & DIVIDER;
         let ratio = (f64::from(self.clock) + 1.0) * (f64::from(divider) + 1.0);
         // With the interleaved sampling the two counts are of pairs.
         let factor: u32 = if interleaved { 2 } else { 1 };
         self.count += 1;
         self.update();
+        // After power-on all thresholds are 0, and every code is above.
+        let up = Comparator {
+            up: true,
+            far: true,
+        };
+        let comparator = self.acquisition.as_ref().map_or(up, |a| a.comparator);
         self.acquisition = Some(Acquisition {
             began: now,
             rate: 500e6 / ratio * f64::from(factor),
@@ -277,7 +320,7 @@ impl Fpga {
                 State::Filling
             },
             looked: 0,
-            armed: (false, false),
+            comparator,
             written: 0,
             number: self.count,
         });
@@ -287,9 +330,11 @@ impl Fpga {
         let control = self.registers[0x02];
         Trigger {
             channel: usize::from(control & 0x01 == 0),
-            falling: control & 0x08 != 0,
-            either: control & 0x10 != 0,
+            // With both bits it is a rising edge.
+            rising: control & 0x18 != 0x08,
+            falling: matches!(control & 0x18, 0x08 | 0x10),
             forced: control & 0x04 != 0,
+            ignored: control & 0x02 != 0,
             low: f64::from(self.registers[0x03]),
             level: f64::from(self.registers[0x04]),
             high: f64::from(self.registers[0x05]),
@@ -306,11 +351,9 @@ impl Fpga {
         let taken = a.taken(now);
         if a.state == State::Filling && taken >= a.pre {
             a.state = State::Waiting;
-            a.looked = a.pre;
         }
         if a.state == State::Waiting {
-            let wait = AUTO_SAMPLES.min(AUTO_LONGEST * a.rate) as u64;
-            let gives_up = a.pre + wait;
+            let gives_up = a.pre + a.wait(self.after_trigger);
             let until = if a.auto { taken.min(gives_up) } else { taken };
             // A channel that is off has no signal to trigger on.
             let found = if trigger.forced {
@@ -321,7 +364,13 @@ impl Fpga {
             let found = found.or((a.auto && taken >= gives_up).then_some((gives_up, false)));
             if let Some((at, edge)) = found {
                 a.state = State::Triggered { at, edge };
-                self.trigger_address = (at * a.bytes_per_sample() / 2 % PAIRS) as u16;
+                self.after_trigger = edge;
+                // `bak` before the end, as `Fpga::partial` of the firmware
+                // takes it. Hantek's design has it a pair later in every
+                // second capture of one channel and in all of two, see
+                // `PLAN.md`.
+                let address = (at * a.bytes_per_sample()).div_ceil(2);
+                self.trigger_address = (address % PAIRS) as u16;
             }
         }
         if let State::Triggered { at, edge } = a.state
@@ -343,8 +392,8 @@ impl Fpga {
             let (ch, sample) = if a.both {
                 ((byte % 2) as usize, byte / 2)
             } else {
-                // Channel 1 if neither is on.
-                (usize::from(self.registers[0x0e] & 0x0c == 0x08), byte)
+                // Channel 2 if neither is on.
+                (usize::from(self.registers[0x0e] & 0x04 == 0), byte)
             };
             let odd = a.interleaved && byte % 2 == 1;
             let n = byte.wrapping_add(a.number << 40);
@@ -392,10 +441,7 @@ impl Fpga {
         };
         match *head {
             [0xa0, 0x00, _] => {
-                let rolled = !matches!(
-                    self.acquisition.as_ref().map(|a| a.state),
-                    None | Some(State::Complete { .. })
-                ) && taken >= MEMORY as u64;
+                let rolled = taken >= MEMORY as u64;
                 answer(&[self.status() | if rolled { WRAPPED } else { 0 }]);
             }
             [0xa0, 0x01, _] => answer(&self.trigger_address.to_le_bytes()),
@@ -414,20 +460,17 @@ impl Fpga {
 }
 
 /// Looks for the trigger in the samples that were not looked at yet, up
-/// to `until`: the first that is past the level, after one that was past
-/// the threshold on the other side.
+/// to `until`: the first from `pre` on where the comparator goes to the other
+/// side as asked for. Those before `pre` move the comparator too.
 fn look(a: &mut Acquisition, input: &Input, trigger: &Trigger, until: u64) -> Option<u64> {
     if a.looked >= until {
-        return None;
-    }
-    if input.flat() {
-        a.looked = until;
         return None;
     }
     // A signal that is slow for the sample rate is looked at in steps:
     // an edge between two of them is found after. What does not trigger
     // in a while does not later either, as it is much the same.
     let (step, enough) = match input.pace() {
+        _ if input.flat() => (1, 1),
         Some((step, enough)) if step * a.rate >= 2.0 => {
             ((step * a.rate) as u64, (enough * a.rate) as u64)
         }
@@ -439,39 +482,62 @@ fn look(a: &mut Acquisition, input: &Input, trigger: &Trigger, until: u64) -> Op
     let (began, rate, noise) = (a.began, a.rate, a.number << 40);
     let level = |n: u64| {
         let time = began + n as f64 / rate;
-        input.level(time, n.wrapping_add(noise)).clamp(0.0, 255.0)
+        input
+            .level(time, n.wrapping_add(noise))
+            .round()
+            .clamp(0.0, 255.0)
     };
     let mut n = a.looked;
     let mut found = None;
     while n < until {
-        let value = level(n);
-        let (low, high) = a.armed;
-        let rising = low && value >= trigger.level && (trigger.either || !trigger.falling);
-        let falling = high && value <= trigger.level && (trigger.either || trigger.falling);
-        if rising || falling {
-            // Between the last look and this one the signal goes one way.
-            let (mut before, mut after) = (n.saturating_sub(step).max(a.pre), n);
-            while after - before > 1 {
-                let middle = before + (after - before) / 2;
-                let past = if rising {
-                    level(middle) >= trigger.level
-                } else {
-                    level(middle) <= trigger.level
-                };
-                if past {
-                    after = middle;
-                } else {
-                    before = middle;
+        if let Some(threshold) = a.comparator.takes(level(n), trigger) {
+            let rising = a.comparator.up;
+            let wanted = if rising {
+                trigger.rising
+            } else {
+                trigger.falling
+            };
+            if wanted && !trigger.ignored && n >= a.pre {
+                // Between the last look and this one the signal goes one way.
+                let (mut before, mut after) = (n.saturating_sub(step).max(a.pre), n);
+                while after - before > 1 {
+                    let middle = before + (after - before) / 2;
+                    if (level(middle) >= threshold) == rising {
+                        after = middle;
+                    } else {
+                        before = middle;
+                    }
                 }
+                found = Some(after);
+                break;
             }
-            found = Some(after);
-            break;
         }
-        a.armed = (low || value <= trigger.low, high || value >= trigger.high);
         n += step;
     }
     a.looked = n;
     found
+}
+
+impl Comparator {
+    /// Takes the next code. If it brings the comparator to the other side,
+    /// returns the threshold that it passed.
+    fn takes(&mut self, code: f64, trigger: &Trigger) -> Option<f64> {
+        let Trigger {
+            low, level, high, ..
+        } = *trigger;
+        let passed = if self.up {
+            [(self.far && code < level, level), (code < low, low)]
+        } else {
+            [(self.far && code >= level, level), (code >= high, high)]
+        };
+        let passed = passed.into_iter().find(|p| p.0).map(|p| p.1);
+        if passed.is_some() {
+            self.up = !self.up;
+            self.far = false;
+        }
+        self.far |= if self.up { code >= high } else { code < low };
+        passed
+    }
 }
 
 #[cfg(test)]
@@ -537,17 +603,73 @@ mod tests {
 
     #[test]
     fn waits_for_its_trigger() {
-        // Auto goes on without after 15 ms, normal does not.
-        for (value, status) in [(1, 0x52), (0, 0x48 | WRAPPED)] {
+        // After power-on auto goes on without after 0.54 s, normal does not.
+        for (value, status) in [(1, 0x52 | WRAPPED), (0, 0x48 | WRAPPED)] {
             let mut fpga = model(["off", "off"], 0x04, 0x01);
             fpga.write_at(&[0xa8, 0x17, value], 1.0);
             assert_eq!(read(&mut fpga, 0x00, 1.016), [0x48]);
-            assert_eq!(read(&mut fpga, 0x00, 1.2), [status]);
+            assert_eq!(read(&mut fpga, 0x00, 1.5), [0x48 | WRAPPED]);
+            assert_eq!(read(&mut fpga, 0x00, 1.6), [status]);
+            // After a capture without a trigger, after 2048 samples.
+            fpga.write_at(&[0xa8, 0x17, 1], 2.0);
+            assert_eq!(read(&mut fpga, 0x00, 2.035), [0x48]);
+            let short = [0x4c, 0x52];
+            if value == 1 {
+                assert_eq!(read(&mut fpga, 0x00, 2.037), [short[0]]);
+                assert_eq!(read(&mut fpga, 0x00, 2.053), [short[1]]);
+            } else {
+                assert_eq!(read(&mut fpga, 0x00, 2.053), [0x48]);
+            }
         }
         // Forced, at once.
         let mut fpga = model(["off", "off"], 0x04, 0x05);
         fpga.write_at(&[0xa8, 0x17, 0], 1.0);
         assert_eq!(read(&mut fpga, 0x00, 1.032), [0x52]);
+    }
+
+    #[test]
+    fn ignores_edges() {
+        // Bit 1 of register 02, with a signal that triggers without it.
+        for (control, status) in [(0x01, 0x53), (0x03, 0x48)] {
+            let mut fpga = model(["sine,1000,2,1", "off"], 0x04, control);
+            fpga.write_at(&[0xa8, 0x17, 0], 1.0);
+            assert_eq!(read(&mut fpga, 0x00, 1.04), [status]);
+        }
+    }
+
+    /// The codes at which the comparator goes to the other side, from up.
+    fn passes(codes: &[u8]) -> Vec<usize> {
+        let trigger = Trigger {
+            channel: 0,
+            rising: true,
+            falling: true,
+            forced: false,
+            ignored: false,
+            low: 100.0,
+            level: 128.0,
+            high: 150.0,
+        };
+        let mut comparator = Comparator {
+            up: true,
+            far: true,
+        };
+        (0..codes.len())
+            .filter(|&n| comparator.takes(f64::from(codes[n]), &trigger).is_some())
+            .collect()
+    }
+
+    #[test]
+    fn two_thresholds() {
+        // As `xo2 capture` of hantek2xx2-gw has them. Past the low one, up at
+        // the level, else at the high one.
+        assert_eq!(passes(&[200, 99, 110, 127, 128]), [1, 4]);
+        assert_eq!(passes(&[200, 100, 128, 149, 150]), [1, 4]);
+        assert_eq!(passes(&[200, 128, 200]), []);
+        // The same down.
+        assert_eq!(passes(&[200, 99, 150, 128, 127]), [1, 2, 4]);
+        assert_eq!(passes(&[200, 99, 149, 100, 99]), [1, 2, 4]);
+        // Up at the level and not past the high one: 120 is not down again.
+        assert_eq!(passes(&[200, 99, 130, 120, 160]), [1, 2]);
     }
 
     #[test]

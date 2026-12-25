@@ -234,12 +234,23 @@ Write that into `docs/bootloader.md`, which says "nothing runs".
 Documents: `docs/bootloader.md` (the way in, what was found above), `docs/scpi.md`, `MANUAL.md` and `README.md` (updating without `F1`), `FLASHING.md`, `ARCHITECTURE.md` (`board.rs`, `power.rs` or a new module), and an entry in `UNTESTED.md`.
 The virtual device: the command answers and does nothing, or an error; say which in `SIMULATOR.md`.
 
-### The gateware of the FPGA in the virtual device
+### What the configuration of the FPGA showed
 
-Planned on 2026-12-23.
-Read the trigger, the dividers of the sample rate and the states of the acquisition from Hantek's configuration ("Not looked at" under "The pins of the FPGA" in `docs/fpga.md`), and check `src/sim/fpga.rs` against it.
-The program that runs the configuration is `xo2` of [hantek2xx2-gw](https://github.com/anarsoul/hantek2xx2-gw), and its part of this is in the plan there.
-A gateware of our own is planned there too.
+Found on 2026-12-24 with `xo2 capture` of [hantek2xx2-gw](https://github.com/anarsoul/hantek2xx2-gw), see "The acquisition in the configuration" in `docs/fpga.md`.
+All of it is from the simulation: try each on a device first.
+
+- The parts of a capture at 100 ms/div and slower may lie one pair of bytes from where the complete one has them:
+  `Fpga::partial` takes the end for the address of register `01` plus `bak`, and the end is one pair less in every second capture of one channel and in all of two, the 767 and 768 seen on a device.
+  So the trace moves by two samples, or one with both channels, when the capture is complete, and the x origin over the remote control changes under one number.
+  With register `01` of the virtual device as in Hantek's design, `contract_parts` of `tools/test-sim.py` fails for it;
+  the virtual device has it `bak` before the end until this is mended.
+- Trigger at the level only: write the high threshold of register `03` as 255 for a rising edge, and the low one as 0 for a falling one.
+  A small signal then does not trigger at all, unless the other threshold is nearer to the level.
+  Not for both edges.
+- Take the jump of one sample out of the trace of one channel, by the difference of registers `01` and `03`.
+- Captures of 6144 samples with one channel, `pre` and `bak` 3072.
+  The buffer has room, as both channels take 6144 bytes too, but `DEPTH` is one number for all of the firmware.
+- End the wait of the auto sweep with bit 2 of register `02` after a time of our own: without a signal it is 2 s at 100 ms/div and 4 s at 200 ms/div.
 
 ### The wave table at the slower clocks of the capture
 
