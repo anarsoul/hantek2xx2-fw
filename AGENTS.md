@@ -41,9 +41,9 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
   Try a change there before asking for a device: [agents/scpi-testing.md](agents/scpi-testing.md).
   Lint: `cargo clippy --target host-tuple --all-targets`, also with `--no-default-features`, which leaves the window out.
   All of it over SCPI: `tools/test-sim.py`, each test in a process of its own with its own virtual devices (`--list`, `-j N`, test names to run some of them; about 35 s).
-  With `--gateware`, and a build with `--features fpga-load` and `FPGA_LOAD_BIT=fpga/third.bit`, each virtual device has `gateware/third.v` in place of Hantek's design, with a generator or without:
+  With `--gateware`, and a build with `--features fpga-load`, each virtual device has `gateware/third.v` in place of Hantek's design, with a generator or without:
   run it after a change of `Fpga` in `src/fpga.rs`.
-- `tools/check-gateware.py`: captures with `gateware/second.v` of hantek2xx2-gw, from a build with `--features fpga-load`;
+- `tools/check-gateware.py`: captures with `gateware/second.v` of hantek2xx2-gw, from a build with `--features fpga-load` and `FPGA_LOAD_BIT=fpga/second.bit`;
   with `--load` it loads the gateware, so only when the user says so.
 - `tools/check-third.py`: compares a scope with `gateware/third.v` with the same scope with Hantek's design, from a build with `--features fpga-load`;
   its part `load` loads the gateware, so only when the user says so.
@@ -74,6 +74,9 @@ Keep it in step when a module gets host tests or a build step is added.
   `0e 02`, `0e 04` and `0e 08` erase the feature row, the flash and the UFM: a bit in that constant is the difference.
   - The erase goes out only after the status says that the port works on the SRAM.
     Keep that check, and its tests, whatever a device answers.
+  - `build.rs` downloads the gateware from the release of hantek2xx2-gw in `fpga/third.release`, and builds nothing if the SHA-256 is another.
+    Change the tag and the SHA-256 only when the user says so, after that file was tried on a scope.
+    A build without the feature uses no network.
   - The bitstream is put into the image by `build.rs`, which refuses one with a command that `src/bitstream.rs` does not know: nothing of it comes over USB.
   - `DIAG:FPGA:CAPT` goes over PA4 to the registers `0a`, `16` and `17` of `gateware/second.v`, only while its version is read, and never to the configuration port.
   - After a load of `gateware/third.v` the firmware goes on as with Hantek's design, over PA4 and with the same frames;
@@ -166,7 +169,7 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
   `leds.rs`: the LEDs of `Run/Stop`.
   `fpga.rs`: the registers of the FPGA and the scope: settings, captures, auto set, zero calibration, generator.
   `timebase.rs`: the 34 time bases.
-- `gateware.rs`, with the feature `fpga-load` only: loads `fpga/first.bit`, or what `FPGA_LOAD_BIT` names, into the SRAM of the FPGA;
+- `gateware.rs`, with the feature `fpga-load` only: loads the gateware of `fpga/third.release`, or what `FPGA_LOAD_BIT` names, into the SRAM of the FPGA;
   `bitstream.rs` is what `build.rs` checks that file with.
 - `ufm.rs`: read-only UFM access on PB4; with the feature `fpga-readback`, reading the FPGA's IDs and configuration flash back.
   `calibration.rs`: the calibration record from the UFM, and the copy of the factory calibration in the flash that is used in place of it.

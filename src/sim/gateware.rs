@@ -6,7 +6,8 @@
 //! design does, so it is `fpga.rs` here that has it.
 
 use crate::gateware::{
-    BITSTREAM, BURST, DISABLE, ENABLE_SRAM, ERASE_SRAM, IDCODE, IDLE, Port, REFRESH, STATUS,
+    BITSTREAM, BURST, DISABLE, ENABLE_SRAM, ERASE_SRAM, GENERATOR, IDCODE, IDLE, Port, REFRESH,
+    STATUS,
 };
 
 /// What register 05 of `gateware/third.v` reads.
@@ -28,7 +29,7 @@ impl Design {
         Self {
             // Any other file answers as the first.
             second: BITSTREAM == include_bytes!("../../fpga/second.bit"),
-            third: BITSTREAM == include_bytes!("../../fpga/third.bit"),
+            third: GENERATOR,
             registers: [0; 32],
             ring: [0; 6144],
             taking: false,

@@ -17,12 +17,13 @@ dejavu = []
 # configuration flash read back through PB4 (src/ufm.rs, docs/fpga.md),
 # for a copy of it. Reads only. The image is 3.1 KB larger.
 fpga-readback = []
-# SCPI DIAG:FPGA:LOAD, REFR, CAPT, TEST and LINK: the gateware fpga/first.bit, or
-# that of the environment variable FPGA_LOAD_BIT, loaded into the SRAM of
-# the FPGA through PB4 (src/gateware.rs, docs/fpga.md). Not for a release:
-# it has the erase of the SRAM in it. The image is about 15 KB larger, 27 KB
-# with fpga/second.bit, 36 KB with fpga/third.bit.
-fpga-load = []
+# SCPI DIAG:FPGA:LOAD, REFR, CAPT, TEST and LINK: a gateware loaded into the
+# SRAM of the FPGA through PB4 (src/gateware.rs, docs/fpga.md). It is that of
+# fpga/third.release, which build.rs downloads once, or the file that the
+# environment variable FPGA_LOAD_BIT names. Not for a release: it has the
+# erase of the SRAM in it. The image is about 36 KB larger, 15 KB with
+# fpga/first.bit, 27 KB with fpga/second.bit.
+fpga-load = ["dep:sha2"]
 
 [dependencies]
 embassy-sync = "0.9.0"
@@ -91,3 +92,7 @@ opt-level = 2
 lto = false
 codegen-units = 16
 debug = 1
+
+[build-dependencies]
+# With fpga-load: whether the gateware is the one of fpga/third.release.
+sha2 = { version = "0.11.3", optional = true }

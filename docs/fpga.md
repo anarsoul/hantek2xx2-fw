@@ -1063,9 +1063,16 @@ Seen on a device, a 2C72, on 2026-12-24:
 
 The third step is what keeps the erase from the flash: `0e` is not sent unless the status says that the SRAM is meant.
 
+**A build with `fpga-load` takes the gateware from a release of hantek2xx2-gw**, `third.bit` of the tag in `fpga/third.release`.
+`build.rs` downloads it once, with `curl`, to `target/fpga/`, and builds nothing if its SHA-256 is not the one in `fpga/third.release`.
+Without a network put the file there by hand.
+`FPGA_LOAD_BIT=FILE` at the build takes another file, and then nothing is downloaded.
+A build without `fpga-load` needs no network, and the scope itself never downloads anything.
+To go over to another release change the tag and the SHA-256 together, after that file was tried on a scope.
+
 `fpga/first.bit` is `gateware/first.v` of hantek2xx2-gw at its commit `530a87b`, built by `gateware/test.sh` with the seed 1, SHA-256 `2e65dae5193eaf9c752578e07a2d1f30056b93b91467dfa199407f075b8e5a52`.
 Its register 05 reads `47 57 01 00 00 00 f1 00`, and pins 2 and 3 of the FPGA have 7629 Hz, where Hantek's design has 3815 Hz.
-`FPGA_LOAD_BIT=FILE` at the build takes another file.
+Build it with `FPGA_LOAD_BIT=fpga/first.bit`: the scope stands still after it is loaded.
 
 `fpga/second.bit` is `gateware/second.v` at the commit `5126341`, built the same way, SHA-256 `f3ed7263b33d259096ed0f9ee14c5edaa59bb22721d2fb3360a7c0b2e093523b`:
 a capture of channel 1 at 125 MS/s with no trigger, the inputs at GND, or at DC and 500 mV/div by bit 2 of its register 16.
@@ -1077,7 +1084,7 @@ Its bitstream has the start values of six blocks of RAM, the commands `f6` (whic
 Build it with `FPGA_LOAD_BIT=fpga/second.bit`, do the steps below with `VERS 475702010000F200`, and in place of the step 5 run `tools/check-gateware.py --load`:
 it loads the gateware, takes captures with `DIAG:FPGA:CAPT` and tells whether the memory, the clock of the ADC and the moment its data is taken are right.
 
-`fpga/third.bit` is `gateware/third.v` at the commit `5bd967d`, built by `gateware/test.sh` with the seed 16, SHA-256 `6208fcf56b2110396dd6c76d83db7765c7ca8b5a783fa0d0a4de2f7d3910a0c5`.
+The gateware of `fpga/third.release`, the release `v20261225`, is `gateware/third.v` as at the commit `5bd967d`, built by `gateware/test.sh` with the seed 16, SHA-256 `6208fcf56b2110396dd6c76d83db7765c7ca8b5a783fa0d0a4de2f7d3910a0c5`.
 It is an acquisition and a generator with the registers of Hantek's design, and its register 05 reads `47 57 03 01 00 00 f3 00`.
 It was loaded into a 2C72 once (2026-12-25), see the end of what was seen below; its DAC was never seen to work, as a 2C72 has none.
 The one before it, `47 57 03 00`, of the commit `d0d460c` with the seed 10, had no wave table, and the rest was seen with that one.
@@ -1150,7 +1157,7 @@ Seen on the same 2C72 (2026-12-25, `7cc06e6`) with the build that has the wave t
   With Hantek's design 26 of 5000 reads were not answered and 42 of 5000 starts not heard.
 - After the power was off and on Hantek's design was back, and the UFM was the same as before.
 
-Build it with `FPGA_LOAD_BIT=fpga/third.bit`, do the steps 1 to 4 below, and then, with `tools/check-third.py`:
+Build it without `FPGA_LOAD_BIT`, do the steps 1 to 4 below, and then, with `tools/check-third.py`:
 
 1. Nothing at the inputs: `tools/check-third.py link open`, with Hantek's design.
 2. The output of the test signal at CH1 and then at CH2, probe at 1X: `tools/check-third.py signal1`, and `signal2`.
@@ -1172,7 +1179,7 @@ To try it, on a 2C with a copy of its UFM and of its configuration kept:
 3. `tools/scpi.py DIAG:FPGA:REFR 'DIAG:FPGA:LOAD?'`: `REFRESHED`, with a `VERS` that begins with `0200`.
    This tries the port and the way back, and erases nothing.
 4. Turn the scope off and on, and see that it measures as before.
-5. `tools/scpi.py DIAG:FPGA:LOAD 'DIAG:FPGA:LOAD?'`: `LOADED`, and `VERS 475701000000F100`.
+5. `tools/scpi.py DIAG:FPGA:LOAD 'DIAG:FPGA:LOAD?'`: `LOADED`, and `VERS 475701000000F100` with `fpga/first.bit`.
 6. Turn the scope off and on: `FPGA` is `V07` in the settings list again.
    `tools/scpi.py --ufm after.bin` has to be the same as before.
 

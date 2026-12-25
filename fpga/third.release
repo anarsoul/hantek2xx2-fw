@@ -1,0 +1,4 @@
+# The release of hantek2xx2-gw whose third.bit a build with the feature
+# fpga-load takes, and the SHA-256 of that file: see build.rs.
+tag v20261225
+sha256 6208fcf56b2110396dd6c76d83db7765c7ca8b5a783fa0d0a4de2f7d3910a0c5

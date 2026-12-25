@@ -196,7 +196,7 @@ Time base and trigger:
 The measurements (`src/measure.rs`).
 The 280 ns to 350 ns of the edges of the test signal of a 2C72 at 5 us/div and faster were not checked against anything else.
 
-What was not tried of the scope with `gateware/third.v` of hantek2xx2-gw in place of Hantek's design (the feature `fpga-load` with `fpga/third.bit`), see "Loading the SRAM" in `docs/fpga.md`:
+What was not tried of the scope with `gateware/third.v` of hantek2xx2-gw in place of Hantek's design (the feature `fpga-load`), see "Loading the SRAM" in `docs/fpga.md`:
 a signal faster than 7.8 MHz, X-Y with a signal on both channels, the zero calibration on the battery, another scope than one 2C72, and more than an hour or two of use.
 With the build that has the wave table, `47 57 03 01`, not tried either:
 

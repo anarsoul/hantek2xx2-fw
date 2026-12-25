@@ -4,7 +4,7 @@ the same scope with Hantek's design.
 
     tools/check-third.py [-p PORT] [-d FOLDER] [-n COUNT] PART...
 
-For a build with the feature `fpga-load` and FPGA_LOAD_BIT=fpga/third.bit.
+For a build with the feature `fpga-load` and no FPGA_LOAD_BIT.
 Do each part with Hantek's design, as the scope has it after it was turned
 on, and with the gateware, in any order:
 

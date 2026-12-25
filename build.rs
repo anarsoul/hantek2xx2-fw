@@ -1,13 +1,15 @@
 //! Puts `memory.x` where the linker finds it, passes cortex-m-rt's
 //! linker script and makes the version of the firmware, `FW_VERSION`.
-//! With the feature `fpga-load` it checks the gateware and puts it where
-//! `src/gateware.rs` takes it from.
+//! With the feature `fpga-load` it gets the gateware from the release of
+//! hantek2xx2-gw, checks it and puts it where `src/gateware.rs` takes it
+//! from. Without that feature it needs no network.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(feature = "fpga-load")]
 #[path = "src/bitstream.rs"]
 mod bitstream;
 
@@ -18,9 +20,8 @@ fn main() {
         link();
     }
 
-    if env::var_os("CARGO_FEATURE_FPGA_LOAD").is_some() {
-        gateware();
-    }
+    #[cfg(feature = "fpga-load")]
+    gateware();
 
     version();
 }
@@ -35,21 +36,110 @@ fn link() {
     println!("cargo:rustc-link-arg-bins=-Tlink.x");
 }
 
-/// The part of the bitstream that goes to the FPGA, into `gateware.bin`.
-/// No build with one that `bitstream::check` refuses.
+/// The gateware of the image, `gateware.bin`: `third.bit` of the release of
+/// hantek2xx2-gw in `fpga/third.release`, or the file that `FPGA_LOAD_BIT`
+/// names. No build with one that `bitstream::check` refuses.
+#[cfg(feature = "fpga-load")]
 fn gateware() {
     println!("cargo:rerun-if-env-changed=FPGA_LOAD_BIT");
-    let path = env::var("FPGA_LOAD_BIT").unwrap_or_else(|_| "fpga/first.bit".to_string());
-    println!("cargo:rerun-if-changed={path}");
-    let file = fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    bitstream::check(&file).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let release = Release::read();
+    let path = match env::var_os("FPGA_LOAD_BIT") {
+        Some(path) => PathBuf::from(path),
+        None => release.file(),
+    };
+    println!("cargo:rerun-if-changed={}", path.display());
+    let file = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    bitstream::check(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("gateware.bin"), &file).unwrap();
     // `gateware::GENERATOR`: the one design that works a generator.
-    println!("cargo:rerun-if-changed=fpga/third.bit");
-    if fs::read("fpga/third.bit").is_ok_and(|third| third == file) {
+    if sha256(&file) == release.sha256 {
         println!("cargo:rustc-env=GATEWARE_GENERATOR=1");
     }
+}
+
+#[cfg(feature = "fpga-load")]
+struct Release {
+    tag: String,
+    sha256: String,
+}
+
+#[cfg(feature = "fpga-load")]
+impl Release {
+    fn read() -> Self {
+        const FILE: &str = "fpga/third.release";
+        println!("cargo:rerun-if-changed={FILE}");
+        let text = fs::read_to_string(FILE).unwrap_or_else(|e| panic!("{FILE}: {e}"));
+        let value = |name: &str| {
+            text.lines()
+                .filter_map(|line| line.split_once(' '))
+                .find(|(key, _)| *key == name)
+                .unwrap_or_else(|| panic!("{FILE}: no line \"{name}\""))
+                .1
+                .trim()
+                .to_string()
+        };
+        Self {
+            tag: value("tag"),
+            sha256: value("sha256"),
+        }
+    }
+
+    /// The path of `third.bit` of this release, downloaded if it is not
+    /// there yet. Only a file with the SHA-256 of the release gets there.
+    fn file(&self) -> PathBuf {
+        let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
+        let dir = root.join("target/fpga").join(&self.tag);
+        let path = dir.join("third.bit");
+        if fs::read(&path).is_ok_and(|file| sha256(&file) == self.sha256) {
+            return path;
+        }
+
+        let url = format!(
+            "https://github.com/anarsoul/hantek2xx2-gw/releases/download/{}/third.bit",
+            self.tag
+        );
+        fs::create_dir_all(&dir).unwrap();
+        // Another build may do the same at this moment.
+        let part = dir.join(format!("third.bit.{}", std::process::id()));
+        let done = Command::new("curl")
+            .args(["--fail", "--silent", "--show-error", "--location"])
+            .args(["--proto", "=https", "--max-time", "120", "--output"])
+            .arg(&part)
+            .arg(&url)
+            .output();
+        let error = match done {
+            Ok(output) if output.status.success() => None,
+            Ok(output) => Some(String::from_utf8_lossy(&output.stderr).trim().to_string()),
+            Err(e) => Some(format!("curl: {e}")),
+        };
+        if let Some(error) = error {
+            let _ = fs::remove_file(&part);
+            panic!(
+                "{url} was not downloaded: {error}\n\
+                 Without a network put that file at {}, or name a gateware with FPGA_LOAD_BIT.",
+                path.display()
+            );
+        }
+        let found = sha256(&fs::read(&part).unwrap());
+        if found != self.sha256 {
+            let _ = fs::remove_file(&part);
+            panic!(
+                "{url} has the SHA-256 {found}, and fpga/third.release has {}. \
+                 It is not the file that was tried: do not load it.",
+                self.sha256
+            );
+        }
+        fs::rename(&part, &path).unwrap();
+        path
+    }
+}
+
+#[cfg(feature = "fpga-load")]
+fn sha256(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let sum = Sha256::digest(data);
+    sum.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// What git prints, trimmed, or nothing if it fails or is not there.

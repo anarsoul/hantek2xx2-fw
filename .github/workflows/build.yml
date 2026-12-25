@@ -168,9 +168,12 @@ jobs:
         run: cargo test --target host-tuple --locked
 
       # The frames that load a gateware, and that no other bitstream gets
-      # into the image. No artifact is made with this feature.
+      # into the image. With the gateware of fpga/third.release, which this
+      # downloads, and with one of fpga/. No artifact is made with this feature.
       - name: Test the loader of the gateware
-        run: cargo test --target host-tuple --locked --features fpga-load
+        run: |
+          cargo test --target host-tuple --locked --features fpga-load
+          FPGA_LOAD_BIT=fpga/first.bit cargo test --target host-tuple --locked --features fpga-load
 
       - name: Build
         run: cargo build --profile sim --target host-tuple --locked

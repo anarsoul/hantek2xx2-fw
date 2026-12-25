@@ -1,6 +1,6 @@
 # Trying the generator of the open gateware on a 2D42 or 2D72
 
-The gateware `fpga/third.bit` takes the place of Hantek's design in the FPGA of the scope, with a signal generator of its own.
+The gateware `third.bit` of the [releases of hantek2xx2-gw](https://github.com/anarsoul/hantek2xx2-gw/releases) takes the place of Hantek's design in the FPGA of the scope, with a signal generator of its own.
 It was made on a 2C72, which has no generator, so its DAC was never seen to work.
 These steps tell whether it does, on a scope with a generator.
 They take about an hour.
@@ -21,7 +21,8 @@ If something is hot, smells, or a relay buzzes or clicks by itself, turn the sco
 
 ## What you need
 
-- The scope with this firmware, built with the gateware: `FPGA_LOAD_BIT=fpga/third.bit tools/build-dfu.sh --features fpga-load`, from the same checkout as the tools below.
+- The scope with this firmware, built with the gateware: `tools/build-dfu.sh --features fpga-load`, from the same checkout as the tools below.
+  The build downloads the gateware by itself, with `curl`, and stops if it is not the file that was tried on the 2C72.
   How to flash it and how to go back is in [FLASHING.md](../FLASHING.md).
   Keep a full backup of the scope as it says there.
 - A BNC cable from the output of the generator to CH1, straight, with no 50 Ohm at its end.

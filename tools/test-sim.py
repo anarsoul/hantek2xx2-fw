@@ -14,7 +14,7 @@ the others, N at a time (the number of processors if not given). A
 line for each test, and its whole log when it failed or with -v. TEST
 names the tests to run, all if none. With --gateware every virtual device
 loads the gateware of its build before the test, for a build with the feature
-`fpga-load` and FPGA_LOAD_BIT=fpga/third.bit: the scope has to do the same with
+`fpga-load` and no FPGA_LOAD_BIT: the scope has to do the same with
 it as with Hantek's design.
 Needs pyserial. The exit status is
 1 if a check failed.
