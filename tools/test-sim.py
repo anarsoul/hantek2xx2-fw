@@ -85,10 +85,11 @@ class Device:
                 [program, "--headless", *(() if waits else ("--no-waits",)),
                  "--listen", "127.0.0.1:0", *options],
                 stdout=log, stderr=subprocess.STDOUT)
-        # The port it took: `SCPI on 127.0.0.1:PORT`.
+        # The port it took: `SCPI on 127.0.0.1:PORT`. With the end of the
+        # line, as the program can be in the middle of writing it.
         self.address = None
         for _ in range(200):
-            found = re.search(r"^SCPI on (\S+)$", self.read_log(), re.MULTILINE)
+            found = re.search(r"^SCPI on (\S+)\n", self.read_log(), re.MULTILINE)
             if found:
                 self.address = found.group(1)
                 break
