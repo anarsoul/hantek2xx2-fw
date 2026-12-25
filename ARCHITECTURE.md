@@ -292,9 +292,12 @@ Keep this file in step with the code when a module is added or changes what it d
   `src/sim/link.rs` answers zeros and nothing.
 - `src/gateware.rs`, with the feature `fpga-load` only: `load` and `refresh`, the frames that load the SRAM of the FPGA, as constants, over a `Port`.
   That is `ufm::Wires` on the scope, PB4 and the SPI, and `src/sim/gateware.rs` on the computer, a model of the port that can do each thing wrong, for the tests.
+  `src/sim/fpga.rs` is `gateware/third.v` too, once that was loaded.
   `build.rs` puts the bitstream into the image after `src/bitstream.rs` has gone over it.
-  SCPI `DIAG:FPGA:LOAD` and `DIAG:FPGA:REFR` come as `Remote::Gateware` to `fpga::task`, which goes into `fpga::gateware` and does not come back:
-  no capture, no calibration and no write of a register until the next start.
+  SCPI `DIAG:FPGA:LOAD` and `DIAG:FPGA:REFR` come as `Remote::Gateware` to `fpga::task`, which goes into `fpga::gateware`.
+  It comes back only when `gateware/third.v` runs, whose registers are Hantek's:
+  the task sets everything up again, and `Fpga::third` has the few things done that are other in it.
+  After any other design there is no capture, no calibration and no write of a register until the next start.
   `gateware::REPORT` has how it went.
   With `gateware/second.v` loaded, `DIAG:FPGA:CAPT` comes to the same loop, as `Remote::GatewareTake` and `Remote::GatewareRead`:
   it writes the registers `0a`, `16` and `17` of that design, whose numbers are constants, and reads the samples.

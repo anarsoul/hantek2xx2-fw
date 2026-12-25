@@ -1077,6 +1077,23 @@ Its bitstream has the start values of six blocks of RAM, the commands `f6` (whic
 Build it with `FPGA_LOAD_BIT=fpga/second.bit`, do the steps below with `VERS 475702010000F200`, and in place of the step 5 run `tools/check-gateware.py --load`:
 it loads the gateware, takes captures with `DIAG:FPGA:CAPT` and tells whether the memory, the clock of the ADC and the moment its data is taken are right.
 
+`fpga/third.bit` is `gateware/third.v` at the commit `d0d460c`, built by `gateware/test.sh` with the seed 10, SHA-256 `6d13acdca593845e92d701b249b90a07165f220b0e29136f8fd4b4176cc9bda0`.
+It is an acquisition with the registers of Hantek's design, and its register 05 reads `47 57 03 00 00 00 f3 00`.
+**The scope goes on with it after `DIAG:FPGA:LOAD`**: the firmware sets everything up again and measures as before.
+It was not loaded into a scope yet, only into the virtual device.
+What the firmware does otherwise while its version is read (`Fpga::third` in `src/fpga.rs`):
+
+- The end of a capture comes from register `13`, the address of the sample of the trigger in bytes, which Hantek's design does not have (`Fpga::trigger_address`).
+  Hantek's register `01` leaves open whether a capture with one channel has one pair more.
+- It writes to register `13` how long an auto sweep waits for its trigger: 1024 samples, some 10 divisions from 10 us/div on, and 105 ms at the least.
+  So without a trigger there are at most 9 captures a second.
+- The output has the test signal as soon as its frequency is written, also while the scope is stopped, and always with a duty of 50 %.
+- The FPGA version in the settings list is `Vf3`.
+
+The zero calibration that was made with Hantek's design is used as it is:
+**[G]** that the zero of the inputs and the difference of the two halves of the ADC are the same with this design.
+Build it with `FPGA_LOAD_BIT=fpga/third.bit`, and do the steps below with `VERS 475703000000F300`.
+
 To try it, on a 2C with a copy of its UFM and of its configuration kept:
 
 1. Take the probes off.

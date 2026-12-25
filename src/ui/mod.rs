@@ -71,6 +71,9 @@ pub enum Event {
         found: Option<Found>,
         zero: fpga::SavedZero,
     },
+    /// The version of the design that runs after a load of a gateware.
+    #[cfg(feature = "fpga-load")]
+    Gateware([u8; 8]),
     /// The status of the FPGA, `None` if it did not answer, and how the
     /// reads went so far.
     FpgaStatus {
@@ -2028,6 +2031,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 view.battery_low = mv < steps.low;
                 view.battery = Some((mv, external, charging));
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
+            }
+            #[cfg(feature = "fpga-load")]
+            Event::Gateware(version) => {
+                info.fpga = Some((version != [0xff; 8]).then_some(version));
             }
             Event::Fpga {
                 version,

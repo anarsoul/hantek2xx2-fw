@@ -10,6 +10,12 @@
 //! that no other follows, and the last sample of a capture, which Hantek's
 //! design writes twice.
 //!
+//! With the feature `fpga-load` it is `gateware/third.v` of hantek2xx2-gw too,
+//! by the text at the top of that file, once `configured` says so: another
+//! version, the address of the trigger, the wait of the auto sweep in register
+//! `13`, and a square wave alone as the test signal. Its register `16` and that
+//! it takes back the coils of the relays are left out.
+//!
 //! Nothing runs between two frames: each works out first what has
 //! happened by its time.
 
@@ -96,6 +102,8 @@ struct Acquisition {
     pre: u64,
     post: u64,
     auto: bool,
+    /// The wait of the auto sweep of `gateware/third.v`, in periods.
+    patience: Option<u16>,
     state: State,
     /// Samples looked at for the trigger so far.
     looked: u64,
@@ -136,7 +144,9 @@ impl Acquisition {
     /// How many samples an auto sweep waits, after a capture with a trigger
     /// or without.
     fn wait(&self, after_trigger: bool) -> u64 {
-        if after_trigger {
+        if let Some(periods) = self.patience {
+            (f64::from(periods) * 65536.0 / 62.5e6 * self.rate) as u64
+        } else if after_trigger {
             (f64::from(AUTO_COUNT) / AUTO_CLOCK * self.rate) as u64
         } else {
             u64::from(AUTO_COUNT) * if self.interleaved { 2 } else { 1 }
@@ -169,6 +179,10 @@ pub struct Fpga {
     inputs: [Input; 2],
     /// There is a generator, and not the test signal alone.
     present: bool,
+    /// It is `gateware/third.v`, and not Hantek's design.
+    third: bool,
+    /// Register `13` of that, as it is read.
+    edge: u16,
 }
 
 impl Fpga {
@@ -203,7 +217,39 @@ impl Fpga {
             count: 0,
             trigger_address: 0,
             after_trigger: true,
+            third: false,
+            edge: 0,
         }
+    }
+
+    /// The FPGA was loaded, with `gateware/third.v` or with Hantek's design:
+    /// nothing is as it was written, but for the relays, which latch.
+    #[cfg(feature = "fpga-load")]
+    pub fn configured(&mut self, third: bool) {
+        let new = Self::with(self.signals, self.present);
+        *self = Self {
+            origin: self.origin,
+            high: self.high,
+            count: self.count,
+            third,
+            ..new
+        };
+        if third {
+            self.clock = 3;
+            // The inputs at DC and GND, the offsets in the middle, 105 ms.
+            self.registers[..2].fill(0xf0);
+            self.registers[0x0a..0x0e].copy_from_slice(&[0xff, 0x7f, 0xff, 0x7f]);
+            self.registers[0x13..0x15].copy_from_slice(&[100, 0]);
+            // The output stage inverts.
+            let (high, low) = self.generator.table.split_at_mut(awg::SAMPLES / 2);
+            high.fill(-1.0);
+            low.fill(1.0);
+            let signal = awg::Generator::test_signal(1000);
+            let none = awg::Correction::NONE;
+            self.generator.amplitude = awg::amplitude_code(signal.amplitude, none);
+            self.generator.offset = awg::offset_code(signal.offset, none);
+        }
+        self.update();
     }
 
     fn now(&self) -> f64 {
@@ -238,6 +284,8 @@ impl Fpga {
                 let reg = usize::from(reg);
                 self.registers[reg..reg + value.len()].copy_from_slice(value);
                 match reg {
+                    // Not there: the output has its test signal always.
+                    0x1c.. if self.third => {}
                     0x00 | 0x01 => {
                         // A pulse on a coil: bit 0 for the scales up to
                         // 200 mV/div, bit 3 for the others.
@@ -247,18 +295,21 @@ impl Fpga {
                             _ => {}
                         }
                     }
-                    0x02 => self.generator.on = value[0] & GENERATOR != 0,
+                    0x02 if !self.third => self.generator.on = value[0] & GENERATOR != 0,
                     0x17 => return self.start(value[0], now),
                     0x18 => {
                         self.generator.word =
                             u32::from_le_bytes(*self.registers[0x18..].first_chunk().unwrap());
+                        // Low until the first write, whatever bit 6 of 02 is.
+                        self.generator.on |= self.third;
                     }
                     0x1c => self.generator.amplitude = self.register16(0x1c),
                     0x1e => self.generator.offset = self.register16(0x1e),
                     _ => {}
                 }
             }
-            [0xc8, 0x07, value] => self.clock = value,
+            [0xc8, 0x07, value] if !self.third || (3..64).contains(&value) => self.clock = value,
+            [0x50, ..] if self.third => {}
             [0x50, 0x00, ref table @ ..] if table.len() == 2 * awg::SAMPLES => {
                 for (sample, bytes) in self.generator.table.iter_mut().zip(table.chunks(2)) {
                     let code = i16::from_be_bytes([bytes[0], bytes[1]]);
@@ -317,6 +368,7 @@ impl Fpga {
             pre: u64::from(self.register16(0x06)) * u64::from(factor),
             post: u64::from(self.register16(0x08)) * u64::from(factor),
             auto: value & 0x01 != 0,
+            patience: self.third.then(|| self.register16(0x13)),
             state: if value & 0x02 != 0 {
                 State::Rolling
             } else {
@@ -367,7 +419,15 @@ impl Fpga {
                 look(a, input, &trigger, until).map(|at| (at, true))
             };
             let found = found.or((a.auto && taken > gives_up).then_some((gives_up, false)));
-            if let Some((at, edge)) = found {
+            if let Some((mut at, edge)) = found {
+                if self.third {
+                    // With the interleaved sampling a pair is one sample.
+                    if a.interleaved {
+                        at &= !1;
+                    }
+                    let odd = u64::from(a.interleaved && trigger.channel == 0);
+                    self.edge = ((at * a.bytes_per_sample() + odd) % MEMORY as u64) as u16;
+                }
                 a.state = State::Triggered { at, edge };
                 self.after_trigger = edge;
                 // The address after the pair of the edge.
@@ -446,6 +506,10 @@ impl Fpga {
                 let rolled = taken >= MEMORY as u64;
                 answer(&[self.status() | if rolled { WRAPPED } else { 0 }]);
             }
+            #[cfg(feature = "fpga-load")]
+            [0xa0, 0x05, _] if self.third => answer(&super::gateware::THIRD_VERSION),
+            [0xa0, 0x01, _] if self.third => answer(&(self.edge / 2).to_le_bytes()),
+            [0xa0, 0x13, _] if self.third => answer(&self.edge.to_le_bytes()),
             [0xa0, 0x01, _] => answer(&self.trigger_address.to_le_bytes()),
             [0xa0, 0x03, _] => answer(&((taken / 2 % PAIRS) as u16).to_le_bytes()),
             [0xa0, 0x05, _] => answer(&VERSION),

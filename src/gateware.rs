@@ -76,6 +76,36 @@ pub const TEST_BITS: u8 = 0x07;
 pub const TAKING: u8 = 0x0c;
 pub const FULL: u8 = 0x32;
 
+/// `gateware/third.v`, whose registers are Hantek's: the scope goes on with
+/// it. Its number after "GW".
+pub const THIRD: [u8; 3] = [0x47, 0x57, 0x03];
+/// A register of it that Hantek's design does not have. Read, it is the
+/// address of the sample of the trigger in bytes. Written, it is how long an
+/// auto sweep waits for its trigger, in periods of 65536 clocks of 62.5 MHz.
+pub const REG_EDGE: u8 = 0x13;
+pub const REG_AUTO_WAIT: u8 = REG_EDGE;
+/// Such a period in ns.
+const AUTO_WAIT_NS: u64 = 1_048_576;
+/// The least of them, 105 ms, which the design begins with.
+const AUTO_WAIT_LEAST: u64 = 100;
+
+/// How long an auto sweep waits for its trigger, for `REG_AUTO_WAIT`:
+/// `samples` of `period` ps, but no less than 105 ms.
+pub fn auto_wait(samples: u64, period: u64) -> u16 {
+    (samples * (period / 1000) / AUTO_WAIT_NS).clamp(AUTO_WAIT_LEAST, 0xffff) as u16
+}
+
+/// What Hantek's design would have in its register 01 for the address `edge`
+/// of the sample of the trigger: a capture ends the samples after the trigger
+/// and a pair of bytes less behind it. `single`: a sample is a byte, and the
+/// last pair of a capture is made whole. The ring has `memory` bytes; `None`
+/// if the address is not in it.
+pub fn trigger_address(edge: u16, single: bool, memory: usize) -> Option<u16> {
+    let edge = usize::from(edge);
+    let odd = if single { edge % 2 } else { 0 };
+    (edge < memory).then_some(((edge / 2 + 1 + odd) % (memory / 2)) as u16)
+}
+
 /// What is asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Task {
@@ -371,6 +401,32 @@ mod tests {
                 assert_eq!(port.sent.last().unwrap(), &REFRESH, "{fault:?}");
             }
         }
+    }
+
+    /// With `post` samples after the trigger the end of a capture, as the
+    /// gateware has it, is `post` and a pair less behind the address.
+    #[test]
+    fn ends() {
+        let pairs = 3072;
+        for edge in 0..6144u16 {
+            for post in [1536, 2812] {
+                let single = usize::from(trigger_address(edge, true, 6144).unwrap());
+                let end = (usize::from(edge) + post).div_ceil(2) % pairs;
+                assert_eq!((single + post / 2 - 1) % pairs, end, "{edge}");
+                let both = usize::from(trigger_address(edge, false, 6144).unwrap());
+                let end = (usize::from(edge) / 2 + post) % pairs;
+                assert_eq!((both + post - 1) % pairs, end, "{edge}");
+            }
+        }
+        assert_eq!(trigger_address(6144, true, 6144), None);
+    }
+
+    #[test]
+    fn waits() {
+        // 125 MS/s, 100 ms/div with 100 samples, 500 s/div.
+        assert_eq!(auto_wait(1024, 8_000), 100);
+        assert_eq!(auto_wait(1024, 1_000_000_000), 976);
+        assert_eq!(auto_wait(1024, 5_000_000_000_000), 0xffff);
     }
 
     #[test]

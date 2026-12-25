@@ -2,15 +2,20 @@
 //! for its tests and for `DIAG:FPGA:LOAD` of the virtual device. Written
 //! from FPGA-TN-02155-5.1 and from the status that a 2C72 gave.
 //! `Design` is the gateware that was loaded, by what `xo2/` of
-//! hantek2xx2-gw shows of it.
+//! hantek2xx2-gw shows of it; `gateware/third.v` takes captures as Hantek's
+//! design does, so it is `fpga.rs` here that has it.
 
 use crate::gateware::{
     BITSTREAM, BURST, DISABLE, ENABLE_SRAM, ERASE_SRAM, IDCODE, IDLE, Port, REFRESH, STATUS,
 };
 
+/// What register 05 of `gateware/third.v` reads.
+pub const THIRD_VERSION: [u8; 8] = [0x47, 0x57, 0x03, 0, 0, 0, 0xf3, 0];
+
 /// The registers of `gateware/first.v` or `gateware/second.v`.
 pub struct Design {
     second: bool,
+    pub third: bool,
     /// Registers `00` to `1f` as they were written.
     registers: [u8; 32],
     ring: [u8; 6144],
@@ -23,6 +28,7 @@ impl Design {
         Self {
             // Any other file answers as the first.
             second: BITSTREAM == include_bytes!("../../fpga/second.bit"),
+            third: BITSTREAM == include_bytes!("../../fpga/third.bit"),
             registers: [0; 32],
             ring: [0; 6144],
             taking: false,
@@ -32,6 +38,8 @@ impl Design {
     pub fn version(&self) -> [u8; 8] {
         if self.second {
             [0x47, 0x57, 0x02, 0x01, 0, 0, 0xf2, 0]
+        } else if self.third {
+            THIRD_VERSION
         } else {
             [0x47, 0x57, 0x01, 0, 0, 0, 0xf1, 0]
         }

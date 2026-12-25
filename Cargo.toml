@@ -21,7 +21,7 @@ fpga-readback = []
 # that of the environment variable FPGA_LOAD_BIT, loaded into the SRAM of
 # the FPGA through PB4 (src/gateware.rs, docs/fpga.md). Not for a release:
 # it has the erase of the SRAM in it. The image is about 15 KB larger, 27 KB
-# with fpga/second.bit.
+# with fpga/second.bit, 36 KB with fpga/third.bit.
 fpga-load = []
 
 [dependencies]

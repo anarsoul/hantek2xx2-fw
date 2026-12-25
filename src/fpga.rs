@@ -17,7 +17,8 @@
 //! See "Not erasing the FPGA" in `docs/fpga.md`.
 //! With the feature `fpga-load` it is lent to `gateware.rs` too, which
 //! loads another design into the SRAM: `gateware` here, after which the
-//! scope stands still for good.
+//! scope goes on if that is `gateware/third.v`, and stands still for good
+//! if not.
 
 use core::cell::{Cell, RefCell};
 use core::mem::MaybeUninit;
@@ -467,6 +468,10 @@ const GAIN_ONE: i32 = 1 << GAIN_BITS;
 
 /// How often a read that was not answered is tried, in all.
 const ATTEMPTS: u32 = 3;
+/// How long an auto sweep of `gateware/third.v` waits for its trigger, in
+/// samples: some 10 divisions from 10 us/div on. No less than 105 ms.
+#[cfg(feature = "fpga-load")]
+const AUTO_WAIT: u64 = 1024;
 /// The filter of an offset, before a capture of `gateware/second.v`.
 #[cfg(feature = "fpga-load")]
 const GATEWARE_SETTLE: Duration = Duration::from_millis(50);
@@ -2033,6 +2038,9 @@ struct Fpga {
     has_generator: bool,
     /// The device is taken for one with a generator.
     forced: bool,
+    /// `gateware/third.v` runs, and not Hantek's design.
+    #[cfg(feature = "fpga-load")]
+    third: bool,
 }
 
 impl Fpga {
@@ -2054,6 +2062,8 @@ impl Fpga {
             generator: Generator::START,
             has_generator: false,
             forced: false,
+            #[cfg(feature = "fpga-load")]
+            third: false,
         }
     }
 
@@ -3508,6 +3518,11 @@ impl Fpga {
         self.write_pre_post();
         // At another clock 0 V is another (`clock_shift`).
         self.write_offsets();
+        #[cfg(feature = "fpga-load")]
+        if self.third {
+            let wait = crate::gateware::auto_wait(AUTO_WAIT, self.settings.sample_period());
+            self.write(crate::gateware::REG_AUTO_WAIT, &wait.to_le_bytes());
+        }
     }
 
     /// Writes the two dividers of the clock, `c8 07` and register `0f`,
@@ -3749,6 +3764,20 @@ impl Fpga {
             .then(|| u16::from_le_bytes(value))
     }
 
+    /// Register 01, the address of the trigger in pairs of bytes: that of
+    /// the pair after it. From `gateware/third.v` it is made of the address
+    /// of the sample, which tells the end of a capture exactly.
+    fn trigger_address(&mut self) -> Option<u16> {
+        #[cfg(feature = "fpga-load")]
+        if self.third {
+            let single = self.started.mode() == 0 && !self.started.interleaved();
+            return self
+                .register16(crate::gateware::REG_EDGE)
+                .and_then(|edge| crate::gateware::trigger_address(edge, single, MEMORY));
+        }
+        self.register16(REG_TRIGGER_ADDRESS)
+    }
+
     /// Reads the capture that the status says is complete. `None` if the
     /// FPGA gave no end address or the samples are not what one channel
     /// gives.
@@ -3785,7 +3814,7 @@ impl Fpga {
             return end;
         }
         let pairs = MEMORY / 2;
-        let Some(trigger) = self.register16(REG_TRIGGER_ADDRESS).map(usize::from) else {
+        let Some(trigger) = self.trigger_address().map(usize::from) else {
             return end;
         };
         let by_trigger = self.end_from(trigger);
@@ -3812,8 +3841,13 @@ impl Fpga {
     fn partial(&mut self, samples: &mut Memory) -> Option<Option<Capture>> {
         let pairs = MEMORY / 2;
         let valid = |address: u16| Some(usize::from(address)).filter(|&a| a <= pairs);
-        let trigger = self.register16(REG_TRIGGER_ADDRESS).and_then(valid)?;
+        let trigger = self.trigger_address().and_then(valid)?;
         let written = self.register16(REG_END).and_then(valid)?;
+        // The two are not a moment's: up to two pairs are not written yet.
+        #[cfg(feature = "fpga-load")]
+        if self.third && (trigger + pairs - written - 1) % pairs < 2 {
+            return None;
+        }
         // A pair is a sample of each channel, or two samples of the one
         // that is on.
         let per_pair = if self.started.mode() == 1 { 1 } else { 2 };
@@ -3839,7 +3873,7 @@ impl Fpga {
             return None;
         }
         let pairs = MEMORY / 2;
-        let trigger = usize::from(self.register16(REG_TRIGGER_ADDRESS)?);
+        let trigger = usize::from(self.trigger_address()?);
         let end = usize::from(self.register16(REG_END)?);
         if trigger > pairs || end > pairs {
             return None;
@@ -4786,13 +4820,16 @@ pub fn model(generator: bool, serial: &str) -> (char, char) {
     (letter, digit)
 }
 
-/// Loads the gateware, or the design of the flash again, and does
-/// nothing from then on but that again when it is asked, and the captures
-/// of `gateware/second.v`: no other capture, no calibration and no other
-/// write of a register, which are for Hantek's design as `Fpga::set_up`
-/// left it. The next start of the firmware ends it.
+/// Loads the gateware, or the design of the flash again. Comes back when
+/// `gateware/third.v` runs, for the scope to go on with it: nothing is set
+/// up in it yet. After anything else it does nothing from then on but that
+/// again when it is asked, and the captures of `gateware/second.v`: no other
+/// capture, no calibration and no other write of a register, which are for
+/// Hantek's design as `Fpga::set_up` left it. The next start of the firmware
+/// ends it.
 #[cfg(feature = "fpga-load")]
-async fn gateware(fpga: &mut Fpga, leds: &mut Leds, mut task: crate::gateware::Task) -> ! {
+async fn gateware(fpga: &mut Fpga, leds: &mut Leds, mut task: crate::gateware::Task) {
+    fpga.third = false;
     leds.set(false);
     STATUS.lock(|s| {
         s.set(Status {
@@ -4817,7 +4854,12 @@ async fn gateware(fpga: &mut Fpga, leds: &mut Leds, mut task: crate::gateware::T
         report.version = fpga.version().unwrap_or([0xff; 8]);
         println!("gateware: {:08x?}", report);
         crate::gateware::REPORT.lock(|r| r.set(Some(report)));
+        EVENTS.send(Event::Gateware(report.version)).await;
         ANSWER.signal(Ok(()));
+        if report.good() && report.version.starts_with(&crate::gateware::THIRD) {
+            fpga.third = true;
+            return;
+        }
 
         task = loop {
             match COMMANDS.receive().await {
@@ -5044,6 +5086,20 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                 && !fpga.present()
             {
                 gateware(&mut fpga, &mut leds, task).await;
+                // The design begins with nothing set but the inputs at GND.
+                // While stopped only the test signal is written, which is
+                // not a part of an acquisition: the run sets up the rest.
+                if running {
+                    run(&mut fpga, &mut leds, true).await;
+                    state = State::Waiting;
+                } else {
+                    fpga.set_generator();
+                    leds.set(standby.meter);
+                }
+                heard = time::now();
+                // What `gateware` told the screen.
+                state_sent.0 = State::Stopped;
+                continue;
             }
             // The keys of the scope are not for the multimeter nor for
             // the generator. The test signal is in the settings list,

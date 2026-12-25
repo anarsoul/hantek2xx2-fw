@@ -181,6 +181,9 @@ mod tests {
     /// `gateware/second.v`, which has six blocks of RAM.
     const SECOND: &[u8] = include_bytes!("../fpga/second.bit");
 
+    /// `gateware/third.v`, which has six too.
+    const THIRD: &[u8] = include_bytes!("../fpga/third.bit");
+
     /// The place of a command after the frames, from the end of the file.
     fn from_end(count: usize) -> usize {
         FIRST.len() - count
@@ -209,6 +212,7 @@ mod tests {
     fn whole() {
         assert_eq!(check(FIRST), Ok(()));
         assert_eq!(check(SECOND), Ok(()));
+        assert_eq!(check(THIRD), Ok(()));
     }
 
     /// The commands of the block RAM, only as ecppack has them.
