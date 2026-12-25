@@ -928,6 +928,7 @@ A rising edge is the change to up, a falling one that to down.
   A signal that does not pass the other threshold then does not trigger.
 - The comparator goes on through a start and a write of registers 02 and 03.
   An edge in another state than 2 is not kept.
+- With the interleaved sampling it looks at one half of the ADC only, the one that bit 0 of register 02 names, whichever channel is on both.
 - Bits 3 and 4 of register 02: neither is rising, bit 3 falling, bit 4 both, and the two together rising.
 - With bit 1 of register 02 no edge triggers: a normal sweep waits for ever, an auto sweep ends with its wait.
   Bit 2 still triggers.
