@@ -198,11 +198,11 @@ The 280 ns to 350 ns of the edges of the test signal of a 2C72 at 5 us/div and f
 
 What was not tried of the scope with `gateware/third.v` of hantek2xx2-gw in place of Hantek's design (the feature `fpga-load` with `fpga/third.bit`), see "Loading the SRAM" in `docs/fpga.md`:
 a signal faster than 7.8 MHz, X-Y with a signal on both channels, the zero calibration on the battery, another scope than one 2C72, and more than an hour or two of use.
-What was tried is the build without the wave table, `47 57 03 00`.
-The one with it, `47 57 03 01`, was run on the computer only, in `xo2/` of hantek2xx2-gw and with the virtual device:
+With the build that has the wave table, `47 57 03 01`, not tried either:
 
-- The test signal of a 2C from bit 0 of the table, with its duty cycle, and the captures again with this build: `tools/check-third.py`.
-- The generator of a 2D42 or 2D72: [docs/generator-test.md](docs/generator-test.md).
+- **The generator of a 2D42 or 2D72**, its DAC, amplitude, offset, waves and output, and a load on such a scope:
+  [docs/generator-test.md](docs/generator-test.md).
+- What only the build before it, `47 57 03 00`, was seen to do: the zero calibration, the roll, the auto set, the spectrum, X-Y and an hour of use.
 
 ## The battery and the power off
 

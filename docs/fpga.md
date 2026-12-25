@@ -1079,8 +1079,8 @@ it loads the gateware, takes captures with `DIAG:FPGA:CAPT` and tells whether th
 
 `fpga/third.bit` is `gateware/third.v` at the commit `5bd967d`, built by `gateware/test.sh` with the seed 16, SHA-256 `6208fcf56b2110396dd6c76d83db7765c7ca8b5a783fa0d0a4de2f7d3910a0c5`.
 It is an acquisition and a generator with the registers of Hantek's design, and its register 05 reads `47 57 03 01 00 00 f3 00`.
-It was not loaded into a scope yet.
-The one before it, `47 57 03 00`, of the commit `d0d460c` with the seed 10, had no wave table, and is what was seen on a 2C72 below.
+It was loaded into a 2C72 once (2026-12-25), see the end of what was seen below; its DAC was never seen to work, as a 2C72 has none.
+The one before it, `47 57 03 00`, of the commit `d0d460c` with the seed 10, had no wave table, and the rest was seen with that one.
 **The scope goes on with it after `DIAG:FPGA:LOAD`**: the firmware sets everything up again and measures as before.
 What the firmware does otherwise while its version is read (`Fpga::third` in `src/fpga.rs`):
 
@@ -1131,6 +1131,23 @@ Seen on a 2C72 (2026-12-24 and 2026-12-25), the same measurements with Hantek's 
 - X-Y drew each channel along its own axis.
 - An hour of 1450 settings in a random order (200 ns/div to 10 ms/div, every limit of the sample rate, one channel and two, both slopes, the spectrum and X-Y between them), the test signal on channel 2:
   7250 captures with the right frequency and amplitude and no wrong code, and none of 64500 reads and as many starts lost.
+- After the power was off and on Hantek's design was back, and the UFM was the same as before.
+
+Seen on the same 2C72 (2026-12-25, `7cc06e6`) with the build that has the wave table, `47 57 03 01`:
+
+- It was loaded once, and the scope went on with it.
+  The relays clicked with the changes of V/div and at no other time.
+- **The test signal has the duty cycle that is set**: 10 % to 90 % were measured within 0.5 %, as with Hantek's design.
+  After each of 150 changes of the duty cycle and the frequency in a random order, 100 Hz to 50 kHz, both were right, the duty cycle within 0.9 %.
+- 0 V was within 0.03 divisions of where it was with Hantek's design, at every V/div and moved by three divisions either way.
+- The test signal had the same height at every V/div within 0.2 divisions and the same frequency on both channels, both slopes triggered, and the pattern was right in 20 captures in each channel mode.
+- No wrong code at any clock of the ADC with the edges of `gateware::clock_edges`, on both channels.
+  With the other edges there were 2462 and 1099 at 100 MHz and none at the other clocks, so the rule for the edges holds for this build.
+- The halves of the ADC were half a period apart within 0.43 ns with a signal of 1.6 MHz to 7.9 MHz.
+  At 125 MHz and channel 1 the same measurement gave -0.30 ns and then -0.05 ns: single captures are up to 0.4 ns apart.
+  With slower signals it is up to 0.7 ns at 0.46 MHz and 1.15 ns at 0.57 MHz, on channel 2.
+- Of 40000 reads and as many starts none was lost.
+  With Hantek's design 26 of 5000 reads were not answered and 42 of 5000 starts not heard.
 - After the power was off and on Hantek's design was back, and the UFM was the same as before.
 
 Build it with `FPGA_LOAD_BIT=fpga/third.bit`, do the steps 1 to 4 below, and then, with `tools/check-third.py`:

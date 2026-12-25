@@ -12,7 +12,7 @@ They take about an hour.
   Nothing is written to the flash of the FPGA.
 - A load erases the SRAM first.
   The command for it differs in one bit from those that erase the flash of the FPGA with the factory calibration, so the firmware has it as a constant and checks what it is for before it sends it.
-  It was loaded into one 2C72 several times, and into no other scope.
+  This gateware was loaded into one 2C72 once and the ones before it several times, and none into any other scope.
 - The build is for the test only.
   Go back to a usual build at the end.
 - **Take the probes and the cable off for every load and every start of the scope**, and connect nothing but the generator's output to an input of the scope.
