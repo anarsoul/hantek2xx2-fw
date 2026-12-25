@@ -22,6 +22,10 @@ impl Link {
     }
 
     pub fn send(&mut self, frame: &[u8]) {
+        #[cfg(feature = "fpga-load")]
+        if self.port.loaded() {
+            return self.port.design.write(frame);
+        }
         self.fpga.write(frame);
     }
 
@@ -31,17 +35,9 @@ impl Link {
     }
 
     pub fn exchange(&mut self, head: &[u8], value: &mut [u8]) {
-        // As `gateware/first.v` answers, whatever the bitstream is.
         #[cfg(feature = "fpga-load")]
         if self.port.loaded() {
-            let version = [0x47, 0x57, 0x01, 0, 0, 0, 0xf1, 0];
-            for (n, byte) in value.iter_mut().enumerate() {
-                *byte = match head {
-                    [0xa0, 0x05, ..] => version.get(n).copied().unwrap_or(0),
-                    _ => 0,
-                };
-            }
-            return;
+            return self.port.design.read(head, value);
         }
         self.fpga.read(head, value);
     }

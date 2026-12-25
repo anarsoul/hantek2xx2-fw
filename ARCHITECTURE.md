@@ -296,6 +296,8 @@ Keep this file in step with the code when a module is added or changes what it d
   SCPI `DIAG:FPGA:LOAD` and `DIAG:FPGA:REFR` come as `Remote::Gateware` to `fpga::task`, which goes into `fpga::gateware` and does not come back:
   no capture, no calibration and no write of a register until the next start.
   `gateware::REPORT` has how it went.
+  With `gateware/second.v` loaded, `DIAG:FPGA:CAPT` comes to the same loop, as `Remote::GatewareTake` and `Remote::GatewareRead`:
+  it writes the registers `0a`, `16` and `17` of that design, whose numbers are constants, and reads the samples.
 
 - `src/link.rs`: the wires to the FPGA, SPI1 with the chip select PA4, blocking, and `ufm::Port`.
   One call is one frame.

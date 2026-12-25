@@ -5,6 +5,13 @@ Add an entry when something is committed untried.
 Take an entry out when it was seen on a device, and write what was seen in [HISTORY.md](HISTORY.md) and where it belongs in `docs/`.
 What was seen already of the entries here is in `HISTORY.md`; what is to be done is in [PLAN.md](PLAN.md).
 
+## The second gateware
+
+`DIAG:FPGA:CAPT` and `fpga/second.bit` (2026-12-24), of the feature `fpga-load`:
+on the virtual device only, with `gateware` of `tools/test-sim.py` and with `tools/check-gateware.py`.
+The frames of the load were seen on a 2C72 with `fpga/first.bit`, from a build that had them as variants;
+a bitstream with start values of the block RAM was never sent to a device.
+
 ## The remote control for OpenOSC Panel
 
 What `docs/scpi.md` has under "OpenOSC Panel" (2026-12-21), on the virtual device only, with `contract` of `tools/test-sim.py`:

@@ -41,6 +41,8 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
   Try a change there before asking for a device: [agents/scpi-testing.md](agents/scpi-testing.md).
   Lint: `cargo clippy --target host-tuple --all-targets`, also with `--no-default-features`, which leaves the window out.
   All of it over SCPI: `tools/test-sim.py`, each test in a process of its own with its own virtual devices (`--list`, `-j N`, test names to run some of them; about 35 s).
+- `tools/check-gateware.py`: captures with `gateware/second.v` of hantek2xx2-gw, from a build with `--features fpga-load`;
+  with `--load` it loads the gateware, so only when the user says so.
 - `tools/check-parts.py`: on a scope or a virtual device, whether the parts of a slow capture begin where the complete one does, and how long an auto sweep waits for a trigger.
 - Host tests: `cargo test --target host-tuple`, those of `src/sim/` too.
   Or one module without its dependencies (`cargo test` cannot build for this `no_std` target):
@@ -68,7 +70,8 @@ Keep it in step when a module gets host tests or a build step is added.
   - The erase goes out only after the status says that the port works on the SRAM.
     Keep that check, and its tests, whatever a device answers.
   - The bitstream is put into the image by `build.rs`, which refuses one with a command that `src/bitstream.rs` does not know: nothing of it comes over USB.
-  - No frame takes a byte from anywhere else, and the feature is in no release and no artifact.
+  - `DIAG:FPGA:CAPT` goes over PA4 to the registers `0a`, `16` and `17` of `gateware/second.v`, only while its version is read, and never to the configuration port.
+  - No frame to that port takes a byte from anywhere else, and the feature is in no release and no artifact.
 - **The command `c8` on PA4 writes a register of the EFB of the FPGA**, whichever register follows it, and the EFB has a port to the flash of the FPGA among its registers.
   `c8 07`, the divider of the clock of the capture, is the only one the firmware sends, as the constant `CLOCK` in `src/fpga.rs`:
   keep it a constant, and give no function a register to send after `c8`.

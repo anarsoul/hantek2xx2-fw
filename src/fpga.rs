@@ -467,6 +467,9 @@ const GAIN_ONE: i32 = 1 << GAIN_BITS;
 
 /// How often a read that was not answered is tried, in all.
 const ATTEMPTS: u32 = 3;
+/// The filter of an offset, before a capture of `gateware/second.v`.
+#[cfg(feature = "fpga-load")]
+const GATEWARE_SETTLE: Duration = Duration::from_millis(50);
 /// How often samples are read until they are not all `0xff`. Seen on a
 /// device: with two, one capture of 4000 was all `0xff` with a signal
 /// that is nowhere near the top, a read that was not answered twice in
@@ -1648,6 +1651,16 @@ pub enum Remote {
     /// The scope does nothing more until the next start.
     #[cfg(feature = "fpga-load")]
     Gateware(crate::gateware::Task),
+    /// Has `gateware/second.v` take its 6144 samples, with this offset of
+    /// channel 1 and these bits of its register `16`.
+    #[cfg(feature = "fpga-load")]
+    GatewareTake {
+        offset: u16,
+        test: u8,
+    },
+    /// Puts half 0 or 1 of them into `WAVEFORM`.
+    #[cfg(feature = "fpga-load")]
+    GatewareRead(usize),
 }
 
 /// Why a `Remote` was not done.
@@ -2088,6 +2101,49 @@ impl Fpga {
             return Err(Refused::NoData);
         }
         waveform.points = n;
+        Ok(())
+    }
+
+    /// That `gateware/second.v` is what runs, for its captures.
+    #[cfg(feature = "fpga-load")]
+    fn second(&mut self) -> Result<(), Refused> {
+        match self.version() {
+            Some(version) if version.starts_with(&crate::gateware::SECOND) => Ok(()),
+            _ => Err(Refused::Conflict),
+        }
+    }
+
+    /// `Remote::GatewareTake`.
+    #[cfg(feature = "fpga-load")]
+    async fn gateware_take(&mut self, offset: u16, test: u8) -> Result<(), Refused> {
+        use crate::gateware::{FULL, REG_TEST, TAKING, TEST_BITS};
+        self.second()?;
+        self.write(REG_CH1_OFFSET, &offset.to_le_bytes());
+        self.write(REG_TEST, &[test & TEST_BITS]);
+        time::after(GATEWARE_SETTLE).await;
+        for _ in 0..ATTEMPTS {
+            // The status comes well within the 49 us of a capture: one that
+            // is complete is that of before, and the start was not heard.
+            self.write_start(0);
+            if self.status() != Some(TAKING) {
+                continue;
+            }
+            time::after(Duration::from_millis(1)).await;
+            return match (self.status(), self.end()) {
+                (Some(FULL), Some(0)) => Ok(()),
+                _ => Err(Refused::Failed),
+            };
+        }
+        Err(Refused::Failed)
+    }
+
+    /// `Remote::GatewareRead`.
+    #[cfg(feature = "fpga-load")]
+    fn gateware_read(&mut self, half: usize) -> Result<(), Refused> {
+        self.second()?;
+        let mut waveform = WAVEFORM.try_lock().map_err(|_| Refused::Conflict)?;
+        self.samples((half * DEPTH) as u16, &mut waveform.samples);
+        waveform.points = DEPTH;
         Ok(())
     }
 
@@ -4731,9 +4787,10 @@ pub fn model(generator: bool, serial: &str) -> (char, char) {
 }
 
 /// Loads the gateware, or the design of the flash again, and does
-/// nothing from then on but that again when it is asked: no capture, no
-/// calibration and no write of a register, which are for Hantek's design
-/// as `Fpga::set_up` left it. The next start of the firmware ends it.
+/// nothing from then on but that again when it is asked, and the captures
+/// of `gateware/second.v`: no other capture, no calibration and no other
+/// write of a register, which are for Hantek's design as `Fpga::set_up`
+/// left it. The next start of the firmware ends it.
 #[cfg(feature = "fpga-load")]
 async fn gateware(fpga: &mut Fpga, leds: &mut Leds, mut task: crate::gateware::Task) -> ! {
     leds.set(false);
@@ -4765,6 +4822,12 @@ async fn gateware(fpga: &mut Fpga, leds: &mut Leds, mut task: crate::gateware::T
         task = loop {
             match COMMANDS.receive().await {
                 Command::Remote(Remote::Gateware(task)) => break task,
+                Command::Remote(Remote::GatewareTake { offset, test }) => {
+                    ANSWER.signal(fpga.gateware_take(offset, test).await);
+                }
+                Command::Remote(Remote::GatewareRead(half)) => {
+                    ANSWER.signal(fpga.gateware_read(half));
+                }
                 Command::Remote(_) => ANSWER.signal(Err(Refused::Conflict)),
                 _ => {}
             }
@@ -5294,7 +5357,9 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                         Remote::ConfigRead(chunk) => fpga.config_read(chunk).await,
                         // Done above, unless the device has a generator.
                         #[cfg(feature = "fpga-load")]
-                        Remote::Gateware(_) => Err(Refused::Conflict),
+                        Remote::Gateware(_)
+                        | Remote::GatewareTake { .. }
+                        | Remote::GatewareRead(_) => Err(Refused::Conflict),
                         Remote::Lease(on) => {
                             leased = on.then(Instant::now);
                             Ok(())

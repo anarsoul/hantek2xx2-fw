@@ -62,6 +62,18 @@ const POLLS: u32 = 100;
 /// What `gateware/first.v` answers for register 05 begins with, "GW".
 const OURS: [u8; 2] = [0x47, 0x57];
 
+/// `gateware/second.v`, the one with a capture that `Remote::GatewareTake`
+/// asks for: its number after "GW".
+pub const SECOND: [u8; 3] = [0x47, 0x57, 0x02];
+/// Its register that Hantek's design does not have.
+pub const REG_TEST: u8 = 0x16;
+/// The bits of it: the clock of the ADC inverted, the pattern in place of
+/// the ADC.
+pub const TEST_BITS: u8 = 0x03;
+/// Its status while the samples are taken, 49 us, and when they are there.
+pub const TAKING: u8 = 0x0c;
+pub const FULL: u8 = 0x32;
+
 /// What is asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Task {

@@ -13,6 +13,12 @@ const IDCODE: [u8; 4] = [0x01, 0x2b, 0xa0, 0x43];
 const FRAMES: usize = 333;
 /// Bytes of a frame before it is compressed: 1080 bits, filled up to 64.
 const FRAME: usize = 136;
+/// The blocks of RAM in the numbers of the command `f6`, more than there
+/// are.
+const BLOCKS: u32 = 16;
+/// The start values of a block: the operand of `b2`, 128 times 9 bytes.
+const BLOCK: [u8; 3] = [0xd0, 0x00, 0x80];
+const BLOCK_BYTES: usize = 128 * 9;
 
 struct Stream<'a> {
     data: &'a [u8],
@@ -80,6 +86,8 @@ pub fn check(file: &[u8]) -> Result<(), String> {
         at: PREAMBLE.len(),
     };
     let (mut id, mut dictionary, mut frames, mut done) = (false, false, false, false);
+    // A block of RAM was named and not filled yet.
+    let mut block = false;
     while stream.at < data.len() {
         let at = start + stream.at;
         let opcode = stream.take(1)?[0];
@@ -128,6 +136,25 @@ pub fn check(file: &[u8]) -> Result<(), String> {
                 stream.take(checksum)?;
                 frames = true;
             }
+            // Which block of RAM the next command fills, from its start.
+            0xf6 => {
+                let place = u32::from_be_bytes(*stream.take(4)?.first_chunk().unwrap());
+                if !frames || block || operand != [0; 3] || place % 2048 != 0 {
+                    return Err(format!("a block of RAM out of place at {at:#x}"));
+                }
+                if place / 2048 >= BLOCKS {
+                    return Err(format!("no block {} of RAM, at {at:#x}", place / 2048));
+                }
+                block = true;
+            }
+            // Its start values.
+            0xb2 => {
+                if !block || operand != BLOCK {
+                    return Err(format!("start values of RAM out of place at {at:#x}"));
+                }
+                stream.take(BLOCK_BYTES + checksum)?;
+                block = false;
+            }
             // USERCODE.
             0xc2 => drop(stream.take(4 + checksum)?),
             // The end.
@@ -138,7 +165,7 @@ pub fn check(file: &[u8]) -> Result<(), String> {
             _ => return Err(format!("command {opcode:02x} at {at:#x} is not allowed")),
         }
     }
-    if !frames || !done {
+    if !frames || !done || block {
         return Err("the bitstream is not whole".to_string());
     }
     Ok(())
@@ -150,6 +177,9 @@ mod tests {
 
     /// `gateware/first.v` of hantek2xx2-gw.
     const FIRST: &[u8] = include_bytes!("../fpga/first.bit");
+
+    /// `gateware/second.v`, which has six blocks of RAM.
+    const SECOND: &[u8] = include_bytes!("../fpga/second.bit");
 
     /// The place of a command after the frames, from the end of the file.
     fn from_end(count: usize) -> usize {
@@ -178,6 +208,40 @@ mod tests {
     #[test]
     fn whole() {
         assert_eq!(check(FIRST), Ok(()));
+        assert_eq!(check(SECOND), Ok(()));
+    }
+
+    /// The commands of the block RAM, only as ecppack has them.
+    #[test]
+    fn blocks() {
+        let found: Vec<usize> = SECOND
+            .windows(4)
+            .enumerate()
+            .filter(|(_, b)| *b == [0xb2, 0xd0, 0x00, 0x80])
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(found.len(), 6);
+        let at = found[0];
+        assert_eq!(SECOND[at - 8..at], [0xf6, 0, 0, 0, 0, 0, 0x18, 0]);
+        // Another operand, a place in a block, a block that is not there.
+        for (from, byte) in [
+            (1, 0xd1),
+            (2, 1),
+            (3, 0x81),
+            (-7, 1),
+            (-1, 1),
+            (-4, 1),
+            (-3, 1),
+        ] {
+            let mut other = SECOND.to_vec();
+            other[at.checked_add_signed(from).unwrap()] = byte;
+            assert!(check(&other).is_err(), "{from}");
+        }
+        // Without the command that names the block, and with it alone.
+        let without = [&SECOND[..at - 8], &SECOND[at..]].concat();
+        assert!(check(&without).is_err());
+        let alone = [&SECOND[..at], &SECOND[at + 4 + BLOCK_BYTES + 2..]].concat();
+        assert!(check(&alone).is_err());
     }
 
     #[test]

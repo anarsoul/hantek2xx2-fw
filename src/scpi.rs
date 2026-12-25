@@ -273,6 +273,9 @@ enum Cmd {
     /// Has the FPGA load the design of its flash again.
     #[cfg(feature = "fpga-load")]
     FpgaRefresh,
+    /// A capture of `gateware/second.v`, and a half of it.
+    #[cfg(feature = "fpga-load")]
+    FpgaCapture,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
@@ -529,9 +532,10 @@ const DIAGNOSTICS: [(&str, Cmd); 0] = [];
 
 /// The headers of the feature `fpga-load`.
 #[cfg(feature = "fpga-load")]
-const GATEWARE: [(&str, Cmd); 2] = [
+const GATEWARE: [(&str, Cmd); 3] = [
     ("DIAGnostic:FPGA:LOAD", Cmd::FpgaLoad),
     ("DIAGnostic:FPGA:REFResh", Cmd::FpgaRefresh),
+    ("DIAGnostic:FPGA:CAPTure", Cmd::FpgaCapture),
 ];
 #[cfg(not(feature = "fpga-load"))]
 const GATEWARE: [(&str, Cmd); 0] = [];
@@ -2596,6 +2600,39 @@ impl Scpi {
                 if !report.is_some_and(|report| report.good()) {
                     return Err(HARDWARE_ERROR);
                 }
+            }
+            // `<offset>,<bits of register 16>`.
+            #[cfg(feature = "fpga-load")]
+            (Cmd::FpgaCapture, false) => {
+                let (offset, test) = arg.split_once(',').ok_or(MISSING_PARAMETER)?;
+                let offset =
+                    u16::try_from(number(offset.trim(), &[], 0)?).map_err(|_| OUT_OF_RANGE)?;
+                let test = u8::try_from(number(test.trim(), &[], 0)?)
+                    .ok()
+                    .filter(|test| test & !crate::gateware::TEST_BITS == 0)
+                    .ok_or(OUT_OF_RANGE)?;
+                remote(Remote::GatewareTake { offset, test })
+                    .await
+                    .map_err(|e| {
+                        if e == CALIBRATION_FAILED {
+                            HARDWARE_ERROR
+                        } else {
+                            e
+                        }
+                    })?;
+            }
+            // Half 0 or 1 of the 6144 bytes, as the FPGA gives them.
+            #[cfg(feature = "fpga-load")]
+            (Cmd::FpgaCapture, true) => {
+                let half = usize::try_from(number(arg, &[], 0)?)
+                    .ok()
+                    .filter(|&half| half < 2)
+                    .ok_or(OUT_OF_RANGE)?;
+                remote(Remote::GatewareRead(half)).await?;
+                let data = fpga::WAVEFORM.lock().await;
+                let _ = write!(self.answer(), "#4{:04}", data.points);
+                self.out.flush().await;
+                port::reply_block(&data.samples[..data.points]).await;
             }
             // The outcome, then the status after each step, 0 if it was
             // not reached, and the version, all in hexadecimal.

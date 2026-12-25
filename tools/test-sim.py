@@ -1569,19 +1569,37 @@ def gateware(program, folder):
         if [e.split(",")[0] for e in d.scope.errors()] == ["-113"]:
             check("DIAG:FPGA:LOAD without the feature", errors(d, "DIAG:FPGA:LOAD"), ["-113"])
             check("DIAG:FPGA:REFR without the feature", errors(d, "DIAG:FPGA:REFR"), ["-113"])
+            check("DIAG:FPGA:CAPT without the feature", errors(d, "DIAG:FPGA:CAPT 0,0"), ["-113"])
             d.settle()
             return
+        check("a capture before a load", errors(d, "DIAG:FPGA:CAPT 0,0"), ["-221"])
         ufm = d.scope.block("DIAG:UFM?")
+        # The build has gateware/second.v, or the first by default.
+        second = False
         for line, outcome, version in (
                 ("DIAG:FPGA:REFR", "REFRESHED", "0200"),
-                ("DIAG:FPGA:LOAD", "LOADED", "475701000000F100"),
+                ("DIAG:FPGA:LOAD", "LOADED", ("475701000000F100", "475702000000F200")),
                 ("DIAG:FPGA:REFR", "REFRESHED", "0200")):
             check(line, errors(d, line), [])
             answer = d.scope.query("DIAG:FPGA:LOAD?").split(",")
             check("outcome of " + line, answer[0], outcome)
             fields = dict(f.split(" ") for f in answer[1:])
             check("IDCODE after " + line, fields["ID"], "012BA043")
-            check("version after " + line, fields["VERS"][:len(version)], version)
+            if line == "DIAG:FPGA:LOAD":
+                check("version after " + line, fields["VERS"] in version, True)
+                second = fields["VERS"] == version[1]
+            else:
+                check("version after " + line, fields["VERS"][:len(version)], version)
+            if second and line == "DIAG:FPGA:LOAD":
+                check("a capture of the pattern", errors(d, "DIAG:FPGA:CAPT 32768,2"), [])
+                got = b"".join(d.scope.block("DIAG:FPGA:CAPT? %d" % n) for n in (0, 1))
+                check("the pattern", got == bytes((a ^ a >> 8) & 255 for a in range(6144)), True)
+                for wrong, error in (("65536,0", "-222"), ("0,4", "-222"), ("0", "-109")):
+                    check("DIAG:FPGA:CAPT " + wrong, errors(d, "DIAG:FPGA:CAPT " + wrong), [error])
+                check("half 2", errors(d, "DIAG:FPGA:CAPT? 2")[-1:], ["-222"])
+                d.scope.read_line()
+            else:
+                check("a capture after " + line, errors(d, "DIAG:FPGA:CAPT 0,0"), ["-221"])
             # The scope stands still from then on.
             for other in ("RUN", "CAL:ZERO", "TIM:SCAL 1e-3"):
                 check("%s after %s" % (other, line), errors(d, other), ["-221"])
