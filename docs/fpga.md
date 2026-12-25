@@ -943,6 +943,8 @@ With a small divider it is right less often.
 with channel 1 alone a complete capture ended `bak` after register 01 in 7 captures of 16 and a pair of bytes less in 9, and with both channels on a pair less in all of 16.
 In the simulation, with a divider of 10, it was `bak` less a pair in 19 captures of 24 with both channels and less two in 5, and with one channel `bak` or a pair less;
 in a capture without an edge, forced with bit 2 of register 02, one channel gave `bak` only.
+While the samples after the trigger are taken, register 03 was never behind 01 in the simulation, with an edge, forced or at the end of the wait:
+the firmware takes the difference as what is written since the trigger.
 So the open firmware takes a capture at these time bases to end a pair less than `bak` after register 01 (`Fpga::end_from`), the parts and the complete one alike.
 
 **The sweep.**

@@ -359,12 +359,14 @@ impl Fpga {
             let gives_up = a.pre + a.wait(self.after_trigger);
             let until = if a.auto { taken.min(gives_up) } else { taken };
             // A channel that is off has no signal to trigger on.
+            // Without an edge too only once the sample is written: register
+            // 03 is never behind 01 in Hantek's design.
             let found = if trigger.forced {
-                Some((a.pre, false))
+                (taken > a.pre).then_some((a.pre, false))
             } else {
                 look(a, input, &trigger, until).map(|at| (at, true))
             };
-            let found = found.or((a.auto && taken >= gives_up).then_some((gives_up, false)));
+            let found = found.or((a.auto && taken > gives_up).then_some((gives_up, false)));
             if let Some((at, edge)) = found {
                 a.state = State::Triggered { at, edge };
                 self.after_trigger = edge;
@@ -625,6 +627,30 @@ mod tests {
         let mut fpga = model(["off", "off"], 0x04, 0x05);
         fpga.write_at(&[0xa8, 0x17, 0], 1.0);
         assert_eq!(read(&mut fpga, 0x00, 1.032), [0x52]);
+    }
+
+    #[test]
+    fn written_up_to_the_trigger() {
+        // Register 03 is not behind 01 at any time after the trigger, with an
+        // edge, forced and at the end of the wait, with one channel and both.
+        for channels in [0x04, 0x0c] {
+            for (control, start) in [(0x01, 0), (0x05, 0), (0x03, 1)] {
+                let mut fpga = model(["sine,1000,2,1", "off"], channels, control);
+                fpga.write_at(&[0xa8, 0x17, start], 1.0);
+                let mut seen = 0;
+                for n in 0..70_000 {
+                    let now = 1.0 + f64::from(n) * 1e-5;
+                    if read::<1>(&mut fpga, 0x00, now)[0] >> 2 & 7 == 3 {
+                        let [trigger, end] =
+                            [0x01, 0x03].map(|r| u16::from_le_bytes(read(&mut fpga, r, now)));
+                        let since = (u64::from(end) + PAIRS - u64::from(trigger)) % PAIRS;
+                        assert!(since <= 1536, "{channels:02x} {control:02x}: {since}");
+                        seen += 1;
+                    }
+                }
+                assert!(seen > 100);
+            }
+        }
     }
 
     #[test]
