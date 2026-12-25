@@ -939,6 +939,7 @@ without a divider it is always the one before.
 With one channel the samples go into the ring in pairs, and it is sample `pre` or the one before, about as often, both as seen on a device.
 Registers 01 and 03 tell which: with `bak` even and a divider of 100, the address of register 01 was two samples further from the start of the capture for the one than for the other, right for 38 of 40 places of the edge.
 With a small divider it is right less often.
+Without a divider the pair at register 01 was taken 4 or 5 clocks after the edge, and 6 in 11 of 295 captures of random signals in the simulation, in every mode.
 
 **Seen on a device**, the same 2C72, 2026-12-24, with the open firmware at 100 ms/div and `tools/check-parts.py`, which finds the bytes of a part again in the complete capture:
 with channel 1 alone a complete capture ended `bak` after register 01 in 7 captures of 16 and a pair of bytes less in 9, and with both channels on a pair less in all of 16.
