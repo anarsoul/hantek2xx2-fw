@@ -107,7 +107,7 @@ See "Reading the configuration back" in [docs/fpga.md](docs/fpga.md).
 
 The feature `fpga-load` is for trying a gateware of our own.
 It loads the one in `fpga/` into the SRAM of the FPGA, where it is until the power is turned off.
-The scope measures with `fpga/third.bit` only (`FPGA_LOAD_BIT=fpga/third.bit` at the build), which was tried on the virtual device alone.
+The scope measures with `fpga/third.bit` only (`FPGA_LOAD_BIT=fpga/third.bit` at the build), which was tried on one 2C72.
 **It erases the SRAM of the FPGA**, and was tried on one 2C72 only: read "Loading the SRAM" in [docs/fpga.md](docs/fpga.md) first.
 
 To try the firmware on the computer first, see [Running without a scope](#running-without-a-scope).

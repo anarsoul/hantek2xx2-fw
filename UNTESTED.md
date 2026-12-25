@@ -196,9 +196,8 @@ Time base and trigger:
 The measurements (`src/measure.rs`).
 The 280 ns to 350 ns of the edges of the test signal of a 2C72 at 5 us/div and faster were not checked against anything else.
 
-The scope with `gateware/third.v` of hantek2xx2-gw in place of Hantek's design (2026-12-24, the feature `fpga-load` with `fpga/third.bit`).
-Seen on the virtual device only, with `tools/test-sim.py --gateware` and `tools/check-parts.py`.
-Not seen: anything of that design on a scope, the relays, the offsets, the clock of the capture, the ADC and the test signal among them.
+What was not tried of the scope with `gateware/third.v` of hantek2xx2-gw in place of Hantek's design (the feature `fpga-load` with `fpga/third.bit`), see "Loading the SRAM" in `docs/fpga.md`:
+the zero calibration, the FFT, X-Y, a signal faster than 5 MHz, another scope than one 2C72, and more than an hour of use.
 
 ## The battery and the power off
 

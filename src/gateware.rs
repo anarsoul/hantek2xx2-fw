@@ -66,7 +66,8 @@ const OURS: [u8; 2] = [0x47, 0x57];
 /// asks for: its number after "GW", and 1 for the one with the last of
 /// `TEST_BITS`.
 pub const SECOND: [u8; 4] = [0x47, 0x57, 0x02, 0x01];
-/// Its register that Hantek's design does not have.
+/// Its register that Hantek's design does not have. `gateware/third.v` has it
+/// too.
 pub const REG_TEST: u8 = 0x16;
 /// The bits of it: the clock of the ADC inverted, the pattern in place of
 /// the ADC, the inputs at DC and 500 mV/div and not at GND. The design has
@@ -84,6 +85,20 @@ pub const THIRD: [u8; 3] = [0x47, 0x57, 0x03];
 /// auto sweep waits for its trigger, in periods of 65536 clocks of 62.5 MHz.
 pub const REG_EDGE: u8 = 0x13;
 pub const REG_AUTO_WAIT: u8 = REG_EDGE;
+/// The bits of `REG_TEST` in it: the clock of the half of the ADC for channel 1
+/// inverted, the pattern in place of the ADC, the clock of the half for
+/// channel 2 inverted.
+pub const THIRD_TEST_BITS: u8 = 0x07;
+/// Which edges of the clocks of the ADC are right at a clock, `c8 07`, for
+/// `REG_TEST`. Seen on a 2C72 (2026-12-24): the codes come some 10 ns after the
+/// edge that takes them, a period of 100 MHz. There more than one code in a
+/// hundred around 128 was wrong with the clocks as they are, and none with both
+/// inverted; at 125 MHz it is the other way round. Slower, both are right, and
+/// the halves are nearer to half a period apart with both inverted.
+pub fn clock_edges(clock: u8) -> u8 {
+    if clock <= 3 { 0 } else { 0x05 }
+}
+
 /// Such a period in ns.
 const AUTO_WAIT_NS: u64 = 1_048_576;
 /// The least of them, 105 ms, which the design begins with.
@@ -206,6 +221,26 @@ impl Report {
         matches!(self.outcome, Outcome::Loaded | Outcome::Refreshed)
     }
 }
+
+/// What `Remote::GatewareLink` counted.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LinkTest {
+    /// Reads of register 05, those that were not answered, and those that
+    /// had another version. The last byte is not looked at: with Hantek's
+    /// design it changes, `00`, `84` or `85` on a 2C72.
+    pub reads: u32,
+    pub unanswered: u32,
+    pub wrong: u32,
+    /// Starts, each written once: those that were not heard, and those
+    /// whose capture did not become complete.
+    pub starts: u32,
+    pub unheard: u32,
+    pub incomplete: u32,
+}
+
+/// The last one, for `DIAG:FPGA:LINK?`.
+pub static LINK: Mutex<CriticalSectionRawMutex, Cell<Option<LinkTest>>> =
+    Mutex::new(Cell::new(None));
 
 /// The last load or refresh since the start, for `DIAG:FPGA:LOAD?`.
 pub static REPORT: Mutex<CriticalSectionRawMutex, Cell<Option<Report>>> =

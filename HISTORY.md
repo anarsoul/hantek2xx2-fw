@@ -290,6 +290,9 @@ The x origin moved with them, so the edge stayed at 0 s.
 With `Fpga::end_from` (`19e3587` with that change) by none in 16 captures with channel 1 alone, in 16 with both channels on and in 8 of channel 1 without a trigger in the auto sweep, and the x origin of a capture stayed the same.
 In the auto sweep with the trigger level at -1 V, which the signal does not reach, a capture came every 5.13 s at 100 ms/div and every 10.25 s at 200 ms/div.
 
+The scope with a gateware of our own in place of Hantek's design, `fpga/third.bit` (2026-12-24 and 2026-12-25, `fcd7ecf` with changes, a 2C72):
+see "Loading the SRAM" in `docs/fpga.md`.
+
 ## The auto set
 
 The auto set (`Auto`, `AUT`) was run with a PDM stream of 4 Mbit/s, 0 to 4.3 V, through a 10X probe on CH1, and with the test signal of 1 kHz on CH1, alone and with CH2 on and nothing there:

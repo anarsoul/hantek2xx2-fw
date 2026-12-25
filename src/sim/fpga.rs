@@ -13,8 +13,9 @@
 //! With the feature `fpga-load` it is `gateware/third.v` of hantek2xx2-gw too,
 //! by the text at the top of that file, once `configured` says so: another
 //! version, the address of the trigger, the wait of the auto sweep in register
-//! `13`, and a square wave alone as the test signal. Its register `16` and that
-//! it takes back the coils of the relays are left out.
+//! `13`, a square wave alone as the test signal, and the pattern of register
+//! `16`. The edges of the clock of the ADC in that register and that it takes
+//! back the coils of the relays are left out.
 //!
 //! Nothing runs between two frames: each works out first what has
 //! happened by its time.
@@ -459,7 +460,12 @@ impl Fpga {
             };
             let odd = a.interleaved && byte % 2 == 1;
             let n = byte.wrapping_add(a.number << 40);
-            self.memory[byte as usize % MEMORY] = self.inputs[ch].sample(a.time(sample), n, odd);
+            let place = byte as usize % MEMORY;
+            self.memory[place] = if self.third && self.registers[0x16] & 2 != 0 {
+                (place ^ place >> 8) as u8
+            } else {
+                self.inputs[ch].sample(a.time(sample), n, odd)
+            };
         }
         a.written = end;
     }

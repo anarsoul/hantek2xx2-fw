@@ -1653,7 +1653,8 @@ pub enum Remote {
     ConfigRead(u8),
     /// Loads the gateware into the SRAM of the FPGA, or the design of its
     /// flash again: `gateware::REPORT` tells how it went.
-    /// The scope does nothing more until the next start.
+    /// The scope does nothing more until the next start, but with
+    /// `gateware/third.v`.
     #[cfg(feature = "fpga-load")]
     Gateware(crate::gateware::Task),
     /// Has `gateware/second.v` take its 6144 samples, with this offset of
@@ -1666,6 +1667,13 @@ pub enum Remote {
     /// Puts half 0 or 1 of them into `WAVEFORM`.
     #[cfg(feature = "fpga-load")]
     GatewareRead(usize),
+    /// Turns these bits of register `16` of `gateware/third.v`.
+    #[cfg(feature = "fpga-load")]
+    GatewareTest(u8),
+    /// Reads the version and starts a capture so many times, with whichever
+    /// design runs: `gateware::LINK` has what went wrong.
+    #[cfg(feature = "fpga-load")]
+    GatewareLink(u32),
 }
 
 /// Why a `Remote` was not done.
@@ -2041,6 +2049,9 @@ struct Fpga {
     /// `gateware/third.v` runs, and not Hantek's design.
     #[cfg(feature = "fpga-load")]
     third: bool,
+    /// What `Remote::GatewareTest` asked for.
+    #[cfg(feature = "fpga-load")]
+    test: u8,
 }
 
 impl Fpga {
@@ -2064,6 +2075,8 @@ impl Fpga {
             forced: false,
             #[cfg(feature = "fpga-load")]
             third: false,
+            #[cfg(feature = "fpga-load")]
+            test: 0,
         }
     }
 
@@ -2154,6 +2167,79 @@ impl Fpga {
         let mut waveform = WAVEFORM.try_lock().map_err(|_| Refused::Conflict)?;
         self.samples((half * DEPTH) as u16, &mut waveform.samples);
         waveform.points = DEPTH;
+        Ok(())
+    }
+
+    /// Writes register `16` of `gateware/third.v`: the edges of the clocks of
+    /// the ADC that are right at this clock, and the bits of `test` turned.
+    #[cfg(feature = "fpga-load")]
+    fn write_test(&mut self, clock: u8) {
+        let bits = crate::gateware::clock_edges(clock) ^ self.test;
+        self.write(crate::gateware::REG_TEST, &[bits]);
+    }
+
+    /// `Remote::GatewareTest`.
+    #[cfg(feature = "fpga-load")]
+    fn gateware_test(&mut self, bits: u8, running: bool) -> Result<(), Refused> {
+        if !self.third {
+            return Err(Refused::Conflict);
+        }
+        self.test = bits & crate::gateware::THIRD_TEST_BITS;
+        self.write_test(self.settings.clock().0);
+        if running {
+            self.start();
+        }
+        Ok(())
+    }
+
+    /// `Remote::GatewareLink`, while the scope runs: every read and every
+    /// start once, without the second tries that `read` and `start` have. A
+    /// capture has to take long enough for the status to tell that the start
+    /// was heard, and not so long that this takes minutes.
+    #[cfg(feature = "fpga-load")]
+    async fn gateware_link(&mut self, count: u32) -> Result<(), Refused> {
+        let mut test = crate::gateware::LinkTest::default();
+        let takes = self.settings.capture_time();
+        if !(Duration::from_micros(100)..=Duration::from_millis(1)).contains(&takes) {
+            return Err(Refused::Conflict);
+        }
+        let version = self.version().ok_or(Refused::Failed)?;
+        self.write(REG_TRIGGER, &[self.control() | TRIGGER_FORCE]);
+        // The first start is not counted: a capture may be under way.
+        self.start();
+        for n in 0..=count {
+            // Until the capture is complete.
+            time::after(takes).await;
+            let since = time::now();
+            while self.status().is_none_or(|s| s & STATUS_COMPLETE == 0) {
+                if since.elapsed() >= START_HEARD {
+                    test.incomplete += 1;
+                    break;
+                }
+                time::after(Duration::from_micros(50)).await;
+            }
+            if n == count {
+                break;
+            }
+            let mut value = [0; 8];
+            test.reads += 1;
+            if !self.receive(&[READ, REG_VERSION, READ], &mut value) {
+                test.unanswered += 1;
+            } else if value[..7] != version[..7] {
+                if test.wrong == 0 {
+                    println!("gateware: version read as {:02x?}", value);
+                }
+                test.wrong += 1;
+            }
+            test.starts += 1;
+            self.write_start(1);
+            if self.status().is_some_and(|s| s & STATUS_COMPLETE != 0) {
+                test.unheard += 1;
+            }
+        }
+        crate::gateware::LINK.lock(|l| l.set(Some(test)));
+        self.write_trigger();
+        self.start();
         Ok(())
     }
 
@@ -3529,6 +3615,10 @@ impl Fpga {
     /// with the wait between them.
     async fn write_clock(&mut self, (clock, divider): (u8, u32)) {
         self.send_twice(&[CLOCK[0], CLOCK[1], clock]);
+        #[cfg(feature = "fpga-load")]
+        if self.third {
+            self.write_test(clock);
+        }
         settle(CLOCK_SETTLE).await;
         self.write(REG_DIVIDER, &divider.to_le_bytes());
     }
@@ -4830,6 +4920,7 @@ pub fn model(generator: bool, serial: &str) -> (char, char) {
 #[cfg(feature = "fpga-load")]
 async fn gateware(fpga: &mut Fpga, leds: &mut Leds, mut task: crate::gateware::Task) {
     fpga.third = false;
+    fpga.test = 0;
     leds.set(false);
     STATUS.lock(|s| {
         s.set(Status {
@@ -5413,7 +5504,16 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                         Remote::ConfigRead(chunk) => fpga.config_read(chunk).await,
                         // Done above, unless the device has a generator.
                         #[cfg(feature = "fpga-load")]
+                        Remote::GatewareTest(bits) => fpga.gateware_test(bits, running),
+                        #[cfg(feature = "fpga-load")]
+                        Remote::GatewareLink(count) if running => {
+                            let result = fpga.gateware_link(count).await;
+                            heard = time::now();
+                            result
+                        }
+                        #[cfg(feature = "fpga-load")]
                         Remote::Gateware(_)
+                        | Remote::GatewareLink(_)
                         | Remote::GatewareTake { .. }
                         | Remote::GatewareRead(_) => Err(Refused::Conflict),
                         Remote::Lease(on) => {

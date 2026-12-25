@@ -299,7 +299,7 @@ A single sweep, which the open firmware does as a normal one that it does not st
 | `00` | 1 | `0x0801e6a4` | `0x2000ccfb` | Status |
 | `01` | 2 | `0x0801e6f4` | `0x2000ccfc..d` | G: address of the trigger ("TriggerAddress" in a debug text). Read in the display and scan paths |
 | `03` | 2 | `0x0801e748` | `0x2000ccfe..f` | Write address of the sample memory in pairs of bytes, 0 to 3072: where the capture ends |
-| `05` | 8 | `0x0801e796` | `0x2000cbf4` | Version of the FPGA, shown as `FPGA :` in Sys Info and sent over USB (`0x080340d6`). Seen on a device, a 2C72 that shows `FPGA : V07`: `02 00 01 09 13 31 07 00`, so byte 6 is the number shown; what the others are is not known |
+| `05` | 8 | `0x0801e796` | `0x2000cbf4` | Version of the FPGA, shown as `FPGA :` in Sys Info and sent over USB (`0x080340d6`). Seen on a device, a 2C72 that shows `FPGA : V07`: `02 00 01 09 13 31 07 00`, so byte 6 is the number shown; what the others are is not known. Byte 7 is not always `00`: `84`, `85` and `0d` were seen while captures were taken |
 | `0c` | 4 | `0x0801e93c` | four ints, each byte less 128 | Extremes of the two channels as the FPGA saw them, for the auto set (`0x08034500`, "max1/min1/max2/min2"), in this order |
 
 Status, register 00:
@@ -1080,7 +1080,6 @@ it loads the gateware, takes captures with `DIAG:FPGA:CAPT` and tells whether th
 `fpga/third.bit` is `gateware/third.v` at the commit `d0d460c`, built by `gateware/test.sh` with the seed 10, SHA-256 `6d13acdca593845e92d701b249b90a07165f220b0e29136f8fd4b4176cc9bda0`.
 It is an acquisition with the registers of Hantek's design, and its register 05 reads `47 57 03 00 00 00 f3 00`.
 **The scope goes on with it after `DIAG:FPGA:LOAD`**: the firmware sets everything up again and measures as before.
-It was not loaded into a scope yet, only into the virtual device.
 What the firmware does otherwise while its version is read (`Fpga::third` in `src/fpga.rs`):
 
 - The end of a capture comes from register `13`, the address of the sample of the trigger in bytes, which Hantek's design does not have (`Fpga::trigger_address`).
@@ -1088,11 +1087,44 @@ What the firmware does otherwise while its version is read (`Fpga::third` in `sr
 - It writes to register `13` how long an auto sweep waits for its trigger: 1024 samples, some 10 divisions from 10 us/div on, and 105 ms at the least.
   So without a trigger there are at most 9 captures a second.
 - The output has the test signal as soon as its frequency is written, also while the scope is stopped, and always with a duty of 50 %.
+- With every write of `c8 07` it writes to register `16` which edges of the clocks of the ADC are right at that clock (`gateware::clock_edges`):
+  as they are at 125 MHz, both inverted at every slower one.
 - The FPGA version in the settings list is `Vf3`.
 
-The zero calibration that was made with Hantek's design is used as it is:
-**[G]** that the zero of the inputs and the difference of the two halves of the ADC are the same with this design.
-Build it with `FPGA_LOAD_BIT=fpga/third.bit`, and do the steps below with `VERS 475703000000F300`.
+The zero calibration that was made with Hantek's design is used as it is.
+
+Seen on a 2C72 (2026-12-24 and 2026-12-25), the same measurements with Hantek's design and with this one, by `tools/check-third.py`:
+
+- It was loaded twice with the steps above, and the scope went on each time.
+- Of 100000 reads of the version and as many starts, each sent once, all were heard, and of 40000 more.
+  With Hantek's design 437 reads were not answered and 473 starts were not heard.
+- The pattern in place of the ADC was right in 20 captures in each channel mode, up to 250 MS/s.
+- 0 V was within 0.04 divisions of where it was with Hantek's design, at every V/div and moved by three divisions either way.
+- The relays clicked with the changes of V/div and at no other time.
+- The test signal came out, 10 Hz to 1 MHz were measured right on both channels, and both slopes triggered.
+- **At 100 MHz, the clock of the ADC at the default limit of the sample rate, codes were wrong with its clocks as they are**:
+  spikes on the screen, as `255`, `103` or `111` between codes of 128.
+  There were 1647 in 40 captures of channel 1 and 32 in those of channel 2, and with the interleaved sampling the two halves were 6 ns off.
+  With both clocks inverted there was none in 256 captures of each channel, at 1 MS/s none in 256 either.
+  At 125 MHz there was none in 249 captures with the clocks as they are, and channel 2 had some with its clock inverted.
+  So register `16` is written by the clock, and then the spikes were gone from the screen.
+- With that the two halves of the ADC are half a period apart within 0.05 to 0.43 ns, by a signal of 1.6 MHz to 5.3 MHz;
+  with Hantek's design it is 0.05 to 0.49 ns.
+  It changes with the frequency of the signal, up to 0.9 ns at 0.3 MHz: a difference of the halves more than of their clocks.
+- The parts of 8 slow captures without a trigger began where the complete ones did, and the roll and the auto set at 50 Hz to 1 MHz worked.
+- After the power was off and on Hantek's design was back, and the UFM was the same as before.
+
+Build it with `FPGA_LOAD_BIT=fpga/third.bit`, do the steps 1 to 4 below, and then, with `tools/check-third.py`:
+
+1. Nothing at the inputs: `tools/check-third.py link open`, with Hantek's design.
+2. The output of the test signal at CH1 and then at CH2, probe at 1X: `tools/check-third.py signal1`, and `signal2`.
+3. **Take the probes off**, and `tools/check-third.py load`: `LOADED`, and `VERS 475703000000F300`.
+4. `tools/check-third.py link pattern open`.
+   A relay clicks between 200 mV/div and 500 mV/div, as in the step 1, and never by itself.
+5. The test signal again: `tools/check-third.py signal1` and `signal2`.
+6. The step 6 below.
+
+It prints a `!` where the two designs differ by more than they should.
 
 To try it, on a 2C with a copy of its UFM and of its configuration kept:
 

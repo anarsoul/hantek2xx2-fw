@@ -1589,7 +1589,25 @@ def third_gateware(d):
     check("state after it", d.scope.query("TRIG:STAT?"), "STOP")
     d.settle("RUN")
     check("frequency after it", d.measure("FREQ"), 1000, 20)
+    d.scope.write("DIAG:FPGA:TEST 2")
+    d.scope.write("WAV:SNAP")
+    pattern = bytes((a ^ a >> 8) & 255 for a in range(6144)) * 2
+    data = d.scope.block("WAV:RAW?")
+    check("the pattern", len(data) == 3072 and data in pattern, True)
+    d.scope.write("DIAG:FPGA:TEST 0")
+    d.settle()
+    check("frequency without the pattern", d.measure("FREQ"), 1000, 20)
     d.no_errors("the third gateware")
+    d.scope.write("DIAG:FPGA:TEST 8")
+    check("DIAG:FPGA:TEST 8", [e.split(",")[0] for e in d.scope.errors()], ["-222"])
+    d.settle("TIM:SCAL 1e-5")
+    check("DIAG:FPGA:LINK?", d.scope.query("DIAG:FPGA:LINK? 200"), "200,0,0,200,0,0")
+    # A capture there is too short, or too long.
+    for scale in ("1e-7", "1e-3"):
+        d.settle("TIM:SCAL " + scale)
+        d.scope.query("DIAG:FPGA:LINK? 200")
+        check("DIAG:FPGA:LINK? at %s s/div" % scale,
+              [e.split(",")[0] for e in d.scope.errors()], ["-221"])
 
 
 def gateware(program, folder):
@@ -1606,9 +1624,11 @@ def gateware(program, folder):
             check("DIAG:FPGA:LOAD without the feature", errors(d, "DIAG:FPGA:LOAD"), ["-113"])
             check("DIAG:FPGA:REFR without the feature", errors(d, "DIAG:FPGA:REFR"), ["-113"])
             check("DIAG:FPGA:CAPT without the feature", errors(d, "DIAG:FPGA:CAPT 0,0"), ["-113"])
+            check("DIAG:FPGA:TEST without the feature", errors(d, "DIAG:FPGA:TEST 0"), ["-113"])
             d.settle()
             return
         check("a capture before a load", errors(d, "DIAG:FPGA:CAPT 0,0"), ["-221"])
+        check("DIAG:FPGA:TEST before a load", errors(d, "DIAG:FPGA:TEST 0"), ["-221"])
         ufm = d.scope.block("DIAG:UFM?")
         # The build has gateware/second.v, or the first by default.
         second = False

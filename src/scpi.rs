@@ -276,6 +276,12 @@ enum Cmd {
     /// A capture of `gateware/second.v`, and a half of it.
     #[cfg(feature = "fpga-load")]
     FpgaCapture,
+    /// Register `16` of `gateware/third.v`.
+    #[cfg(feature = "fpga-load")]
+    FpgaTest,
+    /// Reads and starts, counted.
+    #[cfg(feature = "fpga-load")]
+    FpgaLink,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
@@ -532,10 +538,12 @@ const DIAGNOSTICS: [(&str, Cmd); 0] = [];
 
 /// The headers of the feature `fpga-load`.
 #[cfg(feature = "fpga-load")]
-const GATEWARE: [(&str, Cmd); 3] = [
+const GATEWARE: [(&str, Cmd); 5] = [
     ("DIAGnostic:FPGA:LOAD", Cmd::FpgaLoad),
     ("DIAGnostic:FPGA:REFResh", Cmd::FpgaRefresh),
     ("DIAGnostic:FPGA:CAPTure", Cmd::FpgaCapture),
+    ("DIAGnostic:FPGA:TEST", Cmd::FpgaTest),
+    ("DIAGnostic:FPGA:LINK", Cmd::FpgaLink),
 ];
 #[cfg(not(feature = "fpga-load"))]
 const GATEWARE: [(&str, Cmd); 0] = [];
@@ -2633,6 +2641,34 @@ impl Scpi {
                 let _ = write!(self.answer(), "#4{:04}", data.points);
                 self.out.flush().await;
                 port::reply_block(&data.samples[..data.points]).await;
+            }
+            #[cfg(feature = "fpga-load")]
+            (Cmd::FpgaTest, false) => {
+                let bits = u8::try_from(number(arg, &[], 0)?)
+                    .ok()
+                    .filter(|bits| bits & !crate::gateware::THIRD_TEST_BITS == 0)
+                    .ok_or(OUT_OF_RANGE)?;
+                remote(Remote::GatewareTest(bits)).await?;
+            }
+            // At most as many as take some seconds.
+            #[cfg(feature = "fpga-load")]
+            (Cmd::FpgaLink, true) => {
+                let count = u32::try_from(number(arg, &[], 0)?)
+                    .ok()
+                    .filter(|count| (1..=5000).contains(count))
+                    .ok_or(OUT_OF_RANGE)?;
+                remote(Remote::GatewareLink(count)).await?;
+                let test = crate::gateware::LINK.lock(|l| l.get()).ok_or(NO_DATA)?;
+                let _ = write!(
+                    self.answer(),
+                    "{},{},{},{},{},{}",
+                    test.reads,
+                    test.unanswered,
+                    test.wrong,
+                    test.starts,
+                    test.unheard,
+                    test.incomplete
+                );
             }
             // The outcome, then the status after each step, 0 if it was
             // not reached, and the version, all in hexadecimal.
