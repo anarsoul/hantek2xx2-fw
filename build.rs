@@ -45,6 +45,11 @@ fn gateware() {
     bitstream::check(&file).unwrap_or_else(|e| panic!("{path}: {e}"));
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("gateware.bin"), &file).unwrap();
+    // `gateware::GENERATOR`: the one design that works a generator.
+    println!("cargo:rerun-if-changed=fpga/third.bit");
+    if fs::read("fpga/third.bit").is_ok_and(|third| third == file) {
+        println!("cargo:rustc-env=GATEWARE_GENERATOR=1");
+    }
 }
 
 /// What git prints, trimmed, or nothing if it fails or is not there.

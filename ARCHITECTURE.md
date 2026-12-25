@@ -297,6 +297,8 @@ Keep this file in step with the code when a module is added or changes what it d
   SCPI `DIAG:FPGA:LOAD` and `DIAG:FPGA:REFR` come as `Remote::Gateware` to `fpga::task`, which goes into `fpga::gateware`.
   It comes back only when `gateware/third.v` runs, whose registers are Hantek's:
   the task sets everything up again, and `Fpga::third` has the few things done that are other in it.
+  Its wave table has the codes of the DAC, with the amplitude and the offset in them (`awg::code_bytes`), so `Fpga::change_generator` writes it for these too.
+  A model with a generator takes it, and none of the other gatewares (`gateware::GENERATOR`, which `build.rs` sets for `fpga/third.bit`).
   `Remote::GatewareTest` writes its register `16`, and `Remote::GatewareLink` counts the reads and starts that are not heard, with either design.
   After any other design there is no capture, no calibration and no write of a register until the next start.
   `gateware::REPORT` has how it went.

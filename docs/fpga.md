@@ -1077,8 +1077,10 @@ Its bitstream has the start values of six blocks of RAM, the commands `f6` (whic
 Build it with `FPGA_LOAD_BIT=fpga/second.bit`, do the steps below with `VERS 475702010000F200`, and in place of the step 5 run `tools/check-gateware.py --load`:
 it loads the gateware, takes captures with `DIAG:FPGA:CAPT` and tells whether the memory, the clock of the ADC and the moment its data is taken are right.
 
-`fpga/third.bit` is `gateware/third.v` at the commit `d0d460c`, built by `gateware/test.sh` with the seed 10, SHA-256 `6d13acdca593845e92d701b249b90a07165f220b0e29136f8fd4b4176cc9bda0`.
-It is an acquisition with the registers of Hantek's design, and its register 05 reads `47 57 03 00 00 00 f3 00`.
+`fpga/third.bit` is `gateware/third.v` at the commit `5bd967d`, built by `gateware/test.sh` with the seed 16, SHA-256 `6208fcf56b2110396dd6c76d83db7765c7ca8b5a783fa0d0a4de2f7d3910a0c5`.
+It is an acquisition and a generator with the registers of Hantek's design, and its register 05 reads `47 57 03 01 00 00 f3 00`.
+It was not loaded into a scope yet.
+The one before it, `47 57 03 00`, of the commit `d0d460c` with the seed 10, had no wave table, and is what was seen on a 2C72 below.
 **The scope goes on with it after `DIAG:FPGA:LOAD`**: the firmware sets everything up again and measures as before.
 What the firmware does otherwise while its version is read (`Fpga::third` in `src/fpga.rs`):
 
@@ -1086,7 +1088,11 @@ What the firmware does otherwise while its version is read (`Fpga::third` in `sr
   Hantek's register `01` leaves open whether a capture with one channel has one pair more.
 - It writes to register `13` how long an auto sweep waits for its trigger: 1024 samples, some 10 divisions from 10 us/div on, and 105 ms at the least.
   So without a trigger there are at most 9 captures a second.
-- The output has the test signal as soon as its frequency is written, also while the scope is stopped, and always with a duty of 50 %.
+- The wave table has other words, and is not what Hantek's design has (`awg::code_bytes`):
+  bits 15 to 4 are the code of the DAC, `(offset + table * amplitude / 32768) / 16`, which Hantek's design makes itself, and bit 0 is the level of the test signal, high where the wave is above 0.
+  The registers `1c` and `1e` do nothing, so the table is written again after each change of the amplitude, the offset or the output.
+- The generator and its DAC run at 125 MHz and not at 250 MHz: a sine of 25 MHz has 5 codes a period.
+- `DIAG:FPGA:LOAD` is taken on a model with a generator too, whose output is turned off for the load.
 - With every write of `c8 07` it writes to register `16` which edges of the clocks of the ADC are right at that clock (`gateware::clock_edges`):
   as they are at 125 MHz, both inverted at every slower one.
 - The FPGA version in the settings list is `Vf3`.
@@ -1131,13 +1137,15 @@ Build it with `FPGA_LOAD_BIT=fpga/third.bit`, do the steps 1 to 4 below, and the
 
 1. Nothing at the inputs: `tools/check-third.py link open`, with Hantek's design.
 2. The output of the test signal at CH1 and then at CH2, probe at 1X: `tools/check-third.py signal1`, and `signal2`.
-3. **Take the probes off**, and `tools/check-third.py load`: `LOADED`, and `VERS 475703000000F300`.
+3. **Take the probes off**, and `tools/check-third.py load`: `LOADED`, and `VERS 475703010000F300`.
 4. `tools/check-third.py link pattern open`.
    A relay clicks between 200 mV/div and 500 mV/div, as in the step 1, and never by itself.
 5. The test signal again: `tools/check-third.py signal1` and `signal2`.
 6. The step 6 below.
 
 It prints a `!` where the two designs differ by more than they should.
+
+For the generator of a 2D42 or 2D72 see [generator-test.md](generator-test.md).
 
 To try it, on a 2C with a copy of its UFM and of its configuration kept:
 

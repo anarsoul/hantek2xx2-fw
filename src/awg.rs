@@ -389,6 +389,18 @@ pub fn table_bytes(sample: i16) -> [u8; 2] {
     (-sample).to_be_bytes()
 }
 
+/// The two bytes of a sample as the wave table of `gateware/third.v` has
+/// them, the high byte first: bits 15 to 4 are the code of the DAC, which
+/// Hantek's design makes of the table and of its registers of the amplitude
+/// and the offset (`amplitude_code`, `offset_code`), and bit 0 is the level of
+/// the test signal, high above zero as with Hantek's design.
+#[cfg(any(test, feature = "fpga-load"))]
+pub fn code_bytes(sample: i16, amplitude: u16, offset: u16) -> [u8; 2] {
+    let swing = (-i32::from(sample) * i32::from(amplitude)) >> 15;
+    let code = (i32::from(offset) + swing).clamp(0, i32::from(u16::MAX)) as u16;
+    (code & 0xfff0 | u16::from(sample > 0)).to_be_bytes()
+}
+
 /// The sample `i` of `SAMPLES` of the sine, from `SINE`.
 fn sine(i: usize) -> i16 {
     let quarter = SAMPLES / 4;
@@ -540,6 +552,51 @@ mod tests {
         assert_eq!(offset_code(0, Correction::NONE), 32767);
         assert_eq!(frequency_word(1000), 17179);
         assert_eq!(frequency_word(25_000_000), 429_496_729);
+    }
+
+    /// The table of `gateware/third.v`, by "The generator" in `docs/fpga.md`.
+    #[test]
+    fn codes() {
+        let word = |sample, mv, offset| {
+            let none = Correction::NONE;
+            u16::from_be_bytes(code_bytes(
+                sample,
+                amplitude_code(mv, none),
+                offset_code(offset, none),
+            ))
+        };
+        // The output stage inverts: +2.5 V is the least code, -2.5 V the
+        // greatest, and the middle is 0 V. Bit 0 is not of the DAC.
+        assert_eq!(word(32767, 2500, 0), 0x0001);
+        assert_eq!(word(-32767, 2500, 0), 0xfff0);
+        assert_eq!(word(0, 2500, 0), 0x7ff0);
+        assert_eq!(word(1, 0, 0), 0x7ff1);
+        assert_eq!(word(-32767, 0, 0), 0x7ff0);
+        // The test signal: 2 V and 0 V.
+        assert_eq!(word(32767, 1000, 1000), 0x1991);
+        assert_eq!(word(-32767, 1000, 1000), 0x7ff0);
+        // Hantek's registers and table give the same volts within a step of
+        // the DAC, 1.2 mV, and what the registers are cut off by.
+        for (mv, offset) in [(1000, 0), (300, -2200), (2000, 500), (0, 2500)] {
+            for i in 0..SAMPLES {
+                let sample = super::sine(i);
+                let code = f64::from(word(sample, mv, offset) & 0xfff0);
+                let volts = (32767.0 - code) * 2.5 / 32.767;
+                let want = f64::from(sample) * f64::from(mv) / 32767.0 + f64::from(offset);
+                assert!(
+                    (volts - want).abs() < 1.5,
+                    "{mv} {offset} {i}: {volts} {want}"
+                );
+            }
+        }
+        // A calibration that takes it past the end stops there.
+        let more = Correction {
+            gain: 3 << 15,
+            offset: 0,
+        };
+        let far = |sample| code_bytes(sample, amplitude_code(2500, more), offset_code(0, more));
+        assert_eq!(far(32767), [0x00, 0x01]);
+        assert_eq!(far(-32767), [0xff, 0xf0]);
     }
 
     #[test]

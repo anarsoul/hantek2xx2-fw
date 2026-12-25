@@ -181,7 +181,7 @@ mod tests {
     /// `gateware/second.v`, which has six blocks of RAM.
     const SECOND: &[u8] = include_bytes!("../fpga/second.bit");
 
-    /// `gateware/third.v`, which has six too.
+    /// `gateware/third.v`, which has seven.
     const THIRD: &[u8] = include_bytes!("../fpga/third.bit");
 
     /// The place of a command after the frames, from the end of the file.

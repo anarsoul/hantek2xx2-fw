@@ -10,12 +10,13 @@
 //! that no other follows, and the last sample of a capture, which Hantek's
 //! design writes twice.
 //!
-//! With the feature `fpga-load` it is `gateware/third.v` of hantek2xx2-gw too,
-//! by the text at the top of that file, once `configured` says so: another
-//! version, the address of the trigger, the wait of the auto sweep in register
-//! `13`, a square wave alone as the test signal, and the pattern of register
-//! `16`. The edges of the clock of the ADC in that register and that it takes
-//! back the coils of the relays are left out.
+//! With the feature `fpga-load` it is `gateware/third.v` of hantek2xx2-gw
+//! too, by the text at the top of that file, once `configured` says so:
+//! another version, the address of the trigger, the wait of the auto
+//! sweep in register `13`, the wave table with the codes of the DAC and
+//! the test signal, and the pattern of register `16`. The edges of the
+//! clock of the ADC in that register and that it takes back the coils of
+//! the relays are left out.
 //!
 //! Nothing runs between two frames: each works out first what has
 //! happened by its time.
@@ -241,16 +242,27 @@ impl Fpga {
             self.registers[..2].fill(0xf0);
             self.registers[0x0a..0x0e].copy_from_slice(&[0xff, 0x7f, 0xff, 0x7f]);
             self.registers[0x13..0x15].copy_from_slice(&[100, 0]);
-            // The output stage inverts.
-            let (high, low) = self.generator.table.split_at_mut(awg::SAMPLES / 2);
-            high.fill(-1.0);
-            low.fill(1.0);
-            let signal = awg::Generator::test_signal(1000);
-            let none = awg::Correction::NONE;
-            self.generator.amplitude = awg::amplitude_code(signal.amplitude, none);
-            self.generator.offset = awg::offset_code(signal.offset, none);
+            // The amplitude and the offset are in the table. The test signal
+            // comes out whatever bit 6 of `02` is.
+            self.generator.amplitude = 0x7fff;
+            self.generator.offset = 0x7fff;
+            self.generator.on = !self.present;
+            let middle = self.word(0x7ff0);
+            self.generator.table.fill(middle);
         }
         self.update();
+    }
+
+    /// What a word of the table of `gateware/third.v` is as a sample of
+    /// `Generator`: the code of the DAC, or for a model without one the test
+    /// signal, 0 V or 2 V.
+    #[cfg(feature = "fpga-load")]
+    fn word(&self, word: u16) -> f64 {
+        if self.present {
+            (f64::from(word & 0xfff0) - 32767.0) / 32767.0
+        } else {
+            f64::from(word & 1) * -2.0 / 2.5
+        }
     }
 
     fn now(&self) -> f64 {
@@ -285,7 +297,7 @@ impl Fpga {
                 let reg = usize::from(reg);
                 self.registers[reg..reg + value.len()].copy_from_slice(value);
                 match reg {
-                    // Not there: the output has its test signal always.
+                    // Not there: they are in the table.
                     0x1c.. if self.third => {}
                     0x00 | 0x01 => {
                         // A pulse on a coil: bit 0 for the scales up to
@@ -296,13 +308,14 @@ impl Fpga {
                             _ => {}
                         }
                     }
-                    0x02 if !self.third => self.generator.on = value[0] & GENERATOR != 0,
+                    0x02 => {
+                        let test = self.third && !self.present;
+                        self.generator.on = test || value[0] & GENERATOR != 0;
+                    }
                     0x17 => return self.start(value[0], now),
                     0x18 => {
                         self.generator.word =
                             u32::from_le_bytes(*self.registers[0x18..].first_chunk().unwrap());
-                        // Low until the first write, whatever bit 6 of 02 is.
-                        self.generator.on |= self.third;
                     }
                     0x1c => self.generator.amplitude = self.register16(0x1c),
                     0x1e => self.generator.offset = self.register16(0x1e),
@@ -310,7 +323,13 @@ impl Fpga {
                 }
             }
             [0xc8, 0x07, value] if !self.third || (3..64).contains(&value) => self.clock = value,
-            [0x50, ..] if self.third => {}
+            #[cfg(feature = "fpga-load")]
+            [0x50, 0x00, ref table @ ..] if self.third && table.len() == 2 * awg::SAMPLES => {
+                for (at, bytes) in table.chunks(2).enumerate() {
+                    let word = u16::from_be_bytes([bytes[0], bytes[1]]);
+                    self.generator.table[at] = self.word(word);
+                }
+            }
             [0x50, 0x00, ref table @ ..] if table.len() == 2 * awg::SAMPLES => {
                 for (sample, bytes) in self.generator.table.iter_mut().zip(table.chunks(2)) {
                     let code = i16::from_be_bytes([bytes[0], bytes[1]]);

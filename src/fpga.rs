@@ -3502,31 +3502,49 @@ impl Fpga {
         self.write(REG_GEN_FREQUENCY, &word.to_le_bytes());
     }
 
-    /// Writes the amplitude, which is none while the output is off: the
+    /// The code of the amplitude, which is none while the output is off: the
     /// stock firmware writes 0 when it turns the output off.
-    fn write_amplitude(&mut self) {
+    fn amplitude_code(&self) -> u16 {
         let signal = self.signal();
-        let correction = self.generator_correction();
-        let code = if signal.output {
-            awg::amplitude_code(signal.amplitude, correction)
+        if signal.output {
+            awg::amplitude_code(signal.amplitude, self.generator_correction())
         } else {
             0
-        };
-        self.write(REG_GEN_AMPLITUDE, &code.to_le_bytes());
+        }
+    }
+
+    fn offset_code(&self) -> u16 {
+        awg::offset_code(self.signal().offset, self.generator_correction())
+    }
+
+    /// `gateware/third.v` does not have this register nor the one of the
+    /// offset: `write_table`.
+    fn write_amplitude(&mut self) {
+        self.write(REG_GEN_AMPLITUDE, &self.amplitude_code().to_le_bytes());
     }
 
     fn write_offset(&mut self) {
-        let code = awg::offset_code(self.signal().offset, self.generator_correction());
-        self.write(REG_GEN_OFFSET, &code.to_le_bytes());
+        self.write(REG_GEN_OFFSET, &self.offset_code().to_le_bytes());
     }
 
     /// Writes one period of the wave: 16 bits a sample, the high byte
-    /// first, negated. Twice, as `send_twice` does.
+    /// first, negated. Twice, as `send_twice` does. For `gateware/third.v`
+    /// with the amplitude and the offset in it.
     fn write_table(&mut self) {
         let signal = self.signal();
+        #[cfg(feature = "fpga-load")]
+        let codes = self
+            .third
+            .then(|| (self.amplitude_code(), self.offset_code()));
         for _ in 0..2 {
-            let pairs =
-                (0..awg::SAMPLES).map(|i| awg::table_bytes(crate::arbitrary::sample(&signal, i)));
+            let pairs = (0..awg::SAMPLES).map(|i| {
+                let sample = crate::arbitrary::sample(&signal, i);
+                #[cfg(feature = "fpga-load")]
+                if let Some((amplitude, offset)) = codes {
+                    return awg::code_bytes(sample, amplitude, offset);
+                }
+                awg::table_bytes(sample)
+            });
             self.link.send_pairs(&WAVE_TABLE, pairs);
         }
     }
@@ -3561,7 +3579,8 @@ impl Fpga {
     /// amplitude or the offset alone; for another wave type the
     /// frequency, the table and the output bit; for another shape the
     /// table and the output bit; for the output the amplitude and the
-    /// bit.
+    /// bit. The table of `gateware/third.v` has the amplitude and the offset
+    /// in it, so it is written for these too.
     fn change_generator(&mut self, old: Generator) {
         let new = self.signal();
         let wave = new.wave != old.wave;
@@ -3575,7 +3594,12 @@ impl Fpga {
             self.write_offset();
         }
         let shape = (new.duty, new.symmetry, new.trapezoid);
-        if wave || shape != (old.duty, old.symmetry, old.trapezoid) {
+        #[cfg(feature = "fpga-load")]
+        let level = self.third
+            && (new.amplitude, new.offset, new.output) != (old.amplitude, old.offset, old.output);
+        #[cfg(not(feature = "fpga-load"))]
+        let level = false;
+        if wave || level || shape != (old.duty, old.symmetry, old.trapezoid) {
             self.write_table();
             self.write_trigger();
         } else if new.output != old.output {
@@ -4931,6 +4955,8 @@ async fn gateware(fpga: &mut Fpga, leds: &mut Leds, mut task: crate::gateware::T
         })
     });
     EVENTS.send(Event::State(State::Stopped)).await;
+    // The output of the generator off, before its pads float too.
+    fpga.write(REG_TRIGGER, &[fpga.settings.trigger_register()]);
     loop {
         // While the FPGA has no design the chip selects of the input
         // stages float, and their edge may take what is in the shift
@@ -5171,21 +5197,26 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                     continue;
                 }
             }
-            // `gateware/first.v` was made for a model without a generator.
+            // `gateware/first.v` and `gateware/second.v` were made for a
+            // model without a generator.
             #[cfg(feature = "fpga-load")]
             if let Command::Remote(Remote::Gateware(task)) = command
-                && !fpga.present()
+                && (!fpga.present() || crate::gateware::GENERATOR)
             {
                 gateware(&mut fpga, &mut leds, task).await;
                 // The design begins with nothing set but the inputs at GND.
-                // While stopped only the test signal is written, which is
+                // While stopped only the generator is written, which is
                 // not a part of an acquisition: the run sets up the rest.
                 if running {
                     run(&mut fpga, &mut leds, true).await;
                     state = State::Waiting;
                 } else {
                     fpga.set_generator();
-                    leds.set(standby.meter);
+                    if standby.awg {
+                        generator_leds(&fpga, &mut leds);
+                    } else {
+                        leds.set(standby.meter);
+                    }
                 }
                 heard = time::now();
                 // What `gateware` told the screen.
@@ -5502,7 +5533,8 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                         Remote::ConfigIds => fpga.config_ids().await,
                         #[cfg(feature = "fpga-readback")]
                         Remote::ConfigRead(chunk) => fpga.config_read(chunk).await,
-                        // Done above, unless the device has a generator.
+                        // Done above, unless the device has a generator and
+                        // the gateware of this image has none.
                         #[cfg(feature = "fpga-load")]
                         Remote::GatewareTest(bits) => fpga.gateware_test(bits, running),
                         #[cfg(feature = "fpga-load")]

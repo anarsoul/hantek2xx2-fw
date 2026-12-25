@@ -20,6 +20,10 @@ on, and with the gateware, in any order:
              trigger, wrong codes at every clock of the ADC, and the time
              between its two halves with the interleaved sampling
     signal2  the same at CH2
+    generator  a scope with a generator only, 2D42 or 2D72: its output at CH1
+             by a cable, probe at 1X: off, amplitudes, offsets, frequencies,
+             waves, how far a sine is from a sine, and many changes of the
+             settings. See docs/generator-test.md
 
 The results are kept in FOLDER, target/check-third if not given, a file for
 each part and design. When the other design's is there too, the two are
@@ -34,6 +38,7 @@ import cmath
 import json
 import math
 import os
+import random
 import statistics
 import sys
 
@@ -109,7 +114,7 @@ def third(scope):
         sys.exit("The firmware was not built with the feature fpga-load.")
     if errors:
         return False
-    if answer.endswith("VERS 475703000000F300"):
+    if answer.endswith("VERS 475703010000F300"):
         return True
     sys.exit("Not the third gateware, turn the scope off and on: " + answer)
 
@@ -216,6 +221,13 @@ def signal(scope, results, ch):
         results.add("CH%d, %g s/div: frequency" % (ch, timebase),
                     measure(scope, "FREQ", ch, 3), hz * 0.02, hz * 0.97, hz * 1.03)
 
+    ask(scope, "SOUR:FREQ 1000", "TIM:SCAL 1e-3")
+    for duty in (10, 25, 50, 75, 90):
+        ask(scope, "SOUR:PULS:DCYC %d" % duty)
+        results.add("CH%d: duty cycle set to %d %%" % (ch, duty),
+                    measure(scope, "PDUT", ch, 3), 1, duty - 2, duty + 2)
+    ask(scope, "SOUR:PULS:DCYC 50")
+
     # The trigger: the level before the edge and after it.
     ask(scope, "SOUR:FREQ 1000", "TIM:SCAL 1e-4", "TRIG:SWE NORM", "WAV:SOUR CHAN%d" % ch)
     for slope, sign in (("POS", 1), ("NEG", -1)):
@@ -262,7 +274,118 @@ def signal(scope, results, ch):
                     statistics.median(times), 0.5, -0.5, 0.5)
 
 
-PARTS = {"load": load, "link": link, "pattern": pattern, "open": open_inputs,
+def fit(data, step):
+    """The distance of the samples from the sine nearest to them, whose phase
+    goes on by `step` a sample: its effective value and the greatest. And the
+    amplitude of that sine, peak to peak."""
+    rows = [(math.cos(n * step), math.sin(n * step), 1) for n in range(len(data))]
+    matrix = [[sum(r[i] * r[j] for r in rows) for j in range(3)]
+              + [sum(r[i] * x for r, x in zip(rows, data))] for i in range(3)]
+    for i in range(3):
+        matrix[i] = [x / matrix[i][i] for x in matrix[i]]
+        for j in range(3):
+            if j != i:
+                matrix[j] = [x - matrix[j][i] * y for x, y in zip(matrix[j], matrix[i])]
+    a, b, c = (row[3] for row in matrix)
+    away = [abs(x - a * r[0] - b * r[1] - c) for r, x in zip(rows, data)]
+    return math.sqrt(statistics.fmean(x * x for x in away)), max(away), 2 * math.hypot(a, b)
+
+
+def show(scope, vpp, offset, hz):
+    """Sets the scope so that such a signal fills the screen."""
+    peak = vpp / 2 + abs(offset)
+    volts = next(s for s in SCALES if s * 3.2 >= peak)
+    times = [m * 10 ** e for e in range(-9, 0) for m in (1, 2, 5)]
+    seconds = next(t for t in times if t >= 1e-8 and t * 12 * hz >= 3)
+    ask(scope, "CHAN1:SCAL %g" % volts, "TRIG:EDGE:LEV %g" % offset, "TIM:SCAL %g" % seconds)
+    return volts
+
+
+def generator(scope, results, _):
+    if scope.query("SYST:AWG:PRES?") != "1":
+        sys.exit("This scope has no generator.")
+    # Both channels, for a half of the ADC each: one alone is sampled by both,
+    # and the difference of the halves would be taken for one of the generator.
+    ask(scope, "*RST", "CHAN1:DISP ON", "CHAN2:DISP ON", "CHAN1:PROB 1", "CHAN1:COUP DC",
+        "TRIG:EDGE:SOUR CHAN1", "SOUR:FUNC SIN", "SOUR:FREQ 1000", "SOUR:VOLT 2",
+        "SOUR:VOLT:OFFS 0", "OUTP ON")
+    show(scope, 2, 0, 1000)
+    if measure(scope, "VPP", 1) < 1:
+        sys.exit("CH1 has no signal of the generator: is the cable there?")
+
+    ask(scope, "OUTP OFF")
+    results.add("output off: mean, V", measure(scope, "VAVG", 1), 0.1)
+    results.add("output off: Vpp", measure(scope, "VPP", 1), 0.1)
+    ask(scope, "OUTP ON")
+
+    for vpp in (0.1, 0.2, 0.5, 1, 2, 3, 4, 5):
+        ask(scope, "SOUR:VOLT %g" % vpp)
+        show(scope, vpp, 0, 1000)
+        near = 0.03 * vpp + 0.02
+        results.add("sine of 1 kHz, %g Vpp: Vpp" % vpp, measure(scope, "VPP", 1), near)
+        results.add("sine of 1 kHz, %g Vpp: mean, V" % vpp, measure(scope, "VAVG", 1), near)
+    ask(scope, "SOUR:VOLT 1")
+    for offset in (-2, -1, -0.5, 0.5, 1, 2):
+        ask(scope, "SOUR:VOLT:OFFS %g" % offset)
+        show(scope, 1, offset, 1000)
+        results.add("1 Vpp, offset %g V: mean, V" % offset, measure(scope, "VAVG", 1), 0.06)
+        results.add("1 Vpp, offset %g V: Vpp" % offset, measure(scope, "VPP", 1), 0.08)
+    ask(scope, "SOUR:VOLT:OFFS 0", "SOUR:VOLT 2")
+
+    for hz in (10, 1000, 100_000, 1_000_000, 5_000_000, 10_000_000, 20_000_000, 25_000_000):
+        ask(scope, "SOUR:FREQ %d" % hz)
+        volts = show(scope, 2, 0, hz)
+        results.add("sine of %g kHz: frequency, Hz" % (hz / 1000),
+                    measure(scope, "FREQ", 1, 3), hz * 0.02, hz * 0.97, hz * 1.03)
+        step = 2 * math.pi * hz / float(scope.query("ACQ:SRAT?"))
+        noise, farthest, counts = (statistics.median(column) for column in
+                                   zip(*(fit(raw(scope, 1), step) for _ in range(5))))
+        # 125 MHz and not 250 MHz: the sine is up to 5 % smaller at 25 MHz. 25
+        # counts of the ADC are a division, without the calibration of the gain.
+        results.add("sine of %g kHz: Vpp" % (hz / 1000), counts / 25 * volts,
+                    0.05 if hz < 5e6 else 0.2)
+        # A code that the DAC takes wrong is a spike of 8 ns.
+        results.add("sine of %g kHz: noise and spurs, counts" % (hz / 1000), noise, 1)
+        results.add("sine of %g kHz: farthest from it, counts" % (hz / 1000), farthest, 5)
+
+    ask(scope, "SOUR:FREQ 1000")
+    show(scope, 2, 0, 1000)
+    for name, *lines in (("square, 20 %", "SOUR:FUNC SQU", "SOUR:PULS:DCYC 20"),
+                         ("square, 75 %", "SOUR:PULS:DCYC 75"),
+                         ("ramp, 80 %", "SOUR:FUNC RAMP", "SOUR:FUNC:RAMP:SYMM 80"),
+                         ("trapezoid", "SOUR:FUNC TRAP"),
+                         *(("arbitrary %d" % n, "SOUR:FUNC ARB%d" % n) for n in (1, 2, 3, 4))):
+        ask(scope, *lines)
+        for item, near in (("VPP", 0.1), ("VAVG", 0.05), ("PDUT", 1.5)):
+            # These have no clean edge at their middle.
+            if item == "PDUT" and name.startswith("arbitrary"):
+                continue
+            results.add("%s: %s" % (name, item), measure(scope, item, 1), near)
+
+    # The table is written while the DAC plays it: what is there at the end is
+    # to be right after any change.
+    ask(scope, "SOUR:FUNC SIN")
+    wrong, chance = 0, random.Random(1)
+    for _ in range(40):
+        vpp, offset = chance.choice((1, 1.5, 2, 3)), chance.choice((-0.5, 0, 0.5))
+        hz = chance.choice((1000, 20_000, 300_000))
+        lines = ["SOUR:VOLT %g" % vpp, "SOUR:VOLT:OFFS %g" % offset, "SOUR:FREQ %d" % hz,
+                 "OUTP OFF", "OUTP ON"]
+        chance.shuffle(lines)
+        ask(scope, *lines, "OUTP ON")
+        show(scope, vpp, offset, hz)
+        got = [measure(scope, item, 1, 1) for item in ("VPP", "VAVG", "FREQ")]
+        # The mean is not of whole periods.
+        good = (abs(got[0] - vpp) <= 0.1 * vpp + 0.05 and abs(got[1] - offset) <= 0.1 * vpp + 0.05
+                and abs(got[2] - hz) <= 0.03 * hz)
+        if not good:
+            print("  %g Vpp, %g V, %d Hz: %s" % (vpp, offset, hz, got))
+        wrong += not good
+    results.add("40 changes of the settings: wrong", wrong, None, high=0)
+    ask(scope, "OUTP OFF")
+
+
+PARTS = {"generator": generator, "load": load, "link": link, "pattern": pattern, "open": open_inputs,
          "signal1": lambda scope, results, _: signal(scope, results, 1),
          "signal2": lambda scope, results, _: signal(scope, results, 2)}
 
@@ -290,7 +413,7 @@ def main():
                            for name in (("third", "Hantek") if ours else ("Hantek", "third")))
             with open(this, "w", encoding="utf-8") as out:
                 json.dump(results.values, out, indent=1)
-            if os.path.exists(other) and part in ("open", "signal1", "signal2"):
+            if os.path.exists(other) and part in ("open", "signal1", "signal2", "generator"):
                 with open(other, encoding="utf-8") as kept:
                     results.compare(json.load(kept), ours)
         wrong += results.wrong

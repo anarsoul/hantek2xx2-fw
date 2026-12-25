@@ -41,12 +41,13 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
   Try a change there before asking for a device: [agents/scpi-testing.md](agents/scpi-testing.md).
   Lint: `cargo clippy --target host-tuple --all-targets`, also with `--no-default-features`, which leaves the window out.
   All of it over SCPI: `tools/test-sim.py`, each test in a process of its own with its own virtual devices (`--list`, `-j N`, test names to run some of them; about 35 s).
-  With `--gateware`, and a build with `--features fpga-load` and `FPGA_LOAD_BIT=fpga/third.bit`, each virtual device has `gateware/third.v` in place of Hantek's design:
+  With `--gateware`, and a build with `--features fpga-load` and `FPGA_LOAD_BIT=fpga/third.bit`, each virtual device has `gateware/third.v` in place of Hantek's design, with a generator or without:
   run it after a change of `Fpga` in `src/fpga.rs`.
 - `tools/check-gateware.py`: captures with `gateware/second.v` of hantek2xx2-gw, from a build with `--features fpga-load`;
   with `--load` it loads the gateware, so only when the user says so.
 - `tools/check-third.py`: compares a scope with `gateware/third.v` with the same scope with Hantek's design, from a build with `--features fpga-load`;
   its part `load` loads the gateware, so only when the user says so.
+  Its part `generator` is for a 2D42 or 2D72 that somebody else has: [docs/generator-test.md](docs/generator-test.md).
 - `tools/check-parts.py`: on a scope or a virtual device, whether the parts of a slow capture begin where the complete one does, and how long an auto sweep waits for a trigger.
 - Host tests: `cargo test --target host-tuple`, those of `src/sim/` too.
   Or one module without its dependencies (`cargo test` cannot build for this `no_std` target):
@@ -76,7 +77,7 @@ Keep it in step when a module gets host tests or a build step is added.
   - The bitstream is put into the image by `build.rs`, which refuses one with a command that `src/bitstream.rs` does not know: nothing of it comes over USB.
   - `DIAG:FPGA:CAPT` goes over PA4 to the registers `0a`, `16` and `17` of `gateware/second.v`, only while its version is read, and never to the configuration port.
   - After a load of `gateware/third.v` the firmware goes on as with Hantek's design, over PA4 and with the same frames;
-    of its own registers it writes `13`, and `16` for `DIAG:FPGA:TEST`, three bits of it.
+    of its own registers it writes `13`, and `16`, three bits of it, and its wave table has other words (`awg::code_bytes`).
     It does so by the version that it reads, and stands still after any other design.
   - No frame to that port takes a byte from anywhere else, and the feature is in no release and no artifact.
 - **The command `c8` on PA4 writes a register of the EFB of the FPGA**, whichever register follows it, and the EFB has a port to the flash of the FPGA among its registers.

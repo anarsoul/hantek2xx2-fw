@@ -10,7 +10,7 @@ use crate::gateware::{
 };
 
 /// What register 05 of `gateware/third.v` reads.
-pub const THIRD_VERSION: [u8; 8] = [0x47, 0x57, 0x03, 0, 0, 0, 0xf3, 0];
+pub const THIRD_VERSION: [u8; 8] = [0x47, 0x57, 0x03, 0x01, 0, 0, 0xf3, 0];
 
 /// The registers of `gateware/first.v` or `gateware/second.v`.
 pub struct Design {

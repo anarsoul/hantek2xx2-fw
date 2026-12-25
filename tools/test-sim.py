@@ -13,10 +13,9 @@ process of its own with virtual devices of its own, each on a free port;
 the others, N at a time (the number of processors if not given). A
 line for each test, and its whole log when it failed or with -v. TEST
 names the tests to run, all if none. With --gateware every virtual device
-is one without a generator and loads the gateware of its build before the
-test, for a build with the feature `fpga-load` and
-FPGA_LOAD_BIT=fpga/third.bit: the scope has to do the same with it as with
-Hantek's design. Tests that need a generator are left out then.
+loads the gateware of its build before the test, for a build with the feature
+`fpga-load` and FPGA_LOAD_BIT=fpga/third.bit: the scope has to do the same with
+it as with Hantek's design.
 Needs pyserial. The exit status is
 1 if a check failed.
 """
@@ -80,8 +79,6 @@ class Device:
             flash = os.path.join(self.folder.name, "flash.bin")
             shutil.copyfile(CALIBRATED, flash)
             options += ("--flash", flash)
-        if GATEWARE and "--no-generator" not in options:
-            options += ("--no-generator",)
         self.log = os.path.join(self.folder.name, "log.txt")
         with open(self.log, "w") as log:
             self.process = subprocess.Popen(
@@ -109,7 +106,7 @@ class Device:
         if GATEWARE:
             self.scope.write("DIAG:FPGA:LOAD")
             loaded = self.scope.query("DIAG:FPGA:LOAD?")
-            if not loaded.endswith("VERS 475703000000F300"):
+            if not loaded.endswith("VERS 475703010000F300"):
                 self.close()
                 sys.exit("The third gateware was not loaded: " + loaded)
 
@@ -294,7 +291,7 @@ def middle(d):
 def scope_mode(program, folder):
     with Device(program, "--ch1", "sine,1000,2", "--ch2", "square,5000,1,0.5") as d:
         check("model", d.scope.query("*IDN?").split(",")[:2],
-              ["hantek2xx2-fw", "2C72" if GATEWARE else "2D72"])
+              ["hantek2xx2-fw", "2D72"])
         # The made-up record of src/sim/ufm.rs: the serial number in
         # CaliParam, and the flags of CaliParam, CaliResult and the
         # current factors.
@@ -1583,6 +1580,9 @@ def third_gateware(d):
               d.measure("FREQ"), hz, hz * 0.02)
         check("trigger at %s s/div" % scale, d.scope.query("TRIG:STAT?"), "TD")
     d.settle("TIM:SCAL 1e-3", "SOUR:FREQ 1000")
+    for duty in (20, 75, 50):
+        d.settle("SOUR:PULS:DCYC %d" % duty)
+        check("duty cycle of the test signal", d.measure("PDUT"), duty, 1)
     d.scope.write("STOP")
     d.scope.write("DIAG:FPGA:LOAD")
     d.no_errors("a load while stopped")
@@ -1610,6 +1610,28 @@ def third_gateware(d):
               [e.split(",")[0] for e in d.scope.errors()], ["-221"])
 
 
+def third_generator(d):
+    """The generator with the third gateware, whose table has the amplitude and
+    the offset in it: each of them changed alone."""
+    ask = ("VAVG", "VPP", "FREQ")
+    d.settle("*RST", "TRIG:EDGE:LEV 0", "TIM:SCAL 1e-4", "SOUR:FUNC SIN", "SOUR:FREQ 10000",
+             "SOUR:VOLT 2", "OUTP ON")
+    for line, *want in (("SOUR:VOLT 2", 0, 2, 10000), ("SOUR:VOLT 3", 0, 3, 10000),
+                        ("SOUR:VOLT:OFFS 0.5", 0.5, 3, 10000), ("SOUR:VOLT 1", 0.5, 1, 10000),
+                        ("SOUR:FREQ 20000", 0.5, 1, 20000), ("SOUR:VOLT:OFFS -0.5", -0.5, 1, 20000)):
+        d.settle(line, "TRIG:EDGE:LEV %g" % want[0])
+        for item, value in zip(ask, want):
+            check("%s after %s" % (item, line), d.measure(item), value,
+                  0.1 if item != "FREQ" else value * 0.01)
+    d.settle("OUTP OFF")
+    check("VPP after OUTP OFF", d.measure("VPP"), 0, 0.1)
+    d.settle("OUTP ON", "SOUR:FUNC SQU", "SOUR:PULS:DCYC 20", "SOUR:VOLT 2", "SOUR:VOLT:OFFS 0",
+             "TRIG:EDGE:LEV 0", "SOUR:FREQ 1000", "TIM:SCAL 1e-3")
+    check("VPP after OUTP ON", d.measure("VPP"), 2, 0.2)
+    check("duty cycle", d.measure("PDUT"), 20, 1)
+    d.no_errors("the generator with the third gateware")
+
+
 def gateware(program, folder):
     """`DIAG:FPGA:LOAD` of the feature `fpga-load`; a build without the
     feature does not know it."""
@@ -1631,11 +1653,11 @@ def gateware(program, folder):
         check("DIAG:FPGA:TEST before a load", errors(d, "DIAG:FPGA:TEST 0"), ["-221"])
         ufm = d.scope.block("DIAG:UFM?")
         # The build has gateware/second.v, or the first by default.
-        second = False
+        second = loaded_third = False
         for line, outcome, version in (
                 ("DIAG:FPGA:REFR", "REFRESHED", "0200"),
                 ("DIAG:FPGA:LOAD", "LOADED",
-                 ("475701000000F100", "475702010000F200", "475703000000F300")),
+                 ("475701000000F100", "475702010000F200", "475703010000F300")),
                 ("DIAG:FPGA:REFR", "REFRESHED", "0200")):
             check(line, errors(d, line), [])
             answer = d.scope.query("DIAG:FPGA:LOAD?").split(",")
@@ -1665,14 +1687,19 @@ def gateware(program, folder):
             else:
                 check("a capture after " + line, errors(d, "DIAG:FPGA:CAPT 0,0"), ["-221"])
             if line == "DIAG:FPGA:LOAD" and fields["VERS"] == version[2]:
+                loaded_third = True
                 third_gateware(d)
                 continue
             # The scope stands still from then on.
             for other in ("RUN", "CAL:ZERO", "TIM:SCAL 1e-3"):
                 check("%s after %s" % (other, line), errors(d, other), ["-221"])
         check("the UFM as it was", d.scope.block("DIAG:UFM?"), ufm)
-    with Device(program) as d:
-        check("DIAG:FPGA:LOAD with a generator", errors(d, "DIAG:FPGA:LOAD"), ["-221"])
+    with Device(program, "--ch1", "out") as d:
+        # The third has a generator, the others are not for such a model.
+        check("DIAG:FPGA:LOAD with a generator", errors(d, "DIAG:FPGA:LOAD"),
+              [] if loaded_third else ["-221"])
+        if loaded_third:
+            third_generator(d)
         d.settle()
 
 
@@ -1683,9 +1710,8 @@ TESTS = (help_text, calibrate, zero_power, scope_mode, remote_stopped, remote_me
          web_pages, contract, contract_parts, csv_export, gateware)
 NAMES = {test.__name__: test for test in TESTS}
 ALONE = ("help_text", "calibrate")
-# Not with --gateware: they need a generator, or load the gateware themselves.
-GENERATOR = ("generator", "arbitrary", "slots", "factory", "generator_snap", "connections",
-             "contract", "gateware")
+# Not with --gateware: they load the gateware themselves.
+LOADS = ("gateware",)
 
 
 def child(name, program, shared):
@@ -1744,7 +1770,7 @@ def main():
         child(options.child, program, options.shared)
     if options.gateware:
         os.environ["TEST_SIM_GATEWARE"] = "1"
-    names = names or [n for n in NAMES if not (options.gateware and n in GENERATOR)]
+    names = names or [n for n in NAMES if not (options.gateware and n in LOADS)]
     # The others start with the flash that it makes.
     if any(n not in ALONE for n in names) and "calibrate" not in names:
         names.insert(0, "calibrate")

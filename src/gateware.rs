@@ -78,8 +78,12 @@ pub const TAKING: u8 = 0x0c;
 pub const FULL: u8 = 0x32;
 
 /// `gateware/third.v`, whose registers are Hantek's: the scope goes on with
-/// it. Its number after "GW".
-pub const THIRD: [u8; 3] = [0x47, 0x57, 0x03];
+/// it. Its number after "GW", and 1 for the one with the table of the
+/// generator (`awg::code_bytes`).
+pub const THIRD: [u8; 4] = [0x47, 0x57, 0x03, 0x01];
+/// The gateware of this image is `fpga/third.bit`, which has a generator:
+/// the others are not for a model that has one.
+pub const GENERATOR: bool = option_env!("GATEWARE_GENERATOR").is_some();
 /// A register of it that Hantek's design does not have. Read, it is the
 /// address of the sample of the trigger in bytes. Written, it is how long an
 /// auto sweep waits for its trigger, in periods of 65536 clocks of 62.5 MHz.
