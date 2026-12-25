@@ -1091,7 +1091,10 @@ What the firmware does otherwise while its version is read (`Fpga::third` in `sr
   as they are at 125 MHz, both inverted at every slower one.
 - The FPGA version in the settings list is `Vf3`.
 
-The zero calibration that was made with Hantek's design is used as it is.
+The zero calibration that was made with Hantek's design is used as it is, and is right within 1.4 counts at the limit of 200 MS/s.
+What the calibration finds for each clock is the same with both designs within a count, but for channel 2 at 125 MHz (the limit of 250 MS/s):
+there it differs by 0.6 to 2.1 counts.
+Run it again after a change of the design if that matters.
 
 Seen on a 2C72 (2026-12-24 and 2026-12-25), the same measurements with Hantek's design and with this one, by `tools/check-third.py`:
 
@@ -1112,6 +1115,16 @@ Seen on a 2C72 (2026-12-24 and 2026-12-25), the same measurements with Hantek's 
   with Hantek's design it is 0.05 to 0.49 ns.
   It changes with the frequency of the signal, up to 0.9 ns at 0.3 MHz: a difference of the halves more than of their clocks.
 - The parts of 8 slow captures without a trigger began where the complete ones did, and the roll and the auto set at 50 Hz to 1 MHz worked.
+- The zero calibration ran in 70 s without an error.
+  0 V was then 0.18 counts off on average over every V/div, both channel modes, 1 ms/div and 200 ns/div, and 1.0 at the most;
+  with Hantek's design, calibrated anew after it, it was 0.16 and 0.6.
+- The noise in the spectrum was within 2 dB of that with Hantek's design, at 0.1 MS/s to 200 MS/s, the 8.4 MHz of channel 2 too.
+  Without a trigger fewer spectra are averaged in the same time, 9 to 11 for 16.
+- The test signal at 3.125 kHz and 0.1 MS/s had its harmonics 3 to 11 within 0.1 dB of those of a sampled square wave, on both channels.
+  Its frequency was right to 7.8 MHz at 250 MS/s.
+- X-Y drew each channel along its own axis.
+- An hour of 1450 settings in a random order (200 ns/div to 10 ms/div, every limit of the sample rate, one channel and two, both slopes, the spectrum and X-Y between them), the test signal on channel 2:
+  7250 captures with the right frequency and amplitude and no wrong code, and none of 64500 reads and as many starts lost.
 - After the power was off and on Hantek's design was back, and the UFM was the same as before.
 
 Build it with `FPGA_LOAD_BIT=fpga/third.bit`, do the steps 1 to 4 below, and then, with `tools/check-third.py`:
