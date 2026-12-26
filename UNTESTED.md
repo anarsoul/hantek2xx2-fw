@@ -196,7 +196,16 @@ Time base and trigger:
 The measurements (`src/measure.rs`).
 The 280 ns to 350 ns of the edges of the test signal of a 2C72 at 5 us/div and faster were not checked against anything else.
 
-What was not tried of the scope with `gateware/third.v` of hantek2xx2-gw in place of Hantek's design (the feature `fpga-load`), see "Loading the SRAM" in `docs/fpga.md`:
+The setting `Open gateware`, which was seen on one 2C72 on USB power.
+Not tried on a scope:
+
+- The load at start on the battery, and on a model with a generator.
+- `79` at start with the setting off, when the open gateware still runs after a reset of the processor alone.
+  Turning the scope off does not lead there: the FPGA loses its supply.
+- A load that fails: the message and the way back to Hantek's design.
+- `Reset settings`, which sets it to `Off`.
+
+What was not tried of the scope with `gateware/third.v` of hantek2xx2-gw in place of Hantek's design, see "Loading the SRAM" in `docs/fpga.md`:
 a signal faster than 9.6 MHz on CH2 (on CH1 up to 25 MHz was seen), the zero calibration on the battery, another scope than one 2C72 and one 2D42, and more than an hour or two of use.
 With the build that has the wave table, `47 57 03 01`, not tried either:
 

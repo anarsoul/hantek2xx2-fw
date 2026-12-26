@@ -294,6 +294,25 @@ The scope with a gateware of our own in place of Hantek's design, `fpga/third.bi
 see "Loading the SRAM" in `docs/fpga.md`.
 The release `v20261226` on 2026-12-26, `e11d82f`, a 2C72, an hour of it with settings in a random order: the same place.
 
+### The open gateware loaded at start
+
+Seen on a 2C72 on USB power (2026-12-26, `40c685c` with the setting `Open gateware` added), the test signal at both channels:
+
+- After the first start with the new firmware, on the settings of the one before, the setting was `Off` and Hantek's design ran.
+- With it set to `On`, and the scope turned off and on with the power key, the gateware was loaded in one go:
+  `LOADED`, status `00280f00` after the bitstream and `00280100` at the end.
+  It went out unpacked on the way, 32 bytes at a time.
+  The `Info` page showed `Vf3`, and `SYST:GAT?` answered `1,1`.
+- With it set to `Off` again, and the scope turned off and on, Hantek's design ran, `V07`.
+  The FPGA answered with that version before anything was sent to load it: it loses its supply when the scope is turned off with the USB cable connected.
+- The settings list and the message to turn the device off and on were as they should be, for both changes.
+- The UFM was the same with Hantek's design, with the gateware and with Hantek's design again.
+- `tools/check-third.py signal1 signal2` agreed between the two designs but in one line, the time between the two halves of the ADC on CH2 at 125 MHz.
+  Measured again at five frequencies it was +0.23 to +0.70 ns from half a period with the gateware, +0.42 ns in the mean, and -0.51 to +0.28 ns with Hantek's design, -0.13 ns in the mean.
+  On CH1 it was +0.13 and +0.14 ns.
+- Of 22299 transfers with the gateware all were answered; with Hantek's design 73 of 18688 were not.
+- At least 3040 bytes of the stack were never used.
+
 ### The two channels at the same time
 
 Seen on a 2C72 with Hantek's design (2026-12-26), the test signal of 7.8125 MHz at both channels, 20 captures for each line, with the trigger on CH1 and on CH2 alike.

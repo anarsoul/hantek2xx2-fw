@@ -509,6 +509,9 @@ layout! {
         fft_reference: i16,
         /// dB/div of the spectrum: 10, 5 or 2.
         fft_scale: u8,
+        /// 1 when the open gateware is loaded at start, 0 when Hantek's
+        /// design stays.
+        gateware: u8,
     }
 }
 
@@ -776,6 +779,7 @@ mod tests {
         interleave: 39,
         fft_reference: -4000,
         fft_scale: 41,
+        gateware: 42,
     };
     /// No field as in `SOME`.
     const OTHERS: Settings = Settings {
@@ -820,6 +824,7 @@ mod tests {
         interleave: 100,
         fft_reference: 100,
         fft_scale: 100,
+        gateware: 100,
     };
 
     /// A page in RAM that is written as the flash is.

@@ -394,7 +394,6 @@ pub fn table_bytes(sample: i16) -> [u8; 2] {
 /// Hantek's design makes of the table and of its registers of the amplitude
 /// and the offset (`amplitude_code`, `offset_code`), and bit 0 is the level of
 /// the test signal, high above zero as with Hantek's design.
-#[cfg(any(test, feature = "fpga-load"))]
 pub fn code_bytes(sample: i16, amplitude: u16, offset: u16) -> [u8; 2] {
     let swing = (-i32::from(sample) * i32::from(amplitude)) >> 15;
     let code = (i32::from(offset) + swing).clamp(0, i32::from(u16::MAX)) as u16;

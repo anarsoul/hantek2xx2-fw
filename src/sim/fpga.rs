@@ -10,8 +10,7 @@
 //! that no other follows, and the last sample of a capture, which Hantek's
 //! design writes twice.
 //!
-//! With the feature `fpga-load` it is `gateware/third.v` of hantek2xx2-gw
-//! too, by the text at the top of that file, once `configured` says so:
+//! It is `gateware/third.v` of hantek2xx2-gw too, by the text at the top of that file, once `configured` says so:
 //! another version, the address of the trigger, the wait of the auto
 //! sweep in register `13`, the wave table with the codes of the DAC and
 //! the test signal, and the pattern of register `16`. The edges of the
@@ -232,7 +231,6 @@ impl Fpga {
 
     /// The FPGA was loaded, with `gateware/third.v` or with Hantek's design:
     /// nothing is as it was written, but for the relays, which latch.
-    #[cfg(feature = "fpga-load")]
     pub fn configured(&mut self, third: bool) {
         let new = Self::with(self.signals, self.present);
         *self = Self {
@@ -262,7 +260,6 @@ impl Fpga {
     /// What a word of the table of `gateware/third.v` is as a sample of
     /// `Generator`: the code of the DAC, or for a model without one the test
     /// signal, 0 V or 2 V.
-    #[cfg(feature = "fpga-load")]
     fn word(&self, word: u16) -> f64 {
         if self.present {
             (f64::from(word & 0xfff0) - 32767.0) / 32767.0
@@ -329,7 +326,6 @@ impl Fpga {
                 }
             }
             [0xc8, 0x07, value] if !self.third || (3..64).contains(&value) => self.clock = value,
-            #[cfg(feature = "fpga-load")]
             [0x50, 0x00, ref table @ ..] if self.third && table.len() == 2 * awg::SAMPLES => {
                 for (at, bytes) in table.chunks(2).enumerate() {
                     let word = u16::from_be_bytes([bytes[0], bytes[1]]);
@@ -542,8 +538,7 @@ impl Fpga {
                 let rolled = taken >= MEMORY as u64;
                 answer(&[self.status() | if rolled { WRAPPED } else { 0 }]);
             }
-            #[cfg(feature = "fpga-load")]
-            [0xa0, 0x05, _] if self.third => answer(&super::gateware::THIRD_VERSION),
+            [0xa0, 0x05, _] if self.third => answer(&super::gateware::OPEN_VERSION),
             [0xa0, 0x01, _] if self.third => answer(&(self.edge / 2).to_le_bytes()),
             [0xa0, 0x13, _] if self.third => answer(&self.edge.to_le_bytes()),
             [0xa0, 0x01, _] => answer(&self.trigger_address.to_le_bytes()),

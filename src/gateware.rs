@@ -1,5 +1,6 @@
-//! Loads a gateware into the SRAM of the FPGA over its configuration port,
-//! with the feature `fpga-load` only: `DIAG:FPGA:LOAD`.
+//! Loads the open gateware into the SRAM of the FPGA over its configuration
+//! port, at start and with the setting `Open gateware` on only. With the
+//! feature `fpga-diag` at `DIAG:FPGA:LOAD` too.
 //!
 //! **An operand of the erase that differs in one bit erases the FPGA for
 //! good**, see "Not erasing the FPGA" in `docs/fpga.md`. Hence:
@@ -18,14 +19,20 @@
 //! the SRAM" in `docs/fpga.md`. What goes over the wires is a `Port`:
 //! `ufm::Port` on the scope, a model in `sim/gateware.rs` on the computer.
 
+#[cfg(feature = "fpga-diag")]
 use core::cell::Cell;
+use core::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(feature = "fpga-diag")]
 use embassy_sync::blocking_mutex::Mutex;
+#[cfg(feature = "fpga-diag")]
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
-/// The whole file, as `build.rs` found it good: without the texts before
-/// the preamble a 2C72 did not take it.
-pub static BITSTREAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/gateware.bin"));
+use crate::unpack::unpack;
+
+/// The whole file, as `build.rs` found it good and packed it: without the
+/// texts before the preamble a 2C72 did not take it.
+static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/gateware.bin"));
 
 pub const IDCODE: [u8; 4] = [0xe0, 0x00, 0x00, 0x00];
 pub const STATUS: [u8; 4] = [0x3c, 0x00, 0x00, 0x00];
@@ -59,52 +66,33 @@ const ERASE_MS: u32 = 1;
 /// How often the status is asked for while it says busy, 1 ms apart.
 const POLLS: u32 = 100;
 
-/// What `gateware/first.v` answers for register 05 begins with, "GW".
-const OURS: [u8; 2] = [0x47, 0x57];
+/// What register 05 of `gateware/third.v` begins with, whose registers are
+/// Hantek's: "GW", and its number. No other gateware is gone on with.
+const VERSION: [u8; 4] = [0x47, 0x57, 0x03, 0x01];
 
-/// `gateware/second.v`, the one with a capture that `Remote::GatewareTake`
-/// asks for: its number after "GW", and 1 for the one with the last of
-/// `TEST_BITS`.
-pub const SECOND: [u8; 4] = [0x47, 0x57, 0x02, 0x01];
-/// Its register that Hantek's design does not have. `gateware/third.v` has it
-/// too.
-pub const REG_TEST: u8 = 0x16;
-/// The bits of it: the clock of the ADC inverted, the pattern in place of
-/// the ADC, the inputs at DC and 500 mV/div and not at GND. The design has
-/// the two bytes of the input stages as constants, with no coil.
-pub const TEST_BITS: u8 = 0x07;
-/// Its status while the samples are taken, 49 us, and when they are there.
-pub const TAKING: u8 = 0x0c;
-pub const FULL: u8 = 0x32;
-
-/// `gateware/third.v`, whose registers are Hantek's: the scope goes on with
-/// it. Its number after "GW", and one more for those with the table of the
-/// generator (`awg::code_bytes`): 1 is the one of `fpga/third.release`, and 2
-/// has the clocks of the ADC from the registers of their pads, not from LUTs.
-const THIRD: [[u8; 4]; 2] = [[0x47, 0x57, 0x03, 0x01], [0x47, 0x57, 0x03, 0x02]];
-/// Whether `version`, register 05, is that of one of them.
-pub fn is_third(version: &[u8]) -> bool {
-    THIRD.iter().any(|third| version.starts_with(third))
+/// Whether `version`, register 05, is that of a gateware that is not
+/// Hantek's.
+pub fn is_open(version: &[u8]) -> bool {
+    version.starts_with(&VERSION[..2])
 }
-/// The gateware of this image is that of `fpga/third.release`, which has a
-/// generator: the others are not for a model that has one.
-pub const GENERATOR: bool = option_env!("GATEWARE_GENERATOR").is_some();
+/// Its register that Hantek's design does not have.
+pub const REG_TEST: u8 = 0x16;
 /// A register of it that Hantek's design does not have. Read, it is the
 /// address of the sample of the trigger in bytes. Written, it is how long an
 /// auto sweep waits for its trigger, in periods of 65536 clocks of 62.5 MHz.
 pub const REG_EDGE: u8 = 0x13;
 pub const REG_AUTO_WAIT: u8 = REG_EDGE;
-/// The bits of `REG_TEST` in it: the clock of the half of the ADC for channel 1
+/// The bits of `REG_TEST`: the clock of the half of the ADC for channel 1
 /// inverted, the pattern in place of the ADC, the clock of the half for
 /// channel 2 inverted.
-pub const THIRD_TEST_BITS: u8 = 0x07;
+#[cfg(feature = "fpga-diag")]
+pub const TEST_BITS: u8 = 0x07;
 /// Which edges of the clocks of the ADC are right at a clock, `c8 07`, for
 /// `REG_TEST`. Seen on a 2C72 (2026-12-24): the codes come some 10 ns after the
 /// edge that takes them, a period of 100 MHz. There more than one code in a
 /// hundred around 128 was wrong with the clocks as they are, and none with both
 /// inverted; at 125 MHz it is the other way round. Slower, both are right, and
-/// the halves are nearer to half a period apart with both inverted. With the
-/// clocks from the registers of the pads it is the same (2026-12-26).
+/// the halves are nearer to half a period apart with both inverted.
 pub fn clock_edges(clock: u8) -> u8 {
     if clock <= 3 { 0 } else { 0x05 }
 }
@@ -144,7 +132,7 @@ pub enum Task {
 pub trait Port {
     fn send(&mut self, frame: &'static [u8]);
     /// The frame, and `data` after it; whether all of it went out.
-    fn send_with(&mut self, frame: &'static [u8; 4], data: &'static [u8]) -> bool;
+    fn send_with(&mut self, frame: &'static [u8; 4], data: impl Iterator<Item = u8>) -> bool;
     /// The frame, and the 32 bits that come after it, high byte first.
     fn ask(&mut self, frame: &'static [u8; 4]) -> u32;
     /// Register 05 of the design that runs, over the chip select of the
@@ -156,7 +144,7 @@ pub trait Port {
 /// How it went: the step that was not as it should be, or the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// The gateware runs, by the status or by its register 05.
+    /// The gateware runs, by its register 05.
     Loaded,
     /// The design in the flash was loaded again, as asked.
     Refreshed,
@@ -168,8 +156,11 @@ pub enum Outcome {
     Enable,
     Erase,
     Load,
+    /// The status is good, and what runs is not the gateware.
+    Version,
 }
 
+#[cfg(feature = "fpga-diag")]
 impl Outcome {
     pub fn name(self) -> &'static str {
         match self {
@@ -180,6 +171,7 @@ impl Outcome {
             Outcome::Enable => "FAIL_ENAB",
             Outcome::Erase => "FAIL_ERAS",
             Outcome::Load => "FAIL_LOAD",
+            Outcome::Version => "FAIL_VERS",
         }
     }
 }
@@ -232,7 +224,42 @@ impl Report {
     }
 }
 
+/// The setting `Open gateware`: for the next start.
+static WANTED: AtomicBool = AtomicBool::new(false);
+/// What it was at this start.
+static AT_START: AtomicBool = AtomicBool::new(false);
+/// The gateware runs.
+static RUNS: AtomicBool = AtomicBool::new(false);
+
+/// The setting as it was saved, before `fpga::task` starts.
+pub fn start(on: bool) {
+    WANTED.store(on, Ordering::Relaxed);
+    AT_START.store(on, Ordering::Relaxed);
+}
+
+pub fn wanted() -> bool {
+    WANTED.load(Ordering::Relaxed)
+}
+
+pub fn set_wanted(on: bool) {
+    WANTED.store(on, Ordering::Relaxed);
+}
+
+/// The setting was changed: the next start has another design.
+pub fn restart_needed() -> bool {
+    wanted() != AT_START.load(Ordering::Relaxed)
+}
+
+pub fn runs() -> bool {
+    RUNS.load(Ordering::Relaxed)
+}
+
+pub fn set_runs(on: bool) {
+    RUNS.store(on, Ordering::Relaxed);
+}
+
 /// What `Remote::GatewareLink` counted.
+#[cfg(feature = "fpga-diag")]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LinkTest {
     /// Reads of register 05, those that were not answered, and those that
@@ -249,10 +276,12 @@ pub struct LinkTest {
 }
 
 /// The last one, for `DIAG:FPGA:LINK?`.
+#[cfg(feature = "fpga-diag")]
 pub static LINK: Mutex<CriticalSectionRawMutex, Cell<Option<LinkTest>>> =
     Mutex::new(Cell::new(None));
 
 /// The last load or refresh since the start, for `DIAG:FPGA:LOAD?`.
+#[cfg(feature = "fpga-diag")]
 pub static REPORT: Mutex<CriticalSectionRawMutex, Cell<Option<Report>>> =
     Mutex::new(Cell::new(None));
 
@@ -304,7 +333,7 @@ async fn steps(port: &mut impl Port, report: &mut Report) -> Outcome {
         return Outcome::Erase;
     }
 
-    report.sent = port.send_with(&BURST, BITSTREAM);
+    report.sent = port.send_with(&BURST, unpack(PACKED));
     // Seen on a 2C72 after a bitstream that it did not take: all zeros
     // right after it, and the fault later.
     report.first = port.ask(&STATUS);
@@ -322,7 +351,7 @@ async fn steps(port: &mut impl Port, report: &mut Report) -> Outcome {
     Outcome::Loaded
 }
 
-/// Loads `BITSTREAM` into the SRAM. After a fault the design in the flash
+/// Loads the gateware into the SRAM. After a fault the design in the flash
 /// is loaded again.
 async fn load(port: &mut impl Port) -> Report {
     let mut report = Report::new();
@@ -338,9 +367,12 @@ async fn load(port: &mut impl Port) -> Report {
         port.wait(1).await;
         report.after = port.ask(&STATUS);
         report.runs = port.version();
-        // A gateware that answers runs, whatever the port said.
-        if report.runs.starts_with(&OURS) {
+        // A gateware that answers runs, whatever the port said, and nothing
+        // else is to run.
+        if report.runs.starts_with(&VERSION) {
             report.outcome = Outcome::Loaded;
+        } else if report.outcome == Outcome::Loaded {
+            report.outcome = Outcome::Version;
         }
     }
     if !report.good() {
@@ -382,6 +414,7 @@ mod tests {
     use crate::sim::gateware::{Fault, Model};
 
     const ERASE: &[u8] = &ERASE_SRAM;
+    const FILE: &[u8] = include_bytes!("../fpga/third.bit");
 
     /// The frames of a load without a fault, but for those that ask.
     #[test]
@@ -391,7 +424,7 @@ mod tests {
         assert_eq!(report.outcome, Outcome::Loaded);
         assert!(port.loaded());
         let mut burst = vec![0x7a, 0, 0, 0];
-        burst.extend(BITSTREAM);
+        burst.extend(FILE);
         let want: [&[u8]; 6] = [
             &[0x79, 0, 0],
             &[0xc6, 0, 0, 0],
@@ -402,7 +435,7 @@ mod tests {
         ];
         assert_eq!(port.sent, want);
         assert!(report.sent);
-        assert!(BITSTREAM.starts_with(&[0xff, 0x00]));
+        assert!(FILE.starts_with(&[0xff, 0x00]));
     }
 
     /// A port that says nothing for a while after the bitstream, or not at
@@ -434,6 +467,7 @@ mod tests {
             (Fault::FailAfterErase, Outcome::Erase, true),
             (Fault::NotDone, Outcome::Load, true),
             (Fault::FailAfterLoad, Outcome::Load, true),
+            (Fault::OtherVersion, Outcome::Version, true),
         ] {
             let mut port = Model::new(Some(fault));
             let report = block_on(load(&mut port));
@@ -474,22 +508,11 @@ mod tests {
         assert_eq!(auto_wait(1024, 5_000_000_000_000), 0xffff);
     }
 
-    /// The scope goes on with these two, and with no other design.
     #[test]
     fn versions() {
-        assert!(is_third(&crate::sim::gateware::THIRD_VERSION));
-        assert!(is_third(&[0x47, 0x57, 0x03, 0x02, 0, 0, 0xf3, 0]));
-        for other in [
-            // The one without the table, one to come, the second, Hantek's,
-            // no answer.
-            [0x47, 0x57, 0x03, 0x00, 0, 0, 0xf3, 0],
-            [0x47, 0x57, 0x03, 0x03, 0, 0, 0xf3, 0],
-            [0x47, 0x57, 0x02, 0x01, 0, 0, 0xf2, 0],
-            [0x02, 0x00, 0, 0, 0, 0, 0x07, 0],
-            [0xff; 8],
-        ] {
-            assert!(!is_third(&other), "{other:02x?}");
-        }
+        assert!(is_open(&crate::sim::gateware::OPEN_VERSION));
+        assert!(!is_open(&crate::sim::gateware::HANTEK_VERSION));
+        assert!(!is_open(&[0xff; 8]));
     }
 
     #[test]

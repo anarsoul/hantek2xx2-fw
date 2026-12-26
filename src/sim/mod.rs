@@ -9,7 +9,6 @@
 
 pub mod files;
 pub mod fpga;
-#[cfg(feature = "fpga-load")]
 pub mod gateware;
 pub mod signal;
 pub mod websocket;
@@ -64,6 +63,8 @@ Options:
   --stock-flash       a scope calibrated by an older stock firmware: the
                       factory calibration and the serial number are in
                       the flash of the processor, not in the FPGA
+  --gateware          start with the setting Open gateware on: the model is
+                      that of the open gateware, and not of Hantek's design
   --flash FILE        keep the settings and the zero calibration in FILE,
                       and do not keep the signals.
                       Default: all of them are kept in a folder of the
@@ -91,6 +92,8 @@ pub struct Options {
     pub battery: bool,
     /// `--stock-flash`: `CaliParam` at `0x08059800`, not in the UFM.
     pub stock_flash: bool,
+    /// `--gateware`: the setting `Open gateware` on, whatever is saved.
+    pub gateware: bool,
     pub files: Files,
     /// The signals of `--ch1` and `--ch2`.
     signals: [Option<Signal>; 2],
@@ -175,6 +178,7 @@ fn parse(
         generator: true,
         battery: false,
         stock_flash: false,
+        gateware: false,
         files: Files::default(),
         signals: [None; 2],
         headless: !cfg!(feature = "window"),
@@ -196,6 +200,7 @@ fn parse(
             "--no-generator" => options.generator = false,
             "--battery" => options.battery = true,
             "--stock-flash" => options.stock_flash = true,
+            "--gateware" => options.gateware = true,
             "--flash" => options.files.flash = Some(value()?.into()),
             "--no-flash" => keep = false,
             "--headless" => options.headless = true,
@@ -291,6 +296,10 @@ async fn start(spawner: Spawner) {
     storage::init();
     if let Some(saved) = storage::settings() {
         buzzer::set_sound(saved.sound);
+        crate::gateware::start(saved.gateware);
+    }
+    if options().gateware {
+        crate::gateware::start(true);
     }
     spawner.spawn(power::off_task().unwrap());
     spawner.spawn(battery::task(adc::Pins, mcu.kind).unwrap());

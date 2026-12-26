@@ -402,6 +402,8 @@ pub struct Saved {
     /// Which cursors are on and where they are; not which of them the
     /// keys move.
     pub cursors: Cursors,
+    /// The open gateware is loaded at start.
+    pub gateware: bool,
 }
 
 /// The version of the record of the settings. A new setting is not a new
@@ -432,6 +434,7 @@ impl Saved {
         awg: false,
         generator: Generator::START,
         cursors: Cursors::START,
+        gateware: false,
     };
 
     fn record(&self) -> record::Settings {
@@ -496,6 +499,7 @@ impl Saved {
             interleave: u8::from(s.interleave),
             fft_reference: s.fft_reference,
             fft_scale: s.fft_scale,
+            gateware: u8::from(self.gateware),
         }
     }
 
@@ -669,6 +673,7 @@ impl Saved {
             awg: flag(r.awg).unwrap_or(start.awg),
             generator,
             cursors,
+            gateware: flag(r.gateware).unwrap_or(start.gateware),
         }
     }
 }
@@ -931,6 +936,7 @@ pub fn save_settings() {
         measure,
         channel,
         persistence,
+        gateware: crate::gateware::wanted(),
     };
     report(
         "settings",
@@ -988,6 +994,20 @@ mod tests {
             Saved::of(&saved.record().bytes()).generator,
             saved.generator
         );
+    }
+
+    /// Off with a record of an older build, which ends before it, and with
+    /// a value that is neither.
+    #[test]
+    fn gateware() {
+        let mut saved = Saved::START;
+        assert!(!saved.gateware);
+        saved.gateware = true;
+        let mut bytes = saved.record().bytes();
+        assert!(Saved::of(&bytes).gateware);
+        assert!(!Saved::of(&bytes[..bytes.len() - 1]).gateware);
+        *bytes.last_mut().unwrap() = 2;
+        assert!(!Saved::of(&bytes).gateware);
     }
 
     /// A wave that is there, at a frequency it cannot have: the

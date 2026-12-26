@@ -19,7 +19,7 @@
 //! start) and `73`; see "Reading the configuration back" in
 //! `docs/fpga.md`. Still no erase, program or refresh.
 //!
-//! With the feature `fpga-load`, `Wires` at the end lends the port to
+//! `Wires` at the end lends the port to
 //! `gateware.rs`, which has the frames for loading the SRAM as constants
 //! of its own, an erase of the SRAM and a refresh among them.
 //!
@@ -288,9 +288,8 @@ mod readback {
 #[cfg(feature = "fpga-readback")]
 pub use readback::{CHUNK, CHUNKS, IDS};
 
-/// The wires for `gateware::load`: the feature `fpga-load` only. What goes
+/// The wires for `gateware::load`. What goes
 /// out are the constants of `gateware.rs`.
-#[cfg(feature = "fpga-load")]
 pub struct Wires<'a> {
     pub port: &'a mut Port,
     pub spi: &'a mut Spi<'static, Blocking, Master>,
@@ -298,15 +297,27 @@ pub struct Wires<'a> {
     pub registers: &'a mut Output<'static>,
 }
 
-#[cfg(feature = "fpga-load")]
 impl crate::gateware::Port for Wires<'_> {
     fn send(&mut self, frame: &'static [u8]) {
         self.port.frame(self.spi, frame);
     }
 
-    fn send_with(&mut self, frame: &'static [u8; 4], data: &'static [u8]) -> bool {
+    fn send_with(&mut self, frame: &'static [u8; 4], mut data: impl Iterator<Item = u8>) -> bool {
         self.port.cs.set_low();
-        let sent = self.spi.blocking_write(frame).is_ok() && self.spi.blocking_write(data).is_ok();
+        let mut sent = self.spi.blocking_write(frame).is_ok();
+        // The FPGA waits between two pieces: the clock is ours.
+        let mut piece = [0u8; 32];
+        loop {
+            let mut count = 0;
+            for (to, byte) in piece.iter_mut().zip(&mut data) {
+                *to = byte;
+                count += 1;
+            }
+            if count == 0 {
+                break;
+            }
+            sent &= self.spi.blocking_write(&piece[..count]).is_ok();
+        }
         self.port.cs.set_high();
         sent
     }

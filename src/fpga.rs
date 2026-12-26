@@ -15,10 +15,9 @@
 //! FPGA. It is in `ufm::Port`, which reads the calibration with it and can
 //! do nothing else; `link::Link` lends it the SPI once, at start.
 //! See "Not erasing the FPGA" in `docs/fpga.md`.
-//! With the feature `fpga-load` it is lent to `gateware.rs` too, which
-//! loads another design into the SRAM: `gateware` here, after which the
-//! scope goes on if that is `gateware/third.v`, and stands still for good
-//! if not.
+//! It is lent to `gateware.rs` too, which loads the open gateware into the
+//! SRAM at start, with the setting `Open gateware` on: `Fpga::configure`.
+//! The scope goes on with it as with Hantek's design.
 
 use core::cell::{Cell, RefCell};
 use core::mem::MaybeUninit;
@@ -470,11 +469,7 @@ const GAIN_ONE: i32 = 1 << GAIN_BITS;
 const ATTEMPTS: u32 = 3;
 /// How long an auto sweep of `gateware/third.v` waits for its trigger, in
 /// samples: some 10 divisions from 10 us/div on. No less than 105 ms.
-#[cfg(feature = "fpga-load")]
 const AUTO_WAIT: u64 = 1024;
-/// The filter of an offset, before a capture of `gateware/second.v`.
-#[cfg(feature = "fpga-load")]
-const GATEWARE_SETTLE: Duration = Duration::from_millis(50);
 /// How often samples are read until they are not all `0xff`. Seen on a
 /// device: with two, one capture of 4000 was all `0xff` with a signal
 /// that is nowhere near the top, a read that was not answered twice in
@@ -1679,26 +1674,14 @@ pub enum Remote {
     ConfigRead(u8),
     /// Loads the gateware into the SRAM of the FPGA, or the design of its
     /// flash again: `gateware::REPORT` tells how it went.
-    /// The scope does nothing more until the next start, but with
-    /// `gateware/third.v`.
-    #[cfg(feature = "fpga-load")]
+    #[cfg(feature = "fpga-diag")]
     Gateware(crate::gateware::Task),
-    /// Has `gateware/second.v` take its 6144 samples, with this offset of
-    /// channel 1 and these bits of its register `16`.
-    #[cfg(feature = "fpga-load")]
-    GatewareTake {
-        offset: u16,
-        test: u8,
-    },
-    /// Puts half 0 or 1 of them into `WAVEFORM`.
-    #[cfg(feature = "fpga-load")]
-    GatewareRead(usize),
     /// Turns these bits of register `16` of `gateware/third.v`.
-    #[cfg(feature = "fpga-load")]
+    #[cfg(feature = "fpga-diag")]
     GatewareTest(u8),
     /// Reads the version and starts a capture so many times, with whichever
     /// design runs: `gateware::LINK` has what went wrong.
-    #[cfg(feature = "fpga-load")]
+    #[cfg(feature = "fpga-diag")]
     GatewareLink(u32),
 }
 
@@ -2073,10 +2056,9 @@ struct Fpga {
     /// The device is taken for one with a generator.
     forced: bool,
     /// `gateware/third.v` runs, and not Hantek's design.
-    #[cfg(feature = "fpga-load")]
     third: bool,
     /// What `Remote::GatewareTest` asked for.
-    #[cfg(feature = "fpga-load")]
+    #[cfg(feature = "fpga-diag")]
     test: u8,
 }
 
@@ -2099,9 +2081,8 @@ impl Fpga {
             generator: Generator::START,
             has_generator: false,
             forced: false,
-            #[cfg(feature = "fpga-load")]
             third: false,
-            #[cfg(feature = "fpga-load")]
+            #[cfg(feature = "fpga-diag")]
             test: 0,
         }
     }
@@ -2153,64 +2134,51 @@ impl Fpga {
         Ok(())
     }
 
-    /// That `gateware/second.v` is what runs, for its captures.
-    #[cfg(feature = "fpga-load")]
-    fn second(&mut self) -> Result<(), Refused> {
-        match self.version() {
-            Some(version) if version.starts_with(&crate::gateware::SECOND) => Ok(()),
-            _ => Err(Refused::Conflict),
-        }
-    }
-
-    /// `Remote::GatewareTake`.
-    #[cfg(feature = "fpga-load")]
-    async fn gateware_take(&mut self, offset: u16, test: u8) -> Result<(), Refused> {
-        use crate::gateware::{FULL, REG_TEST, TAKING, TEST_BITS};
-        self.second()?;
-        self.write(REG_CH1_OFFSET, &offset.to_le_bytes());
-        self.write(REG_TEST, &[test & TEST_BITS]);
-        time::after(GATEWARE_SETTLE).await;
-        for _ in 0..ATTEMPTS {
-            // The status comes well within the 49 us of a capture: one that
-            // is complete is that of before, and the start was not heard.
-            self.write_start(0);
-            if self.status() != Some(TAKING) {
-                continue;
-            }
+    /// Loads the open gateware, or Hantek's design again, which is what runs
+    /// after a load that failed too. Nothing is set up in it yet. The
+    /// version of what runs then, `None` if nothing answers.
+    async fn configure(&mut self, task: crate::gateware::Task) -> Option<[u8; 8]> {
+        // The output of the generator off, before its pads float.
+        self.write(REG_TRIGGER, &[self.settings.trigger_register()]);
+        // While the FPGA has no design the chip selects of the input
+        // stages float, and their edge may take what is in the shift
+        // registers: DC and GND, no coil of the relay. The byte of any
+        // register goes there, so nothing is written after this.
+        for register in [REG_CH1, REG_CH2] {
+            self.write(register, &[STAGE_DC | STAGE_GAIN_GND]);
             time::after(Duration::from_millis(1)).await;
-            return match (self.status(), self.end()) {
-                (Some(FULL), Some(0)) => Ok(()),
-                _ => Err(Refused::Failed),
-            };
         }
-        Err(Refused::Failed)
-    }
-
-    /// `Remote::GatewareRead`.
-    #[cfg(feature = "fpga-load")]
-    fn gateware_read(&mut self, half: usize) -> Result<(), Refused> {
-        self.second()?;
-        let mut waveform = WAVEFORM.try_lock().map_err(|_| Refused::Conflict)?;
-        self.samples((half * DEPTH) as u16, &mut waveform.samples);
-        waveform.points = DEPTH;
-        Ok(())
+        let mut report = self.link.gateware(task).await;
+        time::after(Duration::from_millis(1)).await;
+        let version = self.version();
+        report.version = version.unwrap_or([0xff; 8]);
+        println!("gateware: {:08x?}", report);
+        self.third = report.outcome == crate::gateware::Outcome::Loaded;
+        crate::gateware::set_runs(self.third);
+        #[cfg(feature = "fpga-diag")]
+        {
+            self.test = 0;
+            crate::gateware::REPORT.lock(|r| r.set(Some(report)));
+        }
+        version
     }
 
     /// Writes register `16` of `gateware/third.v`: the edges of the clocks of
-    /// the ADC that are right at this clock, and the bits of `test` turned.
-    #[cfg(feature = "fpga-load")]
+    /// the ADC that are right at this clock.
     fn write_test(&mut self, clock: u8) {
-        let bits = crate::gateware::clock_edges(clock) ^ self.test;
+        let bits = crate::gateware::clock_edges(clock);
+        #[cfg(feature = "fpga-diag")]
+        let bits = bits ^ self.test;
         self.write(crate::gateware::REG_TEST, &[bits]);
     }
 
     /// `Remote::GatewareTest`.
-    #[cfg(feature = "fpga-load")]
+    #[cfg(feature = "fpga-diag")]
     fn gateware_test(&mut self, bits: u8, running: bool) -> Result<(), Refused> {
         if !self.third {
             return Err(Refused::Conflict);
         }
-        self.test = bits & crate::gateware::THIRD_TEST_BITS;
+        self.test = bits & crate::gateware::TEST_BITS;
         self.write_test(self.settings.clock().0);
         if running {
             self.start();
@@ -2222,7 +2190,7 @@ impl Fpga {
     /// start once, without the second tries that `read` and `start` have. A
     /// capture has to take long enough for the status to tell that the start
     /// was heard, and not so long that this takes minutes.
-    #[cfg(feature = "fpga-load")]
+    #[cfg(feature = "fpga-diag")]
     async fn gateware_link(&mut self, count: u32) -> Result<(), Refused> {
         let mut test = crate::gateware::LinkTest::default();
         let takes = self.settings.capture_time();
@@ -3558,14 +3526,12 @@ impl Fpga {
     /// with the amplitude and the offset in it.
     fn write_table(&mut self) {
         let signal = self.signal();
-        #[cfg(feature = "fpga-load")]
         let codes = self
             .third
             .then(|| (self.amplitude_code(), self.offset_code()));
         for _ in 0..2 {
             let pairs = (0..awg::SAMPLES).map(|i| {
                 let sample = crate::arbitrary::sample(&signal, i);
-                #[cfg(feature = "fpga-load")]
                 if let Some((amplitude, offset)) = codes {
                     return awg::code_bytes(sample, amplitude, offset);
                 }
@@ -3620,11 +3586,8 @@ impl Fpga {
             self.write_offset();
         }
         let shape = (new.duty, new.symmetry, new.trapezoid);
-        #[cfg(feature = "fpga-load")]
         let level = self.third
             && (new.amplitude, new.offset, new.output) != (old.amplitude, old.offset, old.output);
-        #[cfg(not(feature = "fpga-load"))]
-        let level = false;
         if wave || level || shape != (old.duty, old.symmetry, old.trapezoid) {
             self.write_table();
             self.write_trigger();
@@ -3654,7 +3617,6 @@ impl Fpga {
         self.write_pre_post();
         // At another clock 0 V is another (`clock_shift`).
         self.write_offsets();
-        #[cfg(feature = "fpga-load")]
         if self.third {
             let wait = crate::gateware::auto_wait(AUTO_WAIT, self.settings.sample_period());
             self.write(crate::gateware::REG_AUTO_WAIT, &wait.to_le_bytes());
@@ -3665,7 +3627,6 @@ impl Fpga {
     /// with the wait between them.
     async fn write_clock(&mut self, (clock, divider): (u8, u32)) {
         self.send_twice(&[CLOCK[0], CLOCK[1], clock]);
-        #[cfg(feature = "fpga-load")]
         if self.third {
             self.write_test(clock);
         }
@@ -3908,7 +3869,6 @@ impl Fpga {
     /// the pair after it. From `gateware/third.v` it is made of the address
     /// of the sample, which tells the end of a capture exactly.
     fn trigger_address(&mut self) -> Option<u16> {
-        #[cfg(feature = "fpga-load")]
         if self.third {
             let single = self.started.mode() == 0 && !self.started.interleaved();
             return self
@@ -3984,7 +3944,6 @@ impl Fpga {
         let trigger = self.trigger_address().and_then(valid)?;
         let written = self.register16(REG_END).and_then(valid)?;
         // The two are not a moment's: up to two pairs are not written yet.
-        #[cfg(feature = "fpga-load")]
         if self.third && (trigger + pairs - written - 1) % pairs < 2 {
             return None;
         }
@@ -4979,66 +4938,6 @@ pub fn model(generator: bool, serial: &str) -> (char, char) {
     (letter, digit)
 }
 
-/// Loads the gateware, or the design of the flash again. Comes back when
-/// `gateware/third.v` runs, for the scope to go on with it: nothing is set
-/// up in it yet. After anything else it does nothing from then on but that
-/// again when it is asked, and the captures of `gateware/second.v`: no other
-/// capture, no calibration and no other write of a register, which are for
-/// Hantek's design as `Fpga::set_up` left it. The next start of the firmware
-/// ends it.
-#[cfg(feature = "fpga-load")]
-async fn gateware(fpga: &mut Fpga, leds: &mut Leds, mut task: crate::gateware::Task) {
-    fpga.third = false;
-    fpga.test = 0;
-    leds.set(false);
-    STATUS.lock(|s| {
-        s.set(Status {
-            running: false,
-            state: State::Stopped,
-            held: false,
-            ..s.get()
-        })
-    });
-    EVENTS.send(Event::State(State::Stopped)).await;
-    // The output of the generator off, before its pads float too.
-    fpga.write(REG_TRIGGER, &[fpga.settings.trigger_register()]);
-    loop {
-        // While the FPGA has no design the chip selects of the input
-        // stages float, and their edge may take what is in the shift
-        // registers: DC and GND, no coil of the relay. The byte of any
-        // register goes there, so nothing is written after this.
-        for register in [REG_CH1, REG_CH2] {
-            fpga.write(register, &[STAGE_DC | STAGE_GAIN_GND]);
-            time::after(Duration::from_millis(1)).await;
-        }
-        let mut report = fpga.link.gateware(task).await;
-        time::after(Duration::from_millis(1)).await;
-        report.version = fpga.version().unwrap_or([0xff; 8]);
-        println!("gateware: {:08x?}", report);
-        crate::gateware::REPORT.lock(|r| r.set(Some(report)));
-        EVENTS.send(Event::Gateware(report.version)).await;
-        ANSWER.signal(Ok(()));
-        if report.good() && crate::gateware::is_third(&report.version) {
-            fpga.third = true;
-            return;
-        }
-
-        task = loop {
-            match COMMANDS.receive().await {
-                Command::Remote(Remote::Gateware(task)) => break task,
-                Command::Remote(Remote::GatewareTake { offset, test }) => {
-                    ANSWER.signal(fpga.gateware_take(offset, test).await);
-                }
-                Command::Remote(Remote::GatewareRead(half)) => {
-                    ANSWER.signal(fpga.gateware_read(half));
-                }
-                Command::Remote(_) => ANSWER.signal(Err(Refused::Conflict)),
-                _ => {}
-            }
-        };
-    }
-}
-
 /// Sets the scope up and runs it: reads every capture, sends some to the
 /// screen, starts the next. `Run/Stop` stops and starts it.
 #[embassy_executor::task]
@@ -5114,7 +5013,12 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
         fpga.gain(&fpga.settings, 0)
     );
 
-    let version = fpga.version();
+    let mut version = fpga.version();
+    // The processor alone began anew, and the FPGA kept its supply: what
+    // follows is for Hantek's design, and it stays with the setting off.
+    if version.is_some_and(|v| crate::gateware::is_open(&v)) {
+        version = fpga.configure(crate::gateware::Task::Refresh).await;
+    }
     match version {
         Some(v) => println!("FPGA version: {:02x?}", v),
         None => println!("FPGA version: no answer"),
@@ -5155,6 +5059,12 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
     // for too (seen on a device).
     if let Some(calibration) = CALIBRATION.try_get() {
         calibration.print();
+    }
+
+    // Not without an answer: there is something else wrong then.
+    if crate::gateware::wanted() && version.is_some() {
+        let version = fpga.configure(crate::gateware::Task::Load).await;
+        EVENTS.send(Event::Gateware(version)).await;
     }
 
     fpga.set_up().await;
@@ -5242,13 +5152,21 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                     continue;
                 }
             }
-            // `gateware/first.v` and `gateware/second.v` were made for a
-            // model without a generator.
-            #[cfg(feature = "fpga-load")]
-            if let Command::Remote(Remote::Gateware(task)) = command
-                && (!fpga.present() || crate::gateware::GENERATOR)
-            {
-                gateware(&mut fpga, &mut leds, task).await;
+            #[cfg(feature = "fpga-diag")]
+            if let Command::Remote(Remote::Gateware(task)) = command {
+                leds.set(false);
+                STATUS.lock(|s| {
+                    s.set(Status {
+                        running: false,
+                        state: State::Stopped,
+                        held: false,
+                        ..s.get()
+                    })
+                });
+                EVENTS.send(Event::State(State::Stopped)).await;
+                let version = fpga.configure(task).await;
+                EVENTS.send(Event::Gateware(version)).await;
+                ANSWER.signal(Ok(()));
                 // The design begins with nothing set but the inputs at GND.
                 // While stopped only the generator is written, which is
                 // not a part of an acquisition: the run sets up the rest.
@@ -5264,7 +5182,7 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                     }
                 }
                 heard = time::now();
-                // What `gateware` told the screen.
+                // What the screen was told above.
                 state_sent.0 = State::Stopped;
                 continue;
             }
@@ -5578,21 +5496,16 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
                         Remote::ConfigIds => fpga.config_ids().await,
                         #[cfg(feature = "fpga-readback")]
                         Remote::ConfigRead(chunk) => fpga.config_read(chunk).await,
-                        // Done above, unless the device has a generator and
-                        // the gateware of this image has none.
-                        #[cfg(feature = "fpga-load")]
+                        #[cfg(feature = "fpga-diag")]
                         Remote::GatewareTest(bits) => fpga.gateware_test(bits, running),
-                        #[cfg(feature = "fpga-load")]
+                        #[cfg(feature = "fpga-diag")]
                         Remote::GatewareLink(count) if running => {
                             let result = fpga.gateware_link(count).await;
                             heard = time::now();
                             result
                         }
-                        #[cfg(feature = "fpga-load")]
-                        Remote::Gateware(_)
-                        | Remote::GatewareLink(_)
-                        | Remote::GatewareTake { .. }
-                        | Remote::GatewareRead(_) => Err(Refused::Conflict),
+                        #[cfg(feature = "fpga-diag")]
+                        Remote::Gateware(_) | Remote::GatewareLink(_) => Err(Refused::Conflict),
                         Remote::Lease(on) => {
                             leased = on.then(Instant::now);
                             Ok(())

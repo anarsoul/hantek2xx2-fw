@@ -1011,9 +1011,9 @@ What can go wrong, and what a new firmware does about each:
   It is only taken after an enable, `74 08 00 00` (the stock code) or `c6`.
   Reading the UFM needs the enable too, so the port cannot be kept to commands that are harmless by themselves: the code has to be.
   Have one function for the port, which reads the UFM and does nothing else, with its four commands as constants (`74 08 00 00`, `47 00 00 00`, `ca 10 00 31`, `26 00 00`) and no way to pass an opcode in.
-  No `0e`, `70`, `c9`, `5e`, `ce`, `79` or `46` anywhere in the program;
+  No `0e`, `70`, `c9`, `5e`, `ce`, `79` or `46` anywhere else in the program;
   the feature `fpga-readback` adds reads only, `46` among them, and none of it is in the default build.
-  The feature `fpga-load` is the one exception, for the SRAM: see "Loading the SRAM" below.
+  `src/gateware.rs` is the one exception, for the SRAM: see "Loading the SRAM" below.
 - **Writing the calibration.**
   The stock firmware erases the whole UFM and writes it again (`0e 08 00 00`, then 48 pages):
   power lost in between loses the factory's part too, which nothing can make again.
@@ -1045,7 +1045,7 @@ Writing it back needs the erase of the flash and the program commands, which no 
 
 ### Loading the SRAM
 
-The feature `fpga-load` loads a gateware into the SRAM of the FPGA through PB4 and leaves the flash, the UFM and the feature row as they are.
+With the setting `Open gateware` on, the firmware loads the open gateware at start into the SRAM of the FPGA through PB4 and leaves the flash, the UFM and the feature row as they are.
 It works on a 2C72, seen on a device on 2026-12-24;
 no report was found of anyone else who did it with a MachXO2 over SPI:
 what speaks for and against it is under "Loading it over the SPI port" in `gateware/README.md` of [hantek2xx2-gw](https://github.com/anarsoul/hantek2xx2-gw).
@@ -1058,7 +1058,7 @@ The steps are those of figure 9.3 of FPGA-TN-02155-5.1, in `src/gateware.rs`:
 | Enable, offline, for the SRAM | `c6 00 00 00` | The target is the SRAM, the port is enabled and not transparent, not busy, no fault |
 | Erase the SRAM, 1 ms | `0e 01 00 00` | Not DONE, not busy, no fault |
 | The whole `.bit` file, one chip select | `7a 00 00 00` | DONE within 100 ms, not busy, no fault |
-| The end | `26 00 00`, `ff ff ff ff` | Register 05 begins with `47 57`, or the step before was good |
+| The end | `26 00 00`, `ff ff ff ff` | Register 05 begins with `47 57 03 01`, whatever the step before gave |
 
 After a fault `26`, `ff` and `79` have Hantek's design loaded again.
 Before all this both input stages are set to DC and GND, `f0`, so that this is what their shift registers hold while the pads of the FPGA float.
@@ -1082,26 +1082,25 @@ Seen on a device, a 2C72, on 2026-12-24:
 
 The third step is what keeps the erase from the flash: `0e` is not sent unless the status says that the SRAM is meant.
 
-**A build with `fpga-load` takes the gateware from a release of hantek2xx2-gw**, `third.bit` of the tag in `fpga/third.release`.
-`build.rs` downloads it once, with `curl`, to `target/fpga/`, and builds nothing if its SHA-256 is not the one in `fpga/third.release`.
-Without a network put the file there by hand.
-`FPGA_LOAD_BIT=FILE` at the build takes another file, and then nothing is downloaded.
-A build without `fpga-load` needs no network, and the scope itself never downloads anything.
-To go over to another release change the tag and the SHA-256 together, after that file was tried on a scope.
+**The gateware is `fpga/third.bit`**, of the release of hantek2xx2-gw in `fpga/third.release`, which has its SHA-256 too.
+`build.rs` goes over it, packs it and puts it into the image; the scope itself never downloads anything.
+To go over to another release change the file, the tag and the SHA-256 together, after that file was tried on a scope.
+With `DIAG:FPGA:LOAD` of the feature `fpga-diag` it is loaded while the scope runs, as all that is told below was.
 
-`fpga/first.bit` is `gateware/first.v` of hantek2xx2-gw at its commit `530a87b`, built by `gateware/test.sh` with the seed 1, SHA-256 `2e65dae5193eaf9c752578e07a2d1f30056b93b91467dfa199407f075b8e5a52`.
-Its register 05 reads `47 57 01 00 00 00 f1 00`, and pins 2 and 3 of the FPGA have 7629 Hz, where Hantek's design has 3815 Hz.
-Build it with `FPGA_LOAD_BIT=fpga/first.bit`: the scope stands still after it is loaded.
+Two gatewares came before it, for trying the load and a capture, and the firmware has them no more (removed on 2026-12-26):
 
-`fpga/second.bit` is `gateware/second.v` at the commit `5126341`, built the same way, SHA-256 `f3ed7263b33d259096ed0f9ee14c5edaa59bb22721d2fb3360a7c0b2e093523b`:
+`fpga/first.bit` was `gateware/first.v` of hantek2xx2-gw at its commit `530a87b`, built by `gateware/test.sh` with the seed 1, SHA-256 `2e65dae5193eaf9c752578e07a2d1f30056b93b91467dfa199407f075b8e5a52`.
+Its register 05 read `47 57 01 00 00 00 f1 00`, and pins 2 and 3 of the FPGA have 7629 Hz, where Hantek's design has 3815 Hz.
+The scope stood still after it was loaded.
+
+`fpga/second.bit` was `gateware/second.v` at the commit `5126341`, built the same way, SHA-256 `f3ed7263b33d259096ed0f9ee14c5edaa59bb22721d2fb3360a7c0b2e093523b`:
 a capture of channel 1 at 125 MS/s with no trigger, the inputs at GND, or at DC and 500 mV/div by bit 2 of its register 16.
 Its register 05 reads `47 57 02 01 00 00 f2 00`.
 It was loaded into a 2C72 with these steps (2026-12-24), and so was the one before it, of the commit `e83433c`, with the version `02 00` and the inputs at GND only:
 the pattern is right, the offset moves the code from 0 to 255, and both edges of the clock of the ADC give right data, see "The second design" in `gateware/README.md` of hantek2xx2-gw.
 The UFM was the same afterwards.
-Its bitstream has the start values of six blocks of RAM, the commands `f6` (which block) and `b2` (1152 bytes and a checksum), which `src/bitstream.rs` takes only as `ecppack` writes them.
-Build it with `FPGA_LOAD_BIT=fpga/second.bit`, do the steps below with `VERS 475702010000F200`, and in place of the step 5 run `tools/check-gateware.py --load`:
-it loads the gateware, takes captures with `DIAG:FPGA:CAPT` and tells whether the memory, the clock of the ADC and the moment its data is taken are right.
+Its bitstream has the start values of six blocks of RAM, the commands `f6` (which block) and `b2` (1152 bytes and a checksum), which `src/bitstream.rs` takes only as `ecppack` writes them;
+`fpga/third.bit` has seven.
 
 The gateware of `fpga/third.release`, the release `v20261226`, is `gateware/third.v` as at the commit `195b21c`, built by `gateware/test.sh` with the seed 16, SHA-256 `b0f7382daa6e7ef9f546bb790a4a3ed2ba7e50251f7229a5985bfc9ecbab3c89`.
 It is an acquisition and a generator with the registers of Hantek's design, and its register 05 reads `47 57 03 01 00 00 f3 00`.
@@ -1109,7 +1108,7 @@ The release before it, `v20261225`, of the commit `5bd967d`, differs from it in 
 That one was loaded into a 2C72 once (2026-12-25) and into a 2D42 once (2026-12-26), whose generator works with it;
 `v20261226` was tried on a 2C72 only, see the end of what was seen below.
 The one before it, `47 57 03 00`, of the commit `d0d460c` with the seed 10, had no wave table, and the rest was seen with that one.
-**The scope goes on with it after `DIAG:FPGA:LOAD`**: the firmware sets everything up again and measures as before.
+**The scope goes on with it**: the firmware sets everything up again and measures as before.
 What the firmware does otherwise while its version is read (`Fpga::third` in `src/fpga.rs`):
 
 - The end of a capture comes from register `13`, the address of the sample of the trigger in bytes, which Hantek's design does not have (`Fpga::trigger_address`).
@@ -1120,7 +1119,7 @@ What the firmware does otherwise while its version is read (`Fpga::third` in `sr
   bits 15 to 4 are the code of the DAC, `(offset + table * amplitude / 32768) / 16`, which Hantek's design makes itself, and bit 0 is the level of the test signal, high where the wave is above 0.
   The registers `1c` and `1e` do nothing, so the table is written again after each change of the amplitude, the offset or the output.
 - The generator and its DAC run at 125 MHz and not at 250 MHz: a sine of 25 MHz has 5 codes a period.
-- `DIAG:FPGA:LOAD` is taken on a model with a generator too, whose output is turned off for the load.
+- On a model with a generator the output is turned off for the load.
 - With every write of `c8 07` it writes to register `16` which edges of the clocks of the ADC are right at that clock (`gateware::clock_edges`):
   as they are at 125 MHz, both inverted at every slower one.
 - The FPGA version in the settings list is `Vf3`.
@@ -1199,7 +1198,7 @@ Seen on a 2D42 (2026-12-26, `e1eca90`) with the same build, `47 57 03 01`, by th
 
 **`47 57 03 02`** is `gateware/third.v` of the branch `oddr` of hantek2xx2-gw, commit `020fe8d`, built with the seed 65, SHA-256 `0c8774efa13fc14a0e2b8bbbc6da6284c6aac7525e590098f8f082f00863a4a3`.
 Its clocks of the ADC come out of the registers of their pads, as in Hantek's design, and not through a LUT each, and the rest is as in `47 57 03 01`.
-The firmware goes on with it too, with the same edges.
+The firmware went on with it too, with the same edges, until 2026-12-26; since then it takes `47 57 03 01` only.
 
 Seen on a 2C72 (2026-12-26, `3d3c146`), with the test signal at CH1 and then at CH2:
 
@@ -1264,15 +1263,13 @@ Seen on the same 2C72 (2026-12-26, `e11d82f`) with `47 57 03 01` and the fast pa
   The firmware did not take it out then.
 - After the power was off and on Hantek's design was back, and the UFM was the same as before, both times.
 
-There is no release of `47 57 03 02`: build with `FPGA_LOAD_BIT=../hantek2xx2-gw/target/gateware/third-65.bit`, after `gateware/test.sh` has made that file there.
-Such a build is for a scope without a generator only, and the virtual device does not go on with it.
-Give `tools/check-third.py` another folder with `-d`, with the results of Hantek's design copied to it, or those of `47 57 03 01` are written over.
+There is no release of `47 57 03 02`.
 
-Build it without `FPGA_LOAD_BIT`, do the steps 1 to 4 below, and then, with `tools/check-third.py`:
+To compare the two designs, build with the feature `fpga-diag`, leave the setting `Open gateware` at `Off`, do the steps 1 to 4 below, and then, with `tools/check-third.py`:
 
 1. Nothing at the inputs: `tools/check-third.py link open`, with Hantek's design.
 2. The output of the test signal at CH1 and then at CH2, probe at 1X: `tools/check-third.py signal1`, and `signal2`.
-3. **Take the probes off**, and `tools/check-third.py load`: `LOADED`, and `VERS 475703010000F300`, or `VERS 475703020000F300` with the one of the branch `oddr`.
+3. **Take the probes off**, and `tools/check-third.py load`: `LOADED`, and `VERS 475703010000F300`.
 4. `tools/check-third.py link pattern open`.
    A relay clicks between 200 mV/div and 500 mV/div, as in the step 1, and never by itself.
 5. The test signal again: `tools/check-third.py signal1` and `signal2`.
@@ -1285,12 +1282,12 @@ For the generator of a 2D42 or 2D72 see [generator-test.md](generator-test.md).
 To try it, on a 2C with a copy of its UFM and of its configuration kept:
 
 1. Take the probes off.
-   Flash the image of `tools/build-dfu.sh --features fpga-load`, with F1 held while the scope is turned on.
+   Flash the image of `tools/build-dfu.sh --features fpga-diag`, with F1 held while the scope is turned on.
 2. `tools/scpi.py --ufm before.bin`, and compare it with the copy.
 3. `tools/scpi.py DIAG:FPGA:REFR 'DIAG:FPGA:LOAD?'`: `REFRESHED`, with a `VERS` that begins with `0200`.
    This tries the port and the way back, and erases nothing.
 4. Turn the scope off and on, and see that it measures as before.
-5. `tools/scpi.py DIAG:FPGA:LOAD 'DIAG:FPGA:LOAD?'`: `LOADED`, and `VERS 475701000000F100` with `fpga/first.bit`.
+5. `tools/scpi.py DIAG:FPGA:LOAD 'DIAG:FPGA:LOAD?'`: `LOADED`, and `VERS 475703010000F300`.
 6. Turn the scope off and on: `FPGA` is `V07` in the settings list again.
    `tools/scpi.py --ufm after.bin` has to be the same as before.
 

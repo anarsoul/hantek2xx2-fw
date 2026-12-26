@@ -1,6 +1,6 @@
-//! Checks the bitstream of a gateware before it is put into the image, for
-//! the feature `fpga-load`: `build.rs` has this file too, and builds
-//! nothing with a bitstream that is refused here.
+//! Checks the bitstream of the gateware before it is put into the image, and
+//! packs it. `build.rs` has this file, and builds nothing with a bitstream
+//! that is refused here; the firmware has it for the tests only.
 //!
 //! What the FPGA is sent after the command `7a` it takes for commands, so
 //! every command in the stream has to be one of those that ecppack writes
@@ -171,22 +171,31 @@ pub fn check(file: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// The file with its zeros counted, for `unpack.rs`.
+pub fn pack(file: &[u8]) -> Vec<u8> {
+    let mut packed = Vec::new();
+    for run in file.chunk_by(|a, b| *a == 0 && *b == 0) {
+        if run[0] != 0 {
+            packed.extend(run);
+            continue;
+        }
+        for zeros in run.chunks(256) {
+            packed.extend([0, (zeros.len() - 1) as u8]);
+        }
+    }
+    packed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::unpack::unpack;
 
-    /// `gateware/first.v` of hantek2xx2-gw.
-    const FIRST: &[u8] = include_bytes!("../fpga/first.bit");
-
-    /// `gateware/second.v`, which has six blocks of RAM.
-    const SECOND: &[u8] = include_bytes!("../fpga/second.bit");
-
-    /// The gateware of this build, `gateware/third.v` if no other was named.
-    const BUILT: &[u8] = crate::gateware::BITSTREAM;
+    const FILE: &[u8] = include_bytes!("../fpga/third.bit");
 
     /// The place of a command after the frames, from the end of the file.
     fn from_end(count: usize) -> usize {
-        FIRST.len() - count
+        FILE.len() - count
     }
 
     /// The head is text, and nothing else goes to the FPGA before the
@@ -204,29 +213,38 @@ mod tests {
         ] {
             assert!(head(bad).is_err(), "{bad:?}");
         }
-        let start = FIRST.windows(4).position(|b| b == PREAMBLE).unwrap();
-        assert!(check(&FIRST[start..]).is_err());
+        let start = FILE.windows(4).position(|b| b == PREAMBLE).unwrap();
+        assert!(check(&FILE[start..]).is_err());
     }
 
     #[test]
     fn whole() {
-        assert_eq!(check(FIRST), Ok(()));
-        assert_eq!(check(SECOND), Ok(()));
-        assert_eq!(check(BUILT), Ok(()));
+        assert_eq!(check(FILE), Ok(()));
+    }
+
+    #[test]
+    fn packed() {
+        assert_eq!(pack(&[1, 0, 2, 0, 0, 0]), [1, 0, 0, 2, 0, 2]);
+        for count in [1, 255, 256, 257, 512, 513] {
+            let file = [&[7][..], &vec![0; count], &[8]].concat();
+            assert!(unpack(&pack(&file)).eq(file), "{count}");
+        }
+        assert!(unpack(&pack(FILE)).eq(FILE.iter().copied()));
+        assert!(pack(FILE).len() < FILE.len() * 3 / 4);
     }
 
     /// The commands of the block RAM, only as ecppack has them.
     #[test]
     fn blocks() {
-        let found: Vec<usize> = SECOND
+        let found: Vec<usize> = FILE
             .windows(4)
             .enumerate()
             .filter(|(_, b)| *b == [0xb2, 0xd0, 0x00, 0x80])
             .map(|(at, _)| at)
             .collect();
-        assert_eq!(found.len(), 6);
+        assert_eq!(found.len(), 7);
         let at = found[0];
-        assert_eq!(SECOND[at - 8..at], [0xf6, 0, 0, 0, 0, 0, 0x18, 0]);
+        assert_eq!(FILE[at - 8..at], [0xf6, 0, 0, 0, 0, 0, 0x18, 0]);
         // Another operand, a place in a block, a block that is not there.
         for (from, byte) in [
             (1, 0xd1),
@@ -237,31 +255,31 @@ mod tests {
             (-4, 1),
             (-3, 1),
         ] {
-            let mut other = SECOND.to_vec();
+            let mut other = FILE.to_vec();
             other[at.checked_add_signed(from).unwrap()] = byte;
             assert!(check(&other).is_err(), "{from}");
         }
         // Without the command that names the block, and with it alone.
-        let without = [&SECOND[..at - 8], &SECOND[at..]].concat();
+        let without = [&FILE[..at - 8], &FILE[at..]].concat();
         assert!(check(&without).is_err());
-        let alone = [&SECOND[..at], &SECOND[at + 4 + BLOCK_BYTES + 2..]].concat();
+        let alone = [&FILE[..at], &FILE[at + 4 + BLOCK_BYTES + 2..]].concat();
         assert!(check(&alone).is_err());
     }
 
     #[test]
     fn refused() {
-        let id = FIRST.windows(4).position(|b| b == IDCODE).unwrap();
-        let mut other = FIRST.to_vec();
+        let id = FILE.windows(4).position(|b| b == IDCODE).unwrap();
+        let mut other = FILE.to_vec();
         other[id + 3] = 0x42;
         assert!(check(&other).unwrap_err().contains("IDCODE"));
 
         // The end, `5e`, made an erase and other commands for the flash.
-        assert_eq!(FIRST[from_end(8)], 0x5e);
+        assert_eq!(FILE[from_end(8)], 0x5e);
         for opcode in [0x0e, 0x70, 0xc9, 0xce, 0xe4, 0xf8, 0xb4, 0x47, 0x79, 0xc6] {
-            let mut other = FIRST.to_vec();
+            let mut other = FILE.to_vec();
             other[from_end(8)] = opcode;
             assert!(check(&other).unwrap_err().contains("not allowed"));
-            let mut other = FIRST.to_vec();
+            let mut other = FILE.to_vec();
             other.extend([opcode, 1, 0, 0]);
             assert!(check(&other).unwrap_err().contains("after the end"));
         }
@@ -271,7 +289,7 @@ mod tests {
     #[test]
     fn cut() {
         for end in 0..from_end(4) {
-            assert!(check(&FIRST[..end]).is_err(), "{end} bytes");
+            assert!(check(&FILE[..end]).is_err(), "{end} bytes");
         }
     }
 }

@@ -43,6 +43,7 @@ use crate::calibration::{Count, Found, Serial};
 use crate::cursors::{self, Cursors};
 use crate::dmm::{self, Function};
 use crate::fpga::{self, Command, GeneratorSet, TriggerChange};
+use crate::gateware;
 use crate::keys;
 use crate::lcd::{self, Lcd};
 use crate::mcu::{Kind, Mcu};
@@ -71,9 +72,9 @@ pub enum Event {
         found: Option<Found>,
         zero: fpga::SavedZero,
     },
-    /// The version of the design that runs after a load of a gateware.
-    #[cfg(feature = "fpga-load")]
-    Gateware([u8; 8]),
+    /// The version of the design that runs after a load of the gateware,
+    /// `None` if it does not answer: `gateware::runs` tells how it went.
+    Gateware(Option<[u8; 8]>),
     /// The status of the FPGA, `None` if it did not answer, and how the
     /// reads went so far.
     FpgaStatus {
@@ -1230,6 +1231,16 @@ fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; m
     // of the ADC leaves codes out" in `docs/quirks.md`.
     values[menu::RATE_LIMIT] = Label::of(format_args!("{}", settings.rate_limit.name()));
     values[menu::INTERLEAVE] = Label::of(format_args!("{}", on_off(settings.interleave)));
+    values[menu::GATEWARE] = Label::of(format_args!(
+        "{}",
+        match (gateware::wanted(), gateware::restart_needed()) {
+            (true, true) => "On after restart",
+            (false, true) => "Off after restart",
+            (true, false) if gateware::runs() => "On",
+            (true, false) => "Not loaded",
+            (false, false) => "Off",
+        }
+    ));
     // `Done on USB power` if the zero calibration ran on it.
     values[menu::ZERO] = match info.zero {
         Some((fpga::Zeroed::Done, external)) => Label::of(format_args!(
@@ -1386,9 +1397,15 @@ fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
             });
         }
         ("Left" | "Right" | "Enter", menu::INTERLEAVE) => return Some(Command::Interleave),
+        ("Left" | "Right" | "Enter", menu::GATEWARE) => {
+            gateware::set_wanted(!gateware::wanted());
+        }
         ("Enter", menu::ZERO) => return Some(Command::ZeroCalibration),
         // The first `Enter` asks, the second does it.
-        ("Enter", menu::RESET) if menu.confirm_reset() => return Some(Command::Reset),
+        ("Enter", menu::RESET) if menu.confirm_reset() => {
+            gateware::set_wanted(false);
+            return Some(Command::Reset);
+        }
         _ => {}
     }
     None
@@ -1432,8 +1449,13 @@ const UNCALIBRATED: scope::Message = [
     "The scope is not calibrated.",
     "Run Zero calibration in the settings.",
 ];
-/// How long `UNCALIBRATED` stays at start.
-const UNCALIBRATED_TIME: Duration = Duration::from_secs(8);
+const NOT_LOADED: scope::Message = [
+    "The open gateware was not loaded.",
+    "The scope uses the original one.",
+];
+const RESTART: scope::Message = ["Turn the device off and on", "to change the FPGA gateware."];
+/// How long `UNCALIBRATED` and `NOT_LOADED` stay at start, and `RESTART`.
+const NOTICE_TIME: Duration = Duration::from_secs(8);
 const BATTERY_EMPTY: scope::Message = ["The battery is empty.", "Connect the charger."];
 const REMOTE_CONTROL: scope::Message = ["Remote control is active.", "The keys are locked."];
 
@@ -2032,9 +2054,11 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 view.battery = Some((mv, external, charging));
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
-            #[cfg(feature = "fpga-load")]
             Event::Gateware(version) => {
-                info.fpga = Some((version != [0xff; 8]).then_some(version));
+                info.fpga = Some(version);
+                if gateware::wanted() && !gateware::runs() {
+                    message = Some((NOT_LOADED, Some(time::now() + NOTICE_TIME)));
+                }
             }
             Event::Fpga {
                 version,
@@ -2048,7 +2072,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 match zero {
                     fpga::SavedZero::Missing => {
                         if message.is_none() {
-                            message = Some((UNCALIBRATED, Some(time::now() + UNCALIBRATED_TIME)));
+                            message = Some((UNCALIBRATED, Some(time::now() + NOTICE_TIME)));
                         }
                     }
                     fpga::SavedZero::External => {
@@ -2357,7 +2381,10 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                         // The traces again where the list was, if it
                         // was open; if not, the channel the keys act on
                         // over the other.
-                        if menu.take().is_some() {
+                        if let Some(menu) = menu.take() {
+                            if menu.restart_needed() {
+                                message = Some((RESTART, Some(time::now() + NOTICE_TIME)));
+                            }
                             scope.invalidate();
                             if let Some(meter) = &mut meter {
                                 meter.invalidate();

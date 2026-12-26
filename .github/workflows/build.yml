@@ -62,7 +62,7 @@ jobs:
           cargo clippy --release --locked -- -D warnings
           cargo clippy --release --locked --features dejavu -- -D warnings
           cargo clippy --release --locked --features fpga-readback -- -D warnings
-          cargo clippy --release --locked --features fpga-load -- -D warnings
+          cargo clippy --release --locked --features fpga-diag -- -D warnings
 
       - name: Build
         run: cargo build --release --locked
@@ -162,18 +162,16 @@ jobs:
           cargo clippy --target host-tuple --all-targets --locked --no-default-features -- -D warnings
           cargo clippy --target host-tuple --all-targets --locked --features dejavu -- -D warnings
           cargo clippy --target host-tuple --all-targets --locked --features fpga-readback -- -D warnings
-          cargo clippy --target host-tuple --all-targets --locked --features fpga-load -- -D warnings
+          cargo clippy --target host-tuple --all-targets --locked --features fpga-diag -- -D warnings
 
       - name: Test
         run: cargo test --target host-tuple --locked
 
-      # The frames that load a gateware, and that no other bitstream gets
-      # into the image. With the gateware of fpga/third.release, which this
-      # downloads, and with one of fpga/. No artifact is made with this feature.
-      - name: Test the loader of the gateware
+      # The file that is in the image is the one of the release.
+      - name: Check the gateware
         run: |
-          cargo test --target host-tuple --locked --features fpga-load
-          FPGA_LOAD_BIT=fpga/first.bit cargo test --target host-tuple --locked --features fpga-load
+          sum=$(sed -n 's/^sha256 //p' fpga/third.release)
+          echo "$sum  fpga/third.bit" | sha256sum --check
 
       - name: Build
         run: cargo build --profile sim --target host-tuple --locked
@@ -182,6 +180,12 @@ jobs:
         run: |
           python3 -m pip install --break-system-packages pyserial
           tools/test-sim.py
+          tools/test-sim.py --gateware
+
+      - name: The diagnostics of the gateware
+        run: |
+          cargo build --profile sim --target host-tuple --locked --features fpga-diag
+          tools/test-sim.py gateware
 
   # The Markdown files: a sentence to a line, and no line of text longer
   # than 400 characters. See "Line breaks in Markdown" in AGENTS.md.

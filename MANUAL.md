@@ -277,7 +277,8 @@ On the `Settings` page, `Up` and `Down` select a row, and `Left`, `Right` and `E
 | `Interleaved sampling` | `Off` samples a channel that is on alone with one half of the ADC only. See below. |
 | `Zero calibration` | Measure the 0 V level of the inputs again. See below. |
 | `Test signal` | Frequency of the test signal of a 2C42 or 2C72: 1 Hz, 1 kHz, 100 kHz or 1 MHz. A 2D42 or 2D72 shows `AWG`: set the output on the generator screen. |
-| `Reset settings` | Restore the default settings of the oscilloscope, the test signal, the cursors and the measurements. Press `Enter` twice to confirm; any other key cancels. |
+| `Open gateware` | `On` loads the open gateware into the FPGA each time the scope is turned on. The default is `Off`. See below. |
+| `Reset settings` | Restore the default settings of the oscilloscope, the test signal, the cursors and the measurements, and set `Open gateware` to `Off`. Press `Enter` twice to confirm; any other key cancels. |
 
 ![The Info page](screenshots/manual/settings-info.png)
 
@@ -321,6 +322,22 @@ The rate with two channels on is half of this.
 The two halves of the ADC differ a little in gain.
 In the spectrum this shows as an image of the signal, 36 to 45 dB below it at 200 MS/s, at half the sample rate less the frequency of the signal.
 Set `Interleaved sampling` to `Off` to sample at half the rate, without the image.
+
+**Open gateware.**
+The gateware is the design that the FPGA runs: it takes the samples and makes the signal of the generator.
+With `Off`, the scope uses the gateware from the factory.
+With `On`, it loads an open gateware, which is part of this firmware, each time it is turned on.
+The gateware from the factory stays in the scope.
+
+The open gateware is experimental: it was tried on one 2C72 and one 2D42 only.
+
+A change takes effect after a restart.
+Turn the scope off with the power key, which also saves the setting, and turn it on again.
+Until then the row shows `On after restart` or `Off after restart`.
+On the `Info` page, `FPGA` shows `Vf3` while the open gateware runs.
+
+If the open gateware cannot be loaded, the scope shows `The open gateware was not loaded.` and uses the one from the factory.
+The row then shows `Not loaded`.
 
 **Zero calibration.**
 The zero calibration measures, for every V/div, where 0 V is and how far the trace moves with the vertical position.

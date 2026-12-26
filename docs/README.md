@@ -75,6 +75,7 @@ The log is [uart-2c72.log](uart-2c72.log), with the serial number masked, and [u
   Hantek's update server gives one, the same as a 2C72's, and the feature `fpga-readback` reads it out of a device ("Reading the configuration back" in [fpga.md](fpga.md));
   putting it back on an erased FPGA was not tried.
   A new firmware needs to read the UFM on that port, and should have code for nothing that erases or programs.
+  This firmware has one exception, the load of the open gateware into the SRAM: "Loading the SRAM" in [fpga.md](fpga.md).
 - **Some units have a processor that is not from ST.**
   The stock firmware tells four kinds apart and treats them differently in three places.
   See [clones.md](clones.md).

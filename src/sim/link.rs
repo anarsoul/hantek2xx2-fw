@@ -8,7 +8,6 @@ pub struct Pins;
 
 pub struct Link {
     fpga: Fpga,
-    #[cfg(feature = "fpga-load")]
     port: crate::sim::gateware::Model,
 }
 
@@ -16,22 +15,11 @@ impl Link {
     pub fn new(_: Pins) -> Self {
         Self {
             fpga: Fpga::new(),
-            #[cfg(feature = "fpga-load")]
             port: crate::sim::gateware::Model::new(None),
         }
     }
 
-    /// A gateware runs that is not in `fpga.rs`.
-    #[cfg(feature = "fpga-load")]
-    fn other(&self) -> bool {
-        self.port.loaded() && !self.port.design.third
-    }
-
     pub fn send(&mut self, frame: &[u8]) {
-        #[cfg(feature = "fpga-load")]
-        if self.other() {
-            return self.port.design.write(frame);
-        }
         self.fpga.write(frame);
     }
 
@@ -41,10 +29,6 @@ impl Link {
     }
 
     pub fn exchange(&mut self, head: &[u8], value: &mut [u8]) {
-        #[cfg(feature = "fpga-load")]
-        if self.other() {
-            return self.port.design.read(head, value);
-        }
         self.fpga.read(head, value);
     }
 
@@ -71,10 +55,9 @@ impl Link {
         Ok(0)
     }
 
-    #[cfg(feature = "fpga-load")]
     pub async fn gateware(&mut self, task: crate::gateware::Task) -> crate::gateware::Report {
         let report = crate::gateware::run(&mut self.port, task).await;
-        self.fpga.configured(self.port.loaded() && !self.other());
+        self.fpga.configured(self.port.loaded());
         report
     }
 }

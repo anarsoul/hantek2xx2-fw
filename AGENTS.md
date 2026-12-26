@@ -41,11 +41,10 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
   Try a change there before asking for a device: [agents/scpi-testing.md](agents/scpi-testing.md).
   Lint: `cargo clippy --target host-tuple --all-targets`, also with `--no-default-features`, which leaves the window out.
   All of it over SCPI: `tools/test-sim.py`, each test in a process of its own with its own virtual devices (`--list`, `-j N`, test names to run some of them; about 35 s).
-  With `--gateware`, and a build with `--features fpga-load`, each virtual device has `gateware/third.v` in place of Hantek's design, with a generator or without:
+  With `--gateware` each virtual device starts with the open gateware in place of Hantek's design, with a generator or without:
   run it after a change of `Fpga` in `src/fpga.rs`.
-- `tools/check-gateware.py`: captures with `gateware/second.v` of hantek2xx2-gw, from a build with `--features fpga-load` and `FPGA_LOAD_BIT=fpga/second.bit`;
-  with `--load` it loads the gateware, so only when the user says so.
-- `tools/check-third.py`: compares a scope with `gateware/third.v` with the same scope with Hantek's design, from a build with `--features fpga-load`;
+  The test `gateware` goes over the `DIAG:FPGA` commands too with a build with `--features fpga-diag`.
+- `tools/check-third.py`: compares a scope with `gateware/third.v` with the same scope with Hantek's design, from a build with `--features fpga-diag` and with the setting `Open gateware` off;
   its part `load` loads the gateware, so only when the user says so.
   Its part `generator` is for a 2D42 or 2D72 that somebody else has: [docs/generator-test.md](docs/generator-test.md).
 - `tools/check-parts.py`: on a scope or a virtual device, whether the parts of a slow capture begin where the complete one does, and how long an auto sweep waits for a trigger.
@@ -53,7 +52,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
   Or one module without its dependencies (`cargo test` cannot build for this `no_std` target):
   `rustc --edition 2024 --test src/<m>.rs -o /tmp/<m> && /tmp/<m>` for `awg`, `cursors`, `fft`, `measure`, `record`, `reduce`.
 
-CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors (also with the features `fpga-readback` and `fpga-load`), the build, `tools/size.sh` and `tools/build-dfu.sh`, once more with the feature `dejavu` for a second artifact;
+CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors (also with the features `fpga-readback` and `fpga-diag`), the build, `tools/size.sh` and `tools/build-dfu.sh`, once more with the feature `dejavu` for a second artifact;
 its job `programs` builds the flasher and the virtual device for Linux, Windows and macOS, to download, and runs `tools/test-sim.py` on each;
 its job `flasher-check` runs the formatter's check, clippy and the tests of `flasher/`;
 its job `markdown` runs `tools/semlines.py --check 400` on the Markdown files.
@@ -69,20 +68,22 @@ Keep it in step when a module gets host tests or a build step is added.
   never an erase, a program or a refresh.
   The calibration and serial number live in that UFM, not in the processor's flash.
   See "Read this first" in `docs/README.md` and `docs/calibration.md`.
-- **One exception, allowed on 2026-12-24: the feature `fpga-load`**, which loads a gateware into the SRAM of the FPGA and leaves its flash as it is.
-  Its frames are the constants of `src/gateware.rs`: `79 00 00`, `c6 00 00 00`, `0e 01 00 00` and `7a 00 00 00`, beside those that ask.
+- **One exception, allowed on 2026-12-24 and in every build since 2026-12-26:
+  `src/gateware.rs`**, which loads the open gateware into the SRAM of the FPGA and leaves its flash as it is.
+  It does so at start and only with the setting `Open gateware` on, which is off by default: keep it off by default.
+  Its frames are constants: `79 00 00`, `c6 00 00 00`, `0e 01 00 00` and `7a 00 00 00`, beside those that ask.
   `0e 02`, `0e 04` and `0e 08` erase the feature row, the flash and the UFM: a bit in that constant is the difference.
   - The erase goes out only after the status says that the port works on the SRAM.
     Keep that check, and its tests, whatever a device answers.
-  - `build.rs` downloads the gateware from the release of hantek2xx2-gw in `fpga/third.release`, and builds nothing if the SHA-256 is another.
-    Change the tag and the SHA-256 only when the user says so, after that file was tried on a scope.
-    A build without the feature uses no network.
-  - The bitstream is put into the image by `build.rs`, which refuses one with a command that `src/bitstream.rs` does not know: nothing of it comes over USB.
-  - `DIAG:FPGA:CAPT` goes over PA4 to the registers `0a`, `16` and `17` of `gateware/second.v`, only while its version is read, and never to the configuration port.
-  - After a load of `gateware/third.v` the firmware goes on as with Hantek's design, over PA4 and with the same frames;
+  - With the setting off nothing goes to that port but the read of the UFM, and `79` if the open gateware still runs after a reset of the processor alone.
+  - The gateware is `fpga/third.bit`, of the release of hantek2xx2-gw in `fpga/third.release`, whose SHA-256 CI checks.
+    Change both only when the user says so, after that file was tried on a scope.
+  - `build.rs` packs it into the image, and refuses one with a command that `src/bitstream.rs` does not know: nothing of it comes over USB.
+  - With the gateware the firmware goes on as with Hantek's design, over PA4 and with the same frames;
     of its own registers it writes `13`, and `16`, three bits of it, and its wave table has other words (`awg::code_bytes`).
-    It does so by the version that it reads, and stands still after any other design.
-  - No frame to that port takes a byte from anywhere else, and the feature is in no release and no artifact.
+    It does so by the version that it reads: with any other the load has failed, and Hantek's design is loaded again.
+  - No frame to that port takes a byte from anywhere else.
+  - The feature `fpga-diag` adds SCPI commands for `tools/check-third.py`, a load while the scope runs among them, and is in no release and no artifact.
 - **The command `c8` on PA4 writes a register of the EFB of the FPGA**, whichever register follows it, and the EFB has a port to the flash of the FPGA among its registers.
   `c8 07`, the divider of the clock of the capture, is the only one the firmware sends, as the constant `CLOCK` in `src/fpga.rs`:
   keep it a constant, and give no function a register to send after `c8`.
@@ -110,7 +111,7 @@ Keep it in step when a module gets host tests or a build step is added.
 ## Rules the code relies on
 
 - `src/ufm.rs` can only read the UFM, with the frames of the stock read as constants:
-  no erase, program or refresh opcode there or anywhere but in `src/gateware.rs` with the feature `fpga-load`, and no way to pass an opcode in.
+  no erase, program or refresh opcode there or anywhere but in `src/gateware.rs`, and no way to pass an opcode in.
   The feature `fpga-readback` adds reads only, in its module `readback`, also as constants: nothing of it in the default build, which keeps `46` out too.
 - Pins are held by keeping their embassy `Output` alive: dropping one turns the pin into an input, which for PE1 means power off.
 - Only `ui` draws on the screen; other tasks send it an `Event` through `ui::EVENTS`.
@@ -169,8 +170,8 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
   `leds.rs`: the LEDs of `Run/Stop`.
   `fpga.rs`: the registers of the FPGA and the scope: settings, captures, auto set, zero calibration, generator.
   `timebase.rs`: the 34 time bases.
-- `gateware.rs`, with the feature `fpga-load` only: loads the gateware of `fpga/third.release`, or what `FPGA_LOAD_BIT` names, into the SRAM of the FPGA;
-  `bitstream.rs` is what `build.rs` checks that file with.
+- `gateware.rs`: loads the open gateware, `fpga/third.bit`, into the SRAM of the FPGA at start, with the setting `Open gateware` on;
+  `unpack.rs` unpacks it on the way, and `bitstream.rs` is what `build.rs` checks and packs it with.
 - `ufm.rs`: read-only UFM access on PB4; with the feature `fpga-readback`, reading the FPGA's IDs and configuration flash back.
   `calibration.rs`: the calibration record from the UFM, and the copy of the factory calibration in the flash that is used in place of it.
 - `measure.rs`: measurements of a channel.

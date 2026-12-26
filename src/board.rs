@@ -11,8 +11,8 @@ use embassy_stm32::rcc::{
 use embassy_stm32::time::Hertz;
 
 use crate::{
-    VERSION, adc, battery, buzzer, console, cs7721, dmm, fpga, keys, lcd, leds, link, matrix, mcu,
-    power, println, scpi, stack, storage, ufm, ui, usb,
+    VERSION, adc, battery, buzzer, console, cs7721, dmm, fpga, gateware, keys, lcd, leds, link,
+    matrix, mcu, power, println, scpi, stack, storage, ufm, ui, usb,
 };
 
 /// The clocks of the stock firmware, see "The clock" in `docs/README.md`:
@@ -76,6 +76,7 @@ async fn main(spawner: Spawner) {
     storage::init();
     if let Some(saved) = storage::settings() {
         buzzer::set_sound(saved.sound);
+        gateware::start(saved.gateware);
     }
 
     power::start(spawner, p.PA0);

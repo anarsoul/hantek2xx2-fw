@@ -22,8 +22,8 @@ If something is hot, smells, or a relay buzzes or clicks by itself, turn the sco
 
 ## What you need
 
-- The scope with this firmware, built with the gateware: `tools/build-dfu.sh --features fpga-load`, from the same checkout as the tools below.
-  The build downloads the gateware by itself, with `curl`, and stops if it is not the file that was tried on the 2C72.
+- The scope with this firmware, built with the commands for the test: `tools/build-dfu.sh --features fpga-diag`, from the same checkout as the tools below.
+  Leave the setting `Open gateware` at `Off`: the test loads the gateware itself.
   How to flash it and how to go back is in [FLASHING.md](../FLASHING.md).
   Keep a full backup of the scope as it says there.
 - A BNC cable from the output of the generator to CH1, straight, with no 50 Ohm at its end.

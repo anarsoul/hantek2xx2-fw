@@ -290,20 +290,20 @@ Keep this file in step with the code when a module is added or changes what it d
   `link::Link` owns it and lends it the SPI once, when `fpga::task` reads the calibration at start, before the scope is set up.
   With the feature `fpga-readback`, its module `readback` adds reads, again as constants (`e0`, `c0`, `19`, `e7`, `fb`, `fa`, and `46` with `73` for the configuration flash, 64 pages at a time from page 0 on so that no `b4` sets the address), for SCPI `DIAG:FPGA:ID?` and `DIAG:FPGA:CONF?` through `Remote::ConfigIds` and `Remote::ConfigRead`, which put what was read into `WAVEFORM`;
   `src/sim/link.rs` answers zeros and nothing.
-- `src/gateware.rs`, with the feature `fpga-load` only: `load` and `refresh`, the frames that load the SRAM of the FPGA, as constants, over a `Port`.
+- `src/gateware.rs`: `load` and `refresh`, the frames that load the SRAM of the FPGA, as constants, over a `Port`.
   That is `ufm::Wires` on the scope, PB4 and the SPI, and `src/sim/gateware.rs` on the computer, a model of the port that can do each thing wrong, for the tests.
   `src/sim/fpga.rs` is `gateware/third.v` too, once that was loaded.
-  `build.rs` takes the bitstream from the release of hantek2xx2-gw in `fpga/third.release`, or the file of `FPGA_LOAD_BIT`, and puts it into the image after `src/bitstream.rs` has gone over it.
-  SCPI `DIAG:FPGA:LOAD` and `DIAG:FPGA:REFR` come as `Remote::Gateware` to `fpga::task`, which goes into `fpga::gateware`.
-  It comes back only when `gateware/third.v` runs, whose registers are Hantek's:
-  the task sets everything up again, and `Fpga::third` has the few things done that are other in it.
+  It also has the setting `Open gateware` (`wanted`), what it was at this start (`restart_needed`), and whether the gateware runs (`runs`).
+  `build.rs` puts `fpga/third.bit` into the image, after `src/bitstream.rs` has gone over it and packed it:
+  runs of zeros are counted, 28038 bytes to 20714, and `src/unpack.rs` gives the bytes one by one while they are sent, with no buffer for what came before.
+  The frames in the file are compressed already, so LZ with a window of 4 KB would save 560 bytes more.
+  At start `fpga::task` reads the calibration and looks for the generator with Hantek's design, then loads the gateware if the setting is on (`Fpga::configure`), and sets everything up in it.
+  If the gateware still runs, after a reset of the processor alone, it has the FPGA load Hantek's design first.
+  A load that failed ends with Hantek's design, and so does one after which another version than that of `gateware/third.v` answers.
+  Its registers are Hantek's, and `Fpga::third` has the few things done that are other in it.
   Its wave table has the codes of the DAC, with the amplitude and the offset in them (`awg::code_bytes`), so `Fpga::change_generator` writes it for these too.
-  A model with a generator takes it, and none of the other gatewares (`gateware::GENERATOR`, which `build.rs` sets for the one of `fpga/third.release`).
-  `Remote::GatewareTest` writes its register `16`, and `Remote::GatewareLink` counts the reads and starts that are not heard, with either design.
-  After any other design there is no capture, no calibration and no write of a register until the next start.
-  `gateware::REPORT` has how it went.
-  With `gateware/second.v` loaded, `DIAG:FPGA:CAPT` comes to the same loop, as `Remote::GatewareTake` and `Remote::GatewareRead`:
-  it writes the registers `0a`, `16` and `17` of that design, whose numbers are constants, and reads the samples.
+  With the feature `fpga-diag`, `DIAG:FPGA:LOAD` and `DIAG:FPGA:REFR` come as `Remote::Gateware` and do the same while the scope runs, and `gateware::REPORT` has how it went;
+  `Remote::GatewareTest` writes register `16`, and `Remote::GatewareLink` counts the reads and starts that are not heard, with either design.
 
 - `src/link.rs`: the wires to the FPGA, SPI1 with the chip select PA4, blocking, and `ufm::Port`.
   One call is one frame.

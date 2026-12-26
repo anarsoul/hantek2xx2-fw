@@ -75,7 +75,7 @@ const NOTHING: i16 = 0;
 /// The last sample that `WAV:STAR` and `WAV:STOP` take, as OpenOSC Panel
 /// sends it for the end of whatever a capture has.
 const LAST_SAMPLE: i64 = 16_777_216;
-#[cfg(feature = "fpga-load")]
+#[cfg(feature = "fpga-diag")]
 const HARDWARE_ERROR: i16 = -240;
 const HARDWARE_MISSING: i16 = -241;
 const MASS_STORAGE: i16 = -250;
@@ -100,7 +100,7 @@ fn message(code: i16) -> &'static str {
         TOO_MUCH_DATA => "Too much data",
         ILLEGAL_VALUE => "Illegal parameter value",
         NO_DATA => "Data corrupt or stale",
-        #[cfg(feature = "fpga-load")]
+        #[cfg(feature = "fpga-diag")]
         HARDWARE_ERROR => "Hardware error",
         HARDWARE_MISSING => "Hardware missing",
         MASS_STORAGE => "Mass storage error",
@@ -143,6 +143,8 @@ enum Cmd {
     RateLimit,
     /// One channel alone sampled by both halves of the ADC.
     Interleave,
+    /// The setting `Open gateware`, and whether that runs.
+    OpenGateware,
     FrequencyScale,
     FftWindow,
     FftAverage,
@@ -268,25 +270,22 @@ enum Cmd {
     #[cfg(feature = "fpga-readback")]
     FpgaConfig,
     /// Loads the gateware into the SRAM of the FPGA; how that went.
-    #[cfg(feature = "fpga-load")]
+    #[cfg(feature = "fpga-diag")]
     FpgaLoad,
     /// Has the FPGA load the design of its flash again.
-    #[cfg(feature = "fpga-load")]
+    #[cfg(feature = "fpga-diag")]
     FpgaRefresh,
-    /// A capture of `gateware/second.v`, and a half of it.
-    #[cfg(feature = "fpga-load")]
-    FpgaCapture,
     /// Register `16` of `gateware/third.v`.
-    #[cfg(feature = "fpga-load")]
+    #[cfg(feature = "fpga-diag")]
     FpgaTest,
     /// Reads and starts, counted.
-    #[cfg(feature = "fpga-load")]
+    #[cfg(feature = "fpga-diag")]
     FpgaLink,
 }
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 140] = [
+const COMMANDS: [(&str, Cmd); 141] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -372,6 +371,7 @@ const COMMANDS: [(&str, Cmd); 140] = [
     ("SYSTem:BEEPer:STATe", Cmd::Beeper),
     ("SYSTem:BEEPer", Cmd::Beeper),
     ("CALibrate:ZERO", Cmd::Zero),
+    ("SYSTem:GATeware", Cmd::OpenGateware),
     ("SYSTem:STORage", Cmd::Storage),
     ("SYSTem:STACk", Cmd::Stack),
     ("DIAGnostic:UFM", Cmd::Ufm),
@@ -536,16 +536,15 @@ const DIAGNOSTICS: [(&str, Cmd); 2] = [
 #[cfg(not(feature = "fpga-readback"))]
 const DIAGNOSTICS: [(&str, Cmd); 0] = [];
 
-/// The headers of the feature `fpga-load`.
-#[cfg(feature = "fpga-load")]
-const GATEWARE: [(&str, Cmd); 5] = [
+/// The headers of the feature `fpga-diag`.
+#[cfg(feature = "fpga-diag")]
+const GATEWARE: [(&str, Cmd); 4] = [
     ("DIAGnostic:FPGA:LOAD", Cmd::FpgaLoad),
     ("DIAGnostic:FPGA:REFResh", Cmd::FpgaRefresh),
-    ("DIAGnostic:FPGA:CAPTure", Cmd::FpgaCapture),
     ("DIAGnostic:FPGA:TEST", Cmd::FpgaTest),
     ("DIAGnostic:FPGA:LINK", Cmd::FpgaLink),
 ];
-#[cfg(not(feature = "fpga-load"))]
+#[cfg(not(feature = "fpga-diag"))]
 const GATEWARE: [(&str, Cmd); 0] = [];
 
 /// The command of a header, without its `?`, and the number in it.
@@ -1659,7 +1658,7 @@ impl Scpi {
                     ",COUP=DC;AC;GND,BWL=20M,SLOPE=POS;NEG;RFAL",
                     ",ROLL=0.1,REM=1,TRIGREC=FIXED,TRIG=FORCE,SCOPE=AUTO;HOFF",
                     ",DMMF=VDC;VAC;RES;CONT;DIOD;CAP;ADC;AAC;MVDC;MADC;MAAC",
-                    ",DMMX=HOLD;REL,MODE=1",
+                    ",DMMX=HOLD;REL,MODE=1,GATE=1",
                     if generator {
                         ",GENF=SIN:1..2.5e7;SQU:1..1e7;RAMP:1..1e6,DUTY=0..100:1\
                          ,GENLEV=0..5:0.002,GENOFF=-2.5..2.5:0.001"
@@ -1972,6 +1971,11 @@ impl Scpi {
                     RateLimit::Off
                 };
                 remote(Remote::RateLimit(limit)).await?;
+            }
+            (Cmd::OpenGateware, false) => crate::gateware::set_wanted(on_off(value()?)?),
+            (Cmd::OpenGateware, true) => {
+                use crate::gateware::{runs, wanted};
+                let _ = write!(self.answer(), "{},{}", u8::from(wanted()), u8::from(runs()));
             }
             (Cmd::Interleave, false) => {
                 remote(Remote::Interleave(on_off(value()?)?)).await?;
@@ -2605,7 +2609,7 @@ impl Scpi {
                 self.out.flush().await;
                 port::reply_block(&data.samples[..n]).await;
             }
-            #[cfg(feature = "fpga-load")]
+            #[cfg(feature = "fpga-diag")]
             (Cmd::FpgaLoad | Cmd::FpgaRefresh, false) => {
                 use crate::gateware::Task;
                 let task = match cmd {
@@ -2618,49 +2622,16 @@ impl Scpi {
                     return Err(HARDWARE_ERROR);
                 }
             }
-            // `<offset>,<bits of register 16>`.
-            #[cfg(feature = "fpga-load")]
-            (Cmd::FpgaCapture, false) => {
-                let (offset, test) = arg.split_once(',').ok_or(MISSING_PARAMETER)?;
-                let offset =
-                    u16::try_from(number(offset.trim(), &[], 0)?).map_err(|_| OUT_OF_RANGE)?;
-                let test = u8::try_from(number(test.trim(), &[], 0)?)
-                    .ok()
-                    .filter(|test| test & !crate::gateware::TEST_BITS == 0)
-                    .ok_or(OUT_OF_RANGE)?;
-                remote(Remote::GatewareTake { offset, test })
-                    .await
-                    .map_err(|e| {
-                        if e == CALIBRATION_FAILED {
-                            HARDWARE_ERROR
-                        } else {
-                            e
-                        }
-                    })?;
-            }
-            // Half 0 or 1 of the 6144 bytes, as the FPGA gives them.
-            #[cfg(feature = "fpga-load")]
-            (Cmd::FpgaCapture, true) => {
-                let half = usize::try_from(number(arg, &[], 0)?)
-                    .ok()
-                    .filter(|&half| half < 2)
-                    .ok_or(OUT_OF_RANGE)?;
-                remote(Remote::GatewareRead(half)).await?;
-                let data = fpga::WAVEFORM.lock().await;
-                let _ = write!(self.answer(), "#4{:04}", data.points);
-                self.out.flush().await;
-                port::reply_block(&data.samples[..data.points]).await;
-            }
-            #[cfg(feature = "fpga-load")]
+            #[cfg(feature = "fpga-diag")]
             (Cmd::FpgaTest, false) => {
                 let bits = u8::try_from(number(arg, &[], 0)?)
                     .ok()
-                    .filter(|bits| bits & !crate::gateware::THIRD_TEST_BITS == 0)
+                    .filter(|bits| bits & !crate::gateware::TEST_BITS == 0)
                     .ok_or(OUT_OF_RANGE)?;
                 remote(Remote::GatewareTest(bits)).await?;
             }
             // At most as many as take some seconds.
-            #[cfg(feature = "fpga-load")]
+            #[cfg(feature = "fpga-diag")]
             (Cmd::FpgaLink, true) => {
                 let count = u32::try_from(number(arg, &[], 0)?)
                     .ok()
@@ -2681,7 +2652,7 @@ impl Scpi {
             }
             // The outcome, then the status after each step, 0 if it was
             // not reached, and the version, all in hexadecimal.
-            #[cfg(feature = "fpga-load")]
+            #[cfg(feature = "fpga-diag")]
             (Cmd::FpgaLoad, true) => {
                 let report = crate::gateware::REPORT.lock(|r| r.get()).ok_or(NO_DATA)?;
                 let _ = write!(

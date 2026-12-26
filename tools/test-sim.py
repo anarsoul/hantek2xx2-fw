@@ -13,9 +13,8 @@ process of its own with virtual devices of its own, each on a free port;
 the others, N at a time (the number of processors if not given). A
 line for each test, and its whole log when it failed or with -v. TEST
 names the tests to run, all if none. With --gateware every virtual device
-loads the gateware of its build before the test, for a build with the feature
-`fpga-load` and no FPGA_LOAD_BIT: the scope has to do the same with
-it as with Hantek's design.
+starts with the setting `Open gateware` on: the scope has to do the same with
+that as with Hantek's design.
 Needs pyserial. The exit status is
 1 if a check failed.
 """
@@ -48,7 +47,9 @@ CALIBRATED = None
 # How often `Down` goes from the first row of the settings list to
 # `Zero calibration`, in the order of `menu::PAGES`.
 ZERO_ROW = 5
-# Every device loads the gateware first, see above.
+# The same for `Open gateware`.
+GATEWARE_ROW = 7
+# Every device starts with the open gateware, see above.
 GATEWARE = "TEST_SIM_GATEWARE" in os.environ
 
 
@@ -79,6 +80,8 @@ class Device:
             flash = os.path.join(self.folder.name, "flash.bin")
             shutil.copyfile(CALIBRATED, flash)
             options += ("--flash", flash)
+        if GATEWARE and "--gateware" not in options:
+            options += ("--gateware",)
         self.log = os.path.join(self.folder.name, "log.txt")
         with open(self.log, "w") as log:
             self.process = subprocess.Popen(
@@ -104,12 +107,15 @@ class Device:
             log = self.read_log()
             self.close()
             raise RuntimeError("The program does not listen:\n" + log[-4000:])
-        if GATEWARE:
-            self.scope.write("DIAG:FPGA:LOAD")
-            loaded = self.scope.query("DIAG:FPGA:LOAD?")
-            if not loaded.endswith("VERS 475703010000F300"):
+        if "--gateware" in options:
+            # The port is there before the FPGA is set up.
+            for _ in range(200):
+                if self.scope.query("SYST:GAT?") == "1,1":
+                    break
+                time.sleep(0.05)
+            else:
                 self.close()
-                sys.exit("The third gateware was not loaded: " + loaded)
+                sys.exit("The open gateware was not loaded.")
 
     def __enter__(self):
         return self
@@ -1679,9 +1685,9 @@ def off_diagonal(d):
 # In the order of the runs of before, which the lines follow when one
 # test runs at a time. `calibrate` makes the flash of the others, and
 # `help_text` starts no device.
-def third_gateware(d):
-    """The scope goes on with the third gateware as it was, running or not.
-    All of the tests with it: --gateware."""
+def open_gateware(d):
+    """The scope with the open gateware. All of the tests with it:
+    --gateware."""
     d.scope.write("*RST")
     for scale, hz in (("2e-7", 1e6), ("1e-3", 1000), ("1e-1", 10)):
         d.settle("SOUR:FREQ %d" % hz, "TIM:SCAL " + scale)
@@ -1692,9 +1698,36 @@ def third_gateware(d):
     for duty in (20, 75, 50):
         d.settle("SOUR:PULS:DCYC %d" % duty)
         check("duty cycle of the test signal", d.measure("PDUT"), duty, 1)
+    d.no_errors("the open gateware")
+
+
+def gateware_diagnostics(d):
+    """The commands of the feature `fpga-diag`, on a scope that runs with
+    Hantek's design at first."""
+    def errors(line):
+        d.scope.write(line)
+        return [e.split(",")[0] for e in d.scope.errors()]
+
+    check("DIAG:FPGA:TEST before a load", errors("DIAG:FPGA:TEST 0"), ["-221"])
+    ufm = d.scope.block("DIAG:UFM?")
+    d.settle("*RST", "TIM:SCAL 1e-3", "SOUR:FREQ 1000")
+    for line, outcome, version, runs in (
+            ("DIAG:FPGA:REFR", "REFRESHED", "0200", "0"),
+            ("DIAG:FPGA:LOAD", "LOADED", "475703010000F300", "1"),
+            ("DIAG:FPGA:REFR", "REFRESHED", "0200", "0"),
+            ("DIAG:FPGA:LOAD", "LOADED", "475703010000F300", "1")):
+        check(line, errors(line), [])
+        answer = d.scope.query("DIAG:FPGA:LOAD?").split(",")
+        check("outcome of " + line, answer[0], outcome)
+        fields = dict(f.split(" ") for f in answer[1:])
+        check("IDCODE after " + line, fields["ID"], "012BA043")
+        check("version after " + line, fields["VERS"][:len(version)], version)
+        check("SYST:GAT? after " + line, d.scope.query("SYST:GAT?"), "0," + runs)
+        # The scope goes on with either.
+        d.settle()
+        check("frequency after " + line, d.measure("FREQ"), 1000, 20)
     d.scope.write("STOP")
-    d.scope.write("DIAG:FPGA:LOAD")
-    d.no_errors("a load while stopped")
+    check("a load while stopped", errors("DIAG:FPGA:LOAD"), [])
     check("state after it", d.scope.query("TRIG:STAT?"), "STOP")
     d.settle("RUN")
     check("frequency after it", d.measure("FREQ"), 1000, 20)
@@ -1706,9 +1739,7 @@ def third_gateware(d):
     d.scope.write("DIAG:FPGA:TEST 0")
     d.settle()
     check("frequency without the pattern", d.measure("FREQ"), 1000, 20)
-    d.no_errors("the third gateware")
-    d.scope.write("DIAG:FPGA:TEST 8")
-    check("DIAG:FPGA:TEST 8", [e.split(",")[0] for e in d.scope.errors()], ["-222"])
+    check("DIAG:FPGA:TEST 8", errors("DIAG:FPGA:TEST 8"), ["-222"])
     d.settle("TIM:SCAL 1e-5")
     check("DIAG:FPGA:LINK?", d.scope.query("DIAG:FPGA:LINK? 200"), "200,0,0,200,0,0")
     # A capture there is too short, or too long.
@@ -1717,10 +1748,11 @@ def third_gateware(d):
         d.scope.query("DIAG:FPGA:LINK? 200")
         check("DIAG:FPGA:LINK? at %s s/div" % scale,
               [e.split(",")[0] for e in d.scope.errors()], ["-221"])
+    check("the UFM as it was", d.scope.block("DIAG:UFM?"), ufm)
 
 
-def third_generator(d):
-    """The generator with the third gateware, whose table has the amplitude and
+def open_generator(d):
+    """The generator with the open gateware, whose table has the amplitude and
     the offset in it: each of them changed alone."""
     ask = ("VAVG", "VPP", "FREQ")
     d.settle("*RST", "TRIG:EDGE:LEV 0", "TIM:SCAL 1e-4", "SOUR:FUNC SIN", "SOUR:FREQ 10000",
@@ -1738,78 +1770,41 @@ def third_generator(d):
              "TRIG:EDGE:LEV 0", "SOUR:FREQ 1000", "TIM:SCAL 1e-3")
     check("VPP after OUTP ON", d.measure("VPP"), 2, 0.2)
     check("duty cycle", d.measure("PDUT"), 20, 1)
-    d.no_errors("the generator with the third gateware")
+    d.no_errors("the generator with the open gateware")
 
 
 def gateware(program, folder):
-    """`DIAG:FPGA:LOAD` of the feature `fpga-load`; a build without the
-    feature does not know it."""
-    def errors(d, line):
-        d.scope.write(line)
-        return [e.split(",")[0] for e in d.scope.errors()]
-
+    """The setting `Open gateware`: off at first, and for the next start
+    only."""
     with Device(program, "--no-generator", "--ch1", "out") as d:
-        # A query that fails answers NAN.
-        check("DIAG:FPGA:LOAD? before a load", d.scope.query("DIAG:FPGA:LOAD?"), "NAN")
-        if [e.split(",")[0] for e in d.scope.errors()] == ["-113"]:
-            check("DIAG:FPGA:LOAD without the feature", errors(d, "DIAG:FPGA:LOAD"), ["-113"])
-            check("DIAG:FPGA:REFR without the feature", errors(d, "DIAG:FPGA:REFR"), ["-113"])
-            check("DIAG:FPGA:CAPT without the feature", errors(d, "DIAG:FPGA:CAPT 0,0"), ["-113"])
-            check("DIAG:FPGA:TEST without the feature", errors(d, "DIAG:FPGA:TEST 0"), ["-113"])
-            d.settle()
-            return
-        check("a capture before a load", errors(d, "DIAG:FPGA:CAPT 0,0"), ["-221"])
-        check("DIAG:FPGA:TEST before a load", errors(d, "DIAG:FPGA:TEST 0"), ["-221"])
-        ufm = d.scope.block("DIAG:UFM?")
-        # The build has gateware/second.v, or the first by default.
-        second = loaded_third = False
-        for line, outcome, version in (
-                ("DIAG:FPGA:REFR", "REFRESHED", "0200"),
-                ("DIAG:FPGA:LOAD", "LOADED",
-                 ("475701000000F100", "475702010000F200", "475703010000F300")),
-                ("DIAG:FPGA:REFR", "REFRESHED", "0200")):
-            check(line, errors(d, line), [])
-            answer = d.scope.query("DIAG:FPGA:LOAD?").split(",")
-            check("outcome of " + line, answer[0], outcome)
-            fields = dict(f.split(" ") for f in answer[1:])
-            check("IDCODE after " + line, fields["ID"], "012BA043")
-            if line == "DIAG:FPGA:LOAD":
-                check("version after " + line, fields["VERS"] in version, True)
-                second = fields["VERS"] == version[1]
-            else:
-                check("version after " + line, fields["VERS"][:len(version)], version)
-            if second and line == "DIAG:FPGA:LOAD":
-                check("a capture of the pattern", errors(d, "DIAG:FPGA:CAPT 32768,2"), [])
-                got = b"".join(d.scope.block("DIAG:FPGA:CAPT? %d" % n) for n in (0, 1))
-                check("the pattern", got == bytes((a ^ a >> 8) & 255 for a in range(6144)), True)
-                # At GND the offset does nothing, at 500 mV/div it moves the trace.
-                for test, same in ((0, True), (4, False)):
-                    codes = []
-                    for offset in (33300, 33500):
-                        d.scope.write("DIAG:FPGA:CAPT %d,%d" % (offset, test))
-                        codes.append(d.scope.block("DIAG:FPGA:CAPT? 0")[0])
-                    check("the offset with test %d" % test, codes[0] == codes[1], same)
-                for wrong, error in (("65536,0", "-222"), ("0,8", "-222"), ("0", "-109")):
-                    check("DIAG:FPGA:CAPT " + wrong, errors(d, "DIAG:FPGA:CAPT " + wrong), [error])
-                check("half 2", errors(d, "DIAG:FPGA:CAPT? 2")[-1:], ["-222"])
-                d.scope.read_line()
-            else:
-                check("a capture after " + line, errors(d, "DIAG:FPGA:CAPT 0,0"), ["-221"])
-            if line == "DIAG:FPGA:LOAD" and fields["VERS"] == version[2]:
-                loaded_third = True
-                third_gateware(d)
-                continue
-            # The scope stands still from then on.
-            for other in ("RUN", "CAL:ZERO", "TIM:SCAL 1e-3"):
-                check("%s after %s" % (other, line), errors(d, other), ["-221"])
-        check("the UFM as it was", d.scope.block("DIAG:UFM?"), ufm)
-    with Device(program, "--ch1", "out") as d:
-        # The third has a generator, the others are not for such a model.
-        check("DIAG:FPGA:LOAD with a generator", errors(d, "DIAG:FPGA:LOAD"),
-              [] if loaded_third else ["-221"])
-        if loaded_third:
-            third_generator(d)
         d.settle()
+        check("SYST:GAT? at first", d.scope.query("SYST:GAT?"), "0,0")
+        check("GATE in SYST:CAP?", "GATE=1" in d.scope.query("SYST:CAP?").split(","), True)
+        for line, answer in (("SYST:GAT ON", "1,0"), ("*RST", "1,0"), ("SYST:GAT OFF", "0,0")):
+            d.scope.write(line)
+            check("SYST:GAT? after " + line, d.scope.query("SYST:GAT?"), answer)
+        # In the settings list, and `Reset settings` below it.
+        d.scope.write("SYST:KEY Menu")
+        for _ in range(GATEWARE_ROW):
+            d.scope.write("SYST:KEY Down")
+        for keys, answer in ((("Enter",), "1,0"), (("Left",), "0,0"), (("Right",), "1,0"),
+                             (("Down", "Enter"), "1,0"), (("Enter",), "0,0")):
+            for key in keys:
+                d.scope.write("SYST:KEY " + key)
+            time.sleep(0.5)
+            check("SYST:GAT? after " + ", ".join(keys), d.scope.query("SYST:GAT?"), answer)
+        d.scope.write("SYST:KEY Menu")
+        d.no_errors("the setting")
+        d.scope.query("DIAG:FPGA:LOAD?")
+        diagnostics = [e.split(",")[0] for e in d.scope.errors()] != ["-113"]
+        if diagnostics:
+            gateware_diagnostics(d)
+    with Device(program, "--no-generator", "--ch1", "out", "--gateware") as d:
+        open_gateware(d)
+        d.scope.write("SYST:GAT OFF")
+        check("SYST:GAT? after SYST:GAT OFF", d.scope.query("SYST:GAT?"), "0,1")
+    with Device(program, "--ch1", "out", "--gateware") as d:
+        open_generator(d)
 
 
 TESTS = (help_text, calibrate, zero_power, scope_mode, remote_stopped, remote_measurements,
@@ -1819,7 +1814,7 @@ TESTS = (help_text, calibrate, zero_power, scope_mode, remote_stopped, remote_me
          web_pages, contract, contract_parts, csv_export, channel_times, gateware)
 NAMES = {test.__name__: test for test in TESTS}
 ALONE = ("help_text", "calibrate")
-# Not with --gateware: they load the gateware themselves.
+# Not with --gateware: they begin without it.
 LOADS = ("gateware",)
 
 
@@ -1860,7 +1855,7 @@ def main():
     parser.add_argument("-v", "--verbose", action="store_true",
                         help="print the log of every test, not only of those that failed")
     parser.add_argument("--gateware", action="store_true",
-                        help="load the third gateware into every virtual device first")
+                        help="start every virtual device with the open gateware")
     parser.add_argument("--list", action="store_true", help="print the names of the tests")
     parser.add_argument("--child", help=argparse.SUPPRESS)
     parser.add_argument("--shared", help=argparse.SUPPRESS)

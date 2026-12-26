@@ -101,7 +101,6 @@ impl Link {
 
     /// Loads the gateware into the SRAM of the FPGA, or the design in its
     /// flash again.
-    #[cfg(feature = "fpga-load")]
     pub async fn gateware(&mut self, task: crate::gateware::Task) -> crate::gateware::Report {
         self.cs.set_high();
         let mut wires = ufm::Wires {

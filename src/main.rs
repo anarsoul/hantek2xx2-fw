@@ -17,7 +17,6 @@ mod cursors;
 mod dmm;
 mod fft;
 mod fpga;
-#[cfg(feature = "fpga-load")]
 mod gateware;
 mod keys;
 mod mcu;
@@ -31,6 +30,7 @@ mod storage;
 mod time;
 mod timebase;
 mod ui;
+mod unpack;
 
 // The drivers. Those of the computer have the same names and functions.
 #[cfg_attr(not(target_os = "none"), path = "sim/adc.rs")]
@@ -69,7 +69,7 @@ mod usb_driver;
 mod sim;
 
 // Used by build.rs; here for its tests.
-#[cfg(all(test, feature = "fpga-load"))]
+#[cfg(test)]
 mod bitstream;
 
 /// The version of the firmware, from `git describe`: see `build.rs`.

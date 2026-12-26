@@ -10,6 +10,7 @@ use embedded_graphics::primitives::Rectangle;
 use super::bars::Cell;
 use super::text::{CHAR_HEIGHT, Label, draw_label_in};
 use super::theme::{AREA_HEIGHT, AREA_TOP, BACKGROUND, CELL, GRID_LINES, TEXT, TEXT_DIM};
+use crate::gateware;
 use crate::lcd::{self, Lcd};
 
 /// The rows that can be chosen and changed, all on the first page.
@@ -19,25 +20,26 @@ pub const TEST_SIGNAL: usize = 2;
 pub const PERSISTENCE: usize = 3;
 pub const RATE_LIMIT: usize = 4;
 pub const INTERLEAVE: usize = 5;
-pub const ZERO: usize = 6;
-pub const RESET: usize = 7;
+pub const GATEWARE: usize = 6;
+pub const ZERO: usize = 7;
+pub const RESET: usize = 8;
 /// The rows that only tell something, on the second page.
-pub const FIRMWARE: usize = 8;
-pub const PROCESSOR: usize = 9;
-pub const FPGA: usize = 10;
-pub const SERIAL: usize = 11;
+pub const FIRMWARE: usize = 9;
+pub const PROCESSOR: usize = 10;
+pub const FPGA: usize = 11;
+pub const SERIAL: usize = 12;
 /// Where the factors of the gains, the generator and the multimeter
 /// come from.
-pub const GAIN: usize = 12;
-pub const GENERATOR: usize = 13;
-pub const MULTIMETER: usize = 14;
-pub const BATTERY: usize = 15;
+pub const GAIN: usize = 13;
+pub const GENERATOR: usize = 14;
+pub const MULTIMETER: usize = 15;
+pub const BATTERY: usize = 16;
 /// The counters of the FPGA link: reads given up and captures dropped,
 /// which should stay at 0.
-pub const LINK: usize = 16;
+pub const LINK: usize = 17;
 /// The share of the reads that were not answered and asked again.
-pub const RETRIED: usize = 17;
-pub const ROWS: usize = 18;
+pub const RETRIED: usize = 18;
+pub const ROWS: usize = 19;
 
 const NAMES: [&str; ROWS] = [
     "Backlight",
@@ -46,6 +48,7 @@ const NAMES: [&str; ROWS] = [
     "Persistence",
     "Max sample rate",
     "Interleaved sampling",
+    "Open gateware",
     "Zero calibration",
     "Reset settings",
     "Firmware",
@@ -75,9 +78,9 @@ struct Page {
 }
 
 /// How high a heading is, with the space above it, and a row, on both
-/// pages: eight rows and three headings nearly fill the area, ten rows
-/// and two headings fill it to the last pixel.
-const HEADING_HEIGHT: i32 = 20;
+/// pages: nine rows and three headings, and ten rows and two headings, nearly
+/// fill the area.
+const HEADING_HEIGHT: i32 = 18;
 const ROW_HEIGHT: i32 = 16;
 
 /// The settings in the order of the page, which is the order in which
@@ -96,6 +99,7 @@ const PAGES: [Page; 2] = [
             Row(ZERO),
             Heading("Other"),
             Row(TEST_SIGNAL),
+            Row(GATEWARE),
             Row(RESET),
         ],
     },
@@ -164,6 +168,8 @@ pub struct Menu {
     /// The page is to be drawn whole, over what was there.
     fresh: bool,
     reset: Reset,
+    /// The setting `Open gateware` when the list was opened.
+    gateware: bool,
 }
 
 fn fill(lcd: &mut Lcd, x: i32, y: i32, width: i32, height: i32, colour: Rgb565) {
@@ -226,7 +232,14 @@ impl Menu {
             shown: [None; ROWS],
             fresh: true,
             reset: Reset::Idle,
+            gateware: gateware::wanted(),
         }
+    }
+
+    /// `Open gateware` was changed since the list was opened, to another
+    /// than the one of this start.
+    pub fn restart_needed(&self) -> bool {
+        gateware::wanted() != self.gateware && gateware::restart_needed()
     }
 
     /// `F1`: the other page, drawn by `draw` over this one.

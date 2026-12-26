@@ -4,9 +4,10 @@ the same scope with Hantek's design.
 
     tools/check-third.py [-p PORT] [-d FOLDER] [-n COUNT] PART...
 
-For a build with the feature `fpga-load`, with no FPGA_LOAD_BIT or with one that names
-another build of third.v: give each of them a FOLDER of its own, with Hantek's
-results copied to it.
+For a build with the feature `fpga-diag`, and with the setting `Open gateware`
+off. The parts open, signal1, signal2 and generator do without the feature, with
+the gateware loaded at start by that setting. For a build with another fpga/third.bit give a FOLDER of its own, with
+Hantek's results copied to it.
 Do each part with Hantek's design, as the scope has it after it was turned
 on, and with the gateware, in any order:
 
@@ -48,8 +49,6 @@ import scpi
 
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RING = 6144
-# Register 05: the clocks of the ADC through LUTs, and out of the registers of their pads.
-VERSIONS = ("VERS 475703010000F300", "VERS 475703020000F300")
 # Bits of register 16.
 TURNED1, PATTERN, TURNED2 = 1, 2, 4
 SCALES = (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10)
@@ -112,23 +111,23 @@ def raw(scope, ch):
 
 def third(scope):
     """Whether the gateware runs."""
-    answer = scope.query("DIAG:FPGA:LOAD?")
-    errors = scope.errors()
-    if any(e.startswith("-113") for e in errors):
-        sys.exit("The firmware was not built with the feature fpga-load.")
-    if errors:
-        return False
-    if answer.endswith(VERSIONS):
-        return True
-    sys.exit("Not the third gateware, turn the scope off and on: " + answer)
+    return scope.query("SYST:GAT?").endswith(",1")
+
+
+def diagnostics(scope):
+    """Whether the build has the feature `fpga-diag`."""
+    scope.query("DIAG:FPGA:LOAD?")
+    return not any(e.startswith("-113") for e in scope.errors())
 
 
 def load(scope, results, _):
     if third(scope):
         sys.exit("The gateware runs already.")
     scope.write("DIAG:FPGA:LOAD")
-    print(scope.query("DIAG:FPGA:LOAD?"))
     errors = scope.errors()
+    if any(e.startswith("-113") for e in errors):
+        sys.exit("The firmware was not built with the feature fpga-diag.")
+    print(scope.query("DIAG:FPGA:LOAD?"))
     if errors or not third(scope):
         sys.exit("Not loaded. Turn the scope off and on. " + "; ".join(errors))
 
@@ -250,16 +249,17 @@ def signal(scope, results, ch):
     # Every clock of the ADC: codes that change fast, at the other edge too. The
     # firmware knows which one is right, and the other is wrong at some.
     ours = third(scope)
+    turns = ours and diagnostics(scope)
     ask(scope, "SOUR:FREQ 1000000", "TIM:SCAL 2e-7")
     for rate, limit in RATES:
         ask(scope, "ACQ:SRAT:MAX " + limit)
-        for turned in (False, True) if ours else (False,):
-            if ours:
+        for turned in (False, True) if turns else (False,):
+            if turns:
                 ask(scope, "DIAG:FPGA:TEST %d" % (TURNED1 | TURNED2 if turned else 0))
             found = sum(spikes(raw(scope, ch)) for _ in range(30))
             results.add("CH%d, %s MHz%s: wrong codes" % (ch, rate, ", other edge" if turned else ""),
                         found, None if turned else 5, high=math.inf if turned or not ours else 0)
-    if ours:
+    if turns:
         ask(scope, "DIAG:FPGA:TEST 0")
 
     # Periods in a capture: a number that has no factor in common with 3072, or
