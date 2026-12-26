@@ -308,7 +308,18 @@ The firmware takes out half a period of the clock of the ADC, see "The clocks of
 
 - On the screen at 20 ns/div the two traces lay on each other with the trigger on either channel, and X-Y was a line and no loop.
 - The file of `tools/scpi.py --csv` had the channels 1.0 ns apart at 100 MHz.
-- Not tried with the open gateware loaded.
+
+The same with the open gateware of the release v20261226 loaded, `47 57 03 01`, and the firmware `3f0974c`:
+
+| Clock of the ADC | CH2 later by the samples | CH2 later by the x origins |
+| --- | --- | --- |
+| 125 MHz | 4.5 and 4.6 ns | 0.5 and 0.6 ns |
+| 100 MHz | 5.8 ns | 0.8 ns |
+| 71.4 MHz | 8.6 ns | 1.6 ns |
+| 38.5 MHz | 14.4 ns | 1.4 ns |
+
+- The traces lay on each other and X-Y was a line, as with Hantek's design, and the channels were 1.0 ns apart in the file of `--csv` at 100 MHz.
+- The UFM was the same before the load and after the measurement.
 
 ## The auto set
 
