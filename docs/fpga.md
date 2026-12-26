@@ -1216,7 +1216,7 @@ With the edges of `gateware::clock_edges` no code was wrong, and the halves were
 
 - With the clocks as they are at 100 MHz codes were still wrong, 3682 and 3796 in 60 captures with the LUTs, 1819 and 2082 with the registers of the pads.
 - So neither is better than the build of `fpga/third.release`, and that one stays.
-- The UFM was the same as before after the power was off and on, each time but for the last one, which was not looked at yet.
+- After the power was off and on the UFM was the same as before, each time.
 
 There is no release of it: build with `FPGA_LOAD_BIT=../hantek2xx2-gw/target/gateware/third-65.bit`, after `gateware/test.sh` has made that file there.
 Such a build is for a scope without a generator only, and the virtual device does not go on with it.
