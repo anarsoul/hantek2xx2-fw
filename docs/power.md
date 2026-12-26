@@ -51,6 +51,17 @@ Seen on a device of kind 3 with this firmware:
   It was the only thing changed together with masking and clearing every interrupt in the NVIC before `wfi`, so which of the two did it was not told apart.
 - The LSI is off at the start of the application, after a wake-up from standby too (`RCC_CSR` reads 0 once the reset flags were cleared), as long as the application does not turn it on. embassy does unless told not to.
 
+Seen on a 2C72 of kind 3 with this firmware, turned off, with a serial adapter whose RX is on PA9 and which is not plugged into a computer:
+
+- PA9 has 3 V with nothing but a voltmeter on it, and about 2 V with the adapter, whose LED glows dimly.
+  With the device on the LED is bright.
+- So the adapter takes its supply from PA9 through its RX input: from the output of USART1 while the device is on, and from something much weaker in standby.
+  **[G]** That is a pull-up, on the board or in the processor, and the output itself is let go in standby as it should be.
+  The firmware sets no pull-up on PA9.
+  Neither the resistance nor the current was measured.
+- Do not leave an adapter without its own supply on PA9: it takes current from the battery, also while the device is off.
+  A resistor of 1 kOhm in the wire to RX limits the current while the device is on.
+
 ## Pins of this area
 
 | Pin | Dir | Use | |
