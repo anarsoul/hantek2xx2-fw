@@ -382,7 +382,7 @@ The zero calibration (`Zero calibration` in the settings list, `CAL:ZERO`):
   Afterwards 0 V within 0.3 counts at every V/div with both channels on at 1 ms/div (up to 14 counts off before), and within 0.5 counts at 10 mV/div and 200 ns/div with each channel alone (interleaved).
   With a probe on CH1 shorted with its clip, which picks up 77 mV peak to peak of the bursts of the laptop at 10 mV/div and 200 ns/div, the run fails after 1 s with `zero of CH1: too noisy`:
   `-340`, the row `Failed`, and `CAL:ZERO:INT?` the same afterwards.
-  On the same 2D42 (2026-12-20, `b4b0a70`), on the USB of the laptop, inputs open: `CAL:ZERO:CLE` and `CAL:ZERO` in turn, 11 runs in 70 s to 72 s; 10 passed.
+  On the same 2D42 (2026-12-20, `b4b0a70`), on the USB of the laptop, inputs open: `CAL:ZERO:CLE` and `CAL:ZERO` in turn, 10 runs; 9 passed, in 70 s to 72 s.
   The first, right after `CAL:ZERO:CLE`, failed after 64 s with `-340` and wrote nothing; the console was not read, so why is not known.
   Two runs after it with the console, one after `CAL:ZERO:CLE`, passed with no channel refused.
   The halves the same as with two captures (one capture since 2026-12-18):
