@@ -1322,6 +1322,32 @@ impl Settings {
         timebase::period(clock, divider, self.interleaved())
     }
 
+    /// How many halves of a period of the clock of the ADC there are from
+    /// one sample of a channel to the next with both channels on. The
+    /// ADC takes channel 2 one of them before channel 1: see "The clocks
+    /// of the two halves" in `docs/fpga.md`. `None` with one channel, and
+    /// where that is less than a twentieth of a sample.
+    fn half_clocks(&self) -> Option<i32> {
+        let divider = self.clock().1;
+        (self.mode() == 1 && divider < 10).then_some(2 * (divider as i32 + 1))
+    }
+
+    /// How much later the samples of a channel were taken than those of
+    /// the channel of the trigger, which the time is counted by, in
+    /// halves of a period of the clock of the ADC: 0, 1 or -1.
+    fn later(&self, ch: usize) -> i32 {
+        if self.half_clocks().is_none() || ch == self.trigger_channel() {
+            0
+        } else {
+            1 - 2 * ch as i32
+        }
+    }
+
+    /// The same in ps.
+    pub fn later_ps(&self, ch: usize) -> i64 {
+        i64::from(self.later(ch)) * 1000 * (i64::from(self.clock().0) + 1)
+    }
+
     /// The acquisition mode register, see "Register 0e" in
     /// `docs/fpga.md`: the channels that are on, and what the fast time
     /// bases need.
@@ -4469,6 +4495,13 @@ async fn auto_set(
 /// one line and an edge is drawn however it falls; with a sample every
 /// 40 columns it is that line.
 ///
+/// With both channels on the ADC takes them half a period of its clock
+/// apart. The trace of the channel that is not that of the trigger is
+/// drawn by the times of its own samples, and in X-Y each sample of
+/// channel 1 has channel 2 at the same time, on the straight line between
+/// two of its samples: the same signal at both is one trace, and a
+/// diagonal in X-Y.
+///
 /// False if the screen is left as it was: a part of a slow acquisition
 /// that has nothing new for the spectrum.
 fn to_trace(
@@ -4531,9 +4564,15 @@ fn to_trace(
             }
             let every = ((end - first) as usize).div_ceil(XY_POINTS);
             for (n, i) in (first as usize..end as usize).step_by(every).enumerate() {
+                let mut other = raw(samples, y, corrections[1], i);
+                if let Some(halves) = settings.half_clocks() {
+                    // The last one there is has none after it.
+                    let next = (i + 1).min(end as usize - 1);
+                    other += (raw(samples, y, corrections[1], next) - other) / halves;
+                }
                 picture.points[n] = (
                     corrected(raw(samples, x, corrections[0], i), corrections[0]),
-                    corrected(raw(samples, y, corrections[1], i), corrections[1]),
+                    corrected(other, corrections[1]),
                 );
                 picture.len = n as u16 + 1;
             }
@@ -4541,12 +4580,18 @@ fn to_trace(
         }
         picture.traces = true;
         picture.len = 0;
+        // A finer measure, in which half a period of the clock of the ADC
+        // is what a sample was.
+        let half = unit;
+        let halves = settings.half_clocks().unwrap_or(1);
+        let (step, unit) = (step * halves, unit * halves);
         for (ch, correction) in corrections.into_iter().enumerate() {
             let columns = picture.trace_mut(ch);
             let Some(layout) = settings.layout(ch) else {
                 columns.fill(NO_COLUMN);
                 continue;
             };
+            let later = settings.later(ch) * half;
             // Within the capture by `POSITION_LIMIT`; kept there anyway.
             let sample = |i: i32| {
                 let i = i.clamp(0, DEPTH as i32 - 1) as usize;
@@ -4558,7 +4603,7 @@ fn to_trace(
                 before + (after - before) * part / unit
             };
             for (n, column) in columns.iter_mut().enumerate() {
-                let from = (trigger - 1) * unit + (n as i32 - middle) * step;
+                let from = (trigger - 1) * unit + (n as i32 - middle) * step - later;
                 let to = from + step;
                 // Not written yet, in a slow acquisition that still runs,
                 // or from before the start of a roll.

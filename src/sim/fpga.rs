@@ -100,6 +100,10 @@ struct Acquisition {
     rate: f64,
     both: bool,
     interleaved: bool,
+    /// How much earlier channel 2 is sampled than channel 1 with both on,
+    /// in s: half a period of the clock of the ADC. See "The clocks of
+    /// the two halves" in `docs/fpga.md`.
+    earlier: f64,
     /// In samples.
     pre: u64,
     post: u64,
@@ -155,8 +159,10 @@ impl Acquisition {
         }
     }
 
-    fn time(&self, sample: u64) -> f64 {
-        self.began + sample as f64 / self.rate
+    /// When a sample of a channel, 0 or 1, is taken.
+    fn time(&self, sample: u64, ch: usize) -> f64 {
+        let earlier = if ch == 1 { self.earlier } else { 0.0 };
+        self.began + sample as f64 / self.rate - earlier
     }
 }
 
@@ -385,6 +391,11 @@ impl Fpga {
             rate: 500e6 / ratio * f64::from(factor),
             both,
             interleaved,
+            earlier: if both {
+                (f64::from(self.clock) + 1.0) / 500e6 / 2.0
+            } else {
+                0.0
+            },
             pre: u64::from(self.register16(0x06)) * u64::from(factor),
             post: u64::from(self.register16(0x08)) * u64::from(factor),
             auto: value & 0x01 != 0,
@@ -483,7 +494,7 @@ impl Fpga {
             self.memory[place] = if self.third && self.registers[0x16] & 2 != 0 {
                 (place ^ place >> 8) as u8
             } else {
-                self.inputs[ch].sample(a.time(sample), n, odd)
+                self.inputs[ch].sample(a.time(sample, ch), n, odd)
             };
         }
         a.written = end;
@@ -570,7 +581,7 @@ fn look(a: &mut Acquisition, input: &Input, trigger: &Trigger, until: u64) -> Op
     if until - a.looked > enough {
         a.looked = until - enough;
     }
-    let (began, rate, noise) = (a.began, a.rate, a.number << 40);
+    let (began, rate, noise) = (a.time(0, trigger.channel), a.rate, a.number << 40);
     let level = |n: u64| {
         let time = began + n as f64 / rate;
         input

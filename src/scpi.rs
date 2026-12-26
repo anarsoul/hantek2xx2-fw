@@ -828,7 +828,9 @@ fn bmp_header() -> [u8; 66] {
 }
 
 /// The preamble of what `points` gives of a channel in a capture taken
-/// with `settings`, whose point `trigger` is the trigger. The fields are
+/// with `settings`, whose point `trigger` is the trigger, 0 without one:
+/// `COMMANDS.md` of OpenOSC wants an x origin of 0 then, and the channels
+/// are not told apart in time. The fields are
 /// those of a Rigol DS1000Z: format (always 0), type, points, count,
 /// then the time between two points, the time of the first from the
 /// trigger and the reference of the time, then the volts of a count and
@@ -843,7 +845,14 @@ fn preamble(
     channel: usize,
 ) {
     let period = settings.sample_period() as i64;
-    let first = (points.range.start as i64 - i64::from(trigger)) * period;
+    // A trigger is never at the first point where the channels are told
+    // apart: 1536 points are before it there.
+    let later = if trigger == 0 {
+        0
+    } else {
+        settings.later_ps(channel)
+    };
+    let first = (points.range.start as i64 - i64::from(trigger)) * period + later;
     let input = settings.channels[channel];
     // 25 counts to a division: 40 uV for every mV/div.
     let count = i64::from(input.division_mv()) * 40;

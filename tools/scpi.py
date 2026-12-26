@@ -85,7 +85,10 @@ class Scope:
 
     def frame(self):
         """The times in s and, by channel, the voltages in V of all
-        channels that are on, of one capture. While the scope runs it is
+        channels that are on, of one capture. The times are those of the
+        samples of the first channel. The device takes the other one a
+        little earlier or later, by its x origin: its voltages at these
+        times are on the straight line between two samples. While the scope runs it is
         a whole one that is newer than the lines sent before, so that it
         has their settings: it is waited for while its points come, and
         as long as for a reply without any. Stopped, it is the capture
@@ -115,19 +118,23 @@ class Scope:
             elif time.monotonic() >= until:
                 return None
         head, data = data.split(b"\n", 1)
-        times, channels = None, {}
+        times, channels, origins = None, {}, {}
         for _ in range(int(head.split(b",")[1])):
             line, data = data.split(b"\n", 1)
             name, *fields = line.decode("ascii").split(",")
             points = int(fields[2])
             x_increment, x_origin, x_reference = (float(f) for f in fields[4:7])
             y_increment, y_origin, y_reference = (float(f) for f in fields[7:10])
-            # The same for both channels.
-            times = [x_origin + (i - x_reference) * x_increment for i in range(points)]
+            if times is None:
+                times = [x_origin + (i - x_reference) * x_increment for i in range(points)]
+                first = x_origin
+            # In points, how much later than the first channel.
+            origins[int(name[4:])] = (x_origin - first) / x_increment
             channels[int(name[4:])] = (points, y_increment, y_origin + y_reference)
         # The points follow after the lines of all channels.
         for n, (points, increment, zero) in channels.items():
-            channels[n] = [(b - zero) * increment for b in data[:points]]
+            volts = [(b - zero) * increment for b in data[:points]]
+            channels[n] = at_times(volts, -origins[n])
             data = data[points:]
         return times, channels
 
@@ -151,6 +158,15 @@ class Scope:
         times = [x_origin + (start + i - x_reference) * x_increment for i in range(len(data))]
         volts = [(b - y_origin - y_reference) * y_increment for b in data]
         return times, volts
+
+
+def at_times(volts, later):
+    """The voltages `later` points after those of `volts`, less than one,
+    or before with a negative number. At an end it is the last one."""
+    if abs(later) < 1e-3:
+        return volts
+    others = volts[1:] + volts[-1:] if later > 0 else volts[:1] + volts[:-1]
+    return [a + (b - a) * abs(later) for a, b in zip(volts, others)]
 
 
 def write_csv(scope, path):

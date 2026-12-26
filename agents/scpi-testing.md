@@ -60,6 +60,7 @@ To know that the new build runs, look at the console output after flashing or tr
 - At the end it reads the error queue, prints what is in it on stderr and exits with 1 if there was an error.
   So one call is one check: `tools/scpi.py 'CHAN1:SCAL 0.5' 'CHAN1:SCAL?'` prints `5.0e-01` and exits with 0.
 - `--csv FILE` saves one capture of all channels that are on, as `time_s,ch1_v[,ch2_v]`; `-` is the standard output.
+  The voltages of channel 2 are interpolated at the times of channel 1.
   It reads them with `WAV:SNAP` and `WAV:FRAM?`, so it needs no `STOP` before it:
   while the scope runs it saves a whole capture that is newer than the lines before it, with the settings of those lines.
   At 100 ms/div and slower it waits while the points of that capture come, 6 s at 200 ms/div.

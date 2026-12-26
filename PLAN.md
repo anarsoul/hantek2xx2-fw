@@ -47,20 +47,6 @@ What was run on a device and seen is in [HISTORY.md](HISTORY.md).
     One was made, and the failure it caught was in a branch it did not print in; since 2026-12-19 the image has room for more (up to `0x08079000`).
 - After the zero calibration, the trace at 10 mV/div is 1.2 to 1.5 counts low at 125 MHz for CH2 and up to 1.4 counts high at 38.5 MHz, steadily;
   the cause is not known (see "At the fast clocks" in `docs/calibration.md`).
-- With the same fast signal at both channels the two traces do not lie on each other, and they should.
-  CH2 is later than CH1 by about half a clock of the ADC, with Hantek's design and with `gateware/third.v` of hantek2xx2-gw alike:
-  the two halves of the ADC are clocked half a period apart ("The clocks of the two halves" in `docs/fpga.md`), and nothing here takes that out.
-  Seen on a 2C72 (2026-12-26), the test signal of 7.8125 MHz at both channels, the median of 30 captures at each clock of the ADC:
-
-  | Clock of the ADC | Half a period | CH2 later, Hantek's design | CH2 later, `third.v` |
-  | --- | --- | --- | --- |
-  | 125 MHz | 4.0 ns | 3.9 ns | 4.5 ns |
-  | 100 MHz | 5.0 ns | 5.9 ns | 5.6 ns |
-  | 71.4 MHz | 7.0 ns | 8.1 ns | 8.4 ns |
-  | 38.5 MHz | 13.0 ns | 13.9 ns | 14.2 ns |
-
-  To do: draw CH2 half a period of the clock of the ADC earlier when both channels are on, and tell it in the x origin of CH2 over SCPI, or say in `docs/scpi.md` that a program has to do it.
-  X-Y needs it too: there the shift opens a fast diagonal into a loop.
 - The auto set does badly with a signal as slow as 1 Hz, with one within a few Hz of a multiple of 49 766 Hz, now and then with noise alone at an input, and once right after a change of V/div:
   what was seen is under "The auto set" in `HISTORY.md`.
 - Put off for the multimeter: the strip chart of the last readings of `design/ui.md`; a manual range.

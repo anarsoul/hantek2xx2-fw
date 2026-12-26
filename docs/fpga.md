@@ -987,6 +987,21 @@ Which one is not known: `tools/xo2unpack.py` prints the clock of these registers
 **[G]** At 250 MS/s the even addresses, the half of channel 2, are the worse ones ("7a" in [quirks.md](quirks.md)), so it may be that one:
 `PR5A` rises with CLKOS then.
 
+With both channels on, the ADC takes a sample of channel 2 half a period of its clock before the sample of channel 1 with the same number.
+So the same signal is half a period later in the samples of channel 2, with Hantek's design and with `gateware/third.v` of hantek2xx2-gw alike.
+Seen on a 2C72 (2026-12-26), the test signal of 7.8125 MHz at both channels, the median of 30 captures at each clock of the ADC:
+
+| Clock of the ADC | Half a period | CH2 later, Hantek's design | CH2 later, `third.v` |
+| --- | --- | --- | --- |
+| 125 MHz | 4.0 ns | 3.9 ns | 4.5 ns |
+| 100 MHz | 5.0 ns | 5.9 ns | 5.6 ns |
+| 71.4 MHz | 7.0 ns | 8.1 ns | 8.4 ns |
+| 38.5 MHz | 13.0 ns | 13.9 ns | 14.2 ns |
+
+The rest, about 1 ns, is not explained.
+The firmware takes out the half of a period, by the time base and not by these numbers:
+it draws the channel that is not that of the trigger by the times of its own samples, pairs the channels so in X-Y, and tells it in the x origin over SCPI (`Settings::later` in `src/fpga.rs`).
+
 ### Not erasing the FPGA
 
 What can go wrong, and what a new firmware does about each:
@@ -1245,7 +1260,8 @@ Seen on the same 2C72 (2026-12-26, `e11d82f`) with `47 57 03 01` and the fast pa
   At 9.615 MHz and 0.5 V/div the mean of a capture had one of two values 7.7 counts apart, about as often each;
   with Hantek's design, whose clock is twice as fast, they were 4.1 counts apart, and less than a tenth of the captures differed from the rest.
   At 7.8125 MHz, 16 clocks a period, it stands still with both.
-- CH2 is later than CH1 by about half a clock of the ADC, with both designs: "Known and not done" in `PLAN.md`.
+- CH2 is later than CH1 by about half a clock of the ADC, with both designs: see "The clocks of the two halves" above.
+  The firmware did not take it out then.
 - After the power was off and on Hantek's design was back, and the UFM was the same as before, both times.
 
 There is no release of `47 57 03 02`: build with `FPGA_LOAD_BIT=../hantek2xx2-gw/target/gateware/third-65.bit`, after `gateware/test.sh` has made that file there.

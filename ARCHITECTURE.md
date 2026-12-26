@@ -333,6 +333,7 @@ Keep this file in step with the code when a module is added or changes what it d
     from 100 ms/div on, where a capture takes 3 s and more, what there is of it is read and shown four times a second once it was triggered (`Fpga::partial`; the scan of the stock firmware, done from the address of the trigger and the write address, see "Scan and roll" in `docs/fpga.md`);
   - the X-Y mode (`F1` after `Time`, which goes through Y-T, the roll where there is one, X-Y and the spectrum; `Settings::view`, a `View`), which turns both channels on and writes nothing else to the FPGA.
     `to_trace` puts the samples that are on the screen in time, 600 at the most, into the `Picture` as points in place of the columns of the traces, whose memory they share, channel 1 along x.
+    Channel 2 is taken at the times of the samples of channel 1, between two of its own: `Settings::half_clocks`.
     `scope.rs` joins them with lines, a count a pixel both ways, in the colour of the channel the keys act on, with 0 V of channel 1 marked at the top and no marks of the trigger;
     turning a channel off ends it;
   - the spectrum (`F1` after `Time` after X-Y, `View::Fft`, `TIM:MODE FFT`) of the one channel that is on:

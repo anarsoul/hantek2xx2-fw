@@ -396,6 +396,14 @@ While a slow acquisition (100 ms/div and slower) still runs, and in roll mode, t
 A capture that was taken without a trigger has no time of the trigger: in roll mode, and in the auto sweep when no trigger came (`TRIG:STAT?` answers `AUTO`).
 The time is then counted from the first point of the capture: `<x origin>` is 0 for the whole capture, and the time of point `WAV:STAR` after the first one for a part of it, 1 ms for `WAV:STAR 101` at 10 us a point.
 
+With both channels on, the ADC takes channel 2 half a period of its clock before channel 1.
+The x origin of each channel is the time of its own first point, so the two are not the same:
+the channel of the trigger has its trigger at a point, and the other channel is earlier (channel 2) or later (channel 1).
+The difference is 4, 5, 7 or 13 ns at the fast time bases, by the sample rate, and 50 ns from 10 us/div to 100 us/div.
+Where it is less than a twentieth of the time between two points, from 200 us/div on, and in a capture without a trigger, both have the same x origin.
+A program that takes the two channels together, for a difference or for X-Y, has to go by the two x origins and not by the number of the point.
+`tools/scpi.py --csv` gives the voltages of the second channel at the times of the first.
+
 At 100 ms/div and slower the scope shows nothing new until the trigger came.
 Until then `WAV:PRE?` and `WAV:DATA?` give the capture of before, with its own preamble.
 Seen on a device at 200 ms/div with a signal of 1 Hz: the capture of before for 2 s, then 1010, 1516, 2022 and 2528 points, one second apart.
@@ -813,6 +821,7 @@ A program that is written for OpenOSC has to know these, besides the fields of `
   This is not a change of the time base.
   Draw every capture by its own x origin.
   The firmware does not align them, because every capture would lose points at its ends: with both channels on it fills the memory.
+- The two channels of a capture have x origins of their own, see "Waveform data".
 - `WAV:SEQ?` does not wait for a capture, except after `WAV:SNAP`.
 - `WAV:SPEC?` averages the levels in dB, as the screen does; OpenOSC averages the power.
   The noise floor is about 2.5 dB lower than with OpenOSC; the level of a sine is the same.

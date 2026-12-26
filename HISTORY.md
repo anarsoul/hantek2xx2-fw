@@ -294,6 +294,22 @@ The scope with a gateware of our own in place of Hantek's design, `fpga/third.bi
 see "Loading the SRAM" in `docs/fpga.md`.
 The release `v20261226` on 2026-12-26, `e11d82f`, a 2C72, an hour of it with settings in a random order: the same place.
 
+### The two channels at the same time
+
+Seen on a 2C72 with Hantek's design (2026-12-26), the test signal of 7.8125 MHz at both channels, 20 captures for each line, with the trigger on CH1 and on CH2 alike.
+The firmware takes out half a period of the clock of the ADC, see "The clocks of the two halves" in `docs/fpga.md`:
+
+| Clock of the ADC | CH2 later by the samples | CH2 later by the x origins |
+| --- | --- | --- |
+| 125 MHz | 3.7 and 3.8 ns | -0.3 and -0.2 ns |
+| 100 MHz | 6.1 and 6.2 ns | 1.1 and 1.2 ns |
+| 71.4 MHz | 8.3 ns | 1.3 ns |
+| 38.5 MHz | 14.2 and 14.1 ns | 1.2 and 1.1 ns |
+
+- On the screen at 20 ns/div the two traces lay on each other with the trigger on either channel, and X-Y was a line and no loop.
+- The file of `tools/scpi.py --csv` had the channels 1.0 ns apart at 100 MHz.
+- Not tried with the open gateware loaded.
+
 ## The auto set
 
 The auto set (`Auto`, `AUT`) was run with a PDM stream of 4 Mbit/s, 0 to 4.3 V, through a 10X probe on CH1, and with the test signal of 1 kHz on CH1, alone and with CH2 on and nothing there:

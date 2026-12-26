@@ -1568,6 +1568,114 @@ def csv_export(program, folder):
         check("no capture, file", os.path.exists(path), False)
 
 
+def phase(times, values, frequency):
+    """Where in its period a sine is at the time 0, in s."""
+    turns = [2 * math.pi * frequency * t for t in times]
+    mean = sum(values) / len(values)
+    sine = sum((v - mean) * math.sin(a) for v, a in zip(values, turns))
+    cosine = sum((v - mean) * math.cos(a) for v, a in zip(values, turns))
+    return math.atan2(cosine, sine) / (2 * math.pi * frequency)
+
+
+def x_origins(d, cases):
+    """The x origins of the two channels with the trigger on each."""
+    d.settle("*RST", "CHAN2:DISP ON", "CHAN1:SCAL 1", "CHAN2:SCAL 1", "TRIG:EDGE:LEV 0")
+    for limit, scale, half in cases:
+        for source in (1, 2):
+            what = "%s, %g s/div, trigger on CH%d" % (limit, scale, source)
+            d.settle("ACQ:SRAT:MAX " + limit, "TIM:SCAL %g" % scale,
+                     "TRIG:EDGE:SOUR CHAN%d" % source, "TRIG:EDGE:LEV 0")
+            heads = [line.decode().split(",") for line in frame_lines(d)[1:3]]
+            step, first = float(heads[0][5]), [float(head[6]) for head in heads]
+            own, other = first[source - 1], first[2 - source]
+            later = -half if source == 1 else half
+            check("triggered, " + what, own < -1000 * step, True)
+            check("the channel of the trigger, off a sample, " + what,
+                  own / step - round(own / step), 0, 1e-3)
+            check("the other channel later in ns, " + what, (other - own) * 1e9, later, 0.01)
+            # The capture of a query of its own may have its trigger at
+            # another sample.
+            d.scope.write("WAV:SOUR CHAN%d" % (3 - source))
+            samples = (float(d.scope.query("WAV:PRE?").split(",")[5]) - later * 1e-9) / step
+            check("WAV:PRE? of the other channel, off that, " + what,
+                  samples - round(samples), 0, 1e-3)
+
+
+def channel_times(program, folder):
+    """The same fast sine at both channels: they lie on each other on the
+    screen, in X-Y and by the x origins over SCPI, although the ADC takes
+    channel 2 half a period of its clock before channel 1. The channel of
+    the trigger is the one that stays."""
+    path = os.path.join(folder, "times.csv")
+    hz = 9.7e6
+    # The limit of the rate, s/div, and half a period of the clock of the
+    # ADC in ns; 0 where the shift is too little to be told.
+    with Device(program, "--ch1", "sine,7e5,2", "--ch2", "sine,7e5,2") as d:
+        x_origins(d, (("200e6", 2e-6, 5), ("200e6", 5e-6, 5), ("200e6", 2e-5, 50),
+                      ("200e6", 2e-4, 0)))
+        d.no_errors("the times of the channels at the slow time bases")
+    sine = "sine,%g,2" % hz
+    with Device(program, "--ch1", sine, "--ch2", sine) as d:
+        x_origins(d, (("250e6", 2e-8, 4), ("200e6", 2e-8, 5), ("142.9e6", 2e-8, 7),
+                      ("76.9e6", 2e-8, 13)))
+        for source in (1, 2):
+            d.settle("ACQ:SRAT:MAX 200e6", "TIM:SCAL 2e-8", "TRIG:EDGE:SOUR CHAN%d" % source,
+                     "TRIG:EDGE:LEV 0", "CHAN1:OFFS 2", "CHAN2:OFFS -2")
+            scpi.write_csv(d.scope, path)
+            times, ch1, ch2 = read_csv(path)[1]
+            check("CH2 later in the CSV file in ns, trigger on CH%d" % source,
+                  (phase(times, ch1, hz) - phase(times, ch2, hz)) * 1e9, 0, 0.3)
+            time.sleep(0.6)
+            rows = trace_rows(d)
+            both = [(a, b) for a, b in zip(*rows) if a is not None and b is not None]
+            check("columns with both traces, trigger on CH%d" % source, len(both) > 200, True)
+            apart = sum(b - a for a, b in both) / len(both)
+            # 1.3 rows a column at the steepest: 6 columns are 8 rows.
+            check("greatest distance of the traces on the screen, trigger on CH%d" % source,
+                  max(abs(b - a - apart) for a, b in both), 0, 3.5)
+
+        # No time of a trigger: from the first point on for both.
+        d.settle("TRIG:EDGE:LEV 1.8", "TRIG:SWE AUTO")
+        check("no trigger", d.scope.query("TRIG:STAT?"), "AUTO")
+        heads = [line.decode().split(",") for line in frame_lines(d)[1:3]]
+        check("x origins without a trigger", [float(head[6]) for head in heads], [0, 0])
+
+        # A line and no loop, which is 8 counts off it at the widest.
+        d.settle("TRIG:EDGE:LEV 0", "CHAN1:OFFS 0", "CHAN2:OFFS 0", "TIM:MODE XY")
+        time.sleep(0.6)
+        check("mean distance from the diagonal in X-Y", off_diagonal(d), 0, 2.5)
+        d.no_errors("the times of the channels")
+
+
+def screen(d):
+    """The colours of the screen by row, from the top, and column."""
+    data = d.scope.block("DISP:DATA?")[-2 * 320 * 240:]
+    return [[data[2 * (320 * y + x):2 * (320 * y + x) + 2] for x in range(320)]
+            for y in reversed(range(240))]
+
+
+def trace_rows(d):
+    """The mean row of the trace of each channel by column, `None` where
+    there is none (`CHANNEL_COLOURS` in src/ui/theme.rs)."""
+    picture = screen(d)
+    result = []
+    for colour in (b"\xe0\xff", b"\x9f\x44"):
+        rows = [[y for y in range(24, 216) if picture[y][x] == colour] for x in range(12, 308)]
+        result.append([(ys[0] + ys[-1]) / 2 if ys else None for ys in rows])
+    return result
+
+
+def off_diagonal(d):
+    """How far from their line the points of X-Y are in the mean, in counts
+    along Y, with the same signal at both channels. In a box in the
+    middle, without the marks."""
+    picture = screen(d)
+    sums = [x + y for y in range(80, 161) for x in range(120, 201)
+            if picture[y][x] in (b"\xe0\xff", b"\x9f\x44")]
+    middle = sum(sums) / max(len(sums), 1)
+    return sum(abs(s - middle) for s in sums) / len(sums) if len(sums) > 40 else math.inf
+
+
 # In the order of the runs of before, which the lines follow when one
 # test runs at a time. `calibrate` makes the flash of the others, and
 # `help_text` starts no device.
@@ -1708,7 +1816,7 @@ TESTS = (help_text, calibrate, zero_power, scope_mode, remote_stopped, remote_me
          time_bases, sample_rates, generator, auto_set, zero_locks, auto_locks,
          zero_failed, zero_noisy, spectrum,
          after_spectrum, arbitrary, slots, factory, generator_snap, list_keys, connections,
-         web_pages, contract, contract_parts, csv_export, gateware)
+         web_pages, contract, contract_parts, csv_export, channel_times, gateware)
 NAMES = {test.__name__: test for test in TESTS}
 ALONE = ("help_text", "calibrate")
 # Not with --gateware: they load the gateware themselves.
