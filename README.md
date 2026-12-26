@@ -108,9 +108,10 @@ See "Reading the configuration back" in [docs/fpga.md](docs/fpga.md).
 The feature `fpga-load` is for trying a gateware of our own.
 It loads that gateware into the SRAM of the FPGA, where it is until the power is turned off.
 The build downloads it once from the releases of [hantek2xx2-gw](https://github.com/anarsoul/hantek2xx2-gw/releases), with `curl`, and checks its SHA-256 (`fpga/third.release`).
-The scope measures with it as with Hantek's design: it was tried on one 2C72.
-It has the signal generator of a 2D42 or 2D72 too, which was not tried on a scope yet: [docs/generator-test.md](docs/generator-test.md) says how to.
-**It erases the SRAM of the FPGA**, and was tried on one 2C72 only: read "Loading the SRAM" in [docs/fpga.md](docs/fpga.md) first.
+The scope measures with it as with Hantek's design: it was tried on one 2C72 and one 2D42.
+It has the signal generator of a 2D42 or 2D72 too, which works on that 2D42:
+[docs/generator-test.md](docs/generator-test.md) says how to try it on another scope.
+**It erases the SRAM of the FPGA**, and was tried on one 2C72 and one 2D42 only: read "Loading the SRAM" in [docs/fpga.md](docs/fpga.md) first.
 
 To try the firmware on the computer first, see [Running without a scope](#running-without-a-scope).
 
