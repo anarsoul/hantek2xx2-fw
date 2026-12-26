@@ -909,6 +909,8 @@ Checked with `c8 07` 1, 2, 3, 4, 9 and 49: counted in clocks and samples it is a
 - The sample of the edge is the first that `bak` counts.
   Register 03 is the address after the last sample.
 - The last sample is written once more a clock later, with what the ADC has then.
+  Seen on a 2D42 (2026-12-26), both channels on, 100 MS/s, sines of 10, 20 and 25 MHz:
+  the last sample was within 2 counts of where the sine is a clock later, up to 82 counts from where it is at that sample.
   With one channel and no divider this hits the last but one, which is then two samples late.
 - The start reaches the capture as a pulse of some 450 ns.
   It is heard at every phase of the clock with `c8 07` up to 49, and was lost 6 times of 60 with 255.
@@ -1086,7 +1088,7 @@ it loads the gateware, takes captures with `DIAG:FPGA:CAPT` and tells whether th
 
 The gateware of `fpga/third.release`, the release `v20261225`, is `gateware/third.v` as at the commit `5bd967d`, built by `gateware/test.sh` with the seed 16, SHA-256 `6208fcf56b2110396dd6c76d83db7765c7ca8b5a783fa0d0a4de2f7d3910a0c5`.
 It is an acquisition and a generator with the registers of Hantek's design, and its register 05 reads `47 57 03 01 00 00 f3 00`.
-It was loaded into a 2C72 once (2026-12-25), see the end of what was seen below; its DAC was never seen to work, as a 2C72 has none.
+It was loaded into a 2C72 once (2026-12-25) and into a 2D42 once (2026-12-26), whose generator works with it, see the end of what was seen below.
 The one before it, `47 57 03 00`, of the commit `d0d460c` with the seed 10, had no wave table, and the rest was seen with that one.
 **The scope goes on with it after `DIAG:FPGA:LOAD`**: the firmware sets everything up again and measures as before.
 What the firmware does otherwise while its version is read (`Fpga::third` in `src/fpga.rs`):
@@ -1155,6 +1157,25 @@ Seen on the same 2C72 (2026-12-25, `7cc06e6`) with the build that has the wave t
   With slower signals it is up to 0.7 ns at 0.46 MHz and 1.15 ns at 0.57 MHz, on channel 2.
 - Of 40000 reads and as many starts none was lost.
   With Hantek's design 26 of 5000 reads were not answered and 42 of 5000 starts not heard.
+- After the power was off and on Hantek's design was back, and the UFM was the same as before.
+
+Seen on a 2D42 (2026-12-26, `e1eca90`) with the same build, `47 57 03 01`, by the steps of [generator-test.md](generator-test.md), the output of the generator at CH1 by a cable without 50 Ohm:
+
+- It was loaded once, and the scope went on with it.
+- **The generator works**, its DAC with it: the output off, amplitudes of 0.1 to 5 Vpp, offsets of -2 V to 2 V, sines of 10 Hz to 25 MHz, the square wave, the ramp, the trapezoid and the four arbitrary waves are as with Hantek's design.
+  A sine of 1 kHz set to 2 Vpp was 2.12 Vpp, and 2.14 Vpp with Hantek's design.
+- At 25 MHz the sine was 4 % smaller than with Hantek's design, 2.20 Vpp and 2.29 Vpp, and at 20 MHz 3 % smaller, 2.74 Vpp and 2.83 Vpp.
+- No spike at 10, 20 and 25 MHz: in 40 captures of each no sample was more than 7.5 counts from the sine.
+  With Hantek's design the last sample of a capture was up to 82 counts off, see "The acquisition in the configuration", and the others were at the most 6.5.
+- `tools/check-third.py generator` gave six lines with a `!`, none of them a fault of the gateware: three are that last sample;
+  two are the Vpp of a square wave and of `Arb 4`, whose edges have an overshoot of 0.6 V for some 20 ns with both designs, and a capture at 1 kHz has a sample on it or not;
+  and one of the 40 changes of the settings, 1 Vpp at 20 kHz with an offset of 0.5 V, was read as 1.16 Vpp, where 1.15 is the limit.
+- The amplitude, the offset and the output were changed with the keys, and the scope was used and the generator's screen opened again, with nothing wrong.
+- A sine of 5 MHz at CH1, 20 captures at each clock of the ADC, both channels on and CH1 alone: no wrong code with the edges of `gateware::clock_edges`.
+  With the other edges codes were wrong at 100 MHz, up to 114 counts, and at no other clock, as on the 2C72.
+  CH2 was not tried.
+- 0 V was within 0.02 divisions of where it was with Hantek's design, at every V/div and moved by three divisions either way, on both channels.
+- The pattern was right in every channel mode, and none of 100000 reads and as many starts was lost.
 - After the power was off and on Hantek's design was back, and the UFM was the same as before.
 
 Build it without `FPGA_LOAD_BIT`, do the steps 1 to 4 below, and then, with `tools/check-third.py`:

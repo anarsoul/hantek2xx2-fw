@@ -1,8 +1,9 @@
 # Trying the generator of the open gateware on a 2D42 or 2D72
 
 The gateware `third.bit` of the [releases of hantek2xx2-gw](https://github.com/anarsoul/hantek2xx2-gw/releases) takes the place of Hantek's design in the FPGA of the scope, with a signal generator of its own.
-It was made on a 2C72, which has no generator, so its DAC was never seen to work.
-These steps tell whether it does, on a scope with a generator.
+It was made on a 2C72, which has no generator.
+These steps tell whether its DAC works, on a scope with a generator.
+They were done on one 2D42 (2026-12-26), and it does: "Loading the SRAM" in [fpga.md](fpga.md) has what was seen.
 They take about an hour.
 
 ## What can go wrong
@@ -12,7 +13,7 @@ They take about an hour.
   Nothing is written to the flash of the FPGA.
 - A load erases the SRAM first.
   The command for it differs in one bit from those that erase the flash of the FPGA with the factory calibration, so the firmware has it as a constant and checks what it is for before it sends it.
-  This gateware was loaded into one 2C72 once and the ones before it several times, and none into any other scope.
+  This gateware was loaded into one 2C72 and one 2D42, once each, and the ones before it into the 2C72 several times.
 - The build is for the test only.
   Go back to a usual build at the end.
 - **Take the probes and the cable off for every load and every start of the scope**, and connect nothing but the generator's output to an input of the scope.
@@ -95,14 +96,15 @@ What the settings ask for:
 | `sine of ... kHz: frequency` | Within 3 %, else `!` by itself |
 | `sine of ... kHz: Vpp` | The same with both designs. It is made without the calibration of the gain, so it may be some 5 % off 2 V |
 | `sine of 25000 kHz: Vpp` | Up to 5 % less than with Hantek's design, as the DAC has half its clock |
-| `farthest from it, counts` | As with Hantek's design. Much more at one frequency and not at another is a DAC that takes its codes at the wrong moment |
+| `farthest from it, counts` | About 5 with the gateware. Much more at one frequency and not at another is a DAC that takes its codes at the wrong moment. With Hantek's design it is more from 5 MHz on, up to 74 at 20 MHz on a 2D42, with a `!`: that is the last sample of the capture, which it writes once more a clock later, and not the generator |
+| `square` and `arbitrary 4`: `VPP` | The same with both designs, but the edges have an overshoot of some 20 ns, 0.6 V on a 2D42, which a capture at 1 kHz has a sample on or not: a `!` that is gone in another run is that |
 | `40 changes of the settings: wrong` | 0 |
 
 What would tell the most:
 
 - **No signal at all**, or the output not off when it should be: the pads that turn the output stage on.
 - **The signal upside down**, the offset with the other sign or half the size: the order of the bits.
-- **Spikes**: the clock of the DAC against its data, which is a guess until now.
+- **Spikes**: the clock of the DAC against its data, which was right on one 2D42.
 
 ## What to send
 
