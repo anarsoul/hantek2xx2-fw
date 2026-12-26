@@ -4,7 +4,9 @@ the same scope with Hantek's design.
 
     tools/check-third.py [-p PORT] [-d FOLDER] [-n COUNT] PART...
 
-For a build with the feature `fpga-load` and no FPGA_LOAD_BIT.
+For a build with the feature `fpga-load`, with no FPGA_LOAD_BIT or with one that names
+another build of third.v: give each of them a FOLDER of its own, with Hantek's
+results copied to it.
 Do each part with Hantek's design, as the scope has it after it was turned
 on, and with the gateware, in any order:
 
@@ -46,6 +48,8 @@ import scpi
 
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RING = 6144
+# Register 05: the clocks of the ADC through LUTs, and out of the registers of their pads.
+VERSIONS = ("VERS 475703010000F300", "VERS 475703020000F300")
 # Bits of register 16.
 TURNED1, PATTERN, TURNED2 = 1, 2, 4
 SCALES = (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10)
@@ -114,7 +118,7 @@ def third(scope):
         sys.exit("The firmware was not built with the feature fpga-load.")
     if errors:
         return False
-    if answer.endswith("VERS 475703010000F300"):
+    if answer.endswith(VERSIONS):
         return True
     sys.exit("Not the third gateware, turn the scope off and on: " + answer)
 

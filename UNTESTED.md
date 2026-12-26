@@ -204,6 +204,9 @@ With the build that has the wave table, `47 57 03 01`, not tried either:
 - On a 2D42, the edges of the clock of the ADC of CH2 with a fast signal.
 - What only the build before it, `47 57 03 00`, was seen to do: the zero calibration, the roll, the auto set, the spectrum, X-Y and an hour of use.
 
+Nothing was tried with the build of the branch `oddr`, `47 57 03 02`, whose clocks of the ADC come out of the registers of their pads:
+that the scope goes on with it, and the edges that `gateware::Third::clock_edges` has for it, which are a guess.
+
 ## The battery and the power off
 
 The battery icon in the status bar.
