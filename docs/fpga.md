@@ -1204,6 +1204,20 @@ Seen on a 2C72 (2026-12-26, `3d3c146`), with the test signal at CH1 and then at 
 - So the edges of `gateware::clock_edges` are the right ones for it too.
   The build that was tried had others, both inverted at 125 MHz and 100 MHz and as they are below, and these numbers were taken with `DIAG:FPGA:TEST`.
 
+Both builds were tried once more with the pads of these clocks as Hantek's design has them, `DRIVE` 24 and `SLEWRATE` `FAST`, where they have 8 and `SLOW` (2026-12-26, `709e7c0`), each loaded once.
+With the edges of `gateware::clock_edges` no code was wrong, and the halves were off by this, in ns, on CH1 and CH2:
+
+| Clock of the ADC | `47 57 03 01`, fast pads | `47 57 03 02`, fast pads |
+| --- | --- | --- |
+| 125 MHz | +0.10, +0.07 | +0.13, 0.00 |
+| 100 MHz | +0.41, +0.09 | +0.57, +0.26 |
+| 71.4 MHz | +0.14, +0.08 | +0.32, +0.28 |
+| 38.5 MHz | +0.09, +0.14 | +0.29, +0.34 |
+
+- With the clocks as they are at 100 MHz codes were still wrong, 3682 and 3796 in 60 captures with the LUTs, 1819 and 2082 with the registers of the pads.
+- So neither is better than the build of `fpga/third.release`, and that one stays.
+- The UFM was the same as before after the power was off and on, each time but for the last one, which was not looked at yet.
+
 There is no release of it: build with `FPGA_LOAD_BIT=../hantek2xx2-gw/target/gateware/third-65.bit`, after `gateware/test.sh` has made that file there.
 Such a build is for a scope without a generator only, and the virtual device does not go on with it.
 Give `tools/check-third.py` another folder with `-d`, with the results of Hantek's design copied to it, or those of `47 57 03 01` are written over.

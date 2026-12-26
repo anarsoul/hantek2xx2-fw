@@ -204,9 +204,6 @@ With the build that has the wave table, `47 57 03 01`, not tried either:
 - On a 2D42, the edges of the clock of the ADC of CH2 with a fast signal.
 - What only the build before it, `47 57 03 00`, was seen to do: the zero calibration, the roll, the auto set, the spectrum, X-Y and an hour of use.
 
-With the build of the branch `oddr`, `47 57 03 02`, the firmware that writes the edges of `gateware::clock_edges` for it was not tried:
-they were tried with `DIAG:FPGA:TEST`.
-
 ## The battery and the power off
 
 The battery icon in the status bar.
