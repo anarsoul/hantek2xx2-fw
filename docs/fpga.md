@@ -1088,9 +1088,11 @@ Its bitstream has the start values of six blocks of RAM, the commands `f6` (whic
 Build it with `FPGA_LOAD_BIT=fpga/second.bit`, do the steps below with `VERS 475702010000F200`, and in place of the step 5 run `tools/check-gateware.py --load`:
 it loads the gateware, takes captures with `DIAG:FPGA:CAPT` and tells whether the memory, the clock of the ADC and the moment its data is taken are right.
 
-The gateware of `fpga/third.release`, the release `v20261225`, is `gateware/third.v` as at the commit `5bd967d`, built by `gateware/test.sh` with the seed 16, SHA-256 `6208fcf56b2110396dd6c76d83db7765c7ca8b5a783fa0d0a4de2f7d3910a0c5`.
+The gateware of `fpga/third.release`, the release `v20261226`, is `gateware/third.v` as at the commit `195b21c`, built by `gateware/test.sh` with the seed 16, SHA-256 `b0f7382daa6e7ef9f546bb790a4a3ed2ba7e50251f7229a5985bfc9ecbab3c89`.
 It is an acquisition and a generator with the registers of Hantek's design, and its register 05 reads `47 57 03 01 00 00 f3 00`.
-It was loaded into a 2C72 once (2026-12-25) and into a 2D42 once (2026-12-26), whose generator works with it, see the end of what was seen below.
+The release before it, `v20261225`, of the commit `5bd967d`, differs from it in the drive and the slew rate of the pads of the clocks of the ADC only, and has the same version.
+That one was loaded into a 2C72 once (2026-12-25) and into a 2D42 once (2026-12-26), whose generator works with it;
+`v20261226` was tried on a 2C72 only, see the end of what was seen below.
 The one before it, `47 57 03 00`, of the commit `d0d460c` with the seed 10, had no wave table, and the rest was seen with that one.
 **The scope goes on with it after `DIAG:FPGA:LOAD`**: the firmware sets everything up again and measures as before.
 What the firmware does otherwise while its version is read (`Fpga::third` in `src/fpga.rs`):
@@ -1215,10 +1217,38 @@ With the edges of `gateware::clock_edges` no code was wrong, and the halves were
 | 38.5 MHz | +0.09, +0.14 | +0.29, +0.34 |
 
 - With the clocks as they are at 100 MHz codes were still wrong, 3682 and 3796 in 60 captures with the LUTs, 1819 and 2082 with the registers of the pads.
-- So neither is better than the build of `fpga/third.release`, and that one stays.
+- So neither is better than the build with the slow pads.
+  The one with the LUTs and the fast pads was tried further, see below, and is the release `v20261226`.
 - After the power was off and on the UFM was the same as before, each time.
 
-There is no release of it: build with `FPGA_LOAD_BIT=../hantek2xx2-gw/target/gateware/third-65.bit`, after `gateware/test.sh` has made that file there.
+Seen on the same 2C72 (2026-12-26, `e11d82f`) with `47 57 03 01` and the fast pads, the file of the release `v20261226`, loaded twice:
+
+- With nothing at the inputs: the pattern was right in every channel mode, and of 40000 reads and as many starts none was lost, where Hantek's design lost 224 and 148.
+  The relays clicked with the changes of V/div and at no other time.
+- The zero calibration ran in 69 s without an error.
+  0 V was then within 0.03 divisions of its place at every V/div, moved by three divisions either way too.
+- With the test signal at both channels, `tools/check-third.py signal1 signal2` gave one line with a `!`, a sample that was wrong at 125 MHz on CH1.
+  It was looked for again: one in 250 captures with both channels on, 13 counts off, none on CH2, and none at 100 MHz.
+  With Hantek's design there was none in 250 captures at 125 MHz, which is too few to say that the designs differ.
+- A test signal of 9.615 MHz: no wrong code in 60 captures of each channel at each clock of the ADC, with one channel alone at 200 and 250 MS/s either.
+  With the other edges there were over 7000 on each channel at 100 MHz.
+- The auto set found 50 Hz, 1 kHz, 20 kHz and 1 MHz, and the roll at 100 ms/div, the spectrum and X-Y, a diagonal, were right on the screen.
+- **An hour of 3279 settings in a random order**, 200 ns/div to 10 ms/div, every limit of the sample rate, one channel and two, both slopes, X-Y and the spectrum between them:
+  in 13356 captures the trigger and the amplitude were right, and of 131000 reads and as many starts none was lost.
+  Ten frequencies were 3 % to 25 % high, all on CH2 at 2 V/div with about 1 MHz.
+  It came again in 8 of 120 readings there and in none of 240 at 0.5 and 1 V/div;
+  **[G]** the signal is less than a division high, and the measurement counts an edge too many in its noise.
+  With Hantek's design it was 1 of 120 and none of 240: it is there too, and too few were taken to say whether it is rarer.
+  The check for wrong codes says nothing for the interleaved sampling: it took the 8 to 9 counts between the two halves of the raw samples for them.
+- **A fast test signal jumps up and down on the screen, with both designs**, most with AC coupling:
+  its high level is a clock of the generator longer in some periods.
+  At 9.615 MHz and 0.5 V/div the mean of a capture had one of two values 7.7 counts apart, about as often each;
+  with Hantek's design, whose clock is twice as fast, they were 4.1 counts apart, and less than a tenth of the captures differed from the rest.
+  At 7.8125 MHz, 16 clocks a period, it stands still with both.
+- CH2 is later than CH1 by about half a clock of the ADC, with both designs: "Known and not done" in `PLAN.md`.
+- After the power was off and on Hantek's design was back, and the UFM was the same as before, both times.
+
+There is no release of `47 57 03 02`: build with `FPGA_LOAD_BIT=../hantek2xx2-gw/target/gateware/third-65.bit`, after `gateware/test.sh` has made that file there.
 Such a build is for a scope without a generator only, and the virtual device does not go on with it.
 Give `tools/check-third.py` another folder with `-d`, with the results of Hantek's design copied to it, or those of `47 57 03 01` are written over.
 

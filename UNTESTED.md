@@ -197,12 +197,12 @@ The measurements (`src/measure.rs`).
 The 280 ns to 350 ns of the edges of the test signal of a 2C72 at 5 us/div and faster were not checked against anything else.
 
 What was not tried of the scope with `gateware/third.v` of hantek2xx2-gw in place of Hantek's design (the feature `fpga-load`), see "Loading the SRAM" in `docs/fpga.md`:
-a signal faster than 7.8 MHz on CH2 (on CH1 up to 25 MHz was seen), X-Y with a signal on both channels, the zero calibration on the battery, another scope than one 2C72 and one 2D42, and more than an hour or two of use.
+a signal faster than 9.6 MHz on CH2 (on CH1 up to 25 MHz was seen), the zero calibration on the battery, another scope than one 2C72 and one 2D42, and more than an hour or two of use.
 With the build that has the wave table, `47 57 03 01`, not tried either:
 
+- The release `v20261226`, with fast pads for the clocks of the ADC, on another scope than one 2C72: the 2D42 had `v20261225`.
 - The generator on another scope than one 2D42, a 2D72 above all: [docs/generator-test.md](docs/generator-test.md).
 - On a 2D42, the edges of the clock of the ADC of CH2 with a fast signal.
-- What only the build before it, `47 57 03 00`, was seen to do: the zero calibration, the roll, the auto set, the spectrum, X-Y and an hour of use.
 
 ## The battery and the power off
 

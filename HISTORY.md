@@ -292,6 +292,7 @@ In the auto sweep with the trigger level at -1 V, which the signal does not reac
 
 The scope with a gateware of our own in place of Hantek's design, `fpga/third.bit` (2026-12-24 and 2026-12-25, `fcd7ecf` with changes, and the build with the wave table on 2026-12-25, `7cc06e6`, a 2C72; that build again, from the release `v20261225`, on 2026-12-26, `e1eca90`, a 2D42 with its generator):
 see "Loading the SRAM" in `docs/fpga.md`.
+The release `v20261226` on 2026-12-26, `e11d82f`, a 2C72, an hour of it with settings in a random order: the same place.
 
 ## The auto set
 
