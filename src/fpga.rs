@@ -2046,9 +2046,9 @@ struct Fpga {
     has_generator: bool,
     /// The device is taken for one with a generator.
     forced: bool,
-    /// `gateware/third.v` runs, this one, and not Hantek's design.
+    /// `gateware/third.v` runs, and not Hantek's design.
     #[cfg(feature = "fpga-load")]
-    third: Option<crate::gateware::Third>,
+    third: bool,
     /// What `Remote::GatewareTest` asked for.
     #[cfg(feature = "fpga-load")]
     test: u8,
@@ -2074,7 +2074,7 @@ impl Fpga {
             has_generator: false,
             forced: false,
             #[cfg(feature = "fpga-load")]
-            third: None,
+            third: false,
             #[cfg(feature = "fpga-load")]
             test: 0,
         }
@@ -2170,20 +2170,18 @@ impl Fpga {
         Ok(())
     }
 
-    /// Writes register `16` of `gateware/third.v`, if that runs: the edges of the clocks of
+    /// Writes register `16` of `gateware/third.v`: the edges of the clocks of
     /// the ADC that are right at this clock, and the bits of `test` turned.
     #[cfg(feature = "fpga-load")]
     fn write_test(&mut self, clock: u8) {
-        if let Some(third) = self.third {
-            let bits = third.clock_edges(clock) ^ self.test;
-            self.write(crate::gateware::REG_TEST, &[bits]);
-        }
+        let bits = crate::gateware::clock_edges(clock) ^ self.test;
+        self.write(crate::gateware::REG_TEST, &[bits]);
     }
 
     /// `Remote::GatewareTest`.
     #[cfg(feature = "fpga-load")]
     fn gateware_test(&mut self, bits: u8, running: bool) -> Result<(), Refused> {
-        if self.third.is_none() {
+        if !self.third {
             return Err(Refused::Conflict);
         }
         self.test = bits & crate::gateware::THIRD_TEST_BITS;
@@ -3537,7 +3535,7 @@ impl Fpga {
         #[cfg(feature = "fpga-load")]
         let codes = self
             .third
-            .map(|_| (self.amplitude_code(), self.offset_code()));
+            .then(|| (self.amplitude_code(), self.offset_code()));
         for _ in 0..2 {
             let pairs = (0..awg::SAMPLES).map(|i| {
                 let sample = crate::arbitrary::sample(&signal, i);
@@ -3597,7 +3595,7 @@ impl Fpga {
         }
         let shape = (new.duty, new.symmetry, new.trapezoid);
         #[cfg(feature = "fpga-load")]
-        let level = self.third.is_some()
+        let level = self.third
             && (new.amplitude, new.offset, new.output) != (old.amplitude, old.offset, old.output);
         #[cfg(not(feature = "fpga-load"))]
         let level = false;
@@ -3631,7 +3629,7 @@ impl Fpga {
         // At another clock 0 V is another (`clock_shift`).
         self.write_offsets();
         #[cfg(feature = "fpga-load")]
-        if self.third.is_some() {
+        if self.third {
             let wait = crate::gateware::auto_wait(AUTO_WAIT, self.settings.sample_period());
             self.write(crate::gateware::REG_AUTO_WAIT, &wait.to_le_bytes());
         }
@@ -3642,7 +3640,9 @@ impl Fpga {
     async fn write_clock(&mut self, (clock, divider): (u8, u32)) {
         self.send_twice(&[CLOCK[0], CLOCK[1], clock]);
         #[cfg(feature = "fpga-load")]
-        self.write_test(clock);
+        if self.third {
+            self.write_test(clock);
+        }
         settle(CLOCK_SETTLE).await;
         self.write(REG_DIVIDER, &divider.to_le_bytes());
     }
@@ -3883,7 +3883,7 @@ impl Fpga {
     /// of the sample, which tells the end of a capture exactly.
     fn trigger_address(&mut self) -> Option<u16> {
         #[cfg(feature = "fpga-load")]
-        if self.third.is_some() {
+        if self.third {
             let single = self.started.mode() == 0 && !self.started.interleaved();
             return self
                 .register16(crate::gateware::REG_EDGE)
@@ -3959,7 +3959,7 @@ impl Fpga {
         let written = self.register16(REG_END).and_then(valid)?;
         // The two are not a moment's: up to two pairs are not written yet.
         #[cfg(feature = "fpga-load")]
-        if self.third.is_some() && (trigger + pairs - written - 1) % pairs < 2 {
+        if self.third && (trigger + pairs - written - 1) % pairs < 2 {
             return None;
         }
         // A pair is a sample of each channel, or two samples of the one
@@ -4943,7 +4943,7 @@ pub fn model(generator: bool, serial: &str) -> (char, char) {
 /// ends it.
 #[cfg(feature = "fpga-load")]
 async fn gateware(fpga: &mut Fpga, leds: &mut Leds, mut task: crate::gateware::Task) {
-    fpga.third = None;
+    fpga.third = false;
     fpga.test = 0;
     leds.set(false);
     STATUS.lock(|s| {
@@ -4973,10 +4973,8 @@ async fn gateware(fpga: &mut Fpga, leds: &mut Leds, mut task: crate::gateware::T
         crate::gateware::REPORT.lock(|r| r.set(Some(report)));
         EVENTS.send(Event::Gateware(report.version)).await;
         ANSWER.signal(Ok(()));
-        if report.good() {
-            fpga.third = crate::gateware::Third::of(&report.version);
-        }
-        if fpga.third.is_some() {
+        if report.good() && crate::gateware::is_third(&report.version) {
+            fpga.third = true;
             return;
         }
 

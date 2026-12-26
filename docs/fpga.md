@@ -1104,9 +1104,8 @@ What the firmware does otherwise while its version is read (`Fpga::third` in `sr
   The registers `1c` and `1e` do nothing, so the table is written again after each change of the amplitude, the offset or the output.
 - The generator and its DAC run at 125 MHz and not at 250 MHz: a sine of 25 MHz has 5 codes a period.
 - `DIAG:FPGA:LOAD` is taken on a model with a generator too, whose output is turned off for the load.
-- With every write of `c8 07` it writes to register `16` which edges of the clocks of the ADC are right at that clock (`gateware::Third::clock_edges`):
+- With every write of `c8 07` it writes to register `16` which edges of the clocks of the ADC are right at that clock (`gateware::clock_edges`):
   as they are at 125 MHz, both inverted at every slower one.
-  With `47 57 03 02`, see below, it is another rule.
 - The FPGA version in the settings list is `Vf3`.
 
 The zero calibration that was made with Hantek's design is used as it is, and is right within 1.4 counts at the limit of 200 MS/s.
@@ -1153,7 +1152,7 @@ Seen on the same 2C72 (2026-12-25, `7cc06e6`) with the build that has the wave t
   After each of 150 changes of the duty cycle and the frequency in a random order, 100 Hz to 50 kHz, both were right, the duty cycle within 0.9 %.
 - 0 V was within 0.03 divisions of where it was with Hantek's design, at every V/div and moved by three divisions either way.
 - The test signal had the same height at every V/div within 0.2 divisions and the same frequency on both channels, both slopes triggered, and the pattern was right in 20 captures in each channel mode.
-- No wrong code at any clock of the ADC with the edges of `gateware::Third::clock_edges`, on both channels.
+- No wrong code at any clock of the ADC with the edges of `gateware::clock_edges`, on both channels.
   With the other edges there were 2462 and 1099 at 100 MHz and none at the other clocks, so the rule for the edges holds for this build.
 - The halves of the ADC were half a period apart within 0.43 ns with a signal of 1.6 MHz to 7.9 MHz.
   At 125 MHz and channel 1 the same measurement gave -0.30 ns and then -0.05 ns: single captures are up to 0.4 ns apart.
@@ -1174,24 +1173,36 @@ Seen on a 2D42 (2026-12-26, `e1eca90`) with the same build, `47 57 03 01`, by th
   two are the Vpp of a square wave and of `Arb 4`, whose edges have an overshoot of 0.6 V for some 20 ns with both designs, and a capture at 1 kHz has a sample on it or not;
   and one of the 40 changes of the settings, 1 Vpp at 20 kHz with an offset of 0.5 V, was read as 1.16 Vpp, where 1.15 is the limit.
 - The amplitude, the offset and the output were changed with the keys, and the scope was used and the generator's screen opened again, with nothing wrong.
-- A sine of 5 MHz at CH1, 20 captures at each clock of the ADC, both channels on and CH1 alone: no wrong code with the edges of `gateware::Third::clock_edges`.
+- A sine of 5 MHz at CH1, 20 captures at each clock of the ADC, both channels on and CH1 alone: no wrong code with the edges of `gateware::clock_edges`.
   With the other edges codes were wrong at 100 MHz, up to 114 counts, and at no other clock, as on the 2C72.
   CH2 was not tried.
 - 0 V was within 0.02 divisions of where it was with Hantek's design, at every V/div and moved by three divisions either way, on both channels.
 - The pattern was right in every channel mode, and none of 100000 reads and as many starts was lost.
 - After the power was off and on Hantek's design was back, and the UFM was the same as before.
 
-**`47 57 03 02` was not loaded into a scope yet.**
-It is `gateware/third.v` of the branch `oddr` of hantek2xx2-gw, commit `020fe8d`, built with the seed 65, SHA-256 `0c8774efa13fc14a0e2b8bbbc6da6284c6aac7525e590098f8f082f00863a4a3`.
+**`47 57 03 02`** is `gateware/third.v` of the branch `oddr` of hantek2xx2-gw, commit `020fe8d`, built with the seed 65, SHA-256 `0c8774efa13fc14a0e2b8bbbc6da6284c6aac7525e590098f8f082f00863a4a3`.
 Its clocks of the ADC come out of the registers of their pads, as in Hantek's design, and not through a LUT each, and the rest is as in `47 57 03 01`.
-The firmware goes on with it too, and has a rule of its own for the edges (`gateware::Third::Pads`):
+The firmware goes on with it too, with the same edges.
 
-- **[G]** The codes should come some 8 ns after the edge that takes them, and not 10 ns.
-  So both clocks are inverted at 125 MHz and 100 MHz, and as they are at every slower one.
-- **[G]** That a clock that is not inverted rises with CLKOS is a guess too.
-  If it is the other way round, so is all of this rule.
-- `signal1` and `signal2` of `tools/check-third.py` count the wrong codes at every clock with these edges and with the other ones:
-  the rule is to be made of that.
+Seen on a 2C72 (2026-12-26, `3d3c146`), with the test signal at CH1 and then at CH2:
+
+- It was loaded once, and the scope went on with it.
+  The pattern was right in every channel mode, 0 V was within 0.06 divisions of where it was with Hantek's design, and of 40000 reads and as many starts none was lost.
+- **The wrong codes are where they were with the LUTs**: in 60 captures of each channel at each clock there were 3708 on CH1 and 3478 on CH2 at 100 MHz with the clocks as they are, and none with both inverted.
+  At 125 MHz, 71.4 MHz and 38.5 MHz there was none with either.
+  So the codes do not come the 2 ns earlier that were hoped for.
+- **The halves are not nearer to half a period apart.**
+  This is how far they are off, in ns, on CH1 and CH2, the mean of 4 medians of 12 captures, with a signal of 1.6 MHz to 5.3 MHz:
+
+| Clock of the ADC | As they are | Both inverted |
+| --- | --- | --- |
+| 125 MHz | -0.07, 0.00 | +0.65, +0.43 |
+| 100 MHz | Wrong codes | +0.56, +0.21 |
+| 71.4 MHz | -0.67, -0.67 | +0.25, +0.22 |
+| 38.5 MHz | -0.73, -0.65 | +0.25, +0.32 |
+
+- So the edges of `gateware::clock_edges` are the right ones for it too.
+  The build that was tried had others, both inverted at 125 MHz and 100 MHz and as they are below, and these numbers were taken with `DIAG:FPGA:TEST`.
 
 There is no release of it: build with `FPGA_LOAD_BIT=../hantek2xx2-gw/target/gateware/third-65.bit`, after `gateware/test.sh` has made that file there.
 Such a build is for a scope without a generator only, and the virtual device does not go on with it.

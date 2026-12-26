@@ -78,15 +78,14 @@ pub const TAKING: u8 = 0x0c;
 pub const FULL: u8 = 0x32;
 
 /// `gateware/third.v`, whose registers are Hantek's: the scope goes on with
-/// it. Which one it is, by what the clocks of the ADC go through.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Third {
-    /// A LUT each: the one of `fpga/third.release`.
-    Luts,
-    /// The registers of their pads, as in Hantek's design.
-    Pads,
+/// it. Its number after "GW", and one more for those with the table of the
+/// generator (`awg::code_bytes`): 1 is the one of `fpga/third.release`, and 2
+/// has the clocks of the ADC from the registers of their pads, not from LUTs.
+const THIRD: [[u8; 4]; 2] = [[0x47, 0x57, 0x03, 0x01], [0x47, 0x57, 0x03, 0x02]];
+/// Whether `version`, register 05, is that of one of them.
+pub fn is_third(version: &[u8]) -> bool {
+    THIRD.iter().any(|third| version.starts_with(third))
 }
-
 /// The gateware of this image is that of `fpga/third.release`, which has a
 /// generator: the others are not for a model that has one.
 pub const GENERATOR: bool = option_env!("GATEWARE_GENERATOR").is_some();
@@ -99,41 +98,15 @@ pub const REG_AUTO_WAIT: u8 = REG_EDGE;
 /// inverted, the pattern in place of the ADC, the clock of the half for
 /// channel 2 inverted.
 pub const THIRD_TEST_BITS: u8 = 0x07;
-/// Both clocks of the ADC inverted, in `REG_TEST`.
-const INVERTED: u8 = 0x05;
-
-impl Third {
-    /// By register 05, its number after "GW" and one more: 1 and 2 have the
-    /// table of the generator (`awg::code_bytes`). `None` for any other design.
-    pub fn of(version: &[u8]) -> Option<Self> {
-        match version {
-            [0x47, 0x57, 0x03, 0x01, ..] => Some(Self::Luts),
-            [0x47, 0x57, 0x03, 0x02, ..] => Some(Self::Pads),
-            _ => None,
-        }
-    }
-
-    /// Which edges of the clocks of the ADC are right at a clock, `c8 07`, for
-    /// `REG_TEST`.
-    ///
-    /// `Luts`: seen on a 2C72 (2026-12-24), the codes come some 10 ns after the
-    /// edge that takes them, a period of 100 MHz. There more than one code in a
-    /// hundred around 128 was wrong with the clocks as they are, and none with
-    /// both inverted; at 125 MHz it is the other way round. Slower, both are
-    /// right, and the halves are nearer to half a period apart with both
-    /// inverted.
-    ///
-    /// `Pads`: a guess, not seen on a device. Without the way through the LUTs
-    /// the codes should come some 8 ns after the edge, a period of 125 MHz, so
-    /// the clocks are inverted there and at 100 MHz, and as they are at the
-    /// slower ones.
-    pub fn clock_edges(self, clock: u8) -> u8 {
-        let inverted = match self {
-            Self::Luts => clock > 3,
-            Self::Pads => clock <= 4,
-        };
-        if inverted { INVERTED } else { 0 }
-    }
+/// Which edges of the clocks of the ADC are right at a clock, `c8 07`, for
+/// `REG_TEST`. Seen on a 2C72 (2026-12-24): the codes come some 10 ns after the
+/// edge that takes them, a period of 100 MHz. There more than one code in a
+/// hundred around 128 was wrong with the clocks as they are, and none with both
+/// inverted; at 125 MHz it is the other way round. Slower, both are right, and
+/// the halves are nearer to half a period apart with both inverted. With the
+/// clocks from the registers of the pads it is the same (2026-12-26).
+pub fn clock_edges(clock: u8) -> u8 {
+    if clock <= 3 { 0 } else { 0x05 }
 }
 
 /// Such a period in ns.
@@ -504,10 +477,8 @@ mod tests {
     /// The scope goes on with these two, and with no other design.
     #[test]
     fn versions() {
-        use crate::sim::gateware::THIRD_VERSION;
-        assert_eq!(Third::of(&THIRD_VERSION), Some(Third::Luts));
-        let pads = [0x47, 0x57, 0x03, 0x02, 0, 0, 0xf3, 0];
-        assert_eq!(Third::of(&pads), Some(Third::Pads));
+        assert!(is_third(&crate::sim::gateware::THIRD_VERSION));
+        assert!(is_third(&[0x47, 0x57, 0x03, 0x02, 0, 0, 0xf3, 0]));
         for other in [
             // The one without the table, one to come, the second, Hantek's,
             // no answer.
@@ -517,17 +488,8 @@ mod tests {
             [0x02, 0x00, 0, 0, 0, 0, 0x07, 0],
             [0xff; 8],
         ] {
-            assert_eq!(Third::of(&other), None, "{other:02x?}");
+            assert!(!is_third(&other), "{other:02x?}");
         }
-    }
-
-    /// At 125, 100, 71.4 and 38.5 MHz, and at the slowest clock.
-    #[test]
-    fn edges() {
-        let clocks = [3, 4, 6, 12, 49];
-        let edges = |third: Third| clocks.map(|clock| third.clock_edges(clock));
-        assert_eq!(edges(Third::Luts), [0, 5, 5, 5, 5]);
-        assert_eq!(edges(Third::Pads), [5, 5, 0, 0, 0]);
     }
 
     #[test]
