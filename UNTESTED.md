@@ -11,7 +11,7 @@ What `docs/scpi.md` has under "OpenOSC Panel" (2026-12-21), on the virtual devic
 
 - The x origin of 0 for a capture of the auto sweep that did not wait for a trigger, which goes by bit 0 of the status of the FPGA.
   In roll mode it was seen, see `HISTORY.md`.
-- `SOUR:VOLT` as the peak-to-peak voltage, on the output of a D model, and the `Amplitude` row of the screen.
+- The `Amplitude` row of the screen on a D model, which has the peak-to-peak voltage as `SOUR:VOLT` has.
 - The new fields of `SYST:CAP?` and `WAV:POIN` below 100.
 - How many frames a second a program gets at 20 ms/div with the wait of 0.9 s.
 - The panel itself with a scope.
@@ -21,10 +21,15 @@ What `docs/scpi.md` has under "OpenOSC Panel" (2026-12-21), on the virtual devic
   - `WAV:FRAM?` reads the channels anew when the second one is of another part of the capture than the first.
   - `WAV:SPEC?` after a `WAV:SNAP` that found no capture waits for a spectrum made after it.
 
+## The remote control
+
+The errors kept at `*RST`, the model with `SYST:AWG:FORC ON` on a D model, and `-241` for `SOUR:ARB:SAVE`, `LOAD` and `CLE` on a model without a generator (2026-12-26):
+on the virtual device only, with `contract` and `arbitrary` of `tools/test-sim.py`.
+
 ## The flash and the saved records
 
 The new layout of the flash (2026-12-19).
-Not seen: what a processor of another make answers at `0x1ffff7e0` (below 512 KB nothing is saved), the change to the second page and the erase at the new addresses, and the four shapes of `Arb 1` to `Arb 4` on the output of a D model.
+Not seen: what a processor of another make answers at `0x1ffff7e0` (below 512 KB nothing is saved), the erase of a page of the settings at the new addresses, and the four shapes of `Arb 1` to `Arb 4` on the output of a D model.
 
 The slots of `ARB1` to `ARB4` (2026-12-19): `SOUR:ARB:SAVE`, `LOAD`, `CLE`, `CAT?` and `DATA? <slot>`, the tables in the pages at `0x0807a000`.
 Seen on the computer only, with the tests of `src/record.rs` and `tools/test-sim.py`:
@@ -35,7 +40,6 @@ The settings and the zero calibration in the flash (`src/storage.rs`):
 
 - The way back to the first page of the pair of the settings, which is the first time a page is erased.
   The change to the second page was seen for both pairs, and the way back for the pair of the zero calibration, see `HISTORY.md`.
-- That a build from before, given a record of version 3, uses the stock self-calibration as it did without one.
 - A page with something else in it, a record cut short, and a record that is shorter or longer than that of the build:
   on the computer only, with the tests of `src/record.rs`.
 - The save by an empty battery.
@@ -63,9 +67,8 @@ and a reading taken after `CAL:FACT:CLE` and before the next start, when no fact
 ## The screen and the keys
 
 The rows `Gain factors`, `Generator factors` and `Multimeter factors` of the page `Info` (2026-12-18), how many of the factors the UFM has:
-seen only in the virtual device, `UFM`, `None` and `None`, as its UFM has them.
-Seen on a D model, see `HISTORY.md`.
-Not seen: a 2C72 (`UFM` for the gains, its other factors not known), and `Not read`.
+seen on a 2C72 and a 2D42, see `HISTORY.md`.
+Not seen: `Not read`.
 
 The split of the drivers from what uses them (2026-12-17).
 Not tried on a D model: the other keys by hand.
@@ -73,13 +76,11 @@ Not tried on a D model: the other keys by hand.
 The text in DejaVu Sans (2026-12-17).
 Not seen yet: "No FPGA"; the generator screen of a model without a generator (2C42 and 2C72), with its note; and how long the generator screen takes to draw.
 
-Smooth text (2026-12-17): both fonts have two bits a pixel, made with full hinting, and are drawn in 4 colours from the background to that of the text (`shades` in `src/ui/text.rs`);
+Smooth text with the feature `dejavu` (2026-12-17): both fonts have two bits a pixel, made with full hinting, and are drawn in 4 colours from the background to that of the text (`shades` in `src/ui/text.rs`);
 the strokes over a box are given the colour of the box.
 "*", "K" and "k" of the large font and "w" and "y" of the small one are a pixel wider than before.
 Seen on the virtual device: the scope, the settings, the generator and the multimeter.
 Not seen on a device: how the two colours between look on the panel, and whether a redraw of all strips still takes 14 ms.
-
-The fences of the compiler around the DMA of the screen (`Lcd::blit`, `Lcd::wait`, 2026-12-23): built only.
 
 The screen (`src/ui/`): not tried, `DISP:DATA?` on a panel that is an ILI9341.
 
@@ -156,7 +157,6 @@ Not tried: a device without a serial number.
 Frames and the remote mode (`WAV:FRAM?`, `WAV:SEQ?`, `WAV:SNAP`, `SYST:REM`).
 Not tried:
 
-- `tools/scpi.py --csv` with `WAV:FRAM?` (2026-12-23), on the virtual device only, with `csv_export` of `tools/test-sim.py`.
 - Whether a key ever came between the reads of the two channels of a frame in the runs of `HISTORY.md`, so that the next capture was read (`FRAME_TRIES`):
   nothing tells it from the host.
 - A packet that the host never takes: `put` in `src/usb.rs` gives up the write after `REPLY_PATIENCE`, but the packet that was put into the endpoint before stays VALID, and every packet after it waits for it.
@@ -169,9 +169,6 @@ Not tried:
   on a 2C72 (2026-12-17) the stack in use went from 6588 to 6796 bytes with the scope running, no key and no command, while the probe was moved from a short to the test signal, and what used them is not known (`least` in `tools/size.sh`).
 
 ## The scope
-
-The RAM that was freed (`fpga::Picture`, `fpga::shown()`, the rows of a screen picture in a strip).
-Not tried: the zero calibration.
 
 The vertical position of a channel (`Up` and `Down` after `Channel`, `CHAN<n>:OFFS`):
 
@@ -240,20 +237,18 @@ The zero calibration (`Zero calibration` in the settings list, `CAL:ZERO`):
 
 - Since it does without the stock self-calibration (`CaliResult`, 2026-12-18), on the virtual device only:
   the coarse steps of four divisions while the mean is out of the ADC's range;
-  the checks that refuse an input that is not at 0 V (`ZERO_NOISE`, `ZERO_FAR`, which `ZERO_DC` took the place of, see below, `SPAN_FAR`, `ZERO_LEFT`);
-  that coupling GND draws the line at 0 V with the level it found (`CAL:ZERO:GND?`);
-  and how long a run takes.
+  and the checks `SPAN_FAR` and `ZERO_LEFT`, which refuse an input that is not at 0 V.
 - A voltage at an input by coupling AC, in place of the middle held against the nominal one (`ZERO_DC` for `ZERO_FAR`, `Fpga::voltage`, 2026-12-19) and what came with it.
   Not seen: 20 mV DC at an input (`-340`; on the virtual device only), the battery.
 - The bar of its progress (`Event::Progress`, 2026-12-23): seen on a 2C72, see `HISTORY.md`.
   Not seen: whether the drawing moves what a run finds by less than about a count, by runs of a build with it and of `83ea4e8`, without it, in turn.
 - The row `Zero calibration` of the settings list from the start (`Event::Fpga`, 2026-12-19): `Done` for a record of the battery, on the virtual device only.
 - The correction of 0 V on external power ("On external power" in `docs/calibration.md`, `Fpga::power_shift`, 2026-12-18).
-  Not seen: a run during which the cable is put in or pulled out (`-340`, the zero kept), a channel calibrated alone (`Done: CH2`), the means on the battery better than the console's whole counts, a 2D42 or other devices, for which -23 is not known to be right.
+  Not seen: a run during which the cable is put in or pulled out (`-340`, the zero kept), the means on the battery better than the console's whole counts, other devices than a 2C72 and a 2D42, for which -23 is not known to be right.
 - The level with coupling GND by channel mode ("The level with coupling GND by channel mode" in `docs/calibration.md`, 2026-12-18).
-  Not seen: a zero calibration of one channel alone, a record of the build before.
+  Not seen: a record of the build before.
 - The correction of 0 V at the fast clocks of the FPGA ("At the fast clocks" in `docs/calibration.md`, `Fpga::measure_clocks`, `Fpga::clock_shift`, 2026-12-18).
-  Not seen: a noisy input at a fast clock (the clock keeps what it had), other devices.
+  Not seen: a noisy input at a fast clock alone (the run fails), other devices.
 - The level with coupling GND with the interleaved sampling (`gnd_interleave`, 2026-12-18).
   Not seen on a device: a level with coupling GND far from -116 measured again (`GND_FAR`, once seen at 0 for CH1 alone).
 

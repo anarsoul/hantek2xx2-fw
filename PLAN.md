@@ -10,7 +10,7 @@ What was run on a device and seen is in [HISTORY.md](HISTORY.md).
   a PID of pid.codes, asked for with a pull request to `pidcodes/pidcodes.github.com` (`org/<name>/index.md` and `1209/<PID>/index.md`; any free PID but `0xxx` and `1xxx`).
   Asked for: https://github.com/pidcodes/pidcodes.github.com/pull/1471 (2026-12-23, waits to be merged).
   To do once it is: the new number in the firmware and in what finds the scope by it.
-  `tools/scpi.py`, `tools/flash.sh` and the programs on the host find the scope by them.
+  `tools/scpi.py` and the programs on the host find the scope by them.
 - Worth doing, not needed: the auto power off and the backlight timer of the stock firmware;
   an empty battery seen once at the stock threshold of 3.1 V (`docs/power.md`);
   kind 3 turned off at 3.3 V on the corrected reading, seen;
@@ -94,7 +94,7 @@ What was run on a device and seen is in [HISTORY.md](HISTORY.md).
   The patched stock firmware sends 26 to 36 captures of 1200 bytes a second and 15 to 18 of 6000 bytes.
   What takes the time: a capture is read for the screen every 33 ms at the most and a redraw is 14 ms, which the remote mode does away with;
   then the read of a capture from the FPGA, 10 ms with both channels by an earlier measurement, and the bytes on the USB port, about 5 ms for 3072 (seen on a device), one after the other.
-  A second buffer, so that the next capture is read while the frame is sent, would take 3 KB of the 5 KB of RAM that are left.
+  A second buffer, so that the next capture is read while the frame is sent, would take 3 KB, and about 1.9 KB of RAM are left above what the stack needs (`least` in `tools/size.sh`).
   On the host, `hanteker_lib` talks the vendor protocol of the stock firmware; the program that reads frames is `hantek2xx2-gui`.
 - Linux says "not running at top speed; connect to a high speed hub" when the scope is plugged in (seen on a device).
   The kernel asks for the device qualifier of a full-speed device whose `bcdUSB` is 2.0 or more, and takes an answer as a sign that it can do high speed.
@@ -142,7 +142,7 @@ Left:
 ### Splitting `src/fpga.rs`
 
 Planned on 2026-12-18, not started.
-`src/fpga.rs` has 5428 lines: the registers of the FPGA, the scope on them and what `ui`, `scpi` and `storage` see of it, and `task` alone is 1356 lines with about twenty variables of the loop.
+`src/fpga.rs` has 6400 lines (2026-12-26): the registers of the FPGA, the scope on them and what `ui`, `scpi` and `storage` see of it, and `task` alone is 1480 lines with about twenty variables of the loop.
 It has no tests of its own; `tools/test-sim.py` and the device are all there is.
 A split gives neither a smaller image nor a faster one (`lto = "fat"`, `codegen-units = 1`), so only what pays is planned, each when the code there is worked on anyway:
 
