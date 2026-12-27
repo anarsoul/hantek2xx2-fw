@@ -254,3 +254,74 @@ the wave table of the generator is written on the clock of the capture, with an 
 To do, on a 2D42 or a 2D72: write a table that tells every word apart, a ramp, some thousand times at 500 ns/div (100 MHz) and at 1 ms/div (10 MHz), and look at the output in a capture after each for a sample that is not its own;
 the same at 200 ns/div (125 MHz), where none is expected.
 If they come: write the table with the clock of the capture at 125 MHz and put the clock of the time base back after it, or write it twice and see whether that is enough.
+
+### High resolution with a gateware of its own
+
+Planned on 2026-12-26, not started.
+Each sample is the sum of codes of the ADC that follow each other, 12 bits in place of 8, in a second gateware beside `fpga/third.bit`, loaded when the user chooses the mode.
+
+What a draft showed (2026-12-26, not kept in a repository and not run on a device):
+
+- An accumulator of 2 to 256 codes for each channel, 16 bits, put into `gateware/capture.v` of hantek2xx2-gw as it is, takes 1209 of the 1280 LUTs in place of 1050, and 935 flip-flops in place of 870.
+  Two of eight seeds passed at 125 MHz;
+  in five of the six others the slowest path was in the new counter of the codes, which needs a step more, and the seed 16 found no place.
+- Without the generator it takes 1156 LUTs and 845 flip-flops, and five of the eight seeds passed.
+- In a simulation of `capture.v` the sums were right in 30 modes: channel 1, channel 2 and both, 4 to 256 codes, dividers of 1 to 300.
+  `xo2 third` found no fault in the old modes with the two seeds that passed.
+
+What is to be gained, by calculation: half a bit for each doubling of the number of codes, if the noise of one code has nothing to do with that of the next.
+At 100 MHz that is 1.2 bits at 5 us/div (5 codes), 1.7 at 10 us/div, 3.3 at 100 us/div and about 4 from 200 us/div on.
+**[G]** 10 to 11 bits of resolution in practice; the linearity of the ADC does not get better.
+A division is 25 codes on the screen, so the spectrum, the measurements, a vertical zoom and SCPI gain more than the trace.
+
+The design:
+
+- 2048 samples of 12 bits: both channels fill the ring of 6144 bytes, and one channel takes 3072, so the buffer of the FFT and `WAVEFORM` stay the size they are.
+  The packing was not tried; the draft writes 16 bits a sample.
+- The trigger on the sums, for noisy signals and for PDM: three thresholds of 12 to 16 bits, which the firmware scales by the number of codes.
+  The address of the trigger is then a sample late, always the same.
+  Some 40 to 70 LUTs by estimate.
+  If there is no room: a trigger in the firmware, which looks for the edge in a capture without one, but can miss a rare event between two captures.
+- Without the interleaved sampling and the samples as the ADC gives them, which this mode does not need.
+- With the generator if there is room, since its signal is what the response of a circuit is looked at with.
+  Without it a plain divider for the test signal.
+- The two gatewares from the same sources, with parameters.
+
+The change of the gateware while the scope runs:
+
+- `Fpga::configure` does it already with the feature `fpga-diag`, which was seen on a device.
+  The bitstream takes 12.5 ms at 18 MHz, all of the change 0.2 to 0.3 s by estimate.
+- The generator stops for that time, and its output is off before the load, as now.
+  After it the table, the frequency and the output are to be set again, with the phase from 0.
+  With the output on, a message says first that the signal will be interrupted.
+- Only when the user changes the mode, never with the time base:
+  each load sends the erase of the SRAM, `0e 01`, and one wrong bit in it erases the flash of the FPGA.
+  The check of the status before it stays.
+  `AGENTS.md` allows a load at start only: the user has to change that rule first.
+- A gateware is 20714 bytes in the image, which ends 20608 bytes before the stock firmware's `CaliParam` at `0x08059800`.
+  With a second one `flash::stock` would read nothing there, which matters to a device without a saved copy of the factory calibration.
+  Make the image smaller, or put the gateware above these pages.
+
+In the firmware: the ADC at 100 MHz at the slow time bases too, which are at 10 MHz now;
+the measurements, the FFT, the cursors and the corrections with 12 bits and 2048 samples;
+a setting, new SCPI commands beside the old ones, and the model in `src/sim/`.
+The zero calibration may need values of its own for this gateware: the one of now is right within 1.4 codes with the open gateware, which is a lot at 12 bits.
+
+The mode is checked with a PDM stream from an ESP32-C3, whose I2S port sends one:
+a sine of a known frequency and amplitude, from a full scale down to where it is lost in the noise.
+The sums are to give the sine back, and the trigger on them is to hold it still, which a trigger on the codes cannot, as it sees the single bits.
+
+- The stream has a clock of its own, so there have to be at least two codes to a bit, or bits are left out and alias.
+  With 256 codes a sample that is 128 bits at the most.
+- By calculation, for 2.4 Mbit/s and 5 ms/div (20 kS/s, 120 bits a sample) the noise that is left after the sums is 1 to 3 % of the scale.
+  A small sine needs a second stage of the filter, or the spectrum.
+- To compare with: the same stream through an RC low-pass, 10 kOhm and 1 nF (16 kHz), on the other channel.
+
+The steps:
+
+1. Measure the gain before anything is built: captures at 100 MS/s with `WAV:RAW?`, averaged on the computer over 5 to 256 samples, on both channels and at several V/div.
+   Noise that does not fall with the square root of the number ends the plan here, or limits it.
+2. Build the gateware with the trigger on the sums and the 12 bits, with the generator and without, and see which fits and passes with enough seeds.
+   Add the mode to the checks of `xo2 third`.
+3. Load it into a scope with `fpga-diag`, and look at the edges of the clocks of the ADC, the noise and the trigger.
+4. The change of the gateware and the mode in the firmware, on the virtual device first.
