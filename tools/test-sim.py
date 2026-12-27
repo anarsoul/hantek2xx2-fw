@@ -825,6 +825,10 @@ def arbitrary(program, folder):
         check("no generator, slot read", d.scope.read_line(), "NAN")
         check("no generator, slot read, error",
               [e.split(",")[0] for e in d.scope.errors()], ["-241"])
+        for line in ("SOUR:ARB:SAVE 1", "SOUR:ARB:LOAD 1", "SOUR:ARB:CLE 1"):
+            d.scope.write(line)
+            check("no generator, " + line,
+                  [e.split(",")[0] for e in d.scope.errors()], ["-241"])
 
 
 def shape_error(codes, times, volts, frequency, amplitude):
@@ -1297,6 +1301,7 @@ def contract(program, folder):
         # They follow `SYST:AWG:FORC`.
         d.scope.write("SYST:AWG:FORC ON")
         check("fields with a generator forced", "GENLEV=" in d.scope.query("SYST:CAP?"), True)
+        check("model with a generator forced", d.scope.query("*IDN?").count("2C72"), 1)
         d.no_errors("the fields")
     # No edge at the input: every capture is without a trigger.
     with Device(program, "--ch1", "dc,1") as d:
@@ -1309,6 +1314,17 @@ def contract(program, folder):
                 ("GENF", "SIN:1..2.5e7;SQU:1..1e7;RAMP:1..1e6"), ("DUTY", "0..100:1"),
                 ("GENLEV", "0..5:0.002"), ("GENOFF", "-2.5..2.5:0.001")):
             check("field " + key, fields.get(key), value)
+
+        # The model is by the generator that is there, forced or not.
+        d.scope.write("SYST:AWG:FORC ON")
+        check("model with its own generator forced", d.scope.query("*IDN?").count("2D72"), 1)
+        d.scope.write("SYST:AWG:FORC OFF")
+
+        # `*RST` leaves the errors and the event register to `*CLS`.
+        d.scope.write("NONE")
+        d.scope.write("*RST")
+        check("errors after *RST", [e.split(",")[0] for e in d.scope.errors()], ["-113"])
+        check("event register after *RST", int(d.scope.query("*ESR?")) & 32, 32)
 
         # Peak to peak: half of it and the offset are 2.5 V at the most.
         d.scope.write("*RST")

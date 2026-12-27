@@ -951,8 +951,7 @@ fn channel_arg(arg: &str) -> Result<usize, i16> {
 /// The letter and the digit of the model. Not D for a generator that
 /// `SYST:AWG:FORC` made up.
 fn model(serial: &str) -> (char, char) {
-    let generator = fpga::generator();
-    fpga::model(generator.present && !generator.forced, serial)
+    fpga::model(fpga::generator().found, serial)
 }
 
 /// Has `fpga::task` do something, and waits for it.
@@ -1137,6 +1136,12 @@ impl Scpi {
         // that this one cut short too, are not for it.
         self.count = 0;
         self.esr = 0;
+        self.reset_window();
+    }
+
+    /// Every point of a capture for `WAV:PRE?` and `WAV:DATA?`, and no
+    /// `WAV:SNAP`.
+    fn reset_window(&mut self) {
         self.wave_start = 1;
         self.wave_stop = fpga::DEPTH;
         self.wave_points = 0;
@@ -1671,10 +1676,10 @@ impl Scpi {
                 }
             }
             (Cmd::Rst, false) => {
+                // The errors and the event register stay, for `*CLS`: a
+                // program may ask for them after it.
                 self.wave_source = 0;
-                self.wave_start = 1;
-                self.wave_stop = fpga::DEPTH;
-                self.begin_session();
+                self.reset_window();
                 ui::set_remote(false).await;
                 meter(dmm::Command::On(false)).await;
                 meter(dmm::Command::Function(Function::DcV)).await;
@@ -2837,6 +2842,10 @@ impl Scpi {
             }
             (Cmd::ArbSave | Cmd::ArbLoad | Cmd::ArbClear, false) => {
                 let slot = slot(value()?)?;
+                // Before the flash is written, or the slot read.
+                if !fpga::generator().present {
+                    return Err(HARDWARE_MISSING);
+                }
                 let failed = |e| match e {
                     arbitrary::SlotError::Empty => CONFLICT,
                     arbitrary::SlotError::Flash => MASS_STORAGE,

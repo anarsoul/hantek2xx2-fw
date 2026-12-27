@@ -1523,7 +1523,9 @@ pub enum GeneratorSet {
 pub struct GeneratorStatus {
     /// The device has a generator, or is taken for one that has.
     pub present: bool,
-    /// It is only taken for one.
+    /// The FPGA said that it has one.
+    pub found: bool,
+    /// It is to be taken for one that has, whatever the FPGA said.
     pub forced: bool,
     /// The screen of the generator is on.
     pub on: bool,
@@ -1535,6 +1537,7 @@ pub struct GeneratorStatus {
 static GENERATOR: Mutex<CriticalSectionRawMutex, Cell<GeneratorStatus>> =
     Mutex::new(Cell::new(GeneratorStatus {
         present: false,
+        found: false,
         forced: false,
         on: false,
         settings: Generator::test_signal(1000),
@@ -3552,6 +3555,7 @@ impl Fpga {
     fn tell_generator(&self, on: bool) {
         let status = GeneratorStatus {
             present: self.present(),
+            found: self.has_generator,
             forced: self.forced,
             on,
             settings: self.signal(),
