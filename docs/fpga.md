@@ -1081,11 +1081,15 @@ Seen on a device, a 2C72, on 2026-12-24:
 - After the power was off and on the scope showed `V07` and measured as before.
 - The relay of the input stages was not heard, neither during a load nor while the gateware ran.
 
-**After about one load in a hundred the gateware does not run**, seen on a 2C72 (2026-12-26, `deb8aea` with `fpga-diag` and changes).
-The status is that of a good load, `00280f00` and `00280100`, and register 05 reads zeros, for as long as 50 ms.
+**After about one load in a hundred the gateware of the release `v20261226` did not run**, seen on a 2C72 (2026-12-26, `deb8aea` with `fpga-diag` and changes).
+The status was that of a good load, `00280f00` and `00280100`, and register 05 read zeros, for as long as 50 ms.
 Hantek's design loaded again each time, and the next load was good.
 It was 12 loads of some 1070, with the scope running before the load and, less often, stopped by `STOP`.
-Why is not known: it is to be looked for in the start of the gateware.
+Why is not proven.
+**[G]** That gateware turned its SPI on once, in its first clocks, while its PLL was not locked yet.
+The release `v20261227` waits for the PLL and turns the SPI on again if it is off, see "The third design" in `gateware/README.md` of hantek2xx2-gw:
+626 loads of it into the same 2C72 (2026-12-27, `f48a971`) were all good at the first try.
+Its version came at the third to the fifth read, 1 ms apart.
 So the firmware does all the steps again, up to three times in all (`TRIES` in `src/gateware.rs`), when the FPGA took the file and the version does not come within 20 ms.
 No other fault is tried again.
 Of 381 loads with that all ended with the gateware running, 5 of them at the second try.
@@ -1112,11 +1116,12 @@ The UFM was the same afterwards.
 Its bitstream has the start values of six blocks of RAM, the commands `f6` (which block) and `b2` (1152 bytes and a checksum), which `src/bitstream.rs` takes only as `ecppack` writes them;
 `fpga/third.bit` has seven.
 
-The gateware of `fpga/third.release`, the release `v20261226`, is `gateware/third.v` as at the commit `195b21c`, built by `gateware/test.sh` with the seed 16, SHA-256 `b0f7382daa6e7ef9f546bb790a4a3ed2ba7e50251f7229a5985bfc9ecbab3c89`.
+The gateware of `fpga/third.release`, the release `v20261227`, is `gateware/third.v` as at the commit `45247db`, built by `gateware/test.sh` with the seed 94, SHA-256 `ee7a0218c22a2ebb0573e2eebbee258f7bdc51586249a627b869e5b02c409267`.
 It is an acquisition and a generator with the registers of Hantek's design, and its register 05 reads `47 57 03 01 00 00 f3 00`.
-The release before it, `v20261225`, of the commit `5bd967d`, differs from it in the drive and the slew rate of the pads of the clocks of the ADC only, and has the same version.
+The release before it, `v20261226`, of the commit `195b21c` with the seed 16, starts without waiting for its PLL and has the same version.
+`v20261225`, of the commit `5bd967d`, differs from that one in the drive and the slew rate of the pads of the clocks of the ADC only, and has the same version.
 That one was loaded into a 2C72 once (2026-12-25) and into a 2D42 once (2026-12-26), whose generator works with it;
-`v20261226` was tried on a 2C72 only, see the end of what was seen below.
+`v20261226` and `v20261227` were tried on a 2C72 only, see the end of what was seen below.
 The one before it, `47 57 03 00`, of the commit `d0d460c` with the seed 10, had no wave table, and the rest was seen with that one.
 **The scope goes on with it**: the firmware sets everything up again and measures as before.
 What the firmware does otherwise while its version is read (`Fpga::third` in `src/fpga.rs`):
@@ -1272,6 +1277,14 @@ Seen on the same 2C72 (2026-12-26, `e11d82f`) with `47 57 03 01` and the fast pa
 - CH2 is later than CH1 by about half a clock of the ADC, with both designs: see "The clocks of the two halves" above.
   The firmware did not take it out then.
 - After the power was off and on Hantek's design was back, and the UFM was the same as before, both times.
+
+Seen on the same 2C72 (2026-12-27, `f48a971` with `fpga-diag`) with the file of the release `v20261227`:
+
+- 626 loads in a row were good at the first try, and the UFM was the same before and after 625 of them.
+- The pattern was right in every channel mode, and of 20000 reads and as many starts none was lost.
+- With the test signal at CH1 and then at CH2, `tools/check-third.py signal1` and `signal2` gave no line with a `!`:
+  no wrong code at any clock of the ADC with the edges that the firmware takes, and with the other edges only at 100 MHz.
+- Not done with it: the zero calibration, and an hour of settings in a random order.
 
 There is no release of `47 57 03 02`.
 

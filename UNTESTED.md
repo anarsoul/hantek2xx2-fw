@@ -208,7 +208,10 @@ What was not tried of the scope with `gateware/third.v` of hantek2xx2-gw in plac
 a signal faster than 9.6 MHz on CH2 (on CH1 up to 25 MHz was seen), the zero calibration on the battery, another scope than one 2C72 and one 2D42, and more than an hour or two of use.
 With the build that has the wave table, `47 57 03 01`, not tried either:
 
-- The release `v20261226`, with fast pads for the clocks of the ADC, on another scope than one 2C72: the 2D42 had `v20261225`.
+- The releases `v20261226`, with fast pads for the clocks of the ADC, and `v20261227`, which waits for its PLL, on another scope than one 2C72:
+  the 2D42 had `v20261225`.
+- The release `v20261227` for longer than its loads and `tools/check-third.py`: the hour of settings in a random order was with `v20261226`.
+- The wait of 20 ms for its version (`VERSION_POLLS` in `src/gateware.rs`): the loads were with a build that waited 5 ms.
 - The generator on another scope than one 2D42, a 2D72 above all: [docs/generator-test.md](docs/generator-test.md).
 - On a 2D42, the edges of the clock of the ADC of CH2 with a fast signal.
 
