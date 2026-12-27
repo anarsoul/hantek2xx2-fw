@@ -84,9 +84,9 @@ Not seen on a device: how the two colours between look on the panel, and whether
 
 The screen (`src/ui/`): not tried, `DISP:DATA?` on a panel that is an ILI9341.
 
-The start without the print of the calibration record on the console (2026-12-27).
+The start without the print of the calibration record on the console, and the backlight that comes on when the first screen is drawn (2026-12-27).
 Seen on a 2C72, see `HISTORY.md`.
-Not measured: how much sooner the first screen and the first capture come.
+Not measured: when the backlight comes on, which the firmware does not print.
 
 The messages in a box over the traces.
 Not tried: `The battery is empty.` for 3 s before the device turns off, with the settings list open too, which it closes.

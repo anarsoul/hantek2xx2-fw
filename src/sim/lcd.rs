@@ -10,10 +10,10 @@ use embedded_graphics::prelude::*;
 pub const WIDTH: u16 = 320;
 pub const HEIGHT: u16 = 240;
 pub const BACKLIGHT_STEP: u32 = 60;
-/// What the scope starts with, and its most by the settings.
+/// The most that the settings give.
 const BACKLIGHT_FULL: u32 = 600;
-/// The background of the stock firmware, RGB565.
-const GREY: u16 = 0x528a;
+/// What the screen is cleared to, RGB565.
+const BLACK: u16 = 0;
 
 pub const PIXELS: usize = WIDTH as usize * HEIGHT as usize;
 
@@ -32,10 +32,8 @@ pub struct Lcd;
 
 impl Lcd {
     pub fn new() -> Self {
-        FRAME.lock().unwrap().fill(GREY);
-        let mut lcd = Self;
-        lcd.set_backlight(BACKLIGHT_FULL);
-        lcd
+        FRAME.lock().unwrap().fill(BLACK);
+        Self
     }
 
     pub fn set_backlight(&mut self, level: u32) {

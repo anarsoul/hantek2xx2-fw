@@ -11,6 +11,8 @@
 use core::fmt;
 
 use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::prelude::*;
+use embedded_graphics::primitives::Rectangle;
 
 use super::large::text_on;
 use super::meter::{Chars, fill, message_box};
@@ -177,27 +179,53 @@ impl Shown {
     }
 }
 
-/// Draws one period of the wave in its frame.
+/// Draws one period of the wave in its frame. `BAND` columns at a time are
+/// composed and sent to the LCD whole, each pixel once and in its last
+/// colour, so that one picture turns into the next without a flash.
 fn picture(lcd: &mut Lcd, shape: &Generator) {
-    let (left, top) = (PICTURE_LEFT, PICTURE_TOP);
-    let (width, height) = (PICTURE_WIDTH + 2, PICTURE_HEIGHT);
-    fill(lcd, (left, top, width, height), GRID_LINES);
-    fill(lcd, (left + 1, top + 1, width - 2, height - 2), BACKGROUND);
-    let middle = top + height / 2;
-    fill(lcd, (left + 1, middle, width - 2, 1), GRID_DOTS);
+    /// As many columns as the LCD takes at once, 256 pixels.
+    const BAND: i32 = 256 / PICTURE_HEIGHT;
+    const WIDTH: i32 = PICTURE_WIDTH + 2;
+    let middle = PICTURE_HEIGHT / 2;
     let row = |column: i32| {
         let i = (column * awg::SAMPLES as i32 / PICTURE_WIDTH) as usize;
         let sample = crate::arbitrary::sample(shape, i);
         middle - i32::from(sample) * PICTURE_PEAK / 32767
     };
     let mut before = row(0);
-    for column in 0..PICTURE_WIDTH {
-        // From where the wave was to where it is, so that an edge is a
-        // line.
-        let now = row(column);
-        let (from, to) = (now.min(before), now.max(before));
-        fill(lcd, (left + 1 + column, from, 1, to - from + 1), TEXT);
-        before = now;
+    for first in (0..WIDTH).step_by(BAND as usize) {
+        let count = BAND.min(WIDTH - first);
+        // The rows of the wave in each column: from where it was to where
+        // it is, so that an edge is a line. None in the frame.
+        let mut wave = [(1, 0); BAND as usize];
+        for (x, wave) in (first..first + count).zip(&mut wave) {
+            if (1..=PICTURE_WIDTH).contains(&x) {
+                let now = row(x - 1);
+                *wave = (now.min(before), now.max(before));
+                before = now;
+            }
+        }
+        let colour = |x: i32, y: i32| {
+            let (from, to) = wave[(x - first) as usize];
+            if x == 0 || x == WIDTH - 1 || y == 0 || y == PICTURE_HEIGHT - 1 {
+                GRID_LINES
+            } else if (from..=to).contains(&y) {
+                TEXT
+            } else if y == middle {
+                GRID_DOTS
+            } else {
+                BACKGROUND
+            }
+        };
+        let colour = &colour;
+        let area = Rectangle::new(
+            Point::new(PICTURE_LEFT + first, PICTURE_TOP),
+            Size::new(count as u32, PICTURE_HEIGHT as u32),
+        );
+        let colours =
+            (0..PICTURE_HEIGHT).flat_map(|y| (first..first + count).map(move |x| colour(x, y)));
+        // The LCD cannot fail.
+        let _ = lcd.fill_contiguous(&area, colours);
     }
 }
 

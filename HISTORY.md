@@ -46,6 +46,22 @@ the grey bar at the right of the traces, which was seen for a moment when the sc
 The print was 4.5 KB on the virtual device, and by the baud rate it held the main executor for about 0.34 s, in the middle of the first redraw.
 That time was not measured.
 
+The start of the screen and the generator's picture on a 2D42 (2026-12-27):
+no grey bar any more at the right of the traces when the scope is turned on, nor in the frame of the picture when the wave type changes.
+The backlight, which came on 653 ms after the start of the firmware, with the screen not drawn yet, came on when the first screen was drawn, 28 ms later, without the other tasks running between the strips of that screen.
+Timed with a temporary query, one start.
+With the other tasks running after every strip, it was 373 ms to 381 ms later in four starts:
+the drawing takes 12 ms, and the rest is about what the print of the calibration record took, which was still in that build.
+Without the print the other tasks run after every strip again, see below.
+With the setting `Open gateware` off.
+
+The same on a 2C72 (2026-12-27), with the other tasks running after every strip and without the print, six starts with the console recorded, times from the first line of the firmware:
+the LCD was ready and the first screen begun at 652 ms in all of them.
+With the setting `Open gateware` on, four starts, the gateware was loaded at the first try by 752 ms, and the scope ran at 1006 ms or 1007 ms;
+with it off, two starts, the scope ran at 942 ms and 943 ms.
+The firmware does not print when the backlight comes on, so that time was not measured.
+On the generator screen no flash was seen in the picture of the wave while the duty cycle was changed.
+
 ## The text on the screen
 
 The text in DejaVu Sans (2026-12-17): the large text of the generator and the multimeter (`text_on` and `draw_unit` in `src/ui/large.rs`) and all small text (`draw_small` in `src/ui/text.rs`), with the places of the small text in pixels.

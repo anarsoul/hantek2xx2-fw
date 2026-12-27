@@ -28,8 +28,8 @@ use crate::time;
 pub const WIDTH: u16 = 320;
 pub const HEIGHT: u16 = 240;
 
-/// The background of the stock firmware, RGB565.
-const GREY: u16 = 0x528a;
+/// What the screen is cleared to, RGB565: what is behind the traces.
+const BLACK: u16 = 0;
 
 /// Bank 1 of the FSMC. A16 is the command or data line, and on a bus of
 /// 16 bits it is bit 17 of the address.
@@ -38,9 +38,8 @@ const DATA: *mut u16 = 0x6002_0000 as *mut u16;
 
 /// 72 MHz / 651, the period the stock firmware has on TIM1.
 const BACKLIGHT_HZ: u32 = 110_600;
-/// What the stock firmware starts with, of 651, and what its setting
-/// `BKLight` gives for each of its ten steps.
-const BACKLIGHT_FULL: u32 = 600;
+/// What the setting `BKLight` of the stock firmware gives for each of its
+/// ten steps, of 651.
 pub const BACKLIGHT_STEP: u32 = 60;
 const BACKLIGHT_PERIOD: u32 = 651;
 
@@ -152,8 +151,9 @@ fn read() -> u8 {
 }
 
 impl Lcd {
-    /// Starts the panel, clears it to `GREY` and turns the backlight on.
-    /// Takes about 0.6 s, as it does in the stock firmware.
+    /// Starts the panel and clears it to black. The backlight is left off
+    /// for `ui::run` to turn on when the first screen is drawn. Takes
+    /// about 0.6 s, as it does in the stock firmware.
     pub async fn new(pins: Pins) -> Self {
         let supply = Output::new(pins.supply, Level::High, Speed::Low);
         time::after(Duration::from_millis(100)).await;
@@ -226,8 +226,7 @@ impl Lcd {
         time::after(Duration::from_millis(120)).await;
         command(DISPLAY_ON);
 
-        lcd.fill(0, 0, WIDTH - 1, HEIGHT - 1, GREY);
-        lcd.set_backlight(BACKLIGHT_FULL);
+        lcd.fill(0, 0, WIDTH - 1, HEIGHT - 1, BLACK);
         lcd
     }
 
