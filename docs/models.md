@@ -18,7 +18,7 @@ One byte holds that, `0x2000cd13`, set once at start by `0x0801558c`:
    **Bit 6 of the status set means that there is a generator.**
 
 So the FPGA tells.
-Whether it knows from a pin strapped on the board, from its own configuration, or from the DAC being there is not visible from the processor.
+Bit 6 is the level of its pad `PB9B` ("The pins of the FPGA" in [fpga.md](fpga.md)); what sets that level on the board is not known.
 A hardware modification that others have published, which turns a C model into a D, fits the DAC and the output amplifier and removes one resistor, R315.
 That resistor may be the strap the FPGA looks at.
 Guessed.

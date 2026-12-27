@@ -12,8 +12,8 @@
 //! are used, see `docs/calibration.md`.
 //!
 //! The chip select PB4 is the configuration port, which can erase the
-//! FPGA. It is in `ufm::Port`, which reads the calibration with it and can
-//! do nothing else; `link::Link` lends it the SPI once, at start.
+//! FPGA. It is in `ufm::Port`, which reads the calibration with it at
+//! start and can do nothing else; `link::Link` lends it the SPI.
 //! See "Not erasing the FPGA" in `docs/fpga.md`.
 //! It is lent to `gateware.rs` too, which loads the open gateware into the
 //! SRAM at start, with the setting `Open gateware` on: `Fpga::configure`.
@@ -3059,9 +3059,8 @@ impl Fpga {
     /// device). With a channel on alone they are higher, 1.5 counts for
     /// CH1 and 0.4 for CH2 on a 2C72, so it is measured in both channel
     /// modes. Then how far they are from that level at each of
-    /// `FAST_CLOCKS` (`Zero::gnd_clock`). Into `zero`. A channel gets
-    /// nothing at a fast clock where its samples are not flat. False if
-    /// a capture did not come, or the samples of a channel are not flat
+    /// `FAST_CLOCKS` (`Zero::gnd_clock`). Into `zero`. False if a
+    /// capture did not come, or the samples of a channel are not flat,
     /// or not near `GND_LEVEL` at 10 MHz.
     async fn find_gnd(&mut self, samples: &mut Memory, on: [bool; 2]) -> bool {
         let mut settings = Settings::START;
@@ -3824,8 +3823,8 @@ impl Fpga {
     }
 
     /// Starts an acquisition: 1 for an auto sweep, 0 for one that waits
-    /// for its trigger. A guess of `docs/fpga.md` that it is this write
-    /// that does it.
+    /// for its trigger. That it is this write that does it was
+    /// seen on a device, see "Register 17" in `docs/fpga.md`.
     fn start(&mut self) {
         self.started = self.settings;
         self.began = time::now();

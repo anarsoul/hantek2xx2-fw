@@ -19,7 +19,7 @@ Nothing here was tried on a device unless it says so.
 | PA5, PA6, PA7 | SPI1 SCK, MISO, MOSI (alternate function push-pull, 50 MHz) | C |
 | PA4 | Chip select of the FPGA's own logic (the registers below), active low, idle high | C |
 | PB4 | Chip select of the MachXO2 configuration port (slave SPI of sysCONFIG), active low. Needs JTAG off: `AFIO_MAPR = 0x02000000` (SWD only) | C |
-| PC0 | Set high once at start-up, just before the first register write (`0x0801806e` from the scope init). Never touched again in the scope path | C that it is set, G: enable or reset of the FPGA or of the analog supply |
+| PC0 | Set high once at start-up, just before the first register write (`0x0801806e` from the scope init). Never touched again in the scope path | C that it is set, G: the charge current, see [power.md](power.md); the FPGA works without it |
 | PE3, PE5 | Run: PE5 high, PE3 low. Stop: PE5 low, PE3 high (`0x08013210`) | C, G: the two colours of the Run/Stop LED |
 
 No interrupt and no ready line from the FPGA: the MCU polls the status register over SPI.
@@ -161,7 +161,7 @@ Seen on a device, a 2C72, with the open firmware, the test signal of 1 kHz on ch
 - `50`, the trigger on channel 2 with both channels on and nothing on channel 2, auto sweep:
   captures without an edge, 15 a second, while channel 1 had the test signal.
   So bit 0 does choose the channel.
-  A trigger on a signal on channel 2 was not tried.
+  A trigger on a signal on channel 2 works too, seen on a 2C72 (2026-12-26).
 
 **Register 03 [C]** (`0x0801ef36`): with `L = level - 128` as a byte, where level is the trigger level in screen units, -100 to 100, negated if the channel is inverted:
 the three bytes are `L - 10`, `L`, `L + 10`.
@@ -214,7 +214,8 @@ Seen on a device, a 2C72, with the open firmware and 1 MHz from the generator:
 `15` at 500 ns/div gives 200 MS/s, `17` from 200 ns/div down 250 MS/s, both with channel 1 alone;
 `0c` at 500 ns/div gives 100 MS/s and `0e` at 200 ns/div 125 MS/s, both for each of the two channels.
 See the sample rate below.
-Bits 1, 4 and 5 were not tried one by one, nor channel 2 alone.
+Bits 1, 4 and 5 were not tried one by one.
+Channel 2 alone was sampled so since, in the zero calibration.
 
 **Register 0f and `c8 07`, the sample rate [C]** (`0x0800fe80`, `0x0800fd64`, rate computed by `0x0800f61c` and `0x0800f6a8`):
 
@@ -285,7 +286,7 @@ That is the 18 ms, 20.5 ms by the count, that a capture without a trigger takes 
 **Register 17 [C]** (`0x08010320`, `0x08010382`, `0x080103d8`, `0x0801ef8a`): bit 0 is the sweep, 1 for auto and 0 for normal, left as it was for single;
 bit 1 is set while the mode word at `0x2000ca4c+0` is 1 (roll).
 `0x08010320` writes this register after every change of a setting and at the end of the run function:
-**[G]** the write is what makes the FPGA start a new acquisition.
+the write is what makes the FPGA start a new acquisition, seen on a device (below).
 
 Seen on a device with the open firmware: with 0 written, a normal sweep, no capture comes while the signal does not pass the level, for as long as was waited, ten seconds and more, and the status reads `28` all the time:
 state 2 and bit 5.
@@ -312,7 +313,7 @@ Status, register 00:
 | 5 | The write address has gone round the ring since the start ("The acquisition in the configuration"). Seen on a device: clear in a roll until it has, set from then on; set, with state 2, while a sweep waits long for its trigger (`28`); and in other states, `2c`, `2d`, `32`, `33`, most with both channels on | G |
 | 6 | Read once at start-up, 10 ms after the generator bit of register 02 was written; if 0 the generator is given its defaults. It is the level of the pad `PB9B`, see "The pins of the FPGA" | C |
 
-`0xff` is taken for "no capture" everywhere: that is the FPGA not answering (see [../README.md](../README.md)).
+`0xff` is taken for "no capture" everywhere: that is the FPGA not answering (see [the README of hanteker](https://github.com/anarsoul/hanteker)).
 
 Seen on a device, a 2C72, with a firmware that writes no register at all and leaves PC0 a floating input:
 the registers answer, and the status after power-on is `0x13`:
@@ -1483,7 +1484,7 @@ So the FPGA of a C model puts out the sign of the table and has none of the rest
 | 0x1c | f32 | square duty | 0.5 |
 | 0x20, 0x24, 0x28, 0x2c | f32 | trapezoid parts | 0.2, 0.4, 0.2, 0.2 |
 
-(These are the 48 bytes behind the USB reply buffer that a bad capture read overwrites, see [../README.md](../README.md).)
+(These are the 48 bytes behind the USB reply buffer that a bad capture read overwrites, see [the README of hanteker](https://github.com/anarsoul/hanteker).)
 
 ### Arbitrary waveforms (C)
 
@@ -1536,5 +1537,4 @@ No output relay is driven by the MCU: output on/off is the FPGA bit only (C that
 
 - The display path, `0x08010638` to `0x0801115e`.
 - What is wired to each pin of the FPGA on the board: the pins and their signals are known, the parts behind them are guessed.
-- `ce` on the configuration port: not a command of the MachXO2 known to me.
 - The generator beyond its registers: frequency word is `freq * 2^32 / 250e6` (`0x08019b7e`), amplitude `amp * dds_cali_data / 2.5 * 32767` (`0x08019bd4`), offset from `-(offset + dds_horiz_cali_data) * dds_cali_data / 2.5 * 32767` (`0x08019c36`).

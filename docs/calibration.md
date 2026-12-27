@@ -134,7 +134,7 @@ With `p` the position in screen units, -100 to 100, negated if the channel is in
     p <  0:  dac = bias_zero[m][ch][v] + p * (bias_zero[m][ch][v] - bias_dn[m][ch][v]) / 100
 
 written as 16 bits to register 0a or 0c.
-**[C]** The offset is made by the FPGA from that number; whether as PWM or as a serial DAC is not visible from the MCU.
+**[C]** The offset is made by the FPGA from that number; as a pulse train of 3815 Hz ("The pins of the FPGA" in [fpga.md](fpga.md)).
 A flag, `0x2000ccde`, would map -100..100 straight to 0..65535; nothing sets it.
 
 Samples for USB (`0x0801cb50`), `raw` the byte from the FPGA, `pos` the position of the channel, `g = volt_cali_data[m][ch][v]`:
@@ -174,12 +174,12 @@ The mean of a capture in counts above 128, DC, position 0, channel 1 with its pr
 
 The open firmware has a zero calibration of its own (`Fpga::calibrate_zero`), which takes the place of all of `CaliResult`:
 since 2026-12-18 it does not use that part of the record.
-With the inputs at 0 V, for each of these 30 settings, it finds the offset DAC value that brings the mean to 128, starting from the nominal values of `fpga.rs` (those of channel 1 alone of the 2C72 above, `OFFSET_MIDDLE`) and moving four divisions at a time while the mean is out of the ADC's range;
+With the inputs at 0 V, for each of these 30 settings, it finds the offset DAC value that brings the mean to 128, starting from what it found before, or without that from the nominal values of `fpga.rs` (those of channel 1 alone of the 2C72 above, `OFFSET_MIDDLE`) and moving four divisions at a time while the mean is out of the ADC's range;
 then the span, from the means with the trace 60 counts above and below the middle (`SPAN_POSITION`), a straight line through both, in place of `bias_up` and `bias_dn`;
 then the middle once more with that span.
 Last, with both channels on at 10 mV/div and coupling GND, the level of the samples, in place of `ch1 gnd` and `ch2 gnd`, and the same with each channel on alone, after the V/div of that channel alone (see "The level with coupling GND by channel mode" below).
 It keeps what it found in the flash of the MCU (`src/storage.rs`); the record of the UFM is not written.
-Of the record it uses `CaliParam` alone: the gains, the factors of the generator and the multimeter, and the serial number.
+Of the record it uses `CaliParam` (the gains, the factors of the generator and the multimeter, and the serial number) and the factors of the current ranges, but nothing of `CaliResult`.
 Until it is run the nominal values are used.
 
 It calibrates both channels, whichever are on when it is started (until 2026-12-18 it did only those that were on, and turned one that was off on for the settings with both, without finding anything for it: that saved 25 s, but left the other channel's record as it was).
@@ -197,7 +197,7 @@ with nothing connected the means with coupling AC are 0.1 to 0.3 counts below th
 Until 2026-12-19 a middle more than a division from the nominal one was refused instead (`ZERO_FAR`):
 that is 128 offset DAC steps at 10 mV/div, and how far the middles of other devices are from those of this 2C72 is not known, nor is there anything else to hold them against without `CaliResult`.
 On the 2C72 above the middles of both channels and both channel modes are within 7 counts of the nominal ones, and the spans within 6 % of them.
-On the virtual device, which has the offsets of that 2C72, it finds the middles within 8 of the values there and the spans within 0.2 %, in 28 s with one channel on.
+On the virtual device, which has the offsets of that 2C72, it finds the middles within 8 of the values there and the spans within 0.2 %.
 
 Seen on the 2C72 above (2026-12-18, `c55e5aa`), each channel calibrated alone with its probe shorted, the other channel off:
 the start message was there before the first run, and both runs passed.
@@ -212,7 +212,7 @@ At 4 divisions up the trace is 0.1 to 1.3 counts below 0 V, the most with both o
 the offset DAC moves the trace a little less there than the straight line through -60 and +60 says.
 With both on at 2 V/div and 10 V/div it is 0.3 to 0.6 counts below 0 V at every position.
 With the spans of `bias_up` it would be 2 to 4 counts off at 4 divisions.
-Not seen yet: the line with coupling GND, the time a run takes, and a run refused with a signal at the input.
+The line with coupling GND, the time a run takes and a run refused with a signal at the input were seen since, see [HISTORY.md](../HISTORY.md).
 
 The paragraphs below are of the builds before, which added to `bias_zero` what brought the mean to 128, by the span of `CaliResult`, and refused a mean more than 15 counts from 128.
 
@@ -323,7 +323,7 @@ the trace was up to 2.8 counts off 0 V, and at 250 MS/s the halves 1.2 to 1.7 co
 
 Measured again with the correction by V/div and by sample rate, channel 1 at 200 and at 500 ns/div, every V/div and every limit of the sample rate:
 the mean is within 0.8 counts of 0 V, and the halves are within 0.7 counts of each other, about what whole counts allow.
-The zero calibration takes 26 s with one channel on.
+The zero calibration took 26 s with one channel on then; it does both channels since, in about 70 s.
 
 Without the interleaved sampling the trace was below 0 V at 1 us/div, 100 MS/s, 0.2 to 1.8 counts, the most at 10 and 500 mV/div, and 0.9 at the most at 71.4 and 38.5 MS/s:
 the clock of the FPGA moves 0 V, which the corrections of the halves have in them.
@@ -332,7 +332,7 @@ The difference by level is not corrected.
 
 After another V/div the zero calibration waits 0.4 s (`SCALE_SETTLE`): at 10 and 500 mV/div the input was seen to take 0.35 s to settle.
 
-The trigger level is not corrected: register 03 gets the level as it is.
+The trigger level is corrected for the gain and the zero of the channel (`Fpga::trigger_level`), but not for the difference between the two halves of the ADC.
 
 ## On external power
 
@@ -468,9 +468,9 @@ the cause is not known.
 A capture without the interleaved sampling at a fast clock gets the steps plus the tenths of a count in the steps of its V/div added to the offset DAC value of the middle (`Fpga::clock_shift`, `Fpga::bias`);
 the time base writes the offsets again.
 With the interleaved sampling nothing is added: the corrections of the halves are measured at these clocks and have the shift in them.
-A clock with too few means, as with a noisy input, keeps what it had.
+A clock whose captures are noisy or differ, or that has no fit, ends the run, and both channels keep all that they had.
 It is the same on both supplies: the zero calibration measures it on the one it runs on.
-It makes the zero calibration longer by about 0.6 s for each V/div and channel mode:
+It made the zero calibration of the builds of 2026-12-18, which did only the channels that were on, longer by about 0.6 s for each V/div and channel mode:
 on the 2C72 it took 41 s with one channel on, 28 s before, and 63 s with both;
 with the level with coupling GND at the fast clocks and with the interleaved sampling (record version 4), 42 s and 67 s.
 `CAL:ZERO:CLOC?` tells what is added at the present V/div.

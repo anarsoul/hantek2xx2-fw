@@ -2,7 +2,8 @@
 
 An open firmware keeps Hantek's bootloader and is written to the device the way Hantek's own updates are.
 This is what the bootloader does and what it expects, read from the first 20 KB of the flash dump of a 2C72, and how a `.dfu` file is laid out.
-[FIRMWARE.md](../../FIRMWARE.md) has the steps for a user; `dfu.py` and `flash.py` are the tools.
+[FLASHING.md](../FLASHING.md) has the steps for a user; `tools/mkdfu.py` packs the file and `flasher/` writes it.
+`FIRMWARE.md`, `dfu.py` and `flash.py` below are of the [hanteker](https://github.com/anarsoul/hanteker) repository.
 
 Nothing below was tried beyond what FIRMWARE.md and `flash.py` already do on a device.
 Addresses are in the bootloader of the 2C72 dump; the 2D72 dump has another build of it: vectors and addresses differ, and it was not read.

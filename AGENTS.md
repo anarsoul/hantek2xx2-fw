@@ -45,6 +45,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
   run it after a change of `Fpga` in `src/fpga.rs`.
   The test `gateware` goes over the `DIAG:FPGA` commands too with a build with `--features fpga-diag`.
 - `tools/check-third.py`: compares a scope with `gateware/third.v` with the same scope with Hantek's design, from a build with `--features fpga-diag` and with the setting `Open gateware` off;
+  its parts `open`, `signal1`, `signal2` and `generator` also run on a usual build, with the setting on for the results of the gateware;
   its part `load` loads the gateware, so only when the user says so.
   Its part `generator` is for a 2D42 or 2D72 that somebody else has: [docs/generator-test.md](docs/generator-test.md).
 - `tools/check-parts.py`: on a scope or a virtual device, whether the parts of a slow capture begin where the complete one does, and how long an auto sweep waits for a trigger.
@@ -53,6 +54,7 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
   `rustc --edition 2024 --test src/<m>.rs -o /tmp/<m> && /tmp/<m>` for `awg`, `cursors`, `fft`, `measure`, `record`, `reduce`.
 
 CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors (also with the features `fpga-readback` and `fpga-diag`), the build, `tools/size.sh` and `tools/build-dfu.sh`, once more with the feature `dejavu` for a second artifact;
+its job `sim` runs clippy and the tests for the computer, checks the SHA-256 of `fpga/third.bit`, and runs `tools/test-sim.py`, also with `--gateware`, and its test `gateware` with the feature `fpga-diag`;
 its job `programs` builds the flasher and the virtual device for Linux, Windows and macOS, to download, and runs `tools/test-sim.py` on each;
 its job `flasher-check` runs the formatter's check, clippy and the tests of `flasher/`;
 its job `markdown` runs `tools/semlines.py --check 400` on the Markdown files.
@@ -71,7 +73,7 @@ Keep it in step when a module gets host tests or a build step is added.
 - **One exception, allowed on 2026-12-24 and in every build since 2026-12-26:
   `src/gateware.rs`**, which loads the open gateware into the SRAM of the FPGA and leaves its flash as it is.
   It does so at start and only with the setting `Open gateware` on, which is off by default: keep it off by default.
-  Its frames are constants: `79 00 00`, `c6 00 00 00`, `0e 01 00 00` and `7a 00 00 00`, beside those that ask.
+  Its frames are constants: `79 00 00`, `c6 00 00 00`, `0e 01 00 00`, `7a 00 00 00`, `26 00 00` and `ff ff ff ff`, beside those that ask.
   `0e 02`, `0e 04` and `0e 08` erase the feature row, the flash and the UFM: a bit in that constant is the difference.
   - The erase goes out only after the status says that the port works on the SRAM.
     Keep that check, and its tests, whatever a device answers.
@@ -112,6 +114,7 @@ Keep it in step when a module gets host tests or a build step is added.
 
 - `src/ufm.rs` can only read the UFM, with the frames of the stock read as constants:
   no erase, program or refresh opcode there or anywhere but in `src/gateware.rs`, and no way to pass an opcode in.
+  `ufm::Wires`, in the same file, sends the constant frames of `src/gateware.rs` and has no other user.
   The feature `fpga-readback` adds reads only, in its module `readback`, also as constants: nothing of it in the default build, which keeps `46` out too.
 - Pins are held by keeping their embassy `Output` alive: dropping one turns the pin into an input, which for PE1 means power off.
 - Only `ui` draws on the screen; other tasks send it an `Event` through `ui::EVENTS`.

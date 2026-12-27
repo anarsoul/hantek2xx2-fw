@@ -26,7 +26,7 @@ Then the loop at `0x080368bc`.
 | `0x2000ccd1` | **[C]** Menu to go back to. |
 | `0x20002031` | **[C]** 1 if the menu is shown, 0 if only the info bar. |
 | `0x20001ac8 + 12 * menu + 8` | **[C]** First item of the page shown: 0, 4, 8, ... |
-| `0x2000cd12` | Remote control (see [../README.md](../README.md)). |
+| `0x2000cd12` | Remote control (see [the README of hanteker](https://github.com/anarsoul/hanteker)). |
 | `0x2000cd0f` | **[C]** Multimeter: hold. |
 | `0x2000cd14`, `0x2000203b` | **[C]** Long press flag and step of the last key. |
 | `0x2000ccd3` | **[C]** 1 while the backlight is dimmed. |
@@ -91,7 +91,7 @@ The blocks:
 | `0x2000c934` | 48 | Generator: `+0` output, `+6` type, floats from `+0xc`. |
 
 In this dump the cursor block, most of the trigger block and parts of the generator block are `0x82`:
-samples, the damage [../README.md](../README.md) describes.
+samples, the damage [the README of hanteker](https://github.com/anarsoul/hanteker) describes.
 The limits of the trigger level are among them, which is why raising the level in the emulation ran it to nonsense.
 
 ## One pass of the loop, and what each key does

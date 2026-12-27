@@ -17,7 +17,7 @@
 //!
 //! The steps are those of figure 9.3 of FPGA-TN-02155-5.1; see "Loading
 //! the SRAM" in `docs/fpga.md`. What goes over the wires is a `Port`:
-//! `ufm::Port` on the scope, a model in `sim/gateware.rs` on the computer.
+//! `ufm::Wires` on the scope, a model in `sim/gateware.rs` on the computer.
 
 #[cfg(feature = "fpga-diag")]
 use core::cell::Cell;

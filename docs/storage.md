@@ -27,7 +27,7 @@ Interrupts are masked during it on MCU kind 1 only.
 | `0x08058800` | 0x1f8 | | settings, Custom2 | `0x08014788(2)` |
 | `0x08059000` | 0x1f8 | | settings, current | `0x08014788(3)` |
 | `0x08059800` | 0xec | `0x2000c5e4` | `CaliParam` fallback (blank here) | not found in MCU-flash writers: read only |
-| `0x0805a000`..`0x0805b800` | 4 × 0x400 | `0x2000b2bc` | arbitrary waveforms 1..4 | `0x0801c9a4` |
+| `0x0805a000`..`0x0805c000` | 4 × 0x400 | `0x2000b2bc` | arbitrary waveforms 1..4 | `0x0801c9a4` |
 | `0x0805c000` | 0x10 | `0x2000cb9c` | `CaliParam1` fallback (blank here) | read only |
 | `0x0805d000` | 0xea | `0x2000c4f8` | start screen record (`StartDisp`, the boot logo text; byte 1 = valid) | `0x08014a22`, at power off |
 | `0x0805d800` | 2 | `0x2000cc86` | generator override, see [fpga.md](fpga.md) | `0x08015540` |
@@ -55,7 +55,8 @@ The twelve calls of the writer: `0x08013918`, `0x08013962` (kept capture);
 | 0x19c | 0x2a | `0x2000c964` | cursors |
 | 0x1c8 | 0x30 | `0x2000c934` | generator settings, see [fpga.md](fpga.md) |
 
-In the dump the generator part at `0x080591c8` is filled with `0x82`: the samples of the bad capture read that [../README.md](../README.md) tells of.
+In the dump the generator part at `0x080591c8` is filled with `0x82`:
+the samples of the bad capture read that [the README of hanteker](https://github.com/anarsoul/hanteker) tells of.
 
 Serial number: in `CaliParam + 0xb8` (RAM `0x2000c69c`), from the UFM, or from `0x08059800`.
 Language: within the system settings block; offset not read.
@@ -67,7 +68,8 @@ the settings set over SCPI were the same after the power key turned the device o
 the zero was within half a count after off and on with a zero calibration saved, 1 to 4 counts off after `CAL:ZERO:CLE`.
 The change of the settings to the second page was seen too: with 2020 bytes of the first page used, the next record of 58 bytes went to the second one, which was blank (`SYST:STOR?`: `0:2020,1:62`), and was the one read at the next start.
 So was that of the zero calibration: with 1962 bytes of the first page used, a record of 198 bytes went to the second one (`0:1962,1:202`), and was the one read at the next start.
-The erase of a page that is full was not seen.
+The erase of a page, when the other one was full, was seen with the zero calibration on a 2D42 (2026-12-20), see [HISTORY.md](../HISTORY.md).
+It was not seen with the settings.
 
 The open firmware does not use any of the above but the two parts of the calibration of the factory (below), and its image may cover all of it up to `0x08079000`.
 It keeps its own in the last fourteen pages of the flash (`src/storage.rs`, `src/flash.rs`):
@@ -157,7 +159,7 @@ Shorter and longer records were seen on the computer only, with the tests of `sr
 
 Builds before that had versions 1 to 8 and read their own only.
 The settings, version 3, 26 bytes: for each channel on, coupling (0 DC, 1 AC, 2 GND), V/div (0 to 9), position and probe (0 to 3);
-then the time base, the test signal, the mode (0 Y-T, 1 roll, 2 X-Y);
+then the time base, the test signal, the mode (0 Y-T, 1 roll, 2 X-Y, and 3 the spectrum in later builds);
 the trigger's channel, slope (0 rising, 1 falling, 2 either), sweep (0 auto, 1 normal; single is saved as normal), level, and the trigger's position on the screen (two bytes);
 the backlight (1 to 10), sound, the set of measurements, the channel the keys act on, the persistence (0 off, 1 for 1 s, 2 for 5 s, 3 infinite);
 whether the multimeter is on and its function (0 to 10: DC V, AC V, DC mV, resistance, continuity, diode, capacitance, DC A, AC A, DC mA, AC mA).
@@ -167,6 +169,8 @@ the limit of the sample rate (`Settings::rate_limit`), 0 for none, 1 for 200 MS/
 Builds before the grades read 2 and 3 as a byte that cannot be set and take the default, 200 MS/s.
 Version 8 has seven bytes more after that, for the cursors, and is 51 bytes long with those of the generator after them.
 The seven bytes are which cursors are on (0 none, 1 time, 2 voltage, 3 both), the columns of time cursors A and B from the middle of the grid (two bytes each) and the counts of voltage cursors A and B above it (one byte each).
+Since then eight bytes were added at the end, 59 in all: the frequency scale of the spectrum (0 linear, 1 logarithmic), its window (0 rectangular, 1 Hann, 2 flat top), how many spectra are averaged (1, 4, 16, 64, or 0 for max hold), and the interleaved sampling (0 off, 1 on);
+the reference level of the spectrum (two bytes, in hundredths of a dBV), its dB/div, and whether the open gateware is loaded at start (0 no, 1 yes).
 The order of all of them is that of `record::Settings`.
 
 The zero calibration, version 4, 253 bytes (`Zero` in `src/record.rs`, with the same rules as the settings), by channel mode (alone, both), channel and V/div where it says so:

@@ -7,7 +7,7 @@ The second is about mistakes of the stock application: a new firmware does not i
 Unlike most of these files, **much of this was seen on a device**:
 a 2C72, with the stock and the patched application, a square wave on channel 1, over thousands of captures.
 Where a line is only read from code or only a guess, it says so.
-[../README.md](../README.md) has the measurements.
+[the README of hanteker](https://github.com/anarsoul/hanteker) has the measurements.
 
 The registers and transfers named here are in [fpga.md](fpga.md).
 
@@ -313,7 +313,7 @@ Every time base whose clock is faster, 2 us/div and below, gets that clock then.
 Seen on a 2D42 with a sine of 1 MHz from its generator on CH1, at every time base from 5 ns/div to 10 us/div with one channel and with two:
 `ACQ:SRAT?` says 76.9 MS/s (one channel, below 1 us/div), 38.5 MS/s (two channels, and one from 1 us/div to 2 us/div), and 20 MS/s and 10 MS/s at 5 us/div and 10 us/div as without the limit.
 The frequency measured from the captures is 1000.0 kHz within 0.3 kHz at all of them, so `c8 07` 12 is taken and the period is right.
-The keys of the settings list step through the three limits as meant.
+The keys of the settings list step through the limits as meant.
 That 2D42 has single samples 3 counts above a flat level, about one in a thousand, at 5 MS/s as at every rate and with the stock firmware too:
 the limit does not take them away (4.3 in a thousand at 38.5 MS/s, 2.5 at 100 MS/s, on one level at 1 us/div).
 Which grade of the AD9288 it has was not read from the part.
@@ -324,6 +324,7 @@ With both channels on it is 100 MS/s for each: no code of channel 1 is rare, 1.0
 
 The zero calibration with the limit on, seen on the same device with channel 1 at 0 V:
 it measures the two halves at 250 MS/s and at 200 MS/s as without it (-2.7 and 4.1, -3.8 and 4.2 for the even and the odd samples) and leaves the limit on.
+Since then it measures at 200, 142.9 and 76.9 MS/s, and 250 MS/s gets the values of 200 MS/s.
 Afterwards, at 50 mV/div, 500 mV/div and 2 V/div: with the limit the even samples less the odd ones are 0.1 to 0.3 counts at 50 ns/div, 200 ns/div and 500 ns/div, the same at all three, and -0.2 to -0.4 at 200 ns/div without it;
 the mean is within 1.9 counts of 0 V with it and without.
 

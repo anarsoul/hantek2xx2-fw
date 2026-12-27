@@ -181,4 +181,4 @@ Known from the makers' own papers and from other projects, not from this firmwar
 - USB, the ADC's sample-and-hold and the speed of GPIO differ in details that mostly show as timing.
   Anything that works on an ST part by a small margin is suspect on a copy.
 
-Until a unit of each kind was tried: say in the documentation for users that the firmware was run on an ST part only, and have the firmware say which kind it found.
+Until a unit of each kind was tried: say in the documentation for users that the firmware was run on an ST part and on kind 3 only, and have the firmware say which kind it found.

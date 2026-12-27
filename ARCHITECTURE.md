@@ -103,7 +103,7 @@ Keep this file in step with the code when a module is added or changes what it d
   If the second channel's `Waveform::sequence` or its `Reduction` is not that of the first, nothing is sent and another capture is waited for, `FRAME_TRIES` times at the most and within the same `FRAME_PATIENCE`, so a block is always of one capture.
 
   `SYST:REM ON` is the remote mode (`ui::set_remote`): the traces are not drawn, a message says so, and `fpga::task` reads every capture as soon as it is complete in place of one every `SCREEN_PERIOD`, which takes a program from 20 frames a second to 45;
-  the key scan drops the keys while a program has the port open (`usb::open`, the DTR line), the mode ends when the port is closed or the cable taken out (`usb::closed`, from PC1: DTR does not go low then), and with a key if nobody has it open.
+  the key scan drops the keys while a program has the port open (`port::open`, the DTR line), the mode ends when the port is closed or the cable taken out (`port::closed`, from PC1: DTR does not go low then), and with a key if nobody has it open.
   When it ends the task draws the capture it holds, since none comes while stopped:
   `SYST:REM OFF` has it do so and waits (`fpga::Remote::Redraw`), so that `DISP:DATA?` after it has the new traces, and for the other ends the task sees it by itself.
   `WAV:MEAS?` and `MEAS:ITEM?` measure the points in `fpga::WAVEFORM` with `measure::measure`.
@@ -184,18 +184,19 @@ Keep this file in step with the code when a module is added or changes what it d
   It has two pages, which `F1` turns (`Menu::turn`; its label says `Settings` or `Info`), each a table of lines (`PAGES`: headings with a line under them, and rows whose values begin at one column, `VALUE_LEFT`);
   the labels of `F1` to `F4` are drawn from `Menu::cells` while it is open, not by `draw_bars`.
   The first page has the settings: under `Screen and sound` the backlight, the persistence and the sound;
-  under `Sampling` the limit of the sample rate (`Max sample rate`: 250 MS/s, 200 MS/s, 142.9 MS/s or 76.9 MS/s, by the grades of the AD9288; `Left` steps to a lower rate and `Right` to a higher one, `Enter` goes round upwards), `Interleaved sampling` (`Settings::interleave`, on or off with `Left`, `Right` or `Enter`) and the zero calibration, which `Enter` starts;
-  under `Other` the test signal, whose frequency the same keys step in the same way, and `Reset settings`, which `Enter` pressed twice does.
+  under `Sampling` the limit of the sample rate (`Max sample rate`: 250 MS/s (over spec), 200 MS/s, 142.9 MS/s or 76.9 MS/s, by the grades of the AD9288; `Left` steps to a lower rate and `Right` to a higher one, `Enter` goes round upwards), `Interleaved sampling` (`Settings::interleave`, on or off with `Left`, `Right` or `Enter`) and the zero calibration, which `Enter` starts;
+  under `Other` the test signal, whose frequency the same keys step in the same way, `Open gateware` (on or off with `Left`, `Right` or `Enter`, for the next start: `gateware::set_wanted`), and `Reset settings`, which `Enter` pressed twice does.
   `Up` and `Down` choose a row in the order of the page, round at the ends, and `Left`, `Right` and `Enter` change it.
   `Reset settings` (`fpga::Command::Reset`) sets the scope and the generator as `*RST` does, and with `ui::Event::Reset` the cursors, the set of measurements and the persistence;
   not the backlight, the sound, the zero calibration nor the multimeter.
+  It also turns `Open gateware` off for the next start, which `*RST` does not.
   Any other key between the two presses of `Enter` takes it back.
   The second page has, under `Device` and `Status`, the firmware version, the processor, the FPGA version and the serial number.
-  It has how many of the gains, of the factors of the generator and of the multimeter the UFM has (`Gain factors`, `Generator factors`, `Multimeter factors`: `UFM`, `UFM, n of m`, `None`, or `Not read`, from `calibration::Found` in `ui::Event::Fpga`).
+  It has how many of the gains, of the factors of the generator and of the multimeter the UFM has (`Gain factors`, `Generator factors`, `Multimeter factors`: `UFM` or `Flash`, with `, n of m` if some are missing, `None`, or `Not read`, from `calibration::Found` in `ui::Event::Fpga`).
   It has the battery and the counters of the FPGA link: `Link errors`, reads given up and dropped captures, which should stay at 0;
   and `Retried reads`, the share of the transfers without an answer, about one in two hundred ("One transfer in two hundred is not answered" in `docs/quirks.md`), `(OK)` up to 2 % and `(high)` above (`RETRIED_LIMIT`) once there were 1000 (`RETRIED_TRANSFERS`).
   The arrow keys do nothing on that page.
-  The page fills the area to the last pixel, which a `const` assertion in `menu.rs` checks for both pages.
+  Both pages fit into the area, which a `const` assertion in `menu.rs` checks; what is left under the last row is filled with the background.
   A page is drawn from the top down over the one before (`Menu::fresh`), each pixel once.
   When the bar moves, a row is filled only around its name and value, which are drawn whole with their background, so that nothing shows empty for a moment;
   the traces are not drawn while it is open.
@@ -208,7 +209,8 @@ Keep this file in step with the code when a module is added or changes what it d
   a key or a setting shows the last means anew at once, and a change of the state, as to `Stop`, the means of the captures since.
 
   A message is one line or two in a box in the middle of the traces, drawn into the strips as the measurements are (`Scope::set_message`; the texts are constants in `mod.rs`):
-  while the auto set or the zero calibration runs, for 3 s (`MESSAGE_TIME`) or until a key when one of them is over and has something to tell, for 8 s at start when no zero calibration is saved (`UNCALIBRATED`), and for the 3 s before an empty battery turns the device off.
+  while the auto set or the zero calibration runs, for 3 s (`MESSAGE_TIME`) or until a key when one of them is over and has something to tell, and for the 3 s before an empty battery turns the device off.
+  For 8 s (`NOTICE_TIME`) at start when no zero calibration is saved (`UNCALIBRATED`) or the open gateware was not loaded (`NOT_LOADED`), and when the list is closed with `Open gateware` changed (`RESTART`).
   Under the settings list it is not seen.
   With the multimeter on the screen the box is drawn over the reading (`Meter::set_message`), so that the empty battery is told there too.
 
@@ -267,7 +269,7 @@ Keep this file in step with the code when a module is added or changes what it d
   the labels of `F1` and `F4` say then what is chosen and what is set (`MeterView::chosen`);
   `F2` changes between DC and AC where there is one, `F3` the relative mode (`REL` left of `AUTO`), `F4` starts the minimum and the maximum anew, which are under the digits, `Run/Stop` holds the reading (`Hold` in the status bar), `Menu` opens the settings list as with the scope.
   A reading that is `processed` is drawn from its number, with the segments of `dmm::SEGMENTS`.
-  The keys of the scope do nothing meanwhile: `ui` does not send them, and `fpga::task` drops all but the test signal while it is suspended and refuses `RUN`, `SING`, `AUT` and `CAL:ZERO` with a conflict.
+  The keys of the scope do nothing meanwhile: `ui` does not send them, and `fpga::task` drops them while it is suspended, but not the test signal and `Reset settings` of the settings list, and refuses `RUN`, `SING`, `AUT` and `CAL:ZERO` with a conflict.
 
 - `src/ui/generator.rs`: the screen of the generator, where the traces are otherwise, while `fpga::generator().on`:
   the wave type and a picture of one period, drawn from `arbitrary::sample`, and a row for each number of the wave type, with `text_on` of `large.rs`:
@@ -287,12 +289,12 @@ Keep this file in step with the code when a module is added or changes what it d
 - `src/ufm.rs`: `Port`, which owns PB4 and can do one thing with it:
   read the 768 bytes of the UFM, with the frames of the stock read as constants and no way to pass an opcode in.
   Keep it so: no erase, program or refresh opcode in this file, nor anywhere but in `src/gateware.rs`.
-  `link::Link` owns it and lends it the SPI once, when `fpga::task` reads the calibration at start, before the scope is set up.
+  `link::Link` owns it and lends it the SPI when `fpga::task` reads the calibration at start, before the scope is set up, and to `src/gateware.rs` for a load (`Link::gateware`).
   With the feature `fpga-readback`, its module `readback` adds reads, again as constants (`e0`, `c0`, `19`, `e7`, `fb`, `fa`, and `46` with `73` for the configuration flash, 64 pages at a time from page 0 on so that no `b4` sets the address), for SCPI `DIAG:FPGA:ID?` and `DIAG:FPGA:CONF?` through `Remote::ConfigIds` and `Remote::ConfigRead`, which put what was read into `WAVEFORM`;
   `src/sim/link.rs` answers zeros and nothing.
 - `src/gateware.rs`: `load` and `refresh`, the frames that load the SRAM of the FPGA, as constants, over a `Port`.
   That is `ufm::Wires` on the scope, PB4 and the SPI, and `src/sim/gateware.rs` on the computer, a model of the port that can do each thing wrong, for the tests.
-  `src/sim/fpga.rs` is `gateware/third.v` too, once that was loaded.
+  `src/sim/fpga.rs` is `gateware/third.v` of hantek2xx2-gw too, once that was loaded.
   It also has the setting `Open gateware` (`wanted`), what it was at this start (`restart_needed`), and whether the gateware runs (`runs`).
   `build.rs` puts `fpga/third.bit` into the image, after `src/bitstream.rs` has gone over it and packed it:
   runs of zeros are counted, 28038 bytes to 20714, and `src/unpack.rs` gives the bytes one by one while they are sent, with no buffer for what came before.
@@ -379,7 +381,6 @@ Keep this file in step with the code when a module is added or changes what it d
     for a spectrum without the image that the gains of the halves make ("7.
     The interleaved samples do not match" in `docs/quirks.md`).
     The zero calibration starts from `Settings::START`, so it measures the halves with it on;
-  - the frequency of the test signal, 1 kHz, 100 kHz, 1 MHz or 1 Hz (`AWG`), the others than 1 kHz for checking the time bases;
   - and the trigger, after `Trig`: its channel (`F1`; the other one if that is off), slope (`F2`), sweep (`F3`: auto, normal, single) and level (`Up` and `Down`; `Enter` puts it half way up the signal).
 
   The level is kept in counts of the screen;
@@ -395,7 +396,9 @@ Keep this file in step with the code when a module is added or changes what it d
   a capture whose end is not `bak` after its trigger is dropped and both are written again (`Fpga::wrong_post`), since such a write was seen not to be heard.
   The parts of such a capture and the complete one are taken to end a pair of bytes less than `bak` after the trigger (`Fpga::end_from`), as the FPGA ends some there and some a pair later.
 
-  The generator is set to the test signal of the C models, a square wave.
+  The generator is not in `Settings` but in `Fpga::generator`, and gets what was saved of it at start.
+  On a model without one the output has the test signal, a square wave from 0 V to 2 V, of which only the frequency and the duty cycle are set (`Generator::limit`);
+  the settings list steps its frequency through 1 Hz, 1 kHz, 100 kHz and 1 MHz (`Command::TestSignal`), the others than 1 kHz for checking the time bases.
 
   Once a second it prints the period of the signal in samples and in ns, which with the test signal tells whether the sample rate is right, and with it where the first edge of the capture is and, with the interleaved sampling, how the even and the odd samples differ.
 
@@ -438,7 +441,7 @@ Keep this file in step with the code when a module is added or changes what it d
   Nothing of it is used during the run.
   `CAL:ZERO:CLOC?` tells what is added.
 
-  It sets the registers as the stock run does, relay pulses included, reads every capture, puts ten a second into the `Picture` (`fpga::picture()`) for the UI, both channels, with the gain correction, and starts the next with register `17` alone.
+  It sets the registers as the stock run does, relay pulses included, puts a capture into the `Picture` (`fpga::picture()`) for the UI every 33 ms at the most (`SCREEN_PERIOD`), both channels, with the gain correction, and starts the next with register `17` alone.
   A capture carries the settings its acquisition was started with.
 
   The auto set (`Fpga::auto_set`; the `Auto` key, `AUT`) finds V/div and the position of every channel that is on from captures of 61.7 ms at 49.77 kS/s, a rate of which no round frequency is a multiple (`AUTO_LEVELS_CLOCK`), from 10 V/div down until the signal takes six divisions at the most, or three with both channels on, channel 1 above channel 2;
@@ -454,7 +457,7 @@ Keep this file in step with the code when a module is added or changes what it d
   registers are read again, samples that are all `0xff` up to four times, the end address is checked, captures of one channel with zero in every second byte and not in the others are dropped (`docs/quirks.md`);
   zero in every byte is a signal below the ADC's range and is kept.
   With both channels on the whole memory of 6144 bytes is read, channel 1 at the even addresses.
-  PB4 is not driven by this module: it holds the `ufm::Port` that `main` made, so that the pin stays an output, high.
+  PB4 is not driven by this module: `link::Link` holds the `ufm::Port` that `board.rs` made, so that the pin stays an output, high.
 
 - `src/timebase.rs`: the 34 time bases of the stock firmware by index: name, the two clock dividers, sample period and rate.
   How many samples there are to a column of the screen is here too, as a fraction.
@@ -540,7 +543,7 @@ Keep this file in step with the code when a module is added or changes what it d
 
 - `src/storage.rs`: what is kept in the processor's flash, see "This firmware" in `docs/storage.md`:
   the settings, which `power`'s `off_task` and the empty battery save before `power::off`, and what the zero calibration found, saved after it and dropped by `CAL:ZERO:CLE`.
-  The settings are those of `fpga::Settings`, the backlight, the sound, the set of measurements, the channel the keys act on, the cursors, the persistence, whether the multimeter is on and its function, the limit of the sample rate, and the generator:
+  The settings are those of `fpga::Settings`, the backlight, the sound, the set of measurements, the channel the keys act on, the cursors, the persistence, whether the multimeter is on and its function, the limit of the sample rate, the settings of the spectrum, `Open gateware`, and the generator:
   what it is set to and whether its screen is on.
   What the zero calibration found is the offsets, the level with coupling GND, the corrections of the interleaved samples, the supply it ran on, the shift of the offsets on external power, and the shifts at the fast clocks of the FPGA.
   Each has a pair of pages and is a record with a version, a length and a CRC, added after the last one;
@@ -566,7 +569,7 @@ Keep this file in step with the code when a module is added or changes what it d
   the lists of the bytes of the settings and of the zero calibration (`Settings` and `Zero`, by the macro `layout`), with the rules for adding to them;
   what the two halves of the ADC get added (`Halves`), and what the middle gets at a fast clock of the FPGA, with its fit (`Shift`);
   and the page of a table of a slot (`table_words`, `table_points`, `table_code`: the codes packed to 12 bits, with their number and a CRC).
-  The record of the zero calibration is of version 4, 247 bytes; one of another version is not read, and the scope is not calibrated then.
+  The record of the zero calibration is of version 4, 253 bytes; one of another version is not read, and the scope is not calibrated then.
   Its tests run on the computer: `rustc --edition 2024 --test src/record.rs -o /tmp/record && /tmp/record`.
 
 ## The rest
@@ -580,7 +583,7 @@ Keep this file in step with the code when a module is added or changes what it d
 - `src/stack.rs`: fills the unused stack with a pattern at start and counts what is left of it, for `SYST:STAC?`: what something new may take of the RAM.
 
 - `src/time.rs`: `now()` and `after()`, embassy's `Instant::now` and `Timer::after` called from one place, not inlined into each caller:
-  the read of the time driver is about 100 bytes, and there are 60 calls.
+  the read of the time driver is about 100 bytes, and there are about 90 calls.
   The firmware uses these; the drivers of `sim/` use embassy's.
 
 - Timer use is constrained by the board: TIM1 (backlight, multimeter wave), TIM4 and TIM8 (buzzer) are taken, so embassy's time driver is on TIM2.
@@ -604,6 +607,7 @@ nothing of `src/sim/` or of its crates is in the image of the firmware, and none
   It is our reading of `docs/fpga.md` and `docs/quirks.md`, with the guesses there: that the firmware works with it does not tell that it works with a scope.
   Every frame is heard, unlike on a scope.
   Keep it in step with these documents.
+- `src/sim/gateware.rs`: the configuration port that `src/gateware.rs` loads the open gateware through.
 - `src/sim/signal.rs`: a signal at an input (`Signal`, as `--ch1` takes it) and the input itself:
   coupling, gain, position, bandwidth, noise, the shift of 0 V on the battery (`ufm::POWER_SHIFT`, the offsets of `ufm` being those on external power), and that at the fast clocks of the FPGA (`ufm::fast_clock`, `ufm::fast_clock_gnd`).
   `pdm.bin` is 0.48 s of a sound as PDM, from the virtual device of rusty6022.

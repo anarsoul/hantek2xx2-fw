@@ -2143,7 +2143,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                     view.markers = Markers::take(&view.cursors, &settings);
                 }
                 if menu.is_none() && meter.is_none() && awg.is_none() {
-                    // Numbers that change ten times a second cannot be
+                    // Numbers that change 30 times a second cannot be
                     // read, and take time to draw: the mean of the
                     // captures of half a second is shown. While stopped
                     // each is measured, since no other may come; not if

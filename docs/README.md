@@ -25,16 +25,18 @@ The names in `code style` that look like C identifiers (`CaliResult`, `volt_cali
 | [menus.md](menus.md) | The modes and menus of the stock firmware. |
 | [dmm.md](dmm.md) | The multimeter chip and its switches. |
 | [power.md](power.md) | Power, battery, backlight, buzzer, timers, interrupts, debug output. |
-| [storage.md](storage.md) | What the stock firmware keeps in the flash of the processor. |
+| [storage.md](storage.md) | What the stock firmware and this firmware keep in the flash of the processor. |
 | [scpi.md](scpi.md) | The remote control of this firmware: SCPI commands on the USB serial port. |
+| [generator-test.md](generator-test.md) | How to try the generator of the open gateware on a 2D42 or 2D72. |
 
-[../README.md](../README.md) has the USB side of the stock firmware and what is known of its misbehaviour;
-the USB protocol itself is in `hanteker_lib/src/models/hantek2xx2_codes.rs`.
+The README of the [hanteker](https://github.com/anarsoul/hanteker) repository, where these files were written, has the USB side of the stock firmware and what is known of its misbehaviour;
+the USB protocol itself is in `hanteker_lib/src/models/hantek2xx2_codes.rs` there.
 
 ## Seen on a device
 
 One 2C72, running the application `2021090901` with the patch of `firmware/`, with a serial adapter on PA9 at 115200 baud and commands sent over USB.
-This is all that was checked against hardware so far; it agrees with what was read from the code in every point.
+This is what was checked with the stock firmware; it agrees with what was read from the code in every point.
+What was seen with this firmware is in the other files and in [HISTORY.md](../HISTORY.md).
 
 - The bootloader prints `bootloader start` and a line of `+`.
 - `LCD_ID=0`: this unit's LCD does not answer `0x9341`, so it gets the second of the two set-up sequences, see [display.md](display.md).
@@ -77,7 +79,7 @@ The log is [uart-2c72.log](uart-2c72.log), with the serial number masked, and [u
   A new firmware needs to read the UFM on that port, and should have code for nothing that erases or programs.
   This firmware has one exception, the load of the open gateware into the SRAM: "Loading the SRAM" in [fpga.md](fpga.md).
 - **Some units have a processor that is not from ST.**
-  The stock firmware tells four kinds apart and treats them differently in three places.
+  The stock firmware tells four kinds apart and treats them differently in a few places.
   See [clones.md](clones.md).
 - **A serial adapter on the debug pads is the best tool there is.**
   The stock firmware prints what it does at 115200 baud on PA9, calibration values and all.
@@ -124,7 +126,7 @@ going back to the stock firmware with it is by a backup of the whole flash.
 ### RAM
 
 64 KB at `0x20000000`.
-The stock application's use of it is in [../README.md](../README.md); a new firmware owes it nothing.
+The stock application's use of it is in [the README of hanteker](https://github.com/anarsoul/hanteker); a new firmware owes it nothing.
 The sizes that matter:
 
 - One capture is at most 6144 bytes, the sample memory of the FPGA.
@@ -165,7 +167,7 @@ Those not listed are left as they are after reset, floating inputs.
 | PA3 | Input, floating | USART2 RX: data from the CS7721. | C |
 | PA4 | Output | Chip select of the FPGA's registers, low active. | C |
 | PA5, PA6, PA7 | Alternate | SPI1 SCK, MISO, MOSI. | C |
-| PA8 | Alternate | TIM1 channel 1: backlight PWM. | C that it is PWM of a level, G that it is the backlight |
+| PA8 | Alternate | TIM1 channel 1: backlight PWM. | C; seen on a device |
 | PA9, PA10 | Alternate, input | USART1 TX, RX. | C |
 | PA11, PA12 | | USB D-, D+. | C |
 | PA13, PA14 | | SWDIO, SWCLK. | C |
@@ -230,19 +232,20 @@ The waits are busy loops on SysTick; the times are what the code asks for.
 | Multimeter pins, USART2, then the mode that was saved | | |
 
 From power-on to a trace that is about 2.2 s of waiting, half of it the relays.
-Which of these waits the hardware needs and which are habit is not known, apart from the relay pulses: those were tried, see [../README.md](../README.md).
+Which of these waits the hardware needs and which are habit is not known, apart from the relay pulses:
+those were tried, see [the README of hanteker](https://github.com/anarsoul/hanteker).
 
 Every other delay of the stock firmware is listed where it belongs:
 the scope path in [fpga.md](fpga.md), the multimeter in [dmm.md](dmm.md), the flash writes in [storage.md](storage.md), the LCD in [display.md](display.md).
 
 ## What is not known about the hardware
 
-- Most of the inside of the FPGA: the trigger, the dividers of the sample rate, the states of the acquisition.
+- Part of the inside of the FPGA: the trigger, the dividers of the sample rate and the states of the acquisition were read from its configuration and simulated ("The acquisition in the configuration" in [fpga.md](fpga.md)), and only partly checked on a device.
   Its registers are known, not every bit of them, and so are its pins, its clocks and how it makes the offset voltages and drives the generator's DAC:
   "The pins of the FPGA" in [fpga.md](fpga.md), from its configuration and not measured on a board.
 - The analog side: which relay and which switch does what, beyond the bits that drive them.
 - PA1, PA2, PB8, PC2: configured and never used.
-- Whether PE1, PB9, PC0, PC1, PB7 and PC15 are what the code suggests.
+- Whether PE1, PB9, PC0 and PB7 are what the code suggests.
   A look at the board settles each in a minute.
 
 ## License

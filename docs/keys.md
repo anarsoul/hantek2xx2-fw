@@ -113,4 +113,4 @@ A beep is started on the **release** of a key, with `0x2000ccab` = 60, and stopp
   Both low while the backlight is dimmed.
   **[G]** the two colours of the light in the Run/Stop key.
 - **[C]** PC15 follows `0x2000cd05` (`0x08034184`); while `0x2000cd05` is set the idle counter is held at 0.
-  **[G]** `0x2000cd05` is "external power or USB present", PC15 a charge or USB indicator.
+  **[G]** `0x2000cd05` is "external power or USB present", and PC15 is the pull-up of USB D+, see [power.md](power.md).

@@ -45,7 +45,7 @@ Seen on a device, a 2C72 with the test signal on CH1 and nothing on CH2:
 
 Seen on a 2D42 with the generator's output on CH1 (2026-12-18), with a host on macOS:
 
-- The device descriptor: `Hantek 2D42`, `hantek2xx2-fw`, the serial number as in `*IDN?`, and USB 2.10.
+- The device descriptor: `Hantek 2D42`, `hantek2xx2-fw`, the serial number as in `*IDN?`, and USB 2.10 (2.00 since 2026-12-19).
 - A program that does not set DTR: the commands and the replies work, and the remote mode is on.
 - A second program that opened the port while the first waited for the reply to `*OPC?`: the replies crossed.
   While DTR is set the scope cannot tell that another program opened the port, and the host gives the replies to whichever program reads first.
@@ -73,13 +73,14 @@ For the rest see `HISTORY.md` and `UNTESTED.md`.
 - Add `?` for a query.
   Most settings can be queried: `TIM:SCAL?`.
 - Numbers may have an exponent or a unit: `1e-3`, `1 ms`, `500mV`.
-  The units are s, ms, us, ns, ps; V, mV, uV; Hz, kHz, MHz; %.
+  The units are s, ms, us, ns, ps; V, mV, uV; Hz, kHz, MHz; %; and dBV or dB for the levels of the spectrum.
   Without a unit a number is in s, V, Hz or percent.
   A number that is a count, a ratio or a sample rate takes no unit, and a unit gives `-131`:
-  those of `*ESE`, `CHAN<n>:PROB`, `ACQ:SRAT:MAX`, `DISP:BRIG`, `WAV:STAR`, `WAV:STOP`, `WAV:POIN`, `WAV:ENV?` and the time of `SYST:KEY`.
+  those of `*ESE`, `CHAN<n>:PROB`, `ACQ:SRAT:MAX`, `DISP:BRIG`, `WAV:STAR`, `WAV:STOP`, `WAV:POIN`, `WAV:ENV?`, the time of `SYST:KEY`, the slot of the `SOUR:ARB` commands and the numbers of the `DIAG:FPGA` commands.
 - A setting that is `ON|OFF` also takes `1` and `0`, and its query answers `1` or `0`.
 - Replies give numbers in s, V, Hz and percent: `1.0e-03`.
-  A number has seven significant digits at the most and is rounded to them; the sample rates of `ACQ:SRAT?` and `ACQ:SRAT:MAX?` have nine.
+  A number has seven significant digits at the most and is rounded to them;
+  the sample rates of `ACQ:SRAT?` and `ACQ:SRAT:MAX?` have nine, and `SOUR:FREQ?` answers the whole number of Hz.
 - Some commands have a second name: `SYST:ERR:NEXT?` and `SYST:ERR:ALL?` for `SYST:ERR?` (both answer one error);
   `TIM:MAIN:SCAL` and `TIM:MAIN:OFFS` for `TIM:SCAL` and `TIM:OFFS`;
   `SOUR1:FREQ` and `FREQ` for `SOUR:FREQ`;
@@ -90,12 +91,13 @@ For the rest see `HISTORY.md` and `UNTESTED.md`.
   and `CONF:MVOL` for `CONF:MVOL:DC`.
 - A line can have 128 bytes, the CR of CR LF included: 127 characters with CR LF.
   A longer line is not executed and gives `-223`.
-  The bytes of the block of `SOUR:ARB:DATA` do not count.
+  The bytes of a block do not count.
 - A line that is not executed (too long, with a byte that is not UTF-8, with more than one block, or with a block of no length) answers `NAN` for each of its queries, in one reply line:
   `*IDN?;*OPC?` gives `NAN;NAN`.
   A query there is a command whose header ends with `?`.
   The same holds for the queries before a block whose bytes stop.
-- A definite-length block (`#`, the number of digits of the length, the length in bytes, the bytes) is taken only by `SOUR:ARB:DATA`; its bytes may hold LF.
+- A definite-length block (`#`, the number of digits of the length, the length in bytes, the bytes) is taken only by `SOUR:ARB:DATA` and `CAL:FACT`;
+  its bytes may hold LF.
   An indefinite-length block (`#0`) is not taken, and its line is not executed.
 
 A command that fails puts an error into a queue of 8.
@@ -108,14 +110,15 @@ Read the queue with `SYST:ERR?` until it answers `0,"No error"`.
 | `-109` | The command needs a value. |
 | `-113` | Unknown command, or a command that is only a query, or the reverse. |
 | `-114` | There is no channel with that number. |
-| `-161` | A block of `SOUR:ARB:DATA` was cut short or is not of definite length, or a line has more than one block. |
+| `-161` | A block of `SOUR:ARB:DATA` or `CAL:FACT` was cut short or is not of definite length, a block of `CAL:FACT` is not 252 bytes long, or a line has more than one block. |
 | `-221` | Not possible with the current settings. |
 | `-222` | The value is out of range. |
 | `-223` | The line is too long, or a block of `SOUR:ARB:DATA` has the wrong number of bytes. |
 | `-224` | The value is not one of those allowed. |
-| `-230` | There is no capture to read, no point of it between `WAV:STAR` and `WAV:STOP`, or no reading of the multimeter. |
+| `-230` | There is no capture to read, no point of it between `WAV:STAR` and `WAV:STOP`, no spectrum, no reading of the multimeter, or no such calibration record. |
+| `-240` | With the feature `fpga-diag` only: the gateware was not loaded. |
 | `-241` | The model has no signal generator. |
-| `-250` | The flash did not take a table of `SOUR:ARB:SAVE` or `SOUR:ARB:CLE`, or the processor reports less than 512 KB of flash. |
+| `-250` | The flash did not take the data of `SOUR:ARB:SAVE`, `SOUR:ARB:CLE`, `CAL:FACT` or `CAL:FACT:CLE`, or the processor reports less than 512 KB of flash. |
 | `-340` | The zero calibration failed: an input had noise or a signal, or was not at 0 V. |
 | `100` | `AUT` found no signal on a channel that is on. |
 | `-350` | The error queue was full; errors were lost. |
@@ -148,7 +151,7 @@ A setting changed with a key is what a query answers afterwards.
 | `*STB?` | Read the status byte: 4 if the error queue is not empty, 32 if the event register is not 0. |
 | `*OPC?` | Wait for a single sweep to finish, then answer `1`. If the program sends anything while the scope waits, the wait ends and the answer is `0`; what was sent is executed after that. |
 | `*OPC`, `*WAI` | Wait for a single sweep to finish. `*OPC` then sets 1 in the event register. |
-| `SYST:LOG ON\|OFF` | Send the debug console output to the port too. It is off after power-on. Its lines are mixed with the replies. The query answers `1` or `0`. |
+| `SYST:LOG ON\|OFF` | Send the debug console output to the port too. It is off after power-on, and stays on until `SYST:LOG OFF` or until the scope is turned off, also for the next program that opens the port. Its lines are mixed with the replies. The query answers `1` or `0`. |
 | `SYST:REM ON\|OFF` | Turn the remote mode on or off. In the remote mode the scope does not draw the traces and shows `Remote control is active.`, so that a program can read captures faster with `WAV:FRAM?`: see "Frames". With `TIM:MODE FFT` the spectrum is still made for `WAV:SPEC?`. The keys of the front panel are locked while a program has the port open, except the power key; `SYST:KEY` works. The remote mode ends with `SYST:REM OFF`, with `*RST`, when the program closes the port, and when the USB cable is disconnected. When it ends, the screen shows the capture that the scope holds, also when the scope is stopped. If no program has the port open, any key ends it, and does nothing else. It is off after power-on. The query answers `1` or `0`. |
 | `SYST:KEY <key>[,<ms>]` | Press a key of the front panel and release it after the given time, 0 ms to 10000 ms; at once without a time. `SYST:KEY F1,1200` holds `F1` for 1.2 s. The key is released earlier if another program opens the port. An unknown key gives `-224`. While the zero calibration or the auto set runs, started with a key, the keys do nothing, also those of this command. |
 | `DISP:DATA?` | The screen as a block: `#9`, the number of bytes as 9 digits, a BMP file, LF. |
@@ -192,7 +195,8 @@ What it finds is saved and is used again after the scope was turned off.
 The self-calibration of the stock firmware, in the FPGA's user flash, is not used:
 after installing this firmware, and after `CAL:ZERO:CLE`, the scope has typical values until `CAL:ZERO` is run.
 
-The settings are saved when the scope is turned off with the power key, and restored when it is turned on.
+The settings are saved when the scope is turned off with the power key or turns itself off because the battery is empty, and restored when it is turned on.
+A single sweep is saved as a normal one.
 They are not saved when the supply is removed while the scope is on.
 
 The keys are named as on the front panel: `F1`, `F2`, `F3`, `F4`, `Menu`, `AWG`, `DMM`, `Scope`, `Enter`, `Up`, `Down`, `Left`, `Right`, `Auto`, `Trig`, `Run/Stop`, `Time`, `Channel`, and `Multi` for the multi-function key.
@@ -280,7 +284,7 @@ Ignore the fields and the values that your program does not know: later versions
 | `ACQ:ROLL ON\|OFF` | Roll mode. Available from 100 ms/div on; `-221` at a faster time base. A faster time base turns it off. |
 | `TIM:MODE MAIN\|ROLL\|XY\|FFT` | Display mode: Y-T, roll mode, X-Y or the spectrum. X-Y shows channel 2 against channel 1 and turns both channels on; turning a channel off goes back to Y-T. `FFT` shows the spectrum of one channel and turns the other channel off: it keeps the channel that the keys act on, or the other one if that is off. Turning the other channel on goes back to Y-T. `ROLL` as `ACQ:ROLL ON`. The mode is saved when the device is turned off. The waveform data and the measurements are those of the samples in every mode. |
 | `DISP:FFT:WIND RECT\|HANN\|FLAT` | The window of the spectrum: rectangular, Hann or flat top. The long forms `RECTANGULAR`, `HANNING` and `FLATTOP` are taken too. The query answers `RECT`, `HANN` or `FLAT`. The setting is saved when the device is turned off. OpenOSC has no command for it; it names its windows `RECT` and `HANN` too. |
-| `DISP:FFT:AVER OFF\|4\|16\|64\|MAX` | The number of spectra that are averaged: the mean of the levels in dB of the first ones, then each new one with a weight of 1/4, 1/16 or 1/64. `1` is the same as `OFF`. `MAX` is max hold: the highest level of each bin since it began. The query answers `OFF`, `4`, `16`, `64` or `MAX`. Another number gives `-224`. A change of V/div, the time base, the coupling, the channel or the window starts the average or max hold again, and so does running in another mode (`TIM:MODE`). The setting is saved when the device is turned off. OpenOSC sets its FFT averages, with the same choices, only through its menu (`DISP:CONT FFTAVERAGE`); this command is of this firmware. |
+| `DISP:FFT:AVER OFF\|4\|16\|64\|MAX` | The number of spectra that are averaged: the mean of the levels in dB of the first ones, then each new one with a weight of 1/4, 1/16 or 1/64. `1` is the same as `OFF`. `MAX` is max hold: the highest level of each bin since it began. The query answers `OFF`, `4`, `16`, `64` or `MAX`. Another number gives `-224`. A change of V/div, the vertical position, the time base, the coupling, the bandwidth limit, the sample rate, the channel or the window starts the average or max hold again, and so does running in another mode (`TIM:MODE`). The setting is saved when the device is turned off. OpenOSC sets its FFT averages, with the same choices, only through its menu (`DISP:CONT FFTAVERAGE`); this command is of this firmware. |
 | `DISP:FFT:REF <dBV>` | The level of the top grid line of the spectrum, in dBV at the tip of the probe, from -160 to 120 dBV; unit `DBV`. Another value gives `-222`. The query answers the level in dBV. V/div does not change it. `Up` and `Down` after `Channel` move it with the spectrum on the screen, and `Enter` sets it just above the level of a sine of four divisions. The setting is saved when the device is turned off. OpenOSC has no such command; this one is of this firmware. |
 | `DISP:FFT:SCAL 10\|5\|2` | dB/div of the spectrum. Another number gives `-224`. The query answers `10`, `5` or `2`. The setting is saved when the device is turned off. OpenOSC has no such command; this one is of this firmware. |
 | `DISP:FFT:FREQ LIN\|LOG` | The frequency scale of the spectrum: linear, from 0 Hz to half the sample rate, or logarithmic, from the first FFT bin (the sample rate / 1024) to half the sample rate. The query answers `LIN` or `LOG`. The setting is saved when the device is turned off. OpenOSC has no such command; this one is of this firmware. |
@@ -301,6 +305,8 @@ What `AUT` sets:
   The level is half way up the signal.
   The sweep is auto.
   The slope stays.
+- The trigger is in the middle of the screen, and roll mode ends.
+- With the spectrum on the screen, `DISP:FFT:REF` is set for the new V/div.
 
 ## Channels
 
@@ -635,7 +641,7 @@ On a model without a generator the screen has the test signal, see above, and sa
 
 | Command | What it does |
 | --- | --- |
-| `SYST:MODE GENerator` | Selects the signal generator screen. `SYST:MODE AWG` does the same. The oscilloscope stops while it is selected. The output keeps its state when you select the oscilloscope again, so the oscilloscope can measure the generator's signal. `SYST:MODE?` answers `GEN`. |
+| `SYST:MODE GENerator` | Selects the signal generator screen. `SYST:MODE AWG` does the same. The oscilloscope stops while it is selected, and `RUN`, `SING`, `AUT` and `CAL:ZERO` give `-221`. The output keeps its state when you select the oscilloscope again, so the oscilloscope can measure the generator's signal. `SYST:MODE?` answers `GEN`. |
 | `SOUR:FUNC SQUare\|RAMP\|SINusoid\|TRAPezoid\|ARBitrary\|ARB1\|ARB2\|ARB3\|ARB4` | Selects the waveform. `ARB` is the waveform loaded with `SOUR:ARB:DATA`; `ARB1` to `ARB4` are the four built-in arbitrary waveforms (see "Arbitrary waveforms" in `docs/fpga.md`). `ARB` without a loaded waveform gives `-221`. A frequency above the limit of the new waveform is set to that limit. The query answers `SQU`, `RAMP`, `SIN`, `TRAP`, `ARB` or `ARB1` to `ARB4`. |
 | `SOUR:FREQ <Hz>` | Sets the frequency: 1 Hz to 10 MHz for a square wave, 1 MHz for a ramp, 25 MHz for a sine wave and an arbitrary waveform, and 5 MHz for a trapezoid, in steps of 1 Hz. For an arbitrary waveform it is the frequency of the whole table. `kHz` and `MHz` are accepted. The query answers in Hz: `1000`. |
 | `SOUR:ARB:DATA <block>` | Loads one period of an arbitrary waveform: a definite-length block (`#` and the number of digits of the length, the length in bytes, the bytes) of 2 to 1024 codes of 16 bits, the low byte first, each from 0 (the lowest voltage, offset minus amplitude) to 4095 (the highest). End the line with LF after the block. The output plays 512 samples a period: each code is held for 512 / points of them, so 512 codes are played as they are and 1024 every other one. The waveform is kept until the next one is loaded or the scope is turned off. `SOUR:ARB:DATA` without a block gives `-104`. A block with an odd length or too few or too many codes gives `-223`, a code above 4095 `-222`, a block that is cut short or not of definite length `-161`; the table is then empty, and with `ARB` selected the output stays at the offset. A line with a block whose length cannot be read (`#0`, or a character that is not a digit) is not executed: no command of that line takes effect. On a model without a signal generator the command gives `-241` and loads nothing. If bytes stop coming for 2 s in a block, the line is dropped with `-161`, and the table is empty too. Put a space between `SOUR:ARB:DATA` and the block: without one, the block is not taken, and its bytes are read as commands. Send one block a line: a line with two is not executed, gives `-161` and leaves the table empty. A line with a block that is not executed for another reason (too long, not UTF-8, or cut off by another program opening the port) leaves the table empty too. If `ARB` is selected, the output changes to the new waveform at once. |
@@ -718,7 +724,7 @@ The multimeter chooses the range by itself.
 A function that is selected in the oscilloscope mode is set when the multimeter is selected.
 `MEAS?`, `READ?` and `SYST:DMM:PACK?` give error `-230` if there is no reading: in the oscilloscope mode, or before the first one after a function was selected.
 `*RST` selects the oscilloscope and DC voltage.
-`RUN`, `SING`, `AUT` and `CAL:ZERO` give error `-221` while the multimeter is selected;
+`RUN`, `SING`, `AUT` and `CAL:ZERO` give error `-221` while the multimeter or the signal generator screen is selected;
 the settings of the oscilloscope can be changed and are in force when it is selected again.
 
 The multimeter chip sends about three readings a second.
@@ -841,9 +847,10 @@ A setting goes to `fpga::task` as a `fpga::Remote` in the queue the keys use, an
 Queries read `fpga::status()`, which the task of the FPGA brings up to date in every pass.
 For `WAV:PRE?` and `WAV:DATA?` the task copies one channel of the capture it holds, with the correction, into `fpga::WAVEFORM`, from where it is sent while the scope goes on.
 
-`WAV:FRAM?` has no buffer of its own, for which the RAM has no room:
-it has the task keep the capture it holds (`fpga::Remote::Lease`), takes the channels one after the other through `fpga::WAVEFORM` and gives the capture back.
-The lease ends by itself after 500 ms; the second channel is sent only if its `Waveform::sequence` is that of the first.
+`WAV:FRAM?` has the task keep the capture it holds (`fpga::Remote::Lease`) and reads all channels before it sends any:
+with two, the first is copied into a buffer of its own (`FIRST`), and the last stays in `fpga::WAVEFORM`.
+The lease ends by itself after 500 ms;
+the frame is sent only if both channels have the same `Waveform::sequence` and the same points, and otherwise the next capture is tried.
 `src/reduce.rs` makes the buckets of `WAV:POIN` and `WAV:ENV?` while they are sent, 256 bytes at a time, so these take no RAM for the points either.
 `WAV:SPEC?` has the task copy the levels of the spectrum that is shown into `fpga::WAVEFORM` (`fpga::Remote::Spectrum`), and makes each float32 from a level while it is sent, with whole numbers only (`fft::amplitude_f32_bits`).
 `WAV:MEAS?` and `MEAS:ITEM?` run `measure::measure` over the points in `fpga::WAVEFORM`, which have the correction;
