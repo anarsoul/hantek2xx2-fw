@@ -144,8 +144,9 @@ the line `scope: set by remote: ...`, the status line once a second with the cou
 `timeout` kills the tool before it turns the log off again, so send `SYST:LOG OFF` afterwards.
 Console lines and replies are mixed while it is on: do not parse replies then.
 
-What is printed before the port is open, the start-up and the calibration dump among it, is seen on the serial adapter only.
+What is printed before the port is open, the start-up among it, is seen on the serial adapter only.
 Ask the user for a log if it is needed.
+The calibration record is not printed: `tools/scpi.py --ufm FILE` saves it.
 
 ## When it does not answer
 

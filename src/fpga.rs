@@ -5058,11 +5058,6 @@ pub async fn task(pins: link::Pins, mut leds: Leds) {
     STATUS.lock(|s| s.set(Status { serial, ..s.get() }));
     // USB waits for this, see `usb::identify`.
     crate::usb::identify(serial, fpga.has_generator);
-    // After it: the 5 KB take the console 0.4 s, which USB would wait
-    // for too (seen on a device).
-    if let Some(calibration) = CALIBRATION.try_get() {
-        calibration.print();
-    }
 
     // Not without an answer: there is something else wrong then.
     if crate::gateware::wanted() && version.is_some() {

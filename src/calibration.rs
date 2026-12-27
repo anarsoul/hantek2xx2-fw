@@ -5,7 +5,7 @@
 //! Read only: this firmware does not write the record. Of it this
 //! firmware uses what the factory writes, `CaliParam`, and the factors
 //! of the current ranges. What the stock self-calibration makes,
-//! `CaliResult`, is only printed: the zero calibration of this firmware
+//! `CaliResult`, is not used: the zero calibration of this firmware
 //! takes its place (`Fpga::calibrate_zero`).
 //!
 //! A device calibrated by an older stock firmware may have `CaliParam`
@@ -16,29 +16,16 @@
 //! good is used in place of that of the UFM: the copy is also how a
 //! user puts in a calibration of their own, over the remote control.
 
-use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::ufm;
-use crate::{print, println};
 
 /// Where the parts of the record are.
-const RESULT: usize = 0;
 const PARAM: usize = 504;
 const CURRENT: usize = 740;
 /// The flags: 1 if the part was written to the UFM.
 const PARAM_FLAG: usize = 756;
-const RESULT_FLAG: usize = 757;
 const CURRENT_FLAG: usize = 758;
-
-/// Within `CaliResult`.
-const BIAS_ZERO: usize = 0;
-const BIAS_UP: usize = 160;
-const BIAS_DN: usize = 320;
-const GND: usize = 480;
-const INTERLEAVE_HALF: usize = 488;
-const INTERLEAVE: usize = 492;
-const INTERLEAVE_VALID: usize = 500;
 
 /// The sizes of `CaliParam` and of the part of the current ranges.
 pub const PARAM_SIZE: usize = 236;
@@ -95,20 +82,6 @@ pub struct Found {
     pub gain: Count,
     pub generator: Count,
     pub multimeter: Count,
-}
-
-/// A float with four decimals, without the float formatting of `core`.
-struct Fixed(f32);
-
-impl fmt::Display for Fixed {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        if !self.0.is_finite() || self.0.abs() >= 100_000.0 {
-            return f.write_str("?");
-        }
-        let scaled = (self.0.abs() * 10_000.0 + 0.5) as u32;
-        let sign = if self.0 < 0.0 && scaled != 0 { "-" } else { "" };
-        write!(f, "{}{}.{:04}", sign, scaled / 10_000, scaled % 10_000)
-    }
 }
 
 fn f32_of(bytes: &[u8], at: usize) -> f32 {
@@ -268,15 +241,6 @@ impl Calibration {
         &self.record
     }
 
-    fn i32_at(&self, at: usize) -> i32 {
-        i32::from_le_bytes([
-            self.record[at],
-            self.record[at + 1],
-            self.record[at + 2],
-            self.record[at + 3],
-        ])
-    }
-
     /// `CaliParam`: that of the copy in the flash, or else that of the
     /// UFM, and whether it is of the flash.
     fn param(&self) -> Option<(&[u8], bool)> {
@@ -309,11 +273,6 @@ impl Calibration {
             self.param().is_some_and(|(_, flash)| flash),
             self.current_part().is_some_and(|(_, flash)| flash),
         )
-    }
-
-    /// The UFM has a `CaliResult`: what the self-calibration makes.
-    pub fn has_result(&self) -> bool {
-        self.record[RESULT_FLAG] == 1
     }
 
     /// The UFM has a `CaliParam`: what the factory writes, the serial
@@ -441,105 +400,6 @@ impl Calibration {
         let len = text.len().min(serial.len());
         serial[..len].copy_from_slice(&text[..len]);
         Some(Serial(serial))
-    }
-
-    /// Prints the record on the console: first as it is, to be kept as a
-    /// copy, since nothing else has these bytes, and the copy in the
-    /// flash if a part of it is used, then what they mean.
-    pub fn print(&self) {
-        let dump = |name: &str, bytes: &[u8]| {
-            for (n, page) in bytes.chunks(16).enumerate() {
-                print!("{} {:03x}:", name, n * 16);
-                for b in page {
-                    print!(" {:02x}", b);
-                }
-                println!();
-            }
-        };
-        dump("ufm", &self.record);
-        let (param_flash, current_flash) = self.flash_parts();
-        if let Some(factory) = self
-            .factory
-            .as_ref()
-            .filter(|_| param_flash || current_flash)
-        {
-            dump("flash", factory.bytes);
-        }
-
-        println!(
-            "calibration: in the UFM: CaliParam {}, CaliResult {}, current ranges {}",
-            self.record[PARAM_FLAG], self.record[RESULT_FLAG], self.record[CURRENT_FLAG]
-        );
-        println!(
-            "calibration: from the copy in the flash: CaliParam {}, current ranges {}",
-            u8::from(param_flash),
-            u8::from(current_flash)
-        );
-        println!("Serial_Number = {}", self.serial_number().unwrap_or("none"));
-
-        if self.has_result() {
-            let tables = [
-                ("bias_zero", BIAS_ZERO),
-                ("bias_up", BIAS_UP),
-                ("bias_dn", BIAS_DN),
-            ];
-            for (name, table) in tables {
-                for mode in 0..MODES {
-                    for ch in 0..CHANNELS {
-                        print!("{}[{}][{}] =", name, mode, ch);
-                        for scale in 0..SCALES {
-                            let at = RESULT + table + 4 * ((mode * CHANNELS + ch) * SCALES + scale);
-                            print!(" {}", self.i32_at(at));
-                        }
-                        println!();
-                    }
-                }
-            }
-            println!(
-                "gnd = {} {}, interleave: half {} {}, correction {} {}, valid {}",
-                self.i32_at(RESULT + GND),
-                self.i32_at(RESULT + GND + 4),
-                self.record[RESULT + INTERLEAVE_HALF],
-                self.record[RESULT + INTERLEAVE_HALF + 1],
-                self.i32_at(RESULT + INTERLEAVE),
-                self.i32_at(RESULT + INTERLEAVE + 4),
-                self.record[RESULT + INTERLEAVE_VALID],
-            );
-        }
-
-        if let Some((param, _)) = self.param() {
-            println!("volt_cali_flag = {}", param[VOLT_FLAG]);
-            for mode in 0..MODES {
-                for ch in 0..CHANNELS {
-                    print!("volt_cali_data[{}][{}] =", mode, ch);
-                    for scale in 0..SCALES {
-                        print!(" {}", Fixed(Self::volt(param, mode, ch, scale)));
-                    }
-                    println!();
-                }
-            }
-            println!(
-                "dds_cali_flag = {}, dds_cali_data = {}, dds_horiz_cali_data = {}",
-                param[DDS_FLAG],
-                Fixed(f32_of(param, DDS)),
-                Fixed(f32_of(param, DDS_HORIZ)),
-            );
-            println!(
-                "dmm_cali_flag = {}, A_Cal_Factor = {}",
-                param[DMM_FLAG],
-                Fixed(f32_of(param, A_FACTOR)),
-            );
-        }
-
-        if let Some((current, _)) = self.current_part() {
-            println!(
-                "dmm_dcma_cali_flag = {}, DCMA_Cal_Factor = {}, flag {}, ACMA_Cal_Factor = {}",
-                current[DC_MA_FLAG],
-                Fixed(f32_of(current, DC_MA)),
-                current[AC_MA_FLAG],
-                Fixed(f32_of(current, AC_MA)),
-            );
-        }
     }
 }
 

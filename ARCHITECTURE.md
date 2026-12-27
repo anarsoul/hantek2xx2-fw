@@ -313,7 +313,7 @@ Keep this file in step with the code when a module is added or changes what it d
   `src/leds.rs`: the two LEDs of the `Run/Stop` key.
 
 - `src/calibration.rs`: the record from the UFM, by the layout of `docs/calibration.md`:
-  prints it on the console at start, as a hex dump (a copy worth keeping) and as values, and gives the serial number, the gains and the factors of the generator and of the multimeter (`CaliParam`), and how many of those it has (`Calibration::found`, for the page `Info`).
+  gives the serial number, the gains and the factors of the generator and of the multimeter (`CaliParam`), and how many of those it has (`Calibration::found`, for the page `Info`).
   `fpga::task` keeps it in `fpga::CALIBRATION`, a `OnceLock` set once at start and not set if the UFM could not be read, from which `Fpga::gain` and `Fpga::generator_correction` take the factors, and SCPI `DIAG:UFM?` sends the 768 bytes as they were read (`Calibration::bytes`), in every build and without reading the UFM again.
   Besides the UFM, the copy of `CaliParam` and of the factors of the current ranges in pages of this firmware (`Factory`, 252 bytes, kept by `storage`):
   a part of it that is good (`Factory::of`: flags of 0, 1 or `0xff`, factors within their limits, gains or a serial number) is used in place of that of the UFM (`Calibration::param`, `current_part`), and the page `Info` shows `Flash` for it (`Count::flash`).

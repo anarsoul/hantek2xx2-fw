@@ -41,6 +41,11 @@ By hand: the keys and their beep, the relays with V/div, the red LED of `Run/Sto
 On a 2D42 (2026-12-18, `76d651c`) over SCPI: the generator's sine at CH1 measured, the settings list, the multimeter screen and `SYST:DMM:READ?` with nothing at its inputs;
 a key by hand (`Menu` in the remote mode), and the multimeter fed by the generator, see below.
 
+The start without the print of the calibration record on the console, on a 2C72 (2026-12-27):
+the grey bar at the right of the traces, which was seen for a moment when the scope was turned on, is gone.
+The print was 4.5 KB on the virtual device, and by the baud rate it held the main executor for about 0.34 s, in the middle of the first redraw.
+That time was not measured.
+
 ## The text on the screen
 
 The text in DejaVu Sans (2026-12-17): the large text of the generator and the multimeter (`text_on` and `draw_unit` in `src/ui/large.rs`) and all small text (`draw_small` in `src/ui/text.rs`), with the places of the small text in pixels.
