@@ -136,6 +136,7 @@ Keep this file in step with the code when a module is added or changes what it d
   In the remote mode (`ui::remote`) it drops the keys that go down while a program has the port open, and with nobody there the first one ends the mode.
 
 - `src/lcd.rs`: the LCD on the FSMC, started as the stock firmware does it and with its coordinates (y from the bottom, pixels column by column), and the backlight on TIM1.
+  It clears the screen to black and leaves the backlight off: `ui::run` turns it on when the first screen is drawn.
   It is a `DrawTarget` of embedded-graphics, in that crate's coordinates (y from the top);
   filled rectangles are fast, and so is text with a background, which comes a character at a time and is put into the panel's order first;
   anything else goes pixel by pixel.

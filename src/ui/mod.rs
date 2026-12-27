@@ -1708,9 +1708,6 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     // The channel the keys act on, or did before the time base.
     let mut channel = saved.map_or(0, |s| usize::from(s.channel));
     KEYS_CHANNEL.store(channel as u8, Ordering::Relaxed);
-    if let Some(saved) = saved {
-        set_backlight(&mut lcd, saved.backlight);
-    }
     let mut view = View {
         state: fpga::State::Waiting,
         answered: true,
@@ -1738,6 +1735,8 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let mut scope = Scope::new();
     scope.set_persistence(persistence());
     scope.set_overlay(overlay(&view, &settings));
+    // Taken out here: `saved` would be kept in the task over the wait.
+    let backlight = saved.map_or(BACKLIGHT_STEPS, |s| s.backlight);
     let mut redraws = Redraws::new();
     redraws.add(
         scope
@@ -1749,6 +1748,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             )
             .await,
     );
+    // Only now, so that the screen is not seen while it is drawn for the
+    // first time.
+    set_backlight(&mut lcd, backlight);
     // The captures since the measurements were made last, when that
     // was, and what they were made of: a capture with the means in it.
     let mut average = Average::new();
