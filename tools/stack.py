@@ -180,6 +180,9 @@ def main():
             w.send("SYST:AWG:FORC OFF")
         w.report("generator")
 
+        # Without a signal the auto set leaves the time base of the roll,
+        # where a capture can take longer than `WAV:FRAM?` waits.
+        w.send("TIM:SCAL 5e-4")
         scope.write("SYST:REM ON")
         failed = 0
         for _ in range(frames):

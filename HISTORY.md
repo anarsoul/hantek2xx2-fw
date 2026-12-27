@@ -564,6 +564,12 @@ On a 2C72 (2026-12-21, on `74c1059`), after the future of the SCPI task was made
 6388 bytes after `tools/stack.py`, the multimeter with its menu deepest, and 6396 after the queries below.
 `SYST:CAP?`, `WAV:MEAS?`, `MEAS:ITEM?`, `DISP:DATA?`, `WAV:ENV?` and `WAV:FRAM?`, also with `WAV:POIN 600`, answered as they should with the test signal.
 In the remote mode at 200 us/div, 571 frames of one channel came at 47.5 a second and 339 of both at 28.2, all of the right length and none repeated.
+On a 2C72 with the open gateware and the inputs open (2026-12-26, `8823c19`), after the start of a flash:
+6200 bytes of 9700 before the first step of `tools/stack.py --zero`, 6420 after the multimeter with its menu and 6452 after the generator, which is the most, with 3248 left;
+the frames and the zero calibration after it went no deeper.
+The auto set found no signal, so the time base stayed at the 100 ms/div of the step of the roll, and 50 of the 300 frames were `NAN`:
+a capture there can take longer than the 0.9 s that `WAV:FRAM?` waits.
+At 500 us/div all of 300 came, and `tools/stack.py` sets that time base before its frames since then.
 The save at power off cannot be seen with `SYST:STAC?`.
 
 ## The spectrum
