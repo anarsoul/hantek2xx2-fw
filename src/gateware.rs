@@ -65,8 +65,10 @@ const REFRESH_MS: u32 = 10;
 const ERASE_MS: u32 = 1;
 /// How often the status is asked for while it says busy, 1 ms apart.
 const POLLS: u32 = 100;
-/// How often the version is read again once the port is off, 1 ms apart.
-const VERSION_POLLS: u32 = 5;
+/// How often the version is read again once the port is off, 1 ms apart. From
+/// the release v20261227 on the gateware waits for its PLL: 625 loads into a
+/// 2C72 (2026-12-27) had it at the third to the fifth read.
+const VERSION_POLLS: u32 = 20;
 /// How often the gateware is loaded in all while it does not answer with its
 /// version. Seen on a 2C72 (2026-12-26): after about one load in a hundred it
 /// does not run, with a status as after a good one. Register 05 is zeros
