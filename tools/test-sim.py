@@ -1266,6 +1266,13 @@ def frame(d):
     return int(head[0].split(b",")[0]), int(fields[3]), float(fields[5]), float(fields[6])
 
 
+def frame_points(d):
+    """A reply to `WAV:FRAM?` with one channel on: the number of the
+    capture, the number of points and the points."""
+    head, preamble, points = b"\n".join(frame_lines(d)).split(b"\n", 2)
+    return int(head.split(b",")[0]), int(preamble.split(b",")[3]), points
+
+
 def frame_head(d):
     """The first line of a reply to `WAV:FRAM?`: the number of the
     capture, the channels, the samples it has so far, the time between
@@ -1429,13 +1436,19 @@ def contract(program, folder):
         check("the roll grows under one number", len({p[0] for p in parts[1:]}), 1)
         check("with more points", all(a[1] < b[1] for a, b in zip(parts[1:], parts[2:])), True)
         check("x origin in the roll", {p[3] for p in parts[1:]}, {0})
+        parts = [frame_points(d) for _ in range(2)]
         while parts[-1][1] < 3072:
-            parts.append(frame(d))
-        # The part that fills the capture has dropped samples, but for
-        # the rare one that fills it to the sample: it does not begin
-        # where the parts before did.
-        check("the part that fills the roll is another capture",
-              parts[-1][0] != parts[-2][0], True)
+            parts.append(frame_points(d))
+        # The part that fills the capture has another number if it has
+        # dropped samples, and the same one if it fills it to the sample.
+        # That is not rare: the roll starts in step with the reads, and
+        # twelve of them 256 ms apart, as on a slow computer, are 3072
+        # samples. The noise tells whether it begins where the part
+        # before did.
+        before, full = parts[-2:]
+        check("points of the part before the full roll", 0 < before[1] < 3072, True)
+        check("the full roll has the number of the part before only if it begins with it",
+              full[0] == before[0], full[2][:before[1]] == before[2])
         parts = [frame(d) for _ in range(3)]
         check("the full roll", [p[1] for p in parts], [3072] * 3)
         check("is another capture each time", len({p[0] for p in parts}), 3)
