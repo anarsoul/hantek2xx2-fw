@@ -2687,6 +2687,7 @@ impl Scpi {
                         let _ = write!(self.out, "{:02X}", byte);
                     }
                 }
+                let _ = write!(self.out, ",WAIT {},TRY {}", report.waited, report.tries);
             }
             (Cmd::Zero, false) => remote(Remote::ZeroCalibration).await?,
             (Cmd::ZeroClear, false) => remote(Remote::ZeroClear).await?,

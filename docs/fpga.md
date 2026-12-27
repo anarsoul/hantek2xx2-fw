@@ -1059,7 +1059,7 @@ The steps are those of figure 9.3 of FPGA-TN-02155-5.1, in `src/gateware.rs`:
 | Enable, offline, for the SRAM | `c6 00 00 00` | The target is the SRAM, the port is enabled and not transparent, not busy, no fault |
 | Erase the SRAM, 1 ms | `0e 01 00 00` | Not DONE, not busy, no fault |
 | The whole `.bit` file, one chip select | `7a 00 00 00` | DONE within 100 ms, not busy, no fault |
-| The end | `26 00 00`, `ff ff ff ff` | Register 05 begins with `47 57 03 01`, whatever the step before gave |
+| The end | `26 00 00`, `ff ff ff ff` | Register 05 begins with `47 57 03 01` within 5 ms, whatever the step before gave |
 
 After a fault `26`, `ff` and `79` have Hantek's design loaded again.
 Before all this both input stages are set to DC and GND, `f0`, so that this is what their shift registers hold while the pads of the FPGA float.
@@ -1080,6 +1080,15 @@ Seen on a device, a 2C72, on 2026-12-24:
 - The UFM was the same before and after.
 - After the power was off and on the scope showed `V07` and measured as before.
 - The relay of the input stages was not heard, neither during a load nor while the gateware ran.
+
+**After about one load in a hundred the gateware does not run**, seen on a 2C72 (2026-12-26, `deb8aea` with `fpga-diag` and changes).
+The status is that of a good load, `00280f00` and `00280100`, and register 05 reads zeros, for as long as 50 ms.
+Hantek's design loaded again each time, and the next load was good.
+It was 12 loads of some 1070, with the scope running before the load and, less often, stopped by `STOP`.
+Why is not known: it is to be looked for in the start of the gateware.
+So the firmware does all the steps again, up to three times in all (`TRIES` in `src/gateware.rs`), when the FPGA took the file and the version does not come within 5 ms.
+No other fault is tried again.
+Of 381 loads with that all ended with the gateware running, 5 of them at the second try.
 
 The third step is what keeps the erase from the flash: `0e` is not sent unless the status says that the SRAM is meant.
 

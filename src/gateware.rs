@@ -65,6 +65,13 @@ const REFRESH_MS: u32 = 10;
 const ERASE_MS: u32 = 1;
 /// How often the status is asked for while it says busy, 1 ms apart.
 const POLLS: u32 = 100;
+/// How often the version is read again once the port is off, 1 ms apart.
+const VERSION_POLLS: u32 = 5;
+/// How often the gateware is loaded in all while it does not answer with its
+/// version. Seen on a 2C72 (2026-12-26): after about one load in a hundred it
+/// does not run, with a status as after a good one. Register 05 is zeros
+/// then, for 50 ms too, and the next load is good.
+const TRIES: u32 = 3;
 
 /// What register 05 of `gateware/third.v` begins with, whose registers are
 /// Hantek's: "GW", and its number. No other gateware is gone on with.
@@ -182,6 +189,8 @@ pub struct Report {
     pub outcome: Outcome,
     pub id: u32,
     pub start: u32,
+    /// How often it was loaded. What follows is of the last time.
+    pub tries: u32,
     pub refreshed: u32,
     pub enabled: u32,
     pub erased: u32,
@@ -194,6 +203,9 @@ pub struct Report {
     /// After the port was turned off, and register 05 then.
     pub after: u32,
     pub runs: [u8; 8],
+    /// How many reads of it before that one were not the version of the
+    /// gateware, 1 ms apart.
+    pub waited: u32,
     /// After the refresh that follows a fault.
     pub restored: u32,
     /// Register 05 at the end, all `ff` if it was not answered.
@@ -206,6 +218,7 @@ impl Report {
             outcome: Outcome::Chip,
             id: 0,
             start: 0,
+            tries: 0,
             refreshed: 0,
             enabled: 0,
             erased: 0,
@@ -214,6 +227,7 @@ impl Report {
             loaded: 0,
             after: 0,
             runs: [0xff; 8],
+            waited: 0,
             restored: 0,
             version: [0xff; 8],
         }
@@ -256,6 +270,16 @@ pub fn runs() -> bool {
 
 pub fn set_runs(on: bool) {
     RUNS.store(on, Ordering::Relaxed);
+}
+
+/// The setting is on, and Hantek's design runs all the same: the load failed.
+pub fn not_loaded() -> bool {
+    // It runs because `DIAG:FPGA:REFR` asked for it.
+    #[cfg(feature = "fpga-diag")]
+    if REPORT.lock(|r| r.get().is_some_and(|r| r.outcome == Outcome::Refreshed)) {
+        return false;
+    }
+    wanted() && !runs()
 }
 
 /// What `Remote::GatewareLink` counted.
@@ -351,8 +375,8 @@ async fn steps(port: &mut impl Port, report: &mut Report) -> Outcome {
     Outcome::Loaded
 }
 
-/// Loads the gateware into the SRAM. After a fault the design in the flash
-/// is loaded again.
+/// Loads the gateware into the SRAM, again if it was taken and does not run.
+/// After a fault the design in the flash is loaded again.
 async fn load(port: &mut impl Port) -> Report {
     let mut report = Report::new();
     report.id = port.ask(&IDCODE);
@@ -360,13 +384,40 @@ async fn load(port: &mut impl Port) -> Report {
     if report.id != CHIP {
         return report;
     }
-    report.outcome = steps(port, &mut report).await;
+    loop {
+        report = Report {
+            id: report.id,
+            start: report.start,
+            tries: report.tries + 1,
+            ..Report::new()
+        };
+        try_load(port, &mut report).await;
+        if report.outcome != Outcome::Version || report.tries == TRIES {
+            break;
+        }
+    }
+    if !report.good() {
+        report.restored = restart(port).await;
+    }
+    report
+}
+
+/// Every step of a load once, the refresh before the erase among them, and
+/// what runs then.
+async fn try_load(port: &mut impl Port, report: &mut Report) {
+    report.outcome = steps(port, report).await;
     port.send(&DISABLE);
     port.send(&IDLE);
     if matches!(report.outcome, Outcome::Loaded | Outcome::Load) {
         port.wait(1).await;
         report.after = port.ask(&STATUS);
         report.runs = port.version();
+        // Its first answers can be zeros.
+        while !report.runs.starts_with(&VERSION) && report.waited < VERSION_POLLS {
+            port.wait(1).await;
+            report.waited += 1;
+            report.runs = port.version();
+        }
         // A gateware that answers runs, whatever the port said, and nothing
         // else is to run.
         if report.runs.starts_with(&VERSION) {
@@ -375,10 +426,6 @@ async fn load(port: &mut impl Port) -> Report {
             report.outcome = Outcome::Version;
         }
     }
-    if !report.good() {
-        report.restored = restart(port).await;
-    }
-    report
 }
 
 /// Loads the design in the flash again: nothing is erased here.
@@ -451,6 +498,51 @@ mod tests {
         }
     }
 
+    /// A gateware that answers late is waited for, and one that does not run
+    /// is loaded again: every step of it, from the refresh on, `TRIES` times
+    /// at the most. No other fault is tried again.
+    #[test]
+    fn tries() {
+        for (fault, outcome, tries, waited) in [
+            (None, Outcome::Loaded, 1, 0),
+            (Some(Fault::LateVersion), Outcome::Loaded, 1, 3),
+            (Some(Fault::NoVersionOnce), Outcome::Loaded, 2, 0),
+            (
+                Some(Fault::NoVersion),
+                Outcome::Version,
+                TRIES,
+                VERSION_POLLS,
+            ),
+            (Some(Fault::NotDone), Outcome::Load, 1, VERSION_POLLS),
+            (Some(Fault::NotErased), Outcome::Erase, 1, 0),
+            (Some(Fault::Flash), Outcome::Enable, 1, 0),
+        ] {
+            let mut port = Model::new(fault);
+            let report = block_on(load(&mut port));
+            assert_eq!(report.outcome, outcome, "{fault:?}");
+            assert_eq!(report.tries, tries, "{fault:?}");
+            assert_eq!(report.waited, waited, "{fault:?}");
+            assert_eq!(port.loaded(), outcome == Outcome::Loaded, "{fault:?}");
+            if matches!(outcome, Outcome::Loaded | Outcome::Version) {
+                // The refresh after a failure is the one frame more.
+                let more = usize::from(outcome == Outcome::Version);
+                assert_eq!(port.sent.len(), 6 * tries as usize + more, "{fault:?}");
+                for frames in port.sent.as_chunks::<6>().0 {
+                    let heads: Vec<&[u8]> = frames.iter().map(|f| &f[..3]).collect();
+                    let want: [&[u8]; 6] = [
+                        &REFRESH,
+                        &ENABLE_SRAM[..3],
+                        &ERASE_SRAM[..3],
+                        &BURST[..3],
+                        &DISABLE,
+                        &IDLE[..3],
+                    ];
+                    assert_eq!(heads, want, "{fault:?}");
+                }
+            }
+        }
+    }
+
     /// After each fault the erase was sent only where it may be, and the
     /// design in the flash runs again.
     #[test]
@@ -468,6 +560,7 @@ mod tests {
             (Fault::NotDone, Outcome::Load, true),
             (Fault::FailAfterLoad, Outcome::Load, true),
             (Fault::OtherVersion, Outcome::Version, true),
+            (Fault::NoVersion, Outcome::Version, true),
         ] {
             let mut port = Model::new(Some(fault));
             let report = block_on(load(&mut port));

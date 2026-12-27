@@ -2056,7 +2056,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             }
             Event::Gateware(version) => {
                 info.fpga = Some(version);
-                if gateware::wanted() && !gateware::runs() {
+                if gateware::not_loaded() {
                     message = Some((NOT_LOADED, Some(time::now() + NOTICE_TIME)));
                 }
             }

@@ -199,7 +199,9 @@ Not tried on a scope:
 - The load at start on the battery, and on a model with a generator.
 - `79` at start with the setting off, when the open gateware still runs after a reset of the processor alone.
   Turning the scope off does not lead there: the FPGA loses its supply.
-- A load that fails: the message and the way back to Hantek's design.
+- A load at start that fails: the message.
+  The way back to Hantek's design was seen with `DIAG:FPGA:LOAD`.
+- The third load when the gateware was taken and does not run (`TRIES` in `src/gateware.rs`); the second was seen.
 - `Reset settings`, which sets it to `Off`.
 
 What was not tried of the scope with `gateware/third.v` of hantek2xx2-gw in place of Hantek's design, see "Loading the SRAM" in `docs/fpga.md`:

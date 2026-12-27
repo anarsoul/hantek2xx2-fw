@@ -301,7 +301,8 @@ Keep this file in step with the code when a module is added or changes what it d
   The frames in the file are compressed already, so LZ with a window of 4 KB would save 560 bytes more.
   At start `fpga::task` reads the calibration and looks for the generator with Hantek's design, then loads the gateware if the setting is on (`Fpga::configure`), and sets everything up in it.
   If the gateware still runs, after a reset of the processor alone, it has the FPGA load Hantek's design first.
-  A load that failed ends with Hantek's design, and so does one after which another version than that of `gateware/third.v` answers.
+  A load that failed ends with Hantek's design, and so does one after which the version of `gateware/third.v` does not answer.
+  A gateware that was taken and does not answer is loaded again first, up to three times in all (`TRIES`).
   Its registers are Hantek's, and `Fpga::third` has the few things done that are other in it.
   Its wave table has the codes of the DAC, with the amplitude and the offset in them (`awg::code_bytes`), so `Fpga::change_generator` writes it for these too.
   With the feature `fpga-diag`, `DIAG:FPGA:LOAD` and `DIAG:FPGA:REFR` come as `Remote::Gateware` and do the same while the scope runs, and `gateware::REPORT` has how it went;

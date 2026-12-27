@@ -1737,6 +1737,8 @@ def gateware_diagnostics(d):
         check("outcome of " + line, answer[0], outcome)
         fields = dict(f.split(" ") for f in answer[1:])
         check("IDCODE after " + line, fields["ID"], "012BA043")
+        check("reads before the version after " + line, fields["WAIT"], "0")
+        check("loads for " + line, fields["TRY"], "1" if outcome == "LOADED" else "0")
         check("version after " + line, fields["VERS"][:len(version)], version)
         check("SYST:GAT? after " + line, d.scope.query("SYST:GAT?"), "0," + runs)
         # The scope goes on with either.

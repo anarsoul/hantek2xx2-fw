@@ -29,6 +29,11 @@ pub enum Fault {
     FailAfterLoad,
     /// Another design answers after it.
     OtherVersion,
+    /// The version is zeros for the first 3 reads after each load, after the
+    /// first load for good, or after every load.
+    LateVersion,
+    NoVersionOnce,
+    NoVersion,
     /// The status is 0 for a few times after the bitstream, or for good.
     SilentAtFirst,
     SilentAfterLoad,
@@ -50,6 +55,10 @@ pub struct Model {
     status: u32,
     /// How often the status is asked for since the bitstream.
     asked: u32,
+    /// How often the version was read since then.
+    read: u32,
+    /// How many bitstreams were taken.
+    loads: u32,
     /// The frames that were sent, but for those that ask.
     pub sent: Vec<Vec<u8>>,
 }
@@ -62,6 +71,8 @@ impl Model {
             // After the UFM was read: transparent, for the flash.
             status: 0x0008_0009,
             asked: 0,
+            read: 0,
+            loads: 0,
             sent: Vec::new(),
         }
     }
@@ -112,6 +123,8 @@ impl Port for Model {
             self.status |= 1 << 13;
         } else if self.sram == Sram::Erased && !self.has(Fault::NotDone) {
             self.sram = Sram::Loaded;
+            (self.asked, self.read) = (0, 0);
+            self.loads += 1;
         }
         true
     }
@@ -140,6 +153,18 @@ impl Port for Model {
     }
 
     fn version(&mut self) -> [u8; 8] {
+        if self.loaded() {
+            self.read += 1;
+            let zeros = match self.fault {
+                Some(Fault::NoVersion) => true,
+                Some(Fault::NoVersionOnce) => self.loads == 1,
+                Some(Fault::LateVersion) => self.read <= 3,
+                _ => false,
+            };
+            if zeros {
+                return [0; 8];
+            }
+        }
         match self.sram {
             Sram::Flash => HANTEK_VERSION,
             Sram::Erased => [0xff; 8],

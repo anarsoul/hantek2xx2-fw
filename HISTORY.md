@@ -313,6 +313,15 @@ Seen on a 2C72 on USB power (2026-12-26, `40c685c` with the setting `Open gatewa
 - Of 22299 transfers with the gateware all were answered; with Hantek's design 73 of 18688 were not.
 - At least 3040 bytes of the stack were never used.
 
+A gateware that does not run after a load, on a 2C72 on USB power (2026-12-26, `deb8aea` with `fpga-diag` and changes), the test signal at CH1, 5 us/div, `DIAG:FPGA:REFR` and `DIAG:FPGA:LOAD` in turn:
+
+- 7 of some 690 loads failed with `FAIL_VERS`: a good status, and register 05 zeros, in the last 5 for all of 50 ms.
+  Hantek's design ran after each, and the next load was good.
+- With up to three tries (`TRIES`) none of 381 loads failed: 376 were good at the first try and 5 at the second.
+- Of the 10 of these in which running and stopped loads took turns, 8 came with the scope running and 2 after `STOP`, of some 390 loads each:
+  too few to say that it matters.
+- 3060 bytes of the stack were never used.
+
 ### The two channels at the same time
 
 Seen on a 2C72 with Hantek's design (2026-12-26), the test signal of 7.8125 MHz at both channels, 20 captures for each line, with the trigger on CH1 and on CH2 alike.
