@@ -43,7 +43,7 @@ Oscilloscope:
 - Zero calibration, started from the settings list: the 0 V level, the scale of the vertical position and the two halves of the ADC, measured by the scope itself.
   Run it once after installing this firmware.
   The 0 V level is corrected for USB power and for the time bases of 5 us/div and faster, which move it a little.
-  Of the factory calibration only the gains are used; it is read and never written.
+  Of the factory calibration the scope uses the gains of the channels and the factors of the generator and the multimeter; it is read and never written.
   A scope whose factory calibration is where an older stock firmware kept it, in the flash of the processor, has it copied at the first start;
   `CAL:FACT` saves such a copy over the remote control, also one with factors of your own.
 

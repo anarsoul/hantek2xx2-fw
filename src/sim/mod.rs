@@ -65,8 +65,9 @@ Options:
                       the flash of the processor, not in the FPGA
   --gateware          start with the setting Open gateware on: the model is
                       that of the open gateware, and not of Hantek's design
-  --flash FILE        keep the settings and the zero calibration in FILE,
-                      and do not keep the signals.
+  --flash FILE        keep the settings, the zero calibration, the arbitrary
+                      waveforms and the copy of the factory calibration in
+                      FILE, and do not keep the signals.
                       Default: all of them are kept in a folder of the
                       user, and saved when the window is closed. With
                       --headless nothing is kept

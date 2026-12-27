@@ -29,10 +29,10 @@ Ask the user for these; none can be done from the computer.
   The device enters DFU mode only with `F1` held while it is turned on.
   Ask the user to do that, check with `lsusb` that `0483:df11` is there, then `cargo run --release`.
   Do not flash without the user knowing: they may be in the middle of a measurement.
-- **Turning the device on**, and on again after the firmware turned it off (battery below 3.1 V, a panic, a hard fault).
+- **Turning the device on**, and on again after the firmware turned it off (an empty battery: below 3.35 V, or 3.1 V on processors other than kind 3; a panic, a hard fault).
 - **The signal.**
   Ask what is connected to CH1 and CH2 (the test signal, something else, nothing) before reading anything into a capture.
-  `HISTORY.md` says CH2 had nothing connected in the runs so far.
+  It differs from run to run.
 - **How it looks to the eye.**
   `--screen` gives what is in the memory of the panel, not its brightness, its flicker or how fast it is drawn.
   Ask the user to look for those.

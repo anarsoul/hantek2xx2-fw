@@ -43,7 +43,7 @@ So does closing the window.
 Both save the settings, the zero calibration and the signals at the inputs for the next start.
 
 The inputs of the virtual device have the offsets of a real 2C72, which the firmware does not know until it is calibrated:
-at the first start it shows `The scope is not calibrated.` Set both inputs to `dc,0`, turn both channels on and run `Zero calibration` from the settings list, or `CAL:ZERO` over SCPI, once;
+at the first start it shows `The scope is not calibrated.` Set both inputs to `dc,0` and run `Zero calibration` from the settings list, or `CAL:ZERO` over SCPI, once;
 with `--headless` and no `--flash` it is not kept.
 As on a scope, the 0 V level also moves a little at the time bases of 5 us/div and faster, which the zero calibration measures and the firmware corrects.
 
@@ -68,9 +68,9 @@ Options follow the name of the program, or `--` after `cargo sim`:
 | `--battery` | Start on the battery, not on USB power. |
 | `--stock-flash` | A scope calibrated by an older stock firmware: the factory calibration and the serial number are in the flash of the processor and not in the FPGA. The firmware copies them at the first start; the page `Info` then shows `Flash`. |
 | `--gateware` | Start with the setting `Open gateware` on. The model is then that of the open gateware, and not of the gateware from the factory. |
-| `--flash FILE` | Keep the settings and the zero calibration in this file and not in the usual folder. The signals at the inputs are not saved then. |
+| `--flash FILE` | Keep what the firmware saves in the flash (the settings, the zero calibration, the arbitrary waveforms and the copy of the factory calibration) in this file and not in the usual folder. The signals at the inputs are not saved then. |
 | `--no-flash` | Start with the default settings and signals, and do not save them. |
-| `--headless` | Run without a window. Press Ctrl-C to end the program. Without `--flash`, the program starts with the default settings and saves nothing. With `--flash`, it reads the settings from the file, but saves only the zero calibration. |
+| `--headless` | Run without a window. Press Ctrl-C to end the program. Without `--flash`, the program starts with the default settings and saves nothing. With `--flash`, it reads all from the file, and saves the zero calibration, the arbitrary waveforms and the copy of the factory calibration, but not the settings. |
 | `--listen ADDRESS` | Set the address and port for the remote control. The default is `127.0.0.1:5025`. With port `0` the program takes a free port and prints it in the line `SCPI on 127.0.0.1:PORT`. |
 | `--origin URL` | Let web pages from this address connect, for example `https://example.com`, or `null` for a page opened from a file. Give the option once for each address. |
 | `--quiet` | Do not print the debug output of the firmware. |
@@ -105,7 +105,8 @@ Frequencies are in Hz and voltages in V:
 
 The virtual scope accepts the same SCPI commands as a scope, on a TCP port instead of USB.
 One program can be connected at a time.
-It has no FPGA configuration port: built with the feature `fpga-readback`, it answers `DIAG:FPGA:ID?` with zeros and `DIAG:FPGA:CONF?` with error -230.
+Its FPGA configuration port takes only the load of the open gateware:
+built with the feature `fpga-readback`, it answers `DIAG:FPGA:ID?` with zeros and `DIAG:FPGA:CONF?` with error -230.
 
     tools/scpi.py -p socket://127.0.0.1:5025 '*IDN?' --screen screen.png
 

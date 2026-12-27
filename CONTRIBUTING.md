@@ -12,7 +12,7 @@ read the file there on the part you change before writing a driver for it.
 
 A report needs enough to see the problem without the device that had it:
 
-- the firmware version, the processor, the FPGA version and the model, as the settings list (`Menu`) shows them.
+- the model, and the firmware version, the processor and the FPGA version, as the page `Info` of the settings list (`Menu`) shows them.
   Over USB, `*IDN?` gives the model and the firmware version;
 - what was done, what came of it and what was expected.
   A photo of the screen, or `tools/scpi.py --screen screen.png` and a capture as CSV, say more than a description;
@@ -23,8 +23,8 @@ A report needs enough to see the problem without the device that had it:
 
 ## Devices nobody tried
 
-All of it was made and tried with one 2C72.
-The 2C42 should work as it is; the signal generator of the 2D42 and 2D72 is written from the stock firmware and was never run.
+It was made with one 2C72, and was also tried on a 2D42 with its signal generator.
+The 2C42 and the 2D72 were not tried; they should work too.
 Many of these scopes have a clone of the STM32F103 that behaves differently in places (see [docs/clones.md](docs/clones.md)).
 A report that one of them works, with what the settings list says of the processor, is as welcome as a report that it does not.
 [UNTESTED.md](UNTESTED.md) lists what else waits to be tried on a device.
@@ -35,9 +35,12 @@ Read "Things that can brick a device" in [AGENTS.md](AGENTS.md) before any chang
 In short:
 
 - PB4 selects the FPGA's configuration port.
-  The calibration in its UFM is read through it, and the same port can erase the FPGA's configuration, of which no copy exists.
-  The firmware reads the UFM and does nothing else there: a change that writes to the UFM, or sends any other command on that port, will not be taken.
-- The firmware writes to its four pages of flash for the settings and nowhere else.
+  The calibration in its UFM is read through it, and the same port can erase the FPGA's configuration.
+  Copies of it exist, but putting one back on an erased FPGA was never tried: treat an erase as the end of the device.
+  The firmware reads the UFM there, and with the setting `Open gateware` on, `src/gateware.rs` loads the open gateware into the SRAM of the FPGA.
+  A change that writes to the UFM or to the flash of the FPGA, or sends any other command on that port, will not be taken.
+- The firmware writes to its fourteen pages at the end of the flash (`0x08079000..0x08080000`) and nowhere else:
+  the copy of the factory calibration, the arbitrary waveforms, the settings and the zero calibration.
   Hantek's bootloader is in the same flash, without write protection.
 - PE1 keeps the board powered.
   Every failure path ends in `power::off()`, so that a hung device does not drain the battery.
@@ -53,18 +56,20 @@ builds the firmware and writes it to a device in DFU mode: hold `F1` while turni
 The bootloader is not touched, so DFU mode works whatever the firmware does, and [FLASHING.md](FLASHING.md) tells how to go back to the stock firmware.
 
 `cargo test` cannot build for the target.
-The modules that do not need the hardware (`awg`, `cursors`, `measure`, `record`, `reduce`) have tests that run on the computer:
+The tests run on the computer, all of them with the first command, or those of one module that does not need the others (`awg`, `cursors`, `fft`, `measure`, `record`, `reduce`) with the second:
 
+    cargo test --target host-tuple
     rustc --edition 2024 --test src/measure.rs -o /tmp/measure && /tmp/measure
 
-Before a change is sent, all of these pass, without warnings; the CI runs the same on every push, with the warnings of clippy as errors:
+Before a change is sent, all of these pass, without warnings; the CI runs them on every push, with the warnings of clippy as errors:
 
     cargo clippy --release
     cargo build --release
     tools/size.sh
     tools/build-dfu.sh
 
-and the host tests of the modules above.
+and the host tests above.
+The CI also runs clippy with each feature and for the computer, `tools/test-sim.py` on the virtual device, also with `--gateware`, the checks and tests of `flasher/`, and `tools/semlines.py --check 400` on the Markdown files.
 [agents/scpi-testing.md](agents/scpi-testing.md) tells how to try a change on a device from the command line, without anyone at the keys.
 
 ## What a change brings with it

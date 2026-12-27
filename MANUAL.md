@@ -153,7 +153,8 @@ Sweeps:
 ### Auto set
 
 Press `Auto` to set the scope up for the signals at the inputs.
-The scope shows `Searching for a signal...` and then sets V/div and the vertical position of each channel that is on, the time base (three periods on the screen), and the trigger level.
+The scope shows `Searching for a signal...` and then sets V/div and the vertical position of each channel that is on, the time base (at least three periods on the screen), and the trigger level.
+It also selects the `Auto` sweep, puts the trigger point in the middle of the screen and starts the captures.
 A channel without a signal keeps its settings.
 If no channel has a signal, the scope shows `No signal was found.` and keeps all its settings.
 The keys are locked during the search, except the power key.
@@ -177,6 +178,7 @@ Press it again for the next set of measurements:
 The measurements are of the selected channel and are shown at the bottom left of the grid.
 They are the mean of the captures of half a second.
 A measurement that cannot be made shows `--`.
+The FFT mode has no measurements: use the [cursors in the spectrum](#cursors-in-the-spectrum).
 
 With the multi-function key pressed:
 
@@ -197,6 +199,7 @@ The X-Y mode has no cursors, and the roll mode no time cursors.
 
 `Persistence` in the settings list keeps the earlier traces of the selected channel on the screen, in a darker color:
 for `1 s`, `5 s`, or until a setting changes (`Infinite`).
+It has no effect in the modes `Roll`, `X-Y` and `FFT`.
 
 ## Spectrum (FFT)
 
@@ -204,12 +207,13 @@ for `1 s`, `5 s`, or until a setting changes (`Infinite`).
 
 Press `Time`, then `F1` until the label shows `FFT`.
 The scope shows the spectrum of the selected channel and turns the other channel off.
+The other channel stays off when you leave the FFT mode: turn it on with `Channel` and `F2`.
 
 - The spectrum has 1024 points and starts at 0 Hz.
   The level is in dBV, the RMS of a sine.
 - The time base sets the sample rate.
   The screen shows up to half the sample rate (Nyquist frequency).
-  The status bar shows the frequency of a division in place of the time base.
+  The status bar shows the frequency of a division in place of the time base, or `Log` with the logarithmic frequency scale.
 - The field of the channel shows the level of the top grid line.
   The field of the other channel shows dB/div.
   The field of the trigger shows the sweep: use `Single` for the spectrum of a burst.
@@ -278,7 +282,7 @@ On the `Settings` page, `Up` and `Down` select a row, and `Left`, `Right` and `E
 | `Zero calibration` | Measure the 0 V level of the inputs again. See below. |
 | `Test signal` | Frequency of the test signal of a 2C42 or 2C72: 1 Hz, 1 kHz, 100 kHz or 1 MHz. A 2D42 or 2D72 shows `AWG`: set the output on the generator screen. |
 | `Open gateware` | `On` loads the open gateware into the FPGA each time the scope is turned on. The default is `Off`. See below. |
-| `Reset settings` | Restore the default settings of the oscilloscope, the test signal, the cursors and the measurements, and set `Open gateware` to `Off`. Press `Enter` twice to confirm; any other key cancels. |
+| `Reset settings` | Restore the default settings of the oscilloscope, the signal generator or the test signal, the cursors, the measurements and the persistence, and set `Open gateware` to `Off`. The backlight, the sound and the zero calibration stay as they are. Press `Enter` twice to confirm; any other key cancels. |
 
 ![The Info page](screenshots/manual/settings-info.png)
 
@@ -336,7 +340,7 @@ Turn the scope off with the power key, which also saves the setting, and turn it
 Until then the row shows `On after restart` or `Off after restart`.
 On the `Info` page, `FPGA` shows `Vf3` while the open gateware runs.
 
-If the open gateware cannot be loaded, the scope shows `The open gateware was not loaded.` and uses the one from the factory.
+If the open gateware cannot be loaded, the scope shows `The open gateware was not loaded. The scope uses the original one.` and uses the one from the factory.
 The row then shows `Not loaded`.
 
 **Zero calibration.**
@@ -362,7 +366,8 @@ Disconnect the probes and run it again.
 Now and then the zero calibration fails with nothing connected: run it again then.
 After a failure both channels keep their zero calibration from before.
 The scope saves the zero calibration at once.
-The factory calibration is read from the scope and never changed; of it the scope uses the gains only.
+The factory calibration is read from the scope and never changed.
+Of it the oscilloscope uses the gains only; the generator and the multimeter use their own factors.
 
 **Zero calibration on USB power.**
 The 0 V level moves by a few ADC counts when the scope is powered by USB, from a computer or from a charger.
@@ -409,6 +414,7 @@ It takes about a second to change the function.
 ![The generator](screenshots/manual/generator.png)
 
 Press `AWG` to show the generator.
+The oscilloscope stops while the generator is on the screen.
 Press `Scope` or `DMM` to leave it.
 The output stays as it is set when you leave the screen.
 
@@ -470,6 +476,8 @@ The USB port is not isolated from the inputs: the probe ground is connected to t
 | `The zero calibration is running. Leave the inputs as they are.` | Wait for it to end, about 70 s. The bar shows the progress. The keys are locked until then, except the power key. |
 | `The zero calibration is done.` | The new zero calibration is saved. |
 | `The zero calibration failed. Disconnect the probes and run it again.` | An input had noise or a signal, or was not at 0 V, or no capture came. Both channels keep their zero calibration from before. |
+| `The open gateware was not loaded. The scope uses the original one.` | The scope could not load the open gateware and runs with the gateware from the factory. Turn the scope off and on to try again, or set `Open gateware` to `Off`. |
+| `Turn the device off and on to change the FPGA gateware.` | `Open gateware` was changed. The change takes effect after a restart. |
 | `The battery is empty. Connect the charger.` | The scope turns off. |
 | `Remote control is active. The keys are locked.` | A program controls the scope. Close the program, or disconnect the USB cable, to use the keys. |
 | `No FPGA` in the status bar | The FPGA did not answer. The scope cannot capture. Turn the scope off and on again. |

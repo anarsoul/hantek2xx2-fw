@@ -121,7 +121,7 @@ What is lost without a backup:
 - Its copy of the self-calibration at `0x0806f000`.
   The stock firmware reads the first copy from the FPGA, which this firmware does not touch, and its self-calibration makes the copy again.
 - On a 2D42 or 2D72, the four arbitrary waveforms of the generator.
-  They are the same on every device: they can be taken from a backup of another one, from `0x0805a000..0x0805b000`.
+  They are the same on every device: they can be taken from a backup of another one, from `0x0805a000..0x0805c000`.
 - On a scope calibrated at the factory by an older stock firmware, the factory calibration and the serial number may be only at `0x08059800` and not in the FPGA.
   The stock firmware reads them there when the FPGA has none.
   On such a scope, the backup is their only copy: nothing makes them again.
