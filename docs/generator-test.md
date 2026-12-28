@@ -3,7 +3,8 @@
 The gateware `third.bit` of the [releases of hantek2xx2-gw](https://github.com/anarsoul/hantek2xx2-gw/releases) takes the place of Hantek's design in the FPGA of the scope, with a signal generator of its own.
 It was made on a 2C72, which has no generator.
 These steps tell whether its DAC works, on a scope with a generator.
-They were done on one 2D42 (2026-12-26), and it does: "Loading the SRAM" in [fpga.md](fpga.md) has what was seen.
+They were done on one 2D42 (2026-12-26, and most of the numbers again on 2026-12-27 with the release `v20261227`), and it does:
+"Loading the SRAM" in [fpga.md](fpga.md) has what was seen.
 They take about an hour.
 
 ## What can go wrong
@@ -13,7 +14,7 @@ They take about an hour.
   Nothing is written to the flash of the FPGA.
 - A load erases the SRAM first.
   The command for it differs in one bit from those that erase the flash of the FPGA with the factory calibration, so the firmware has it as a constant and checks what it is for before it sends it.
-  The gateware of this firmware, the release `v20261227`, was loaded into one 2C72, over 600 times.
+  The gateware of this firmware, the release `v20261227`, was loaded into one 2C72, over 600 times, and into one 2D42.
   An earlier one, `v20261225`, which differs in its start and in the pads of the clocks of the ADC, was loaded into that 2C72 and one 2D42.
 - The build is for the test only.
   Go back to a usual build at the end.

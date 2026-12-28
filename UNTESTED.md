@@ -85,7 +85,7 @@ Not seen on a device: how the two colours between look on the panel, and whether
 The screen (`src/ui/`): not tried, `DISP:DATA?` on a panel that is an ILI9341.
 
 The start without the print of the calibration record on the console, and the backlight that comes on when the first screen is drawn (2026-12-27).
-Seen on a 2C72, see `HISTORY.md`.
+Seen on a 2C72 and a 2D42, see `HISTORY.md`.
 Not measured: when the backlight comes on, which the firmware does not print.
 
 The messages in a box over the traces.
@@ -197,27 +197,23 @@ Time base and trigger:
 The measurements (`src/measure.rs`).
 The 280 ns to 350 ns of the edges of the test signal of a 2C72 at 5 us/div and faster were not checked against anything else.
 
-The setting `Open gateware`, which was seen on one 2C72 on USB power.
+The setting `Open gateware`, which was seen on one 2C72 on USB power, and on one 2D42 on USB power and on the battery.
 Not tried on a scope:
 
-- The load at start on the battery, and on a model with a generator.
 - `79` at start with the setting off, when the open gateware still runs after a reset of the processor alone.
   Turning the scope off does not lead there: the FPGA loses its supply.
 - A load at start that fails: the message.
   The way back to Hantek's design was seen with `DIAG:FPGA:LOAD`.
 - The third load when the gateware was taken and does not run (`TRIES` in `src/gateware.rs`); the second was seen.
-- `Reset settings`, which sets it to `Off`.
 
 What was not tried of the scope with `gateware/third.v` of hantek2xx2-gw in place of Hantek's design, see "Loading the SRAM" in `docs/fpga.md`:
-a signal faster than 9.6 MHz on CH2 (on CH1 up to 25 MHz was seen), the zero calibration on the battery, another scope than one 2C72 and one 2D42, and more than an hour or two of use.
+the zero calibration on the battery, another scope than one 2C72 and one 2D42, and more than an hour or two of use.
 With the build that has the wave table, `47 57 03 01`, not tried either:
 
-- The releases `v20261226`, with fast pads for the clocks of the ADC, and `v20261227`, which waits for its PLL, on another scope than one 2C72:
-  the 2D42 had `v20261225`.
 - The release `v20261227` for longer than its loads and `tools/check-third.py`: the hour of settings in a random order was with `v20261226`.
-- The wait of 20 ms for its version (`VERSION_POLLS` in `src/gateware.rs`): the loads were with a build that waited 5 ms.
+- The wait of 20 ms for its version (`VERSION_POLLS` in `src/gateware.rs`) in many loads:
+  the 626 in a row were with a build that waited 5 ms, and with the longer wait there were a few starts only.
 - The generator on another scope than one 2D42, a 2D72 above all: [docs/generator-test.md](docs/generator-test.md).
-- On a 2D42, the edges of the clock of the ADC of CH2 with a fast signal.
 
 ## The battery and the power off
 

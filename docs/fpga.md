@@ -1121,7 +1121,7 @@ It is an acquisition and a generator with the registers of Hantek's design, and 
 The release before it, `v20261226`, of the commit `195b21c` with the seed 16, starts without waiting for its PLL and has the same version.
 `v20261225`, of the commit `5bd967d`, differs from that one in the drive and the slew rate of the pads of the clocks of the ADC only, and has the same version.
 That one was loaded into a 2C72 once (2026-12-25) and into a 2D42 once (2026-12-26), whose generator works with it;
-`v20261226` and `v20261227` were tried on a 2C72 only, see the end of what was seen below.
+`v20261226` was tried on a 2C72 only, and `v20261227` on a 2C72 and a 2D42, see the end of what was seen below.
 The one before it, `47 57 03 00`, of the commit `d0d460c` with the seed 10, had no wave table, and the rest was seen with that one.
 **The scope goes on with it**: the firmware sets everything up again and measures as before.
 What the firmware does otherwise while its version is read (`Fpga::third` in `src/fpga.rs`):
@@ -1285,6 +1285,19 @@ Seen on the same 2C72 (2026-12-27, `f48a971` with `fpga-diag`) with the file of 
 - With the test signal at CH1 and then at CH2, `tools/check-third.py signal1` and `signal2` gave no line with a `!`:
   no wrong code at any clock of the ADC with the edges that the firmware takes, and with the other edges only at 100 MHz.
 - Not done with it: the zero calibration, and an hour of settings in a random order.
+
+Seen on a 2D42 (2026-12-27, `318ca3e`, reported in pull request 15) with the file of the release `v20261227`, loaded at start by the setting `Open gateware`:
+
+- `tools/check-third.py open` gave no line with a `!`.
+- `tools/check-third.py generator` gave six lines with a `!`, none of them a fault of the gateware:
+  four are the last sample of a capture with Hantek's design, one is the overshoot in `arbitrary 4`, and one is the sine of 20 MHz, against a run of Hantek's design of the day before.
+  All 40 changes of the settings were right.
+- Sines set to 2 Vpp, both designs on the same day: at 20 MHz 2.63 Vpp with the gateware and 2.70 Vpp with Hantek's design, at 25 MHz 2.18 Vpp and 2.26 Vpp.
+  That is 0.974 and 0.965 of it, where a DAC at 125 MHz in place of 250 MHz gives 0.969 and 0.951.
+- Sines of 1 MHz to 25 MHz at CH2, at all four clocks of the ADC: right, at most 1.4 counts RMS from a sine with both channels on, and 3.7 with CH2 alone.
+- A sine of 1 MHz at CH1 with both channels on and the ADC at 125 MHz was 1.3 counts RMS from a sine, and 0.8 with Hantek's design.
+  At the other clocks both had 0.6.
+  Why is not known.
 
 There is no release of `47 57 03 02`.
 

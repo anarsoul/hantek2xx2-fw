@@ -61,6 +61,11 @@ With the setting `Open gateware` on, four starts, the gateware was loaded at the
 with it off, two starts, the scope ran at 942 ms and 943 ms.
 The firmware does not print when the backlight comes on, so that time was not measured.
 On the generator screen no flash was seen in the picture of the wave while the duty cycle was changed.
+That build read the brightness after the first screen was drawn, and not before.
+
+The build with that changed too, `318ca3e`, which is `32103cf` on `main`, on a 2D42 (2026-12-27, reported in pull request 15), with the setting `Open gateware` off and on:
+no grey bar at the start, and no grey flash in the picture of the wave.
+When the backlight comes on was not measured.
 
 ## The text on the screen
 
@@ -315,6 +320,7 @@ The scope with a gateware of our own in place of Hantek's design, `fpga/third.bi
 see "Loading the SRAM" in `docs/fpga.md`.
 The release `v20261226` on 2026-12-26, `e11d82f`, a 2C72, an hour of it with settings in a random order: the same place.
 The release `v20261227` on 2026-12-27, `f48a971`, a 2C72, 626 loads in a row and the test signal at both channels: the same place.
+That release on the same day, `318ca3e`, a 2D42 with its generator at CH1 and CH2: the same place.
 
 ### The open gateware loaded at start
 
@@ -334,6 +340,11 @@ Seen on a 2C72 on USB power (2026-12-26, `40c685c` with the setting `Open gatewa
   On CH1 it was +0.13 and +0.14 ns.
 - Of 22299 transfers with the gateware all were answered; with Hantek's design 73 of 18688 were not.
 - At least 3040 bytes of the stack were never used.
+
+Seen on a 2D42 (2026-12-27, `318ca3e`, the release `v20261227`, reported in pull request 15):
+
+- With the setting `On` the gateware was loaded at start on USB power and on the battery.
+- `Reset settings` set it to `Off`, and Hantek's design ran after the next start.
 
 A gateware that does not run after a load, on a 2C72 on USB power (2026-12-26, `deb8aea` with `fpga-diag` and changes), the test signal at CH1, 5 us/div, `DIAG:FPGA:REFR` and `DIAG:FPGA:LOAD` in turn:
 
