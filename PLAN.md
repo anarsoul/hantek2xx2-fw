@@ -11,8 +11,7 @@ What was run on a device and seen is in [HISTORY.md](HISTORY.md).
   Asked for: https://github.com/pidcodes/pidcodes.github.com/pull/1471 (2026-12-23, waits to be merged).
   To do once it is: the new number in the firmware and in what finds the scope by it.
   `tools/scpi.py` and the programs on the host find the scope by them.
-- Worth doing, not needed: the auto power off of the stock firmware;
-  an empty battery seen once at the stock threshold of 3.1 V (`docs/power.md`);
+- Worth doing, not needed: an empty battery seen once at the stock threshold of 3.1 V (`docs/power.md`);
   kind 3 turned off at 3.3 V on the corrected reading, seen;
   now 3.35 V, not seen.
 

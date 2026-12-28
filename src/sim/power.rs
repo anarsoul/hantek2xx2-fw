@@ -16,6 +16,11 @@ pub fn press() {
     PRESSED.signal(());
 }
 
+/// Turns the device off as a press of the power key does.
+pub fn request_off() {
+    PRESSED.signal(());
+}
+
 static OFF: AtomicBool = AtomicBool::new(false);
 
 /// The device turned itself off: the window is to close.
@@ -40,7 +45,7 @@ pub fn off() -> ! {
 #[embassy_executor::task]
 pub async fn off_task() {
     PRESSED.wait().await;
-    println!("power key, power off");
+    println!("power off");
     storage::save_settings();
     crate::sim::save_signals();
     off();

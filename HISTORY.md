@@ -69,6 +69,13 @@ When the backlight comes on was not measured.
 
 The backlight timer on a 2D42 on its battery (2026-12-28, the build `78c1c3f`, before the pages of the settings list had numbers), set to 30 s:
 the screen dimmed, and a key brought the light back.
+The auto power off with the same build, set to 5 min: the message 10 s before, and the scope turned off.
+Both settings were there after the next start.
+With `7bf1c45` and the same times (2026-12-28): with the USB cable in for more than 5 min the screen dimmed and the scope stayed on;
+without it, a key while the message was shown took it away, and the scope stayed on.
+With `d7631c9` and USB power, `DISP:BRIG:TIM 30` was sent three times after more than 30 s without a key, while the scope drew:
+the screen was not dimmed at once, but 30.0 s after the last of them, and one more brought the light back.
+On the virtual device the error that this looks for came once in 140 tries, so three show little.
 
 ## The text on the screen
 

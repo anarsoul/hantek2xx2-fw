@@ -1865,7 +1865,7 @@ def backlight_timer(program, folder):
         turn_page(d, 1)
         for key, value in (("Left", "OFF"), ("Left", "OFF"), ("Enter", "30"), ("Right", "60"),
                            ("Right", "120"), ("Right", "300"), ("Right", "300"),
-                           ("Enter", "OFF"), ("Up", "OFF"), ("Right", "30")):
+                           ("Enter", "OFF"), ("Up", "OFF"), ("Up", "OFF"), ("Right", "30")):
             d.scope.write("SYST:KEY " + key)
             d.scope.query("*OPC?")
             time.sleep(0.2)
@@ -1887,12 +1887,42 @@ def backlight_timer(program, folder):
         d.no_errors("the timer")
 
 
+def auto_off(program, folder):
+    """`Auto power off`: `SYST:POW:TIM` and the row on the page `Power`.
+    Its shortest time is 5 min, too long for a test here: the time is
+    tested in `src/ui/idle.rs`."""
+    with Device(program, "--battery") as d:
+        d.settle()
+        ask = lambda: d.scope.query("SYST:POW:TIM?")
+        check("SYST:POW:TIM? at first", ask(), "OFF")
+        for value in ("300", "600", "1200", "1800", "OFF"):
+            d.scope.write("SYST:POW:TIM " + value)
+            check("SYST:POW:TIM? after " + value, ask(), value)
+        d.no_errors("SYST:POW:TIM")
+        for value in ("30", "INF"):
+            d.scope.write("SYST:POW:TIM " + value)
+            check("errors of SYST:POW:TIM " + value, len(d.scope.errors()), 1)
+        turn_page(d, 1)
+        for key, value in (("Down", "OFF"), ("Right", "300"), ("Left", "OFF"), ("Left", "OFF"),
+                           ("Enter", "300"), ("Right", "600"), ("Right", "1200"),
+                           ("Right", "1800"), ("Right", "1800"), ("Enter", "OFF"),
+                           ("Enter", "300"), ("Up", "300"), ("Right", "300")):
+            d.scope.write("SYST:KEY " + key)
+            d.scope.query("*OPC?")
+            time.sleep(0.2)
+            check("SYST:POW:TIM? after " + key, ask(), value)
+        check("DISP:BRIG:TIM? in the row above", d.scope.query("DISP:BRIG:TIM?"), "30")
+        d.scope.write("*RST")
+        check("SYST:POW:TIM? after *RST", ask(), "300")
+        d.no_errors("the auto power off")
+
+
 TESTS = (help_text, calibrate, zero_power, scope_mode, remote_stopped, remote_measurements,
          time_bases, sample_rates, generator, auto_set, zero_locks, auto_locks,
          zero_failed, zero_noisy, spectrum,
          after_spectrum, arbitrary, slots, factory, generator_snap, list_keys, connections,
          web_pages, contract, contract_parts, csv_export, channel_times, gateware,
-         backlight_timer)
+         backlight_timer, auto_off)
 NAMES = {test.__name__: test for test in TESTS}
 ALONE = ("help_text", "calibrate")
 # Not with --gateware: they begin without it.

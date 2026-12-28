@@ -91,8 +91,10 @@ pub async fn task(pins: matrix::Pins) {
                 );
                 // With the screen dimmed a key only brings the light
                 // back, as in the stock firmware: no beep, which would
-                // say that it did something. So too in the remote mode.
-                if now & 1 << n != 0 && ui::dimmed() {
+                // say that it did something. So too in the remote mode,
+                // and with the message of the auto power off, which it
+                // takes away.
+                if now & 1 << n != 0 && ui::resting() {
                     EVENTS.send(Event::Wake).await;
                     continue;
                 }

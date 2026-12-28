@@ -406,6 +406,8 @@ pub struct Saved {
     pub gateware: bool,
     /// Which of `ui::BACKLIGHT_TIMES`.
     pub backlight_timer: u8,
+    /// Which of `ui::POWER_OFF_TIMES`.
+    pub auto_off: u8,
 }
 
 /// The version of the record of the settings. A new setting is not a new
@@ -438,6 +440,7 @@ impl Saved {
         cursors: Cursors::START,
         gateware: false,
         backlight_timer: 0,
+        auto_off: 0,
     };
 
     fn record(&self) -> record::Settings {
@@ -504,6 +507,7 @@ impl Saved {
             fft_scale: s.fft_scale,
             gateware: u8::from(self.gateware),
             backlight_timer: self.backlight_timer,
+            auto_off: self.auto_off,
         }
     }
 
@@ -682,6 +686,11 @@ impl Saved {
                 r.backlight_timer
             } else {
                 start.backlight_timer
+            },
+            auto_off: if usize::from(r.auto_off) < ui::POWER_OFF_TIMES.len() {
+                r.auto_off
+            } else {
+                start.auto_off
             },
         }
     }
@@ -947,6 +956,7 @@ pub fn save_settings() {
         persistence,
         gateware: crate::gateware::wanted(),
         backlight_timer: ui::backlight_timer(),
+        auto_off: ui::auto_off(),
     };
     report(
         "settings",
@@ -1017,7 +1027,7 @@ mod tests {
         let bytes = record.bytes();
         assert!(Saved::of(&bytes).gateware);
         // Without the fields that came with it or after it.
-        assert!(!Saved::of(&bytes[..bytes.len() - 2]).gateware);
+        assert!(!Saved::of(&bytes[..bytes.len() - 3]).gateware);
         record.gateware = 2;
         assert!(!Saved::of(&record.bytes()).gateware);
     }
@@ -1025,15 +1035,25 @@ mod tests {
     /// `Off` with a record of an older build, and with a number that no
     /// time has.
     #[test]
-    fn backlight_timer() {
+    fn idle_times() {
+        let times = |bytes: &[u8]| {
+            let saved = Saved::of(bytes);
+            (saved.backlight_timer, saved.auto_off)
+        };
         let mut saved = Saved::START;
-        assert_eq!(saved.backlight_timer, 0);
-        saved.backlight_timer = ui::BACKLIGHT_TIMES.len() as u8 - 1;
+        assert_eq!((saved.backlight_timer, saved.auto_off), (0, 0));
+        let last = (
+            ui::BACKLIGHT_TIMES.len() as u8 - 1,
+            ui::POWER_OFF_TIMES.len() as u8 - 1,
+        );
+        (saved.backlight_timer, saved.auto_off) = last;
         let bytes = saved.record().bytes();
-        assert_eq!(Saved::of(&bytes).backlight_timer, saved.backlight_timer);
-        assert_eq!(Saved::of(&bytes[..bytes.len() - 1]).backlight_timer, 0);
+        assert_eq!(times(&bytes), last);
+        assert_eq!(times(&bytes[..bytes.len() - 1]), (last.0, 0));
+        assert_eq!(times(&bytes[..bytes.len() - 2]), (0, 0));
         saved.backlight_timer += 1;
-        assert_eq!(Saved::of(&saved.record().bytes()).backlight_timer, 0);
+        saved.auto_off += 1;
+        assert_eq!(times(&saved.record().bytes()), (0, 0));
     }
 
     /// A wave that is there, at a frequency it cannot have: the
