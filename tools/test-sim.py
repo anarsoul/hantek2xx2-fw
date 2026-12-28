@@ -1838,11 +1838,61 @@ def gateware(program, folder):
         open_generator(d)
 
 
+def turn_page(d, count):
+    """The settings list at its page `count` after the first."""
+    d.scope.write("SYST:KEY Menu")
+    for _ in range(count):
+        d.scope.write("SYST:KEY F1")
+
+
+def backlight_timer(program, folder):
+    """`Backlight timer`: `DISP:BRIG:TIM`, the row on the page `Power`,
+    and that the screen is dimmed after the time and comes back."""
+    with Device(program) as d:
+        d.settle()
+        ask = lambda: d.scope.query("DISP:BRIG:TIM?")
+        check("DISP:BRIG:TIM? at first", ask(), "OFF")
+        for value in ("60", "120", "300", "OFF", "30"):
+            d.scope.write("DISP:BRIG:TIM " + value)
+            check("DISP:BRIG:TIM? after " + value, ask(), value)
+        d.no_errors("DISP:BRIG:TIM")
+        for value in ("31", "INF", "-30"):
+            d.scope.write("DISP:BRIG:TIM " + value)
+            check("errors of DISP:BRIG:TIM " + value, len(d.scope.errors()), 1)
+        check("DISP:BRIG:TIM? after wrong ones", ask(), "30")
+        d.scope.write("*RST")
+        check("DISP:BRIG:TIM? after *RST", ask(), "30")
+        turn_page(d, 1)
+        for key, value in (("Left", "OFF"), ("Left", "OFF"), ("Enter", "30"), ("Right", "60"),
+                           ("Right", "120"), ("Right", "300"), ("Right", "300"),
+                           ("Enter", "OFF"), ("Up", "OFF"), ("Right", "30")):
+            d.scope.write("SYST:KEY " + key)
+            d.scope.query("*OPC?")
+            time.sleep(0.2)
+            check("DISP:BRIG:TIM? after " + key, ask(), value)
+        # A key begins the time anew, commands that only ask do not.
+        time.sleep(6)
+        start = time.monotonic()
+        at = len(d.read_log())
+        d.scope.write("SYST:KEY Menu")
+        while "backlight: dimmed" not in d.read_log()[at:] and time.monotonic() < start + 40:
+            d.scope.query("MEAS:ITEM? VPP,CHAN1")
+            time.sleep(0.1)
+        check("seconds until dimmed", time.monotonic() - start, 30, 1.5)
+        check("DISP:BRIG? while dimmed", d.scope.query("DISP:BRIG?"), "100")
+        for line in ("SYST:KEY Time", "DISP:BRIG 50"):
+            d.scope.write(line)
+        d.wait_log("backlight: back", at)
+        check("DISP:BRIG? after it", d.scope.query("DISP:BRIG?"), "50")
+        d.no_errors("the timer")
+
+
 TESTS = (help_text, calibrate, zero_power, scope_mode, remote_stopped, remote_measurements,
          time_bases, sample_rates, generator, auto_set, zero_locks, auto_locks,
          zero_failed, zero_noisy, spectrum,
          after_spectrum, arbitrary, slots, factory, generator_snap, list_keys, connections,
-         web_pages, contract, contract_parts, csv_export, channel_times, gateware)
+         web_pages, contract, contract_parts, csv_export, channel_times, gateware,
+         backlight_timer)
 NAMES = {test.__name__: test for test in TESTS}
 ALONE = ("help_text", "calibrate")
 # Not with --gateware: they begin without it.

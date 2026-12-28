@@ -89,6 +89,13 @@ pub async fn task(pins: matrix::Pins) {
                     COLUMN_PINS[n % COLUMNS],
                     now,
                 );
+                // With the screen dimmed a key only brings the light
+                // back, as in the stock firmware: no beep, which would
+                // say that it did something. So too in the remote mode.
+                if now & 1 << n != 0 && ui::dimmed() {
+                    EVENTS.send(Event::Wake).await;
+                    continue;
+                }
                 // Not while the remote control has the screen and a
                 // program has the port open: see `ui::set_remote`. With
                 // nobody at the port a key ends that, and does nothing

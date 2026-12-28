@@ -56,6 +56,7 @@ On a 2C42 or 2C72, a square test signal from 0 V to 2 V, with a frequency and a 
 
 Remote control over USB with SCPI commands ([Remote control](#remote-control)).
 The scope saves its settings when you turn it off with the power key.
+A backlight timer can dim the screen to save the battery ([Settings list](MANUAL.md#settings-list)).
 
 It does not talk to the programs made for the stock firmware.
 

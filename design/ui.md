@@ -59,7 +59,7 @@ Replace them with one model:
 | Held arrow | Repeat with a growing step, as the stock firmware does. |
 | `Enter` | Reset what the arrows move: offset to 0, trigger position to the centre, trigger level to half way up the signal, the cursors to two divisions either side of the middle. |
 | `F1`–`F4` | Options of the focus (channel: coupling, probe, BW limit, invert; time: mode Y-T/Roll/X-Y, depth; trigger: slope, mode, force; cursors: which are on, which one moves, the channel, the set of measurements). A cell cycles its option on each press. "More…" in `F4` pages when there are more than four. |
-| `Menu` | The settings list: two pages, the settings in groups and what there is to know about the device, `F1` to turn the page, Up/Down to move, Left/Right or `Enter` to change, `Menu` to leave. |
+| `Menu` | The settings list: three pages, the settings in groups, those that save the battery and what there is to know about the device, `F1` to turn the page, Up/Down to move, Left/Right or `Enter` to change, `Menu` to leave. |
 | `Run/Stop`, `Auto` | As labelled. |
 | `Scope` / `DMM` / `AWG` | Switch mode. |
 
@@ -148,6 +148,7 @@ The captures, the focus and the keys came before the screen did, so the order is
 6. Done: settings list behind `Menu`: backlight, sound, test signal, and under them what `Sys Info` has in the stock firmware.
    Backlight and sound have commands of the remote control.
    Later the list was put on two pages, which `F1` turns: the settings under headings on the first, the device's information on the second.
+   With the backlight timer came a page `Power` between them, as the first was full, and the label of `F1` got the number of the page.
    The line of help was left out: there was no room for fourteen rows, a help line and space between them.
 7. Done: the measurements, two lines in a box, three sets on the multi-function key.
    Done: messages in a box over the traces, for the auto set, the zero calibration and the empty battery.

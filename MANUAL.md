@@ -268,9 +268,11 @@ After cursor A was moved with the arrow keys, `F4` starts again at the highest p
 
 Press `Menu` to open the list, and again to close it.
 `Scope`, `DMM` and `AWG` close the list too, and show the oscilloscope, the multimeter or the generator.
-The list has two pages: `Settings`, and `Info` with information about the device.
-Press `F1` to show the other page.
-On the `Settings` page, `Up` and `Down` select a row, and `Left`, `Right` and `Enter` change it.
+The list has three pages: `Settings`, `Power`, and `Info` with information about the device.
+Press `F1` to show the next page; the label above the key shows which page is on the screen.
+On the pages `Settings` and `Power`, `Up` and `Down` select a row, and `Left`, `Right` and `Enter` change it.
+
+The `Settings` page:
 
 | Row | Function |
 | --- | --- |
@@ -282,7 +284,18 @@ On the `Settings` page, `Up` and `Down` select a row, and `Left`, `Right` and `E
 | `Zero calibration` | Measure the 0 V level of the inputs again. See below. |
 | `Test signal` | Frequency of the test signal of a 2C42 or 2C72: 1 Hz, 1 kHz, 100 kHz or 1 MHz. A 2D42 or 2D72 shows `AWG`: set the output on the generator screen. |
 | `Open gateware` | `On` loads the open gateware into the FPGA each time the scope is turned on. The default is `Off`. See below. |
-| `Reset settings` | Restore the default settings of the oscilloscope, the signal generator or the test signal, the cursors, the measurements and the persistence, and set `Open gateware` to `Off`. The backlight, the sound and the zero calibration stay as they are. Press `Enter` twice to confirm; any other key cancels. |
+| `Reset settings` | Restore the default settings of the oscilloscope, the signal generator or the test signal, the cursors, the measurements and the persistence, and set `Open gateware` to `Off`. The backlight, the sound, the zero calibration and the `Power` page stay as they are. Press `Enter` twice to confirm; any other key cancels. |
+
+The `Power` page:
+
+| Row | Function |
+| --- | --- |
+| `Backlight timer` | Dim the screen when no key is pressed for `30 s`, `1 min`, `2 min` or `5 min`. The default is `Off`. |
+
+The screen is dimmed on the battery and on USB power.
+While it is dimmed, the scope goes on as before.
+Press any key to get the brightness back: this first press has no other effect, except for the power key, which turns the scope off.
+The screen is not dimmed during the zero calibration and the auto set.
 
 ![The Info page](screenshots/manual/settings-info.png)
 

@@ -67,6 +67,9 @@ The build with that changed too, `318ca3e`, which is `32103cf` on `main`, on a 2
 no grey bar at the start, and no grey flash in the picture of the wave.
 When the backlight comes on was not measured.
 
+The backlight timer on a 2D42 on its battery (2026-12-28, the build `78c1c3f`, before the pages of the settings list had numbers), set to 30 s:
+the screen dimmed, and a key brought the light back.
+
 ## The text on the screen
 
 The text in DejaVu Sans (2026-12-17): the large text of the generator and the multimeter (`text_on` and `draw_unit` in `src/ui/large.rs`) and all small text (`draw_small` in `src/ui/text.rs`), with the places of the small text in pixels.

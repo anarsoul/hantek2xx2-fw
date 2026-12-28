@@ -16,6 +16,7 @@ use embassy_time::{Duration, Instant, Timer};
 mod bars;
 mod functions;
 mod generator;
+mod idle;
 mod large;
 mod menu;
 mod meter;
@@ -32,6 +33,7 @@ mod theme;
 
 use bars::{Bars, Cell, Field};
 use generator::Grouped;
+use idle::Idle;
 use menu::Menu;
 use meter::Meter;
 use scope::Scope;
@@ -101,6 +103,10 @@ pub enum Event {
     BatteryEmpty,
     /// The remote control sets the backlight, 1 to 10.
     Backlight(u8),
+    /// A key was pressed with the screen dimmed, or the remote control
+    /// set the time of that: the light comes back and the time begins
+    /// anew.
+    Wake,
     /// The remote control set the persistence.
     Persistence,
     /// `dmm::status()` is another now: the multimeter was entered or
@@ -127,6 +133,31 @@ pub static SCREEN_SENT: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// The backlight as it is set, 1 to 10, for the remote control.
 static BACKLIGHT: AtomicU8 = AtomicU8::new(BACKLIGHT_STEPS);
 pub const BACKLIGHT_STEPS: u8 = 10;
+/// `Backlight timer`: which of `BACKLIGHT_TIMES`.
+static BACKLIGHT_TIMER: AtomicU8 = AtomicU8::new(0);
+pub use idle::BACKLIGHT_TIMES;
+
+/// The screen is dimmed, as no key was pressed for the time that is set.
+static DIMMED: AtomicBool = AtomicBool::new(false);
+
+/// The screen is dimmed: the key scan sends `Event::Wake` in place of a
+/// key that goes down.
+pub fn dimmed() -> bool {
+    DIMMED.load(Ordering::Relaxed)
+}
+
+/// `Backlight timer`: which of `BACKLIGHT_TIMES`.
+pub fn backlight_timer() -> u8 {
+    BACKLIGHT_TIMER.load(Ordering::Relaxed)
+}
+
+/// Sets it for the remote control. The loop takes it with the restart of
+/// the time, see `Idle::set_limit`.
+pub async fn request_backlight_timer(time: u8) {
+    BACKLIGHT_TIMER.store(time % BACKLIGHT_TIMES.len() as u8, Ordering::Relaxed);
+    EVENTS.send(Event::Wake).await;
+}
+
 /// The set of measurements that is shown and the channel the keys act
 /// on, for `storage`.
 static MEASURE_SET: AtomicU8 = AtomicU8::new(0);
@@ -1217,6 +1248,10 @@ const RETRIED_TRANSFERS: u32 = 1000;
 fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; menu::ROWS] {
     let mut values = [Label::new(); menu::ROWS];
     values[menu::BACKLIGHT] = Label::of(format_args!("{} %", backlight()));
+    values[menu::BACKLIGHT_TIMER] = Label::of(format_args!(
+        "{}",
+        BACKLIGHT_TIMES[usize::from(backlight_timer())].0
+    ));
     values[menu::SOUND] = Label::of(format_args!("{}", on_off(buzzer::sound())));
     values[menu::TEST_SIGNAL] = match view.test_signal() {
         Some(hz) => test_signal(hz),
@@ -1332,6 +1367,18 @@ fn set_backlight(lcd: &mut Lcd, steps: u8) {
     lcd.set_backlight(u32::from(steps) * lcd::BACKLIGHT_STEP);
 }
 
+/// Which of `count` choices a key of the settings list goes to from
+/// `at`: `Left` and `Right` stop at the ends, `Enter` goes round.
+fn step_choice(name: &str, at: u8, count: usize) -> u8 {
+    let count = count as u8;
+    match name {
+        "Left" => at.saturating_sub(1),
+        "Right" => (at + 1).min(count - 1),
+        "Enter" => (at + 1) % count,
+        _ => at,
+    }
+}
+
 /// A key with the settings list open: `F1` turns the page, `Up` and
 /// `Down` choose a setting, `Left`, `Right` and `Enter` change it.
 fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
@@ -1348,6 +1395,10 @@ fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
         ("Left", menu::BACKLIGHT) => set_backlight(lcd, steps.saturating_sub(1)),
         ("Right", menu::BACKLIGHT) => set_backlight(lcd, steps + 1),
         ("Enter", menu::BACKLIGHT) => set_backlight(lcd, steps % BACKLIGHT_STEPS + 1),
+        (_, menu::BACKLIGHT_TIMER) => BACKLIGHT_TIMER.store(
+            step_choice(name, backlight_timer(), BACKLIGHT_TIMES.len()),
+            Ordering::Relaxed,
+        ),
         ("Left" | "Right" | "Enter", menu::SOUND) => buzzer::set_sound(!buzzer::sound()),
         ("Left", menu::TEST_SIGNAL) => {
             return Some(Command::TestSignal {
@@ -1732,6 +1783,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let mut measure_set = view.measure_set;
     MEASURE_SET.store(measure_set, Ordering::Relaxed);
     PERSISTENCE_SET.store(saved.map_or(0, |s| s.persistence), Ordering::Relaxed);
+    BACKLIGHT_TIMER.store(saved.map_or(0, |s| s.backlight_timer), Ordering::Relaxed);
     let mut scope = Scope::new();
     scope.set_persistence(persistence());
     scope.set_overlay(overlay(&view, &settings));
@@ -1791,6 +1843,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let mut progress = 0;
     // The list is to be closed: a message is to be seen over the traces.
     let mut close_list = false;
+    let mut idle = Idle::new(time::now());
 
     loop {
         if core::mem::take(&mut close_list) && menu.take().is_some() {
@@ -1872,11 +1925,33 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             }
             (None, None, None) => {}
         }
+        // A key that is held is in use, and so is a scope that searches
+        // or calibrates.
+        let now = time::now();
+        if held.is_some() || locked() {
+            idle.restart(now);
+        }
+        idle.set_limit(BACKLIGHT_TIMES[usize::from(backlight_timer())].1);
+        let dims_at = idle.dims_at();
+        let dim = dims_at.is_some_and(|at| at <= now);
+        if dim != dimmed() {
+            DIMMED.store(dim, Ordering::Relaxed);
+            println!("backlight: {}", if dim { "dimmed" } else { "back" });
+            if dim {
+                lcd.set_backlight(lcd::BACKLIGHT_DIMMED);
+            } else {
+                set_backlight(&mut lcd, BACKLIGHT.load(Ordering::Relaxed));
+            }
+        }
         let until = message.and_then(|(_, until)| until);
-        let wake = match (held.as_ref().map(|held| held.again), until) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        let wake = [
+            held.as_ref().map(|held| held.again),
+            until,
+            dims_at.filter(|_| !dim),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let event = match wake {
             Some(at) => match select(EVENTS.receive(), Timer::at(at)).await {
                 Either::First(event) => Some(event),
@@ -1934,7 +2009,11 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 }
                 SCREEN_SENT.signal(());
             }
-            Event::Backlight(steps) => set_backlight(&mut lcd, steps),
+            Event::Backlight(steps) => {
+                set_backlight(&mut lcd, steps);
+                idle.restart(time::now());
+            }
+            Event::Wake => idle.restart(time::now()),
             // Drawn at the top of the loop. The multimeter is before
             // the generator if both say that they are on, which is so
             // for a moment when one takes the place of the other.
@@ -2027,6 +2106,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             Event::BatteryEmpty | Event::Remote => {
                 if matches!(event, Event::BatteryEmpty) {
                     message = Some((BATTERY_EMPTY, None));
+                    idle.restart(time::now());
                 } else if remote() {
                     message = Some((REMOTE_CONTROL, None));
                     // No capture comes to the screen until the mode
@@ -2186,7 +2266,9 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             // Keys are printed on the console by the scan.
             Event::Key { key, down } => {
                 let mut name = keys::name(key);
-                if !down {
+                if down {
+                    idle.restart(time::now());
+                } else {
                     if held.as_ref().is_some_and(|held| held.key == key) {
                         held = None;
                     }

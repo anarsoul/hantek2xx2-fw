@@ -168,7 +168,7 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
 - `keys.rs`: the keys; `matrix.rs`: their pins.
   `buzzer.rs`: key beep.
   `lcd.rs`: the LCD on the FSMC, DMA blits.
-- `ui/`: the drawing loop (`mod.rs`), status bar and labels (`bars.rs`), traces in strips (`scope.rs`, `strip.rs`), settings list (`menu.rs`), multimeter (`meter.rs`, `functions.rs`) and generator (`generator.rs`) screens, their large text (`large.rs`), `theme.rs`, the small text (`text.rs`).
+- `ui/`: the drawing loop (`mod.rs`), status bar and labels (`bars.rs`), traces in strips (`scope.rs`, `strip.rs`), settings list (`menu.rs`), the time without a key (`idle.rs`), multimeter (`meter.rs`, `functions.rs`) and generator (`generator.rs`) screens, their large text (`large.rs`), `theme.rs`, the small text (`text.rs`).
 - `link.rs`: the SPI to the FPGA.
   `leds.rs`: the LEDs of `Run/Stop`.
   `fpga.rs`: the registers of the FPGA and the scope: settings, captures, auto set, zero calibration, generator.

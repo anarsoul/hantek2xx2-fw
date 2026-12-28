@@ -512,6 +512,8 @@ layout! {
         /// 1 when the open gateware is loaded at start, 0 when Hantek's
         /// design stays.
         gateware: u8,
+        /// Which of `ui::BACKLIGHT_TIMES`, 0 for off.
+        backlight_timer: u8,
     }
 }
 
@@ -780,6 +782,7 @@ mod tests {
         fft_reference: -4000,
         fft_scale: 41,
         gateware: 42,
+        backlight_timer: 43,
     };
     /// No field as in `SOME`.
     const OTHERS: Settings = Settings {
@@ -825,6 +828,7 @@ mod tests {
         fft_reference: 100,
         fft_scale: 100,
         gateware: 100,
+        backlight_timer: 100,
     };
 
     /// A page in RAM that is written as the flash is.

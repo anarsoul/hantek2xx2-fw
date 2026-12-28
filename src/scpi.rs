@@ -200,6 +200,7 @@ enum Cmd {
     Key,
     Screen,
     Brightness,
+    BacklightTimer,
     Beeper,
     /// The screen stands still for `WAV:FRAM?`.
     RemoteMode,
@@ -285,7 +286,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 141] = [
+const COMMANDS: [(&str, Cmd); 142] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -353,6 +354,7 @@ const COMMANDS: [(&str, Cmd); 141] = [
     ("SYSTem:KEY", Cmd::Key),
     ("DISPlay:DATA", Cmd::Screen),
     ("DISPlay:BRIGhtness", Cmd::Brightness),
+    ("DISPlay:BRIGhtness:TIMer", Cmd::BacklightTimer),
     ("DISPlay:PERSistence", Cmd::Persistence),
     ("DISPlay:FFT:FREQuency", Cmd::FrequencyScale),
     ("DISPlay:FFT:WINDow", Cmd::FftWindow),
@@ -623,6 +625,20 @@ fn cursor_levels(settings: &fpga::Settings) -> [i64; 2] {
     ui::cursors()
         .y
         .map(|y| i64::from(cursors::level_cdb(y, top, count)))
+}
+
+/// Which of `times` the argument `OFF` or a time in seconds is.
+fn off_or_time(text: &str, times: &[(&str, Option<Duration>)]) -> Result<u8, i16> {
+    let time = if keyword("OFF", text).is_some() {
+        None
+    } else {
+        Some(number(text, &TIME, -3)?)
+    };
+    times
+        .iter()
+        .position(|&(_, t)| t.map(|t| t.as_millis() as i64) == time)
+        .map(|n| n as u8)
+        .ok_or(ILLEGAL_VALUE)
 }
 
 /// A decimal number, with an exponent or one of `units` or neither, as a
@@ -1161,6 +1177,14 @@ impl Scpi {
         } else {
             self.errors[ERRORS - 1] = QUEUE_OVERFLOW;
         }
+    }
+
+    /// The time of a setting that can be off: `OFF`, or seconds.
+    fn answer_time(&mut self, time: Option<Duration>) {
+        let _ = match time {
+            None => write!(self.answer(), "OFF"),
+            Some(time) => write!(self.answer(), "{}", time.as_secs()),
+        };
     }
 
     /// Where a reply is written: after a `;` if it is not the first of
@@ -2421,6 +2445,15 @@ impl Scpi {
             }
             (Cmd::Brightness, true) => {
                 let _ = write!(self.answer(), "{}", ui::backlight());
+            }
+            // `OFF`, or the time in seconds, one that can be set.
+            (Cmd::BacklightTimer, false) => {
+                let time = off_or_time(value()?, &ui::BACKLIGHT_TIMES)?;
+                ui::request_backlight_timer(time).await;
+            }
+            (Cmd::BacklightTimer, true) => {
+                let time = ui::BACKLIGHT_TIMES[usize::from(ui::backlight_timer())].1;
+                self.answer_time(time);
             }
             // `OFF`, `INF`, or the time in seconds, one that can be set.
             (Cmd::Persistence, false) => {
