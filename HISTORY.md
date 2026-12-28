@@ -67,13 +67,14 @@ The build with that changed too, `318ca3e`, which is `32103cf` on `main`, on a 2
 no grey bar at the start, and no grey flash in the picture of the wave.
 When the backlight comes on was not measured.
 
-The backlight timer on a 2D42 on its battery (2026-12-28, the build `78c1c3f`, before the pages of the settings list had numbers), set to 30 s:
-the screen dimmed, and a key brought the light back.
-The auto power off with the same build, set to 5 min: the message 10 s before, and the scope turned off.
+The backlight timer and the auto power off on a 2D42 (2026-12-28), with three builds, set to 30 s and 5 min.
+The first was made before the pages of the settings list had numbers, before the first screen was drawn without a grey flash, and before the change of `Idle::set_limits` below.
+On the battery the screen dimmed, and a key brought the light back; the message came 10 s before the power off, and the scope turned off.
 Both settings were there after the next start.
-With `7bf1c45` and the same times (2026-12-28): with the USB cable in for more than 5 min the screen dimmed and the scope stayed on;
+The second had all but the change of `Idle::set_limits`: with the USB cable in for more than 5 min the screen dimmed and the scope stayed on;
 without it, a key while the message was shown took it away, and the scope stayed on.
-With `d7631c9` and USB power, `DISP:BRIG:TIM 30` was sent three times after more than 30 s without a key, while the scope drew:
+The third had that change too, by which a time that is set over SCPI long after the last key is not over at once, and the code as it is in the commit that added the auto power off.
+With USB power, `DISP:BRIG:TIM 30` was sent three times after more than 30 s without a key, while the scope drew:
 the screen was not dimmed at once, but 30.0 s after the last of them, and one more brought the light back.
 On the virtual device the error that this looks for came once in 140 tries, so three show little.
 
