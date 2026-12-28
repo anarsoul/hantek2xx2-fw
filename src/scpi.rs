@@ -201,6 +201,7 @@ enum Cmd {
     Screen,
     Brightness,
     BacklightTimer,
+    AutoOff,
     Beeper,
     /// The screen stands still for `WAV:FRAM?`.
     RemoteMode,
@@ -286,7 +287,7 @@ enum Cmd {
 
 /// The headers. The capitals are the short form; `#` is where the number
 /// of a channel goes.
-const COMMANDS: [(&str, Cmd); 142] = [
+const COMMANDS: [(&str, Cmd); 143] = [
     ("*IDN", Cmd::Idn),
     ("*RST", Cmd::Rst),
     ("*CLS", Cmd::Cls),
@@ -355,6 +356,7 @@ const COMMANDS: [(&str, Cmd); 142] = [
     ("DISPlay:DATA", Cmd::Screen),
     ("DISPlay:BRIGhtness", Cmd::Brightness),
     ("DISPlay:BRIGhtness:TIMer", Cmd::BacklightTimer),
+    ("SYSTem:POWer:TIMer", Cmd::AutoOff),
     ("DISPlay:PERSistence", Cmd::Persistence),
     ("DISPlay:FFT:FREQuency", Cmd::FrequencyScale),
     ("DISPlay:FFT:WINDow", Cmd::FftWindow),
@@ -2453,6 +2455,15 @@ impl Scpi {
             }
             (Cmd::BacklightTimer, true) => {
                 let time = ui::BACKLIGHT_TIMES[usize::from(ui::backlight_timer())].1;
+                self.answer_time(time);
+            }
+            // As the backlight timer.
+            (Cmd::AutoOff, false) => {
+                let time = off_or_time(value()?, &ui::POWER_OFF_TIMES)?;
+                ui::request_auto_off(time).await;
+            }
+            (Cmd::AutoOff, true) => {
+                let time = ui::POWER_OFF_TIMES[usize::from(ui::auto_off())].1;
                 self.answer_time(time);
             }
             // `OFF`, `INF`, or the time in seconds, one that can be set.

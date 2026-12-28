@@ -33,6 +33,7 @@ If the scope does not respond, hold the power key for 3 s: the scope turns off w
 
 The scope turns itself off when the battery is empty: below 3.35 V on the cells, or below 3.1 V by the stock firmware's reading on processors other than kind 3 (see [docs/clones.md](docs/clones.md)).
 It shows `The battery is empty. Connect the charger.` first.
+It can also turn itself off when no key is pressed for some time: set `Auto power off` in the [settings list](#settings-list).
 
 To enter DFU mode, to write a new firmware, hold `F1` while turning the scope on.
 The screen stays dark in DFU mode.
@@ -288,14 +289,23 @@ The `Settings` page:
 
 The `Power` page:
 
+![The Power page](screenshots/manual/settings-power.png)
+
 | Row | Function |
 | --- | --- |
 | `Backlight timer` | Dim the screen when no key is pressed for `30 s`, `1 min`, `2 min` or `5 min`. The default is `Off`. |
+| `Auto power off` | Turn the scope off when it runs on its battery and no key is pressed for `5 min`, `10 min`, `20 min` or `30 min`. The default is `Off`. |
 
 The screen is dimmed on the battery and on USB power.
 While it is dimmed, the scope goes on as before.
 Press any key to get the brightness back: this first press has no other effect, except for the power key, which turns the scope off.
 The screen is not dimmed during the zero calibration and the auto set.
+
+Ten seconds before `Auto power off` turns the scope off, the message `The scope turns off in 10 s. Press any key to keep it on.` comes with a beep.
+This key press has no other effect either.
+The scope then saves its settings and turns off, as with the power key.
+On USB power it stays on; when the cable is disconnected, the time starts again.
+Keep `Auto power off` at `Off` when the scope has to run on its battery without you, for example to wait for a single trigger, for a slow capture, or for the output of the signal generator.
 
 ![The Info page](screenshots/manual/settings-info.png)
 
@@ -492,6 +502,7 @@ The USB port is not isolated from the inputs: the probe ground is connected to t
 | `The open gateware was not loaded. The scope uses the original one.` | The scope could not load the open gateware and runs with the gateware from the factory. Turn the scope off and on to try again, or set `Open gateware` to `Off`. |
 | `Turn the device off and on to change the FPGA gateware.` | `Open gateware` was changed. The change takes effect after a restart. |
 | `The battery is empty. Connect the charger.` | The scope turns off. |
+| `The scope turns off in 10 s. Press any key to keep it on.` | No key was pressed for the time of `Auto power off`. |
 | `Remote control is active. The keys are locked.` | A program controls the scope. Close the program, or disconnect the USB cable, to use the keys. |
 | `No FPGA` in the status bar | The FPGA did not answer. The scope cannot capture. Turn the scope off and on again. |
 | `Clipped` in the status bar | In the spectrum: the signal is beyond the range of the ADC. Choose a larger V/div. |

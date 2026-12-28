@@ -189,14 +189,17 @@ Keep this file in step with the code when a module is added or changes what it d
   under `Other` the test signal, whose frequency the same keys step in the same way, `Open gateware` (on or off with `Left`, `Right` or `Enter`, for the next start: `gateware::set_wanted`), and `Reset settings`, which `Enter` pressed twice does.
   `Up` and `Down` choose a row in the order of the page, round at the ends, and `Left`, `Right` and `Enter` change it.
   `Reset settings` (`fpga::Command::Reset`) sets the scope and the generator as `*RST` does, and with `ui::Event::Reset` the cursors, the set of measurements and the persistence;
-  not the backlight and its timer, the sound, the zero calibration nor the multimeter.
+  not the backlight and its timer, the auto power off, the sound, the zero calibration nor the multimeter.
   It also turns `Open gateware` off for the next start, which `*RST` does not.
   Any other key between the two presses of `Enter` takes it back.
   The second page, `Power`, has `Backlight timer` (`ui::BACKLIGHT_TIMES`, `DISP:BRIG:TIM`):
-  the time without a key after which the loop of `ui::run` dims the screen, kept by `src/ui/idle.rs`, where a new time counts only from the next restart (`Idle::set_limit`).
-  While it is dimmed (`ui::dimmed`) the key scan sends `Event::Wake` in place of a key that goes down, without a beep;
+  the time without a key after which the loop of `ui::run` dims the screen, kept by `src/ui/idle.rs`, where a new time counts only from the next restart (`Idle::set_limits`).
+  While it is dimmed (`ui::resting`) the key scan sends `Event::Wake` in place of a key that goes down, without a beep;
   a key of `SYST:KEY` brings the light back and acts too.
   A held key, the zero calibration and the auto set count as use.
+  `Auto power off` (`ui::POWER_OFF_TIMES`, `SYST:POW:TIM`) is the row below, with the same time since the last key, but on the battery only and from when the cable was taken out at the earliest.
+  `idle::NOTICE` before its end the light comes back and a message says so, which a key takes away as it ends the dimming;
+  at the end `power::request_off` does what the power key does.
   The third page has, under `Device` and `Status`, the firmware version, the processor, the FPGA version and the serial number.
   It has how many of the gains, of the factors of the generator and of the multimeter the UFM has (`Gain factors`, `Generator factors`, `Multimeter factors`: `UFM` or `Flash`, with `, n of m` if some are missing, `None`, or `Not read`, from `calibration::Found` in `ui::Event::Fpga`).
   It has the battery and the counters of the FPGA link: `Link errors`, reads given up and dropped captures, which should stay at 0;
@@ -549,8 +552,8 @@ Keep this file in step with the code when a module is added or changes what it d
 ## Storage
 
 - `src/storage.rs`: what is kept in the processor's flash, see "This firmware" in `docs/storage.md`:
-  the settings, which `power`'s `off_task` and the empty battery save before `power::off`, and what the zero calibration found, saved after it and dropped by `CAL:ZERO:CLE`.
-  The settings are those of `fpga::Settings`, the backlight, the sound, the set of measurements, the channel the keys act on, the cursors, the persistence, whether the multimeter is on and its function, the limit of the sample rate, the settings of the spectrum, `Open gateware`, the backlight timer, and the generator:
+  the settings, which `power`'s `off_task` (after the power key or `Auto power off`) and the empty battery save before `power::off`, and what the zero calibration found, saved after it and dropped by `CAL:ZERO:CLE`.
+  The settings are those of `fpga::Settings`, the backlight, the sound, the set of measurements, the channel the keys act on, the cursors, the persistence, whether the multimeter is on and its function, the limit of the sample rate, the settings of the spectrum, `Open gateware`, the backlight timer, the auto power off, and the generator:
   what it is set to and whether its screen is on.
   What the zero calibration found is the offsets, the level with coupling GND, the corrections of the interleaved samples, the supply it ran on, the shift of the offsets on external power, and the shifts at the fast clocks of the FPGA.
   Each has a pair of pages and is a record with a version, a length and a CRC, added after the last one;

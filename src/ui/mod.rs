@@ -50,6 +50,7 @@ use crate::keys;
 use crate::lcd::{self, Lcd};
 use crate::mcu::{Kind, Mcu};
 use crate::port;
+use crate::power;
 use crate::println;
 use crate::storage;
 use crate::time;
@@ -103,9 +104,9 @@ pub enum Event {
     BatteryEmpty,
     /// The remote control sets the backlight, 1 to 10.
     Backlight(u8),
-    /// A key was pressed with the screen dimmed, or the remote control
-    /// set the time of that: the light comes back and the time begins
-    /// anew.
+    /// A key was pressed while `resting`, or the remote control set the
+    /// time to the dimming or to the power off: the light comes back,
+    /// the notice goes and the times begin anew.
     Wake,
     /// The remote control set the persistence.
     Persistence,
@@ -135,15 +136,20 @@ static BACKLIGHT: AtomicU8 = AtomicU8::new(BACKLIGHT_STEPS);
 pub const BACKLIGHT_STEPS: u8 = 10;
 /// `Backlight timer`: which of `BACKLIGHT_TIMES`.
 static BACKLIGHT_TIMER: AtomicU8 = AtomicU8::new(0);
-pub use idle::BACKLIGHT_TIMES;
+/// `Auto power off`: which of `POWER_OFF_TIMES`.
+static AUTO_OFF: AtomicU8 = AtomicU8::new(0);
+pub use idle::{BACKLIGHT_TIMES, POWER_OFF_TIMES};
 
 /// The screen is dimmed, as no key was pressed for the time that is set.
 static DIMMED: AtomicBool = AtomicBool::new(false);
 
-/// The screen is dimmed: the key scan sends `Event::Wake` in place of a
-/// key that goes down.
-pub fn dimmed() -> bool {
-    DIMMED.load(Ordering::Relaxed)
+/// The notice of the auto power off is on the screen.
+static ENDING: AtomicBool = AtomicBool::new(false);
+
+/// The screen is dimmed, or tells that the device is about to turn off:
+/// the key scan sends `Event::Wake` in place of a key that goes down.
+pub fn resting() -> bool {
+    DIMMED.load(Ordering::Relaxed) || ENDING.load(Ordering::Relaxed)
 }
 
 /// `Backlight timer`: which of `BACKLIGHT_TIMES`.
@@ -152,9 +158,20 @@ pub fn backlight_timer() -> u8 {
 }
 
 /// Sets it for the remote control. The loop takes it with the restart of
-/// the time, see `Idle::set_limit`.
+/// the time, see `Idle::set_limits`.
 pub async fn request_backlight_timer(time: u8) {
     BACKLIGHT_TIMER.store(time % BACKLIGHT_TIMES.len() as u8, Ordering::Relaxed);
+    EVENTS.send(Event::Wake).await;
+}
+
+/// `Auto power off`: which of `POWER_OFF_TIMES`.
+pub fn auto_off() -> u8 {
+    AUTO_OFF.load(Ordering::Relaxed)
+}
+
+/// Sets it for the remote control, as `request_backlight_timer`.
+pub async fn request_auto_off(time: u8) {
+    AUTO_OFF.store(time % POWER_OFF_TIMES.len() as u8, Ordering::Relaxed);
     EVENTS.send(Event::Wake).await;
 }
 
@@ -1252,6 +1269,10 @@ fn menu_values(view: &View, info: &Info, settings: &fpga::Settings) -> [Label; m
         "{}",
         BACKLIGHT_TIMES[usize::from(backlight_timer())].0
     ));
+    values[menu::AUTO_OFF] = Label::of(format_args!(
+        "{}",
+        POWER_OFF_TIMES[usize::from(auto_off())].0
+    ));
     values[menu::SOUND] = Label::of(format_args!("{}", on_off(buzzer::sound())));
     values[menu::TEST_SIGNAL] = match view.test_signal() {
         Some(hz) => test_signal(hz),
@@ -1399,6 +1420,10 @@ fn menu_key(name: &str, menu: &mut Menu, lcd: &mut Lcd) -> Option<Command> {
             step_choice(name, backlight_timer(), BACKLIGHT_TIMES.len()),
             Ordering::Relaxed,
         ),
+        (_, menu::AUTO_OFF) => AUTO_OFF.store(
+            step_choice(name, auto_off(), POWER_OFF_TIMES.len()),
+            Ordering::Relaxed,
+        ),
         ("Left" | "Right" | "Enter", menu::SOUND) => buzzer::set_sound(!buzzer::sound()),
         ("Left", menu::TEST_SIGNAL) => {
             return Some(Command::TestSignal {
@@ -1487,6 +1512,10 @@ const MESSAGE_TIME: Duration = Duration::from_secs(3);
 
 const SEARCHING: scope::Message = ["Searching for a signal...", ""];
 const NO_SIGNAL: scope::Message = ["No signal was found.", "Check the probe and the input."];
+const TURNS_OFF: scope::Message = [
+    "The scope turns off in 10 s.",
+    "Press any key to keep it on.",
+];
 const CALIBRATING: scope::Message = [
     "The zero calibration is running.",
     "Leave the inputs as they are.",
@@ -1784,6 +1813,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     MEASURE_SET.store(measure_set, Ordering::Relaxed);
     PERSISTENCE_SET.store(saved.map_or(0, |s| s.persistence), Ordering::Relaxed);
     BACKLIGHT_TIMER.store(saved.map_or(0, |s| s.backlight_timer), Ordering::Relaxed);
+    AUTO_OFF.store(saved.map_or(0, |s| s.auto_off), Ordering::Relaxed);
     let mut scope = Scope::new();
     scope.set_persistence(persistence());
     scope.set_overlay(overlay(&view, &settings));
@@ -1846,6 +1876,54 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
     let mut idle = Idle::new(time::now());
 
     loop {
+        // A key that is held is in use, and so is a scope that searches
+        // or calibrates.
+        let now = time::now();
+        if held.is_some() || locked() {
+            idle.restart(now);
+        }
+        idle.set_limits(
+            BACKLIGHT_TIMES[usize::from(backlight_timer())].1,
+            POWER_OFF_TIMES[usize::from(auto_off())].1,
+        );
+        // The auto power off: the screen tells of it first, over the
+        // traces and with the light on.
+        let off_at = idle.off_at();
+        let notice_at = off_at.map(|at| at - idle::NOTICE);
+        let ending = notice_at.is_some_and(|at| at <= now);
+        if ending != ENDING.swap(ending, Ordering::Relaxed) {
+            println!(
+                "auto power off: {}",
+                if ending { "soon" } else { "not now" }
+            );
+            if ending {
+                message = Some((TURNS_OFF, None));
+                close_list = true;
+                buzzer::beep();
+            } else if message.is_some_and(|(text, _)| text == TURNS_OFF) {
+                message = None;
+            }
+        }
+        if off_at.is_some_and(|at| at <= now) {
+            power::request_off();
+        }
+        // The backlight timer.
+        let dims_at = idle.dims_at();
+        let dim = !ending && dims_at.is_some_and(|at| at <= now);
+        if dim != DIMMED.swap(dim, Ordering::Relaxed) {
+            println!("backlight: {}", if dim { "dimmed" } else { "back" });
+            if dim {
+                lcd.set_backlight(lcd::BACKLIGHT_DIMMED);
+            } else {
+                set_backlight(&mut lcd, BACKLIGHT.load(Ordering::Relaxed));
+            }
+        }
+        // When the next of these is due.
+        let idle_wake = [dims_at, notice_at, off_at]
+            .into_iter()
+            .flatten()
+            .filter(|&at| at > now)
+            .min();
         if core::mem::take(&mut close_list) && menu.take().is_some() {
             view.focus = before;
             draw_bars(&mut lcd, &mut bars, &view, &settings);
@@ -1925,33 +2003,11 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
             }
             (None, None, None) => {}
         }
-        // A key that is held is in use, and so is a scope that searches
-        // or calibrates.
-        let now = time::now();
-        if held.is_some() || locked() {
-            idle.restart(now);
-        }
-        idle.set_limit(BACKLIGHT_TIMES[usize::from(backlight_timer())].1);
-        let dims_at = idle.dims_at();
-        let dim = dims_at.is_some_and(|at| at <= now);
-        if dim != dimmed() {
-            DIMMED.store(dim, Ordering::Relaxed);
-            println!("backlight: {}", if dim { "dimmed" } else { "back" });
-            if dim {
-                lcd.set_backlight(lcd::BACKLIGHT_DIMMED);
-            } else {
-                set_backlight(&mut lcd, BACKLIGHT.load(Ordering::Relaxed));
-            }
-        }
         let until = message.and_then(|(_, until)| until);
-        let wake = [
-            held.as_ref().map(|held| held.again),
-            until,
-            dims_at.filter(|_| !dim),
-        ]
-        .into_iter()
-        .flatten()
-        .min();
+        let wake = [held.as_ref().map(|held| held.again), until, idle_wake]
+            .into_iter()
+            .flatten()
+            .min();
         let event = match wake {
             Some(at) => match select(EVENTS.receive(), Timer::at(at)).await {
                 Either::First(event) => Some(event),
@@ -2134,6 +2190,7 @@ pub async fn run(mut lcd: Lcd, mcu: Mcu) -> ! {
                 view.battery_level = battery_level(mv, shown, steps);
                 view.battery_low = mv < steps.low;
                 view.battery = Some((mv, external, charging));
+                idle.supply(external, time::now());
                 draw_bars(&mut lcd, &mut bars, &view, &settings);
             }
             Event::Gateware(version) => {

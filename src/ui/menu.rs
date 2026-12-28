@@ -24,23 +24,24 @@ pub const GATEWARE: usize = 6;
 pub const ZERO: usize = 7;
 pub const RESET: usize = 8;
 pub const BACKLIGHT_TIMER: usize = 9;
+pub const AUTO_OFF: usize = 10;
 /// The rows that only tell something, on the last page.
-pub const FIRMWARE: usize = 10;
-pub const PROCESSOR: usize = 11;
-pub const FPGA: usize = 12;
-pub const SERIAL: usize = 13;
+pub const FIRMWARE: usize = 11;
+pub const PROCESSOR: usize = 12;
+pub const FPGA: usize = 13;
+pub const SERIAL: usize = 14;
 /// Where the factors of the gains, the generator and the multimeter
 /// come from.
-pub const GAIN: usize = 14;
-pub const GENERATOR: usize = 15;
-pub const MULTIMETER: usize = 16;
-pub const BATTERY: usize = 17;
+pub const GAIN: usize = 15;
+pub const GENERATOR: usize = 16;
+pub const MULTIMETER: usize = 17;
+pub const BATTERY: usize = 18;
 /// The counters of the FPGA link: reads given up and captures dropped,
 /// which should stay at 0.
-pub const LINK: usize = 18;
+pub const LINK: usize = 19;
 /// The share of the reads that were not answered and asked again.
-pub const RETRIED: usize = 19;
-pub const ROWS: usize = 20;
+pub const RETRIED: usize = 20;
+pub const ROWS: usize = 21;
 
 const NAMES: [&str; ROWS] = [
     "Backlight",
@@ -53,6 +54,7 @@ const NAMES: [&str; ROWS] = [
     "Zero calibration",
     "Reset settings",
     "Backlight timer",
+    "Auto power off",
     "Firmware",
     "Processor",
     "FPGA",
@@ -111,7 +113,7 @@ const PAGES: [Page; 3] = [
     Page {
         number: "Page 2/3",
         name: "Power",
-        lines: &[Heading("Power saving"), Row(BACKLIGHT_TIMER)],
+        lines: &[Heading("Power saving"), Row(BACKLIGHT_TIMER), Row(AUTO_OFF)],
     },
     Page {
         number: "Page 3/3",

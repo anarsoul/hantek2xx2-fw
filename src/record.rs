@@ -514,6 +514,8 @@ layout! {
         gateware: u8,
         /// Which of `ui::BACKLIGHT_TIMES`, 0 for off.
         backlight_timer: u8,
+        /// Which of `ui::POWER_OFF_TIMES`, 0 for off.
+        auto_off: u8,
     }
 }
 
@@ -783,6 +785,7 @@ mod tests {
         fft_scale: 41,
         gateware: 42,
         backlight_timer: 43,
+        auto_off: 44,
     };
     /// No field as in `SOME`.
     const OTHERS: Settings = Settings {
@@ -829,6 +832,7 @@ mod tests {
         fft_scale: 100,
         gateware: 100,
         backlight_timer: 100,
+        auto_off: 100,
     };
 
     /// A page in RAM that is written as the flash is.

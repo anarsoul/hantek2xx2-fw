@@ -122,8 +122,8 @@ pub fn print_reset_cause() {
     });
 }
 
-/// Set when the power key was pressed: the device is to turn off in
-/// good order.
+/// Set when the power key was pressed, or no key for the time of `Auto
+/// power off`: the device is to turn off in good order.
 static OFF_ASKED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 /// Whether the power key is down, as `key_task` saw it last.
@@ -138,6 +138,11 @@ static KEY_EXECUTOR: InterruptExecutor = InterruptExecutor::new();
 unsafe fn USART3() {
     // SAFETY: this is the interrupt the executor was started with.
     unsafe { KEY_EXECUTOR.on_interrupt() }
+}
+
+/// Turns the device off as a press of the power key does.
+pub fn request_off() {
+    OFF_ASKED.signal(());
 }
 
 /// Starts the watch of the power key and the task that turns the device
@@ -180,7 +185,8 @@ async fn key_task(pin: Peri<'static, PA0>) {
         let held = pressed_since.get_or_insert_with(Instant::now).elapsed();
         if held >= PRESS && !asked {
             asked = true;
-            OFF_ASKED.signal(());
+            println!("power key");
+            request_off();
         }
         if held >= HOLD {
             println!("power key held, power off");
@@ -189,13 +195,13 @@ async fn key_task(pin: Peri<'static, PA0>) {
     }
 }
 
-/// Turns the device off in good order when the power key was pressed:
+/// Turns the device off in good order when `OFF_ASKED` says so:
 /// saves the settings first. A hold of 3 s with a main executor that
 /// hangs turns it off without.
 #[embassy_executor::task]
 async fn off_task() {
     OFF_ASKED.wait().await;
-    println!("power key, power off");
+    println!("power off");
     buzzer::beep();
     storage::save_settings();
     // Not before the key is let go: a rising edge on it is what wakes the
