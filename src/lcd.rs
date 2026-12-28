@@ -41,6 +41,9 @@ const BACKLIGHT_HZ: u32 = 110_600;
 /// What the setting `BKLight` of the stock firmware gives for each of its
 /// ten steps, of 651.
 pub const BACKLIGHT_STEP: u32 = 60;
+/// The brightness when dimmed, as in the stock firmware: half of the
+/// lowest one that can be set.
+pub const BACKLIGHT_DIMMED: u32 = 30;
 const BACKLIGHT_PERIOD: u32 = 651;
 
 /// The set-up of the stock firmware for a panel that answers `0x9341` to

@@ -1,7 +1,7 @@
-//! The list behind the `Menu` key, on two pages that `F1` turns: the
-//! settings that are changed rarely, in groups under headings, and what
-//! there is to know about the device. It takes the place of the traces
-//! while it is open.
+//! The list behind the `Menu` key, on three pages that `F1` turns: the
+//! settings that are changed rarely, in groups under headings, those that
+//! save the battery, and what there is to know about the device. It takes
+//! the place of the traces while it is open.
 
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -13,7 +13,7 @@ use super::theme::{AREA_HEIGHT, AREA_TOP, BACKGROUND, CELL, GRID_LINES, TEXT, TE
 use crate::gateware;
 use crate::lcd::{self, Lcd};
 
-/// The rows that can be chosen and changed, all on the first page.
+/// The rows that can be chosen and changed, on the pages before the last.
 pub const BACKLIGHT: usize = 0;
 pub const SOUND: usize = 1;
 pub const TEST_SIGNAL: usize = 2;
@@ -23,23 +23,24 @@ pub const INTERLEAVE: usize = 5;
 pub const GATEWARE: usize = 6;
 pub const ZERO: usize = 7;
 pub const RESET: usize = 8;
-/// The rows that only tell something, on the second page.
-pub const FIRMWARE: usize = 9;
-pub const PROCESSOR: usize = 10;
-pub const FPGA: usize = 11;
-pub const SERIAL: usize = 12;
+pub const BACKLIGHT_TIMER: usize = 9;
+/// The rows that only tell something, on the last page.
+pub const FIRMWARE: usize = 10;
+pub const PROCESSOR: usize = 11;
+pub const FPGA: usize = 12;
+pub const SERIAL: usize = 13;
 /// Where the factors of the gains, the generator and the multimeter
 /// come from.
-pub const GAIN: usize = 13;
-pub const GENERATOR: usize = 14;
-pub const MULTIMETER: usize = 15;
-pub const BATTERY: usize = 16;
+pub const GAIN: usize = 14;
+pub const GENERATOR: usize = 15;
+pub const MULTIMETER: usize = 16;
+pub const BATTERY: usize = 17;
 /// The counters of the FPGA link: reads given up and captures dropped,
 /// which should stay at 0.
-pub const LINK: usize = 17;
+pub const LINK: usize = 18;
 /// The share of the reads that were not answered and asked again.
-pub const RETRIED: usize = 18;
-pub const ROWS: usize = 19;
+pub const RETRIED: usize = 19;
+pub const ROWS: usize = 20;
 
 const NAMES: [&str; ROWS] = [
     "Backlight",
@@ -51,6 +52,7 @@ const NAMES: [&str; ROWS] = [
     "Open gateware",
     "Zero calibration",
     "Reset settings",
+    "Backlight timer",
     "Firmware",
     "Processor",
     "FPGA",
@@ -72,21 +74,24 @@ enum Line {
 use Line::{Heading, Row};
 
 struct Page {
-    /// The value of the label of `F1`.
+    /// The label of `F1`: which page of how many,
+    number: &'static str,
+    /// and its name.
     name: &'static str,
     lines: &'static [Line],
 }
 
-/// How high a heading is, with the space above it, and a row, on both
+/// How high a heading is, with the space above it, and a row, on all
 /// pages: nine rows and three headings, and ten rows and two headings, nearly
 /// fill the area.
 const HEADING_HEIGHT: i32 = 18;
 const ROW_HEIGHT: i32 = 16;
 
-/// The settings in the order of the page, which is the order in which
+/// The settings in the order of their page, which is the order in which
 /// `Up` and `Down` choose them. Then what there is to know.
-const PAGES: [Page; 2] = [
+const PAGES: [Page; 3] = [
     Page {
+        number: "Page 1/3",
         name: "Settings",
         lines: &[
             Heading("Screen and sound"),
@@ -104,6 +109,12 @@ const PAGES: [Page; 2] = [
         ],
     },
     Page {
+        number: "Page 2/3",
+        name: "Power",
+        lines: &[Heading("Power saving"), Row(BACKLIGHT_TIMER)],
+    },
+    Page {
+        number: "Page 3/3",
         name: "Info",
         lines: &[
             Heading("Device"),
@@ -135,8 +146,13 @@ const fn height(lines: &[Line]) -> i32 {
     }
     height
 }
-const _: () =
-    assert!(height(PAGES[0].lines) <= AREA_HEIGHT && height(PAGES[1].lines) <= AREA_HEIGHT);
+const _: () = {
+    let mut n = 0;
+    while n < PAGES.len() {
+        assert!(height(PAGES[n].lines) <= AREA_HEIGHT);
+        n += 1;
+    }
+};
 
 /// Where the names and the values begin. A value goes to 8 pixels
 /// before the right edge: the serial number is wider than half the
@@ -160,8 +176,9 @@ enum Reset {
 
 pub struct Menu {
     page: usize,
-    /// The row of the first page the arrow keys act on.
-    selected: usize,
+    /// The row of the page the arrow keys act on, `None` on the page
+    /// `Info`.
+    selected: Option<usize>,
     /// What is on the screen: the value of each row and whether it is
     /// drawn as the chosen one.
     shown: [Option<(Label, bool)>; ROWS],
@@ -180,11 +197,11 @@ fn fill(lcd: &mut Lcd, x: i32, y: i32, width: i32, height: i32, colour: Rgb565) 
     );
 }
 
-/// The settings that `Up` and `Down` choose, in their order.
-fn settings() -> impl Iterator<Item = usize> {
-    PAGES[0].lines.iter().filter_map(|line| match line {
-        Row(row) => Some(*row),
-        Heading(_) => None,
+/// The settings of a page that `Up` and `Down` choose, in their order.
+fn settings(page: usize) -> impl Iterator<Item = usize> {
+    PAGES[page].lines.iter().filter_map(|line| match line {
+        Row(row) if *row < FIRMWARE => Some(*row),
+        _ => None,
     })
 }
 
@@ -228,7 +245,7 @@ impl Menu {
     pub fn open() -> Self {
         Self {
             page: 0,
-            selected: BACKLIGHT,
+            selected: settings(0).next(),
             shown: [None; ROWS],
             fresh: true,
             reset: Reset::Idle,
@@ -242,9 +259,10 @@ impl Menu {
         gateware::wanted() != self.gateware && gateware::restart_needed()
     }
 
-    /// `F1`: the other page, drawn by `draw` over this one.
+    /// `F1`: the next page, drawn by `draw` over this one.
     pub fn turn(&mut self) {
-        self.page = 1 - self.page;
+        self.page = (self.page + 1) % PAGES.len();
+        self.selected = settings(self.page).next();
         self.reset = Reset::Idle;
         self.shown = [None; ROWS];
         self.fresh = true;
@@ -268,25 +286,25 @@ impl Menu {
 
     /// The row the arrow keys act on; none on the page `Info`.
     pub fn selected(&self) -> Option<usize> {
-        (self.page == 0).then_some(self.selected)
+        self.selected
     }
 
     /// Chooses the setting above or below, round again at the ends.
     pub fn step(&mut self, down: bool) {
-        if self.page != 0 {
-            return;
-        }
         self.reset = Reset::Idle;
-        let count = settings().count();
-        let at = settings().position(|row| row == self.selected).unwrap_or(0);
+        let page = self.page;
+        let count = settings(page).count();
+        let Some(at) = settings(page).position(|row| Some(row) == self.selected) else {
+            return;
+        };
         let next = if down { at + 1 } else { at + count - 1 } % count;
-        self.selected = settings().nth(next).unwrap_or(BACKLIGHT);
+        self.selected = settings(page).nth(next);
     }
 
     /// The labels of `F1` to `F4` while the list is open.
     pub fn cells(&self) -> [Option<Cell>; 4] {
         let page = Cell {
-            name: "Page",
+            name: PAGES[self.page].number,
             value: Label::of(format_args!("{}", PAGES[self.page].name)),
             colour: TEXT,
         };

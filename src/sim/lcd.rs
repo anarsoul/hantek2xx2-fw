@@ -10,6 +10,7 @@ use embedded_graphics::prelude::*;
 pub const WIDTH: u16 = 320;
 pub const HEIGHT: u16 = 240;
 pub const BACKLIGHT_STEP: u32 = 60;
+pub const BACKLIGHT_DIMMED: u32 = 30;
 /// The most that the settings give.
 const BACKLIGHT_FULL: u32 = 600;
 /// What the screen is cleared to, RGB565.

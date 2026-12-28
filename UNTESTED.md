@@ -88,6 +88,9 @@ The start without the print of the calibration record on the console, and the ba
 Seen on a 2C72 and a 2D42, see `HISTORY.md`.
 Not measured: when the backlight comes on, which the firmware does not print.
 
+The backlight timer (2026-12-28): seen on a 2D42 on its battery, see `HISTORY.md`.
+Not seen on a device: the same on USB power, and in the remote mode.
+
 The messages in a box over the traces.
 Not tried: `The battery is empty.` for 3 s before the device turns off, with the settings list open too, which it closes.
 It needs a battery that is empty.

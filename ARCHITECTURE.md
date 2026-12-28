@@ -182,22 +182,27 @@ Keep this file in step with the code when a module is added or changes what it d
 
   `Menu` opens the settings list (`menu.rs`) where the traces are, and closes it.
   `Scope`, `DMM` and `AWG` close it too: the key of what is on the screen as `Menu` does, that of another when its screen comes (`Event::Meter`, `Event::Generator`).
-  It has two pages, which `F1` turns (`Menu::turn`; its label says `Settings` or `Info`), each a table of lines (`PAGES`: headings with a line under them, and rows whose values begin at one column, `VALUE_LEFT`);
+  It has three pages, which `F1` turns (`Menu::turn`; its label says `Page 1/3` and `Settings`, `Page 2/3` and `Power`, or `Page 3/3` and `Info`), each a table of lines (`PAGES`: headings with a line under them, and rows whose values begin at one column, `VALUE_LEFT`);
   the labels of `F1` to `F4` are drawn from `Menu::cells` while it is open, not by `draw_bars`.
   The first page has the settings: under `Screen and sound` the backlight, the persistence and the sound;
   under `Sampling` the limit of the sample rate (`Max sample rate`: 250 MS/s (over spec), 200 MS/s, 142.9 MS/s or 76.9 MS/s, by the grades of the AD9288; `Left` steps to a lower rate and `Right` to a higher one, `Enter` goes round upwards), `Interleaved sampling` (`Settings::interleave`, on or off with `Left`, `Right` or `Enter`) and the zero calibration, which `Enter` starts;
   under `Other` the test signal, whose frequency the same keys step in the same way, `Open gateware` (on or off with `Left`, `Right` or `Enter`, for the next start: `gateware::set_wanted`), and `Reset settings`, which `Enter` pressed twice does.
   `Up` and `Down` choose a row in the order of the page, round at the ends, and `Left`, `Right` and `Enter` change it.
   `Reset settings` (`fpga::Command::Reset`) sets the scope and the generator as `*RST` does, and with `ui::Event::Reset` the cursors, the set of measurements and the persistence;
-  not the backlight, the sound, the zero calibration nor the multimeter.
+  not the backlight and its timer, the sound, the zero calibration nor the multimeter.
   It also turns `Open gateware` off for the next start, which `*RST` does not.
   Any other key between the two presses of `Enter` takes it back.
-  The second page has, under `Device` and `Status`, the firmware version, the processor, the FPGA version and the serial number.
+  The second page, `Power`, has `Backlight timer` (`ui::BACKLIGHT_TIMES`, `DISP:BRIG:TIM`):
+  the time without a key after which the loop of `ui::run` dims the screen, kept by `src/ui/idle.rs`, where a new time counts only from the next restart (`Idle::set_limit`).
+  While it is dimmed (`ui::dimmed`) the key scan sends `Event::Wake` in place of a key that goes down, without a beep;
+  a key of `SYST:KEY` brings the light back and acts too.
+  A held key, the zero calibration and the auto set count as use.
+  The third page has, under `Device` and `Status`, the firmware version, the processor, the FPGA version and the serial number.
   It has how many of the gains, of the factors of the generator and of the multimeter the UFM has (`Gain factors`, `Generator factors`, `Multimeter factors`: `UFM` or `Flash`, with `, n of m` if some are missing, `None`, or `Not read`, from `calibration::Found` in `ui::Event::Fpga`).
   It has the battery and the counters of the FPGA link: `Link errors`, reads given up and dropped captures, which should stay at 0;
   and `Retried reads`, the share of the transfers without an answer, about one in two hundred ("One transfer in two hundred is not answered" in `docs/quirks.md`), `(OK)` up to 2 % and `(high)` above (`RETRIED_LIMIT`) once there were 1000 (`RETRIED_TRANSFERS`).
   The arrow keys do nothing on that page.
-  Both pages fit into the area, which a `const` assertion in `menu.rs` checks; what is left under the last row is filled with the background.
+  All pages fit into the area, which a `const` assertion in `menu.rs` checks; what is left under the last row is filled with the background.
   A page is drawn from the top down over the one before (`Menu::fresh`), each pixel once.
   When the bar moves, a row is filled only around its name and value, which are drawn whole with their background, so that nothing shows empty for a moment;
   the traces are not drawn while it is open.
@@ -545,7 +550,7 @@ Keep this file in step with the code when a module is added or changes what it d
 
 - `src/storage.rs`: what is kept in the processor's flash, see "This firmware" in `docs/storage.md`:
   the settings, which `power`'s `off_task` and the empty battery save before `power::off`, and what the zero calibration found, saved after it and dropped by `CAL:ZERO:CLE`.
-  The settings are those of `fpga::Settings`, the backlight, the sound, the set of measurements, the channel the keys act on, the cursors, the persistence, whether the multimeter is on and its function, the limit of the sample rate, the settings of the spectrum, `Open gateware`, and the generator:
+  The settings are those of `fpga::Settings`, the backlight, the sound, the set of measurements, the channel the keys act on, the cursors, the persistence, whether the multimeter is on and its function, the limit of the sample rate, the settings of the spectrum, `Open gateware`, the backlight timer, and the generator:
   what it is set to and whether its screen is on.
   What the zero calibration found is the offsets, the level with coupling GND, the corrections of the interleaved samples, the supply it ran on, the shift of the offsets on external power, and the shifts at the fast clocks of the FPGA.
   Each has a pair of pages and is a record with a version, a length and a CRC, added after the last one;

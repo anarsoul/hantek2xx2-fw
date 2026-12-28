@@ -169,8 +169,8 @@ the limit of the sample rate (`Settings::rate_limit`), 0 for none, 1 for 200 MS/
 Builds before the grades read 2 and 3 as a byte that cannot be set and take the default, 200 MS/s.
 Version 8 has seven bytes more after that, for the cursors, and is 51 bytes long with those of the generator after them.
 The seven bytes are which cursors are on (0 none, 1 time, 2 voltage, 3 both), the columns of time cursors A and B from the middle of the grid (two bytes each) and the counts of voltage cursors A and B above it (one byte each).
-Since then eight bytes were added at the end, 59 in all: the frequency scale of the spectrum (0 linear, 1 logarithmic), its window (0 rectangular, 1 Hann, 2 flat top), how many spectra are averaged (1, 4, 16, 64, or 0 for max hold), and the interleaved sampling (0 off, 1 on);
-the reference level of the spectrum (two bytes, in hundredths of a dBV), its dB/div, and whether the open gateware is loaded at start (0 no, 1 yes).
+Since then nine bytes were added at the end, 60 in all: the frequency scale of the spectrum (0 linear, 1 logarithmic), its window (0 rectangular, 1 Hann, 2 flat top), how many spectra are averaged (1, 4, 16, 64, or 0 for max hold), and the interleaved sampling (0 off, 1 on);
+the reference level of the spectrum (two bytes, in hundredths of a dBV), its dB/div, whether the open gateware is loaded at start (0 no, 1 yes), and the backlight timer (which of `ui::BACKLIGHT_TIMES`, 0 off).
 The order of all of them is that of `record::Settings`.
 
 The zero calibration, version 4, 253 bytes (`Zero` in `src/record.rs`, with the same rules as the settings), by channel mode (alone, both), channel and V/div where it says so:
