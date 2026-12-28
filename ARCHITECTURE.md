@@ -207,6 +207,7 @@ Keep this file in step with the code when a module is added or changes what it d
   The arrow keys do nothing on that page.
   All pages fit into the area, which a `const` assertion in `menu.rs` checks; what is left under the last row is filled with the background.
   A page is drawn from the top down over the one before (`Menu::fresh`), each pixel once.
+  What is on the screen is kept for the rows of one page only (`Menu::shown`, `PAGE_ROWS`), to save RAM.
   When the bar moves, a row is filled only around its name and value, which are drawn whole with their background, so that nothing shows empty for a moment;
   the traces are not drawn while it is open.
 

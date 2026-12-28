@@ -156,6 +156,28 @@ const _: () = {
     }
 };
 
+/// The most rows that a page has: `Menu` keeps what it drew of one page,
+/// not of all rows, which would take 28 bytes of RAM for each.
+const PAGE_ROWS: usize = {
+    let mut most = 0;
+    let mut page = 0;
+    while page < PAGES.len() {
+        let mut rows = 0;
+        let mut n = 0;
+        while n < PAGES[page].lines.len() {
+            if let Row(_) = PAGES[page].lines[n] {
+                rows += 1;
+            }
+            n += 1;
+        }
+        if rows > most {
+            most = rows;
+        }
+        page += 1;
+    }
+    most
+};
+
 /// Where the names and the values begin. A value goes to 8 pixels
 /// before the right edge: the serial number is wider than half the
 /// screen.
@@ -181,9 +203,9 @@ pub struct Menu {
     /// The row of the page the arrow keys act on, `None` on the page
     /// `Info`.
     selected: Option<usize>,
-    /// What is on the screen: the value of each row and whether it is
-    /// drawn as the chosen one.
-    shown: [Option<(Label, bool)>; ROWS],
+    /// What is on the screen: the value of each row of the page, from the
+    /// top, and whether it is drawn as the chosen one.
+    shown: [Option<(Label, bool)>; PAGE_ROWS],
     /// The page is to be drawn whole, over what was there.
     fresh: bool,
     reset: Reset,
@@ -248,7 +270,7 @@ impl Menu {
         Self {
             page: 0,
             selected: settings(0).next(),
-            shown: [None; ROWS],
+            shown: [None; PAGE_ROWS],
             fresh: true,
             reset: Reset::Idle,
             gateware: gateware::wanted(),
@@ -266,7 +288,7 @@ impl Menu {
         self.page = (self.page + 1) % PAGES.len();
         self.selected = settings(self.page).next();
         self.reset = Reset::Idle;
-        self.shown = [None; ROWS];
+        self.shown = [None; PAGE_ROWS];
         self.fresh = true;
     }
 
@@ -328,6 +350,7 @@ impl Menu {
         let fresh = core::mem::take(&mut self.fresh);
         let page = &PAGES[self.page];
         let mut y = AREA_TOP;
+        let mut at = 0;
         for line in page.lines {
             let row = match line {
                 Heading(text) => {
@@ -340,7 +363,8 @@ impl Menu {
                 Row(row) => *row,
             };
             let value = if row == RESET { &reset } else { &values[row] };
-            self.draw_row(lcd, y, ROW_HEIGHT, row, value);
+            self.draw_row(lcd, y, ROW_HEIGHT, at, row, value);
+            at += 1;
             y += ROW_HEIGHT;
         }
         if fresh {
@@ -360,9 +384,17 @@ impl Menu {
     /// chosen before. The name and the value are drawn whole with their
     /// background and only the bar around them is filled: a row filled
     /// first and written after shows empty for a moment.
-    fn draw_row(&mut self, lcd: &mut Lcd, y: i32, pitch: i32, row: usize, value: &Label) {
+    fn draw_row(
+        &mut self,
+        lcd: &mut Lcd,
+        y: i32,
+        pitch: i32,
+        at: usize,
+        row: usize,
+        value: &Label,
+    ) {
         let chosen = self.selected() == Some(row);
-        let old = self.shown[row].replace((*value, chosen));
+        let old = self.shown[at].replace((*value, chosen));
         if old == Some((*value, chosen)) {
             return;
         }

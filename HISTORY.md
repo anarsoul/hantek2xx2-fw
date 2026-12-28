@@ -78,6 +78,11 @@ With USB power, `DISP:BRIG:TIM 30` was sent three times after more than 30 s wit
 the screen was not dimmed at once, but 30.0 s after the last of them, and one more brought the light back.
 On the virtual device the error that this looks for came once in 140 tries, so three show little.
 
+The settings list that keeps what it drew of one page only (`PAGE_ROWS` in `src/ui/menu.rs`), on a 2C72 with the open gateware and on USB power (2026-12-28), with the code of the commit that added it, over SCPI with `SYST:KEY`:
+its three pages were drawn as they should.
+A page on which a value or the chosen row had changed was the same, pixel by pixel, as the page drawn anew, and the traces were the same after the list was closed.
+With the same build `DISP:BRIG:TIM 30` dimmed the screen after 30.1 s and a key of `SYST:KEY` ended it, both by the console.
+
 ## The text on the screen
 
 The text in DejaVu Sans (2026-12-17): the large text of the generator and the multimeter (`text_on` and `draw_unit` in `src/ui/large.rs`) and all small text (`draw_small` in `src/ui/text.rs`), with the places of the small text in pixels.
@@ -623,6 +628,10 @@ the frames and the zero calibration after it went no deeper.
 The auto set found no signal, so the time base stayed at the 100 ms/div of the step of the roll, and 50 of the 300 frames were `NAN`:
 a capture there can take longer than the 0.9 s that `WAV:FRAM?` waits.
 At 500 us/div all of 300 came, and `tools/stack.py` sets that time base before its frames since then.
+On a 2C72 with the open gateware (2026-12-28), after the start of a flash, with the settings list that keeps one page only, which leaves 9836 bytes:
+6412 bytes before the first step of `tools/stack.py`, and no step of it deeper;
+all of the 300 frames came.
+After more keys in the settings list, pictures of the screen and changes of the channels, 6700 at the most, with 3136 left.
 The save at power off cannot be seen with `SYST:STAC?`.
 
 ## The spectrum
