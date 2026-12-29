@@ -143,7 +143,11 @@ Not tried: `F3` right after a function was set does nothing while there is no re
 The strings of the USB device descriptor (`usb::identify`): not tried are a host with Windows, a scope without a serial number, and an FPGA that does not answer, where USB is to come up after 5 s without the serial number.
 
 That the device says it is self-powered (`config.self_powered` in `src/usb.rs`) and asks for 100 mA (`config.max_power`, 500 mA before), with a new `bcdDevice` (`DEVICE_RELEASE`), after the scope did not start on one USB 3.0 port of Windows 11.
-Not tried: whether the scope now starts on that port of Windows 11, and whether Windows starts it on a port of a hub without its own power supply.
+It still did not start there (`HISTORY.md`); not tried: whether Windows starts it on a port of a hub without its own power supply.
+
+The direction from the host of endpoint 0 at NAK during the status stage of a request without data to the host (`status` and `data_out` in `src/usb_driver.rs`), which let a scope start on Windows 11 with an xHCI of AMD (`HISTORY.md`).
+The scope of that report has a processor of kind 3.
+Not tried: a processor from ST, a host with EHCI, and Windows 10.
 
 Remote control (`docs/scpi.md`).
 What was run on a device is at the top of that file.

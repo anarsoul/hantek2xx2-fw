@@ -849,11 +849,23 @@ impl<'d> ControlPipe<'d> {
     /// is never fetched. The interrupt handler sees to it that what goes
     /// out then is an empty packet too; here it counts as the status
     /// stage.
+    ///
+    /// The other direction stays at NAK while the packet waits, as the
+    /// library of ST in the stock firmware leaves it, and is not put to
+    /// STALL as embassy's driver does. Seen in a trace of Windows 11 on
+    /// a port of an xHCI of AMD, which asks for the packet at the next
+    /// frame, 0.3 to 0.5 ms after the SETUP packet and so after the
+    /// packet was put here: `SET_CONFIGURATION` was answered with a
+    /// STALL, three times of three, and passed with NAK here. Why is a
+    /// guess: that the processor in that scope, of kind 3 too, answers
+    /// so for both directions when one of them is at STALL. A host that
+    /// asks at once gets the packet that the peripheral sends by
+    /// itself, and never came this far.
     async fn status(&mut self) -> Ended {
         if !EP0_IN_DONE.load(Ordering::Relaxed) {
             self.ep_in.write_data(&[]);
             EP0_ARMED.store(true, Ordering::Relaxed);
-            set(0, Some(Stat::STALL), Some(Stat::VALID), None);
+            set(0, Some(Stat::NAK), Some(Stat::VALID), None);
         }
         let ended = poll_fn(|cx| {
             EP_IN_WAKERS[0].register(cx.waker());
@@ -924,7 +936,9 @@ impl<'d> driver::ControlPipe for ControlPipe<'d> {
             return Err(EndpointError::Disabled);
         }
         let len = self.ep_out.read_data(buf)?;
-        let rx = if last { Stat::STALL } else { Stat::VALID };
+        // After the last packet the host is held off, not refused: see
+        // `status`, which comes next.
+        let rx = if last { Stat::NAK } else { Stat::VALID };
         set(0, Some(rx), None, None);
         Ok(len)
     }

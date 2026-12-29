@@ -129,6 +129,10 @@ Kind 3, with this firmware:
     the chip sets `STAT_TX` to VALID by itself on a SETUP packet after the address was set.
     The driver sets the length of that packet to zero at every SETUP packet and takes a packet it did not send for the status stage.
     Requests with data to the host were not affected.
+  - When the host asks for the packet of the status stage later than that, the packet of the driver is the one that is fetched, and with the direction from the host at STALL meanwhile the host got a STALL:
+    seen in an event trace of Windows 11 with an xHCI of AMD, which asks at the next frame, 0.3 to 0.5 ms after the SETUP packet, for `SET_CONFIGURATION`, three times of three, on a scope of kind 3 of somebody else (2026-12-28).
+    With the direction from the host at NAK, as the library of ST in the stock firmware leaves it, the request passed.
+    That the chip answers with a STALL for both directions of endpoint 0 when one of them is at STALL is a guess: its registers were not read there.
   - embassy's driver reads a SETUP packet again and again, without waiting, when its length is not 8; seen as a hang of everything below the task of USB.
     Not a matter of the chip.
   - With the bulk IN and OUT endpoints of the serial port in one endpoint register (endpoint 2 both ways), the IN direction stopped for good after the host wrote 420 bytes while the device answered:

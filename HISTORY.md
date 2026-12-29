@@ -555,7 +555,19 @@ With the flag and `bcdUSB` 2.0 the port works on Windows 10 and on Linux (seen o
 With `bMaxPower` 100 mA, as the stock application, and `bcdDevice` 1.00 (`DEVICE_RELEASE`), on a 2C72 on Linux (2026-12-19):
 `lsusb` shows bcdUSB 2.00, bcdDevice 1.00, bmAttributes 0xc0 (Self Powered) and MaxPower 100mA;
 cdc_acm makes ttyACM0 and `*IDN?` answers over it.
-Not tried on Windows yet, see `UNTESTED.md`.
+On Windows 11 the code 10 stayed with these changes, on every port of that computer (seen on a device of somebody else, `792be11`, 2026-12-28):
+the power was not the reason.
+The scope was on a root port of an AMD USB 3.10 xHCI, and the problem status was `0xC0000001`.
+An event trace of Windows (`logman` with the providers USBXHCI, UCX and USBHUB3) showed the request:
+the descriptors, the strings and `SET_ADDRESS` passed, `bcdUSB` 2.00 and `bcdDevice` 1.00 among them, and `SET_CONFIGURATION(1)` ended with `USBD_STATUS_STALL_PID` (`0xC0000004`), three times of three, with a reset of the port after each.
+That controller takes a frame for each stage of a control transfer:
+every `GET_DESCRIPTOR` took 3 ms, and the STALL came at the first frame after the SETUP packet, 0.3 to 0.5 ms after the request was sent.
+By then `status` in `src/usb_driver.rs` had put its empty packet at VALID and the other direction at STALL.
+That scope has a processor of kind 3 (`Clone (no ID)` on its `Info` page), as the 2C72 that the driver was written with.
+There, on Linux, the host asks at once and gets the packet that the peripheral sends by itself (`docs/clones.md`), so the packet of the driver was never the one that was fetched.
+With the direction from the host left at NAK there (`status` and `data_out`), as the library of ST in the stock firmware leaves it, the scope started on that computer (seen on a device of somebody else, a build of `792be11` with the change, 2026-12-28).
+That the processor answers with a STALL for both directions when one of them is at STALL is a guess that fits it; nothing else was changed.
+The same build on a 2C72 of kind 3 on Linux with xHCI (2026-12-28): the kernel listed it without an error, cdc_acm made ttyACM0, and `*IDN?` answered over it.
 
 A key pressed by a finger in the remote mode: on a 2C72 (2026-12-18) with the port open, on the screen of the multimeter, `Menu` pressed twice did nothing, and the power key turned the device off, which saved its settings.
 On a 2D42 (2026-12-18) with a program that does not set DTR, so that the scope does not know of it, the remote mode ended at the first key, `Menu`, which did nothing else;
