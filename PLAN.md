@@ -44,6 +44,11 @@ What was run on a device and seen is in [HISTORY.md](HISTORY.md).
     Whether it failed so before 2026-12-19 is not known either: `daa7de6` was seen passing, how many times was not counted.
     To find it: a build that prints, after a failure, the means over the whole range of the offset DAC, the two halves of the samples, the status and the first bytes, and the captures after it.
     One was made, and the failure it caught was in a branch it did not print in; since 2026-12-19 the image has room for more (up to `0x08079000`).
+- The trace is drawn 80 to 250 ns off with a fast signal that is about a division high and a slope of `Falling` or `Either`:
+  seen at 2 V/div with the test signal of 750 kHz and more, see the hour of 2026-12-29 under "Loading the SRAM" in `docs/fpga.md`.
+  The distance changes from capture to capture, so the trace may also jitter.
+  To try: a wider `EDGE_WINDOW`, set by time and not by samples, or smaller distances of the two thresholds from the level (`TRIGGER_HYSTERESIS`), or the low threshold as in "What the configuration of the FPGA showed" below.
+  First the same settings with Hantek's design.
 - After the zero calibration, the trace at 10 mV/div is 1.2 to 1.5 counts low at 125 MHz for CH2 and up to 1.4 counts high at 38.5 MHz, steadily;
   the cause is not known (see "At the fast clocks" in `docs/calibration.md`).
 - The auto set does badly with a signal as slow as 1 Hz, with one within a few Hz of a multiple of 49 766 Hz, now and then with noise alone at an input, and once right after a change of V/div:

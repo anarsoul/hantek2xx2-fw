@@ -219,7 +219,6 @@ What was not tried of the scope with `gateware/third.v` of hantek2xx2-gw in plac
 the zero calibration on the battery, another scope than one 2C72 and one 2D42, and more than an hour or two of use.
 With the build that has the wave table, `47 57 03 01`, not tried either:
 
-- The release `v20261227` for longer than its loads and `tools/check-third.py`: the hour of settings in a random order was with `v20261226`.
 - The wait of 20 ms for its version (`VERSION_POLLS` in `src/gateware.rs`) in many loads:
   the 626 in a row were with a build that waited 5 ms, and with the longer wait there were a few starts only.
 - The generator on another scope than one 2D42, a 2D72 above all: [docs/generator-test.md](docs/generator-test.md).

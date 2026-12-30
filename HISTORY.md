@@ -337,6 +337,7 @@ see "Loading the SRAM" in `docs/fpga.md`.
 The release `v20261226` on 2026-12-26, `e11d82f`, a 2C72, an hour of it with settings in a random order: the same place.
 The release `v20261227` on 2026-12-27, `f48a971`, a 2C72, 626 loads in a row and the test signal at both channels: the same place.
 That release on the same day, `318ca3e`, a 2D42 with its generator at CH1 and CH2: the same place.
+That release on 2026-12-29, `2831950`, a 2C72, an hour of it with settings in a random order: the same place.
 
 ### The open gateware loaded at start
 

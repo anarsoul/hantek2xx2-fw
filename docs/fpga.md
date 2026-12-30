@@ -1284,7 +1284,21 @@ Seen on the same 2C72 (2026-12-27, `f48a971` with `fpga-diag`) with the file of 
 - The pattern was right in every channel mode, and of 20000 reads and as many starts none was lost.
 - With the test signal at CH1 and then at CH2, `tools/check-third.py signal1` and `signal2` gave no line with a `!`:
   no wrong code at any clock of the ADC with the edges that the firmware takes, and with the other edges only at 100 MHz.
-- Not done with it: the zero calibration, and an hour of settings in a random order.
+- Not done with it: the zero calibration.
+
+Seen on the same 2C72 (2026-12-29, `2831950`) with the file of the release `v20261227`, loaded at start by the setting `Open gateware`:
+
+- **An hour of 3242 settings in a random order**, 200 ns/div to 10 ms/div and now and then 100 ms/div, 0.5 to 2 V/div, every limit of the sample rate, all three slopes, X-Y and the spectrum between them, the test signal of up to 1 MHz at CH1 and CH2 open:
+  12968 captures were checked for the frequency, the amplitude, the duty cycle, the place of the trigger, single wrong samples and 0 V on CH2.
+  Of some 480000 transfers none was unanswered and none failed, and no capture was dropped.
+- In 78 captures the edge was 80 to 250 ns before 0 s, all at 2 V/div, with 750 kHz and more and the slope `Falling` or `Either`:
+  in 37 of the 105 such settings, and in none of 196 at 0.5 and 1 V/div.
+  **[G]** The trigger comes at the lower threshold, 10 counts below the level, which is 0.8 V there and near the bottom of the signal, where the edge is slow.
+  The firmware then does not find the crossing of the level within `EDGE_WINDOW`, 16 samples.
+  Not compared with Hantek's design, which gets the same thresholds.
+- One capture had a single wrong sample, with both channels on at 200 ns/div and the limit at 250 MS/s.
+- 10 starts were written again (`starts unheard` on the console), each in a second in which the time base was 200 or 500 ns/div at some time.
+  **[G]** The new capture was complete before the status was read, see `Fpga::start`.
 
 Seen on a 2D42 (2026-12-27, `318ca3e`, reported in pull request 15) with the file of the release `v20261227`, loaded at start by the setting `Open gateware`:
 
