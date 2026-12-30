@@ -1933,12 +1933,16 @@ def late_trigger(program, folder):
                     times, channels = d.scope.frame()
                     volts = channels[1]
                     # The noise gives an edge more than one crossing.
+                    # Of 960 captures none was more than 52 ns off, a few
+                    # counts of noise on this slope. With 16 samples looked
+                    # at before the trigger, all at 250 MS/s were off by
+                    # more than 110 ns.
                     passed = [times[i] for i in range(1, len(times))
                               if (volts[i] < level) != (volts[i - 1] < level)
                               and (volts[i + 10 if i + 10 < len(volts) else -1] > level)
                               == (slope == "POS")]
                     check("%s at %s Sa/s, CH2 %s: the edge from 0 s in ns" % (slope, rate, other),
-                          round(1e9 * min(passed, key=abs, default=float("inf")), 1), 0, 30)
+                          round(1e9 * min(passed, key=abs, default=float("inf")), 1), 0, 80)
         d.no_errors("the late trigger")
 
 
