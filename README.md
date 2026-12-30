@@ -86,8 +86,9 @@ Taken with `tools/scpi.py --screen` on the virtual device (`cargo sim`).
 ## Building
 
 The [releases](https://github.com/anarsoul/hantek2xx2-fw/releases) have the firmware ready to flash, and [RELEASES.md](RELEASES.md) has their notes.
-Every commit on `main` is built by GitHub Actions too (`.github/workflows/build.yml`).
-The run's artifact `hantek2xx2-fw-*` has the `.dfu` file, the plain image and the ELF file: open the run under "Actions" on GitHub and download it.
+GitHub Actions builds every push to `main` too, except one that changes only the documentation (`.github/workflows/build.yml`).
+The run's artifact `hantek2xx2-fw-*` has the `.dfu` file, the plain image and the ELF file:
+open the latest run of "Build" under "Actions" on GitHub and download it.
 The artifact `hantek2xx2-fw-dejavu-*` has the same files of the firmware with the text in DejaVu Sans (see below).
 To build the firmware yourself:
 

@@ -1,0 +1,34 @@
+# The Markdown files: a sentence to a line, and no line of text longer
+# than 400 characters. See "Line breaks in Markdown" in AGENTS.md.
+# Apart from build.yml, which does not run for a change of the documents
+# alone.
+name: Markdown
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  # From release.yml, for a tag.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: markdown-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  markdown:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install cmark-gfm
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends cmark-gfm
+
+      - name: Check the line breaks
+        run: tools/semlines.py --check 400 $(git ls-files '*.md' ':!CLAUDE.md')

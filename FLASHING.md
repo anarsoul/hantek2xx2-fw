@@ -27,7 +27,7 @@ Do not unplug the device before the flasher or dfu-util says that it is done.
 ### Getting the flasher ready
 
 Download the `hantek-flash-*` file of your system from the [releases](https://github.com/anarsoul/hantek2xx2-fw/releases), where the firmware is too, `hantek2xx2-fw-*.dfu`.
-For the newest commit, open a run under "Actions" on GitHub and download the artifact of the same name.
+For the newest build of `main`, open the latest run of "Build" under "Actions" on GitHub and download the artifact of the same name.
 Unpack it; nothing has to be installed:
 
 - Linux (x86_64, aarch64): a `.tar.gz` with both programs and the udev rule.

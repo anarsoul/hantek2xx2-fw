@@ -56,13 +56,16 @@ The target (`thumbv7m-none-eabi`) is set in `.cargo/config.toml`, so plain cargo
 CI (`.github/workflows/build.yml`) runs the host tests, clippy with warnings as errors (also with the features `fpga-readback` and `fpga-diag`), the build, `tools/size.sh` and `tools/build-dfu.sh`, once more with the feature `dejavu` for a second artifact;
 its job `sim` runs clippy and the tests for the computer, checks the SHA-256 of `fpga/third.bit`, and runs `tools/test-sim.py`, also with `--gateware`, and its test `gateware` with the feature `fpga-diag`;
 its job `programs` builds the flasher and the virtual device for Linux, Windows and macOS, to download, and runs `tools/test-sim.py` on each;
-its job `flasher-check` runs the formatter's check, clippy and the tests of `flasher/`;
-its job `markdown` runs `tools/semlines.py --check 400` on the Markdown files.
+its job `flasher-check` runs the formatter's check, clippy and the tests of `flasher/`.
 Keep it in step when a module gets host tests or a build step is added.
+It does not run for a push or a pull request that changes only documents, its `paths-ignore`:
+take a file out of that list, in both places, when the build or a test starts to read it.
+`.github/workflows/markdown.yml` runs for every push to `main` and every pull request: `tools/semlines.py --check 400` on the Markdown files.
 
 ## Releases
 
-A tag `vX.Y.Z`, or `vX.Y.Z-rcN` for a pre-release, starts `.github/workflows/release.yml`: all of `build.yml`, then a draft of a release with its files.
+A tag `vX.Y.Z`, or `vX.Y.Z-rcN` for a pre-release, starts `.github/workflows/release.yml`:
+all of `build.yml` and `markdown.yml`, then a draft of a release with its files.
 Push a tag only when the user says so.
 
 1. Set the version, `X.Y.Z` also for a pre-release, in `Cargo.toml` and `flasher/Cargo.toml`, and in both `Cargo.lock`.
@@ -70,6 +73,7 @@ Push a tag only when the user says so.
    List the changes of the remote control, those that break programs apart (see "Rules the code relies on").
 3. Check with `tools/release-notes.py vX.Y.Z`, which prints the notes as GitHub gets them.
 4. Push `main`, wait until its CI passes, then tag that commit and push the tag.
+   When that commit changes only documents, look at the last run of `Build` too: it is of an earlier commit.
 5. Try the `.dfu` file of the draft on a scope.
    The user publishes the draft on GitHub.
 

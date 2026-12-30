@@ -6,10 +6,23 @@
 # macOS, and tests them.
 name: Build
 
+# Not for a change of the documents alone, which nothing here reads: they
+# are checked by markdown.yml. The filter is not asked for a release or
+# for a run started by hand.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "screenshots/**"
+      - "LICENSE"
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "screenshots/**"
+      - "LICENSE"
   workflow_dispatch:
   # From release.yml, for a tag.
   workflow_call:
@@ -188,21 +201,6 @@ jobs:
         run: |
           cargo build --profile sim --target host-tuple --locked --features fpga-diag
           tools/test-sim.py gateware
-
-  # The Markdown files: a sentence to a line, and no line of text longer
-  # than 400 characters. See "Line breaks in Markdown" in AGENTS.md.
-  markdown:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install cmark-gfm
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends cmark-gfm
-
-      - name: Check the line breaks
-        run: tools/semlines.py --check 400 $(git ls-files '*.md' ':!CLAUDE.md')
 
   # The flasher, a workspace of its own for the computer: see flasher/.
   flasher-check:

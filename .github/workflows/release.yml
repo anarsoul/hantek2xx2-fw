@@ -1,8 +1,8 @@
 # A tag vX.Y.Z or vX.Y.Z-rcN makes a release: all of build.yml, its
-# checks and its files, then a draft with these files and the notes from
-# RELEASES.md. One with -rcN is a pre-release. The draft is published by
-# hand, after its .dfu file was tried on a scope. See "Releases" in
-# AGENTS.md.
+# checks and its files, and markdown.yml, then a draft with these files
+# and the notes from RELEASES.md. One with -rcN is a pre-release. The
+# draft is published by hand, after its .dfu file was tried on a scope.
+# See "Releases" in AGENTS.md.
 name: Release
 
 on:
@@ -29,8 +29,12 @@ jobs:
     needs: check
     uses: ./.github/workflows/build.yml
 
+  markdown:
+    needs: check
+    uses: ./.github/workflows/markdown.yml
+
   release:
-    needs: build
+    needs: [build, markdown]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
