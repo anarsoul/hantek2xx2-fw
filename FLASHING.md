@@ -81,6 +81,11 @@ Other commands:
 
 From the source, `cargo run --release` builds the firmware and writes it with the flasher.
 
+### After the first installation
+
+Run `Zero calibration` from the settings list once, with nothing connected to the inputs.
+See [MANUAL.md](MANUAL.md#settings-list).
+
 ### What is kept
 
 An update keeps the settings, the zero calibration, the saved arbitrary waveforms and the copy of the factory calibration.

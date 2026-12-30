@@ -694,6 +694,12 @@ The file has all channels that are on, of one capture, also while the scope runs
 The capture is a whole one and newer than the lines before `--csv`, so it has their settings;
 at 100 ms/div and slower the program reads the parts of it until it is whole.
 
+It also saves the screen as a PNG file and a copy of the calibration record in the UFM of the FPGA, and sends the factory calibration of a backup of the flash for the scope to keep:
+
+    tools/scpi.py --screen screen.png
+    tools/scpi.py --ufm ufm.bin
+    tools/scpi.py --factory-load backup.bin
+
 ## Multimeter
 
 The names are those of OpenOSC.
