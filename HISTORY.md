@@ -247,6 +247,9 @@ With PWM mode 2, which holds the pin low as the stock firmware does, it stayed c
 The level of the pin was not measured.
 With the wave high for 54 % of the period and not 46 %, the multimeter was entered twice over USB and gave readings in DC V, without `BAT`;
 no known voltage was measured.
+At the time of `v0.1.0-rc3` (2026-12-29) the scope ran for more than 15 minutes and nothing became hot.
+The multimeter then read 1.402 V at a used battery, 5.1 kΩ at a resistor of 5.1 kΩ and 48.09 nF at a capacitor of 47 nF.
+The battery was not measured with another multimeter.
 
 The screen of the multimeter (`src/ui/meter.rs`; the `DMM` and `Scope` keys) was seen in every function, with the settings list over it and after that was closed.
 The Ω a row lower, where it was moved after it was seen a row above the letters beside it, was seen in "kΩ" on a 2C72 (2026-12-18), on the line of the k.
