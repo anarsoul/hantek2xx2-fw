@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       # All of the history and the tags: the version of the firmware is
-      # what `git describe` says, see build.rs.
+      # what `git describe` says, see version.rs.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -89,7 +89,7 @@ jobs:
         id: files
         run: |
           name=hantek2xx2-fw
-          # As build.rs makes the version, without the mark of changed
+          # As version.rs makes the version, without the mark of changed
           # files.
           tag=$(tools/version.sh)
           mkdir out

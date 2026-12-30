@@ -11,7 +11,7 @@ Keep this file in step with the code when a module is added or changes what it d
   the `set-vtor` feature of cortex-m-rt puts it right.
   Nothing the bootloader set up (clocks, SysTick, USART1) is relied on.
 
-- `build.rs` makes the version of the firmware of `git describe --tags --always --dirty=+` (`FW_VERSION`, `VERSION` in `src/main.rs`):
+- `version.rs`, which `build.rs` takes in, makes the version of the firmware of `git describe --tags --always --dirty=+` (`FW_VERSION`, `VERSION` in `src/main.rs`):
   the tag alone on its own commit, else the last tag of a release, the commits since and the commit, the commit alone while there is no tag, a `+` for files that were changed, and the version of `Cargo.toml` without git.
   The console, `*IDN?` and the settings list show it; it has to fit into a `Label`, 20 characters.
   The tag of a pre-release, `vX.Y.Z-rcN`, counts only on its own commit: with the commits since it would be too long.
@@ -661,6 +661,7 @@ Both builds for macOS come from the one ARM64 runner: the one for Intel is cross
 It writes through Hantek's bootloader; see "The bootloader as a USB device" in `docs/bootloader.md`.
 
 - `flasher/dfu`: the library.
+  Its `build.rs` takes in the same `version.rs` as the firmware, so `VERSION`, which the title of the window and `--version` show, is that of the firmware of the same commit.
   `layout.rs` reads the layout of the flash from the name of alternate setting 0 and has the limits:
   `Layout::writable` refuses anything below `0x08005000`, whatever the bootloader says.
   `file.rs` reads a `.dfu` file (CRC, IDs, alternate setting 0) or a plain image, and `Image::check` holds the rules of `tools/mkdfu.py` and more:

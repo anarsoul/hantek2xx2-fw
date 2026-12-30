@@ -16,6 +16,10 @@ pub use device::{Description, Dfu, Found, list};
 pub use file::{Element, Image};
 pub use layout::{APP_END, APP_START, FLASH_START, Layout, PAGE, SETTINGS_END, SETTINGS_START};
 
+/// The version of the flasher, that of the firmware of the same commit:
+/// `version.rs` at the top of the repository.
+pub const VERSION: &str = env!("FLASH_VERSION");
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// The system or the USB transfer failed.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The version of the commit that is checked out, as `build.rs` makes it,
+# The version of the commit that is checked out, as `version.rs` makes it,
 # without the mark of changed files: for the names of the files that the
 # CI builds.
 set -eu

@@ -75,7 +75,7 @@ Push a tag only when the user says so.
 
 A run that is started again replaces its draft, and never a published release.
 Do not move a tag whose release is published: make the next one.
-The version in the firmware and in the names of the files is from `git describe` (`build.rs`, `tools/version.sh`: change both).
+The version in the firmware, in the flasher and in the names of the files is from `git describe` (`version.rs`, `tools/version.sh`: change both).
 The tag of a pre-release counts only on its own commit.
 
 ## Things that can brick a device
@@ -152,7 +152,7 @@ The tag of a pre-release counts only on its own commit.
   a copy that is saved is never added to from there.
   A good part of a saved copy is used in place of that of the UFM, and a part that it does not have is taken from the UFM.
 - No floats where whole numbers do: numbers are whole units of a power of ten.
-- The version string (`FW_VERSION`, from `build.rs`) has to fit into a `Label`, 20 characters.
+- The version string (`FW_VERSION`, from `version.rs`) has to fit into a `Label`, 20 characters.
 - Timers: TIM1 (backlight, multimeter wave), TIM4 and TIM8 (buzzer) are taken; embassy's time driver is on TIM2.
 - Raise `DEVICE_RELEASE` (`bcdDevice`) in `src/usb.rs` with every change of a USB descriptor or of the answer to a standard request:
   Windows keeps what it learnt of a device by its IDs and that number.
@@ -175,7 +175,7 @@ One line each; the detail is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 - `main.rs`: the list of the modules.
   `board.rs`: clocks (8 MHz HSE, 72 MHz), JTAG off to free PB4, starts the tasks.
-  `build.rs`: the version from `git describe`.
+  `version.rs`: the version from `git describe`, for `build.rs` and the flasher.
 - `console.rs`: `print!` on USART1 (PA9, 115200), the main debugging tool.
   `power.rs`: power key, `off()`, panic and fault handlers.
   `battery.rs`: battery voltage, off when empty; `adc.rs`: its pins.

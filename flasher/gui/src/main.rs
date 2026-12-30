@@ -118,7 +118,7 @@ fn windows_adapter(
 fn options(fallback: bool) -> eframe::NativeOptions {
     let mut options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title(format!("Hantek 2xx2 flasher {}", env!("CARGO_PKG_VERSION")))
+            .with_title(format!("Hantek 2xx2 flasher {}", hantek2xx2_dfu::VERSION))
             .with_app_id("hantek-flash-gui")
             .with_inner_size([640.0, 480.0])
             .with_min_inner_size([480.0, 360.0]),
@@ -147,7 +147,7 @@ fn main() -> eframe::Result {
             }
             "--version" | "-V" => {
                 attach_console();
-                println!("hantek-flash-gui {}", env!("CARGO_PKG_VERSION"));
+                println!("hantek-flash-gui {}", hantek2xx2_dfu::VERSION);
                 return Ok(());
             }
             other => {

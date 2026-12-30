@@ -67,7 +67,7 @@ fn parse() -> Result<Option<Arguments>, String> {
                 return Ok(None);
             }
             "--version" | "-V" => {
-                println!("hantek-flash {}", env!("CARGO_PKG_VERSION"));
+                println!("hantek-flash {}", dfu::VERSION);
                 return Ok(None);
             }
             other if other.starts_with("--") => return Err(format!("Unknown option: {other}")),

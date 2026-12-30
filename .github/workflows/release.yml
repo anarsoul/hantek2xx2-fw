@@ -69,13 +69,18 @@ jobs:
           mv "$RUNNER_TEMP/SHA256SUMS" release/
           cat release/SHA256SUMS
 
-      # What `*IDN?` says is what build.rs made, not the names above.
+      # What `*IDN?` and the title of the flasher say is what version.rs
+      # made, not the names above.
       - name: Check the version in the programs
         run: |
           tar xzf "release/hantek2xx2-sim-$TAG-x86_64-linux.tar.gz" -C "$RUNNER_TEMP"
           version=$("$RUNNER_TEMP/hantek2xx2-sim-$TAG-x86_64-linux/hantek2xx2-sim" --version)
           echo "$version"
           [ "$version" = "hantek2xx2-fw $TAG" ]
+          tar xzf "release/hantek-flash-$TAG-x86_64-linux.tar.gz" -C "$RUNNER_TEMP"
+          version=$("$RUNNER_TEMP/hantek-flash-$TAG-x86_64-linux/hantek-flash" --version)
+          echo "$version"
+          [ "$version" = "hantek-flash $TAG" ]
           for file in release/*.bin; do
             grep --text --quiet --fixed-strings "$TAG" "$file"
           done
