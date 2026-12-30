@@ -93,8 +93,8 @@ Addresses are of the stock application; those that start with `0x2000` are its v
 - **[C]** `0x0800c53e`(pulse) sets the compare value.
   The menu value `BKLight` 1 to 10 (0 is in the option list, the minimum stored is 1) gives pulse = level * 60, so 60 to 600 of 651.
   Dimmed after `BL Time`: pulse 30.
-- **[C]** The set-up at `0x08037234` also configures TIM1 channel 3N on PB15 (PWM mode 2, compare `0x28b`, above the period, so a constant level).
-  **[G]** unused or an enable of something; not the backlight.
+- **[C]** The set-up at `0x08037234` also configures TIM1 channel 3N on PB15 (PWM mode 2, compare `0x28b`, above the period, so the pin stays low).
+  It is the wave for the multimeter, see "Entering the multimeter" in [dmm.md](dmm.md); not the backlight.
 
 ## DMA
 

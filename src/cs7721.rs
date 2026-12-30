@@ -2,8 +2,9 @@
 //!
 //! The two shift registers it is set by, its serial output, USART2 on PA3
 //! at 2400 baud, and a square wave of TIM1 on PB15, which the stock
-//! firmware has there while the multimeter is on; what it feeds is not
-//! known.
+//! firmware has there while the multimeter is on. It probably drives the
+//! transformer of the isolated supply of the multimeter, so the pin must
+//! not stand high: see "Entering the multimeter" in `docs/dmm.md`.
 //!
 //! On the computer `src/sim/cs7721.rs` takes the place of this file, with
 //! a model of the chip.
@@ -64,7 +65,8 @@ pub struct Chip {
 fn wave(on: bool) {
     let timer = pac::TIM1;
     let period = u32::from(timer.arr().read().arr()) + 1;
-    // A compare value of the whole period is an output that stands.
+    // In PWM mode 2 the output is high from the compare value on: with
+    // that of the whole period it stays low.
     let compare = if on {
         period * WAVE_HALF / WAVE_PERIOD
     } else {
@@ -98,11 +100,13 @@ impl Chip {
         unsafe { interrupt::USART2.enable() };
 
         // Channel 3 as a PWM whose complementary output alone is on,
-        // standing until the multimeter is entered.
+        // low until the multimeter is entered. With CC3E off, CH3N is not
+        // inverted: it is OC3REF itself. PWM mode 2, as in the stock
+        // firmware; mode 1 would hold the pin high.
         let timer = pac::TIM1;
         wave(false);
         timer.ccmr_output(1).modify(|w| {
-            w.set_ocm(0, pac::timer::vals::Ocm::PWM_MODE1);
+            w.set_ocm(0, pac::timer::vals::Ocm::PWM_MODE2);
             w.set_ocpe(0, true);
         });
         timer.ccer().modify(|w| w.set_ccne(2, true));

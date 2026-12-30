@@ -237,6 +237,13 @@ With nothing at the inputs all eleven functions came up with their units.
 On the console 0.75 s passed from `dmm: on` to the function for resistance, and 0.91 s for the currents, which have the steps of DC V before them.
 The firmware without the change was not tried with a current, so that it read wrong there is not known.
 
+PB15 while the multimeter is off (2026-12-29, a build of changed files on `743a79d`), on a 2C72.
+Up to `v0.1.0-rc2` the firmware held the pin high there, and the block beside `COMM_GND`, probably the transformer of the isolated supply of the multimeter, became hot within seconds.
+With PWM mode 2, which holds the pin low as the stock firmware does, it stayed cold in the oscilloscope mode, felt by hand soon after the start.
+The level of the pin was not measured.
+With the wave high for 54 % of the period and not 46 %, the multimeter was entered twice over USB and gave readings in DC V, without `BAT`;
+no known voltage was measured.
+
 The screen of the multimeter (`src/ui/meter.rs`; the `DMM` and `Scope` keys) was seen in every function, with the settings list over it and after that was closed.
 The Ω a row lower, where it was moved after it was seen a row above the letters beside it, was seen in "kΩ" on a 2C72 (2026-12-18), on the line of the k.
 

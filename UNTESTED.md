@@ -119,7 +119,8 @@ The multimeter (`src/dmm.rs`).
 Not tried: a current at the `A` input, an AC current, and more than 0.25 mA at the `mA` input;
 the input path of DC V that is set before A and mA when the multimeter is entered (`Function::entry_steps`), with a current in A or AC, or with a current after DC mV;
 whether frames come without the pulse of bit 7 of register A;
-what PB15 is at while the multimeter is off;
+PB15 low while the multimeter is off, in PWM mode 2 (`src/cs7721.rs`):
+that the transformer beside `COMM_GND` stays cold over a long time and after the multimeter was left, and that the multimeter reads a known voltage right with the wave high for 54 % of the period and not 46 %;
 a chip that stops sending, which is started anew;
 a current with a factor other than 1, which is drawn from its number and not from the segments of the frame.
 

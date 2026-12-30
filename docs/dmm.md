@@ -128,7 +128,11 @@ On a later entry, and from one function to another, A and mA keep the input path
 `0x0802a590` (CCR3 = 651, output constant) is called once at start.
 
 TIM1_CH3N is PB15: a 110.6 kHz square wave that runs only while the multimeter is on (C).
-What it feeds is not in the code (G: a charge pump or the supply/clock of the multimeter section).
+What it feeds is not in the code (G: the switch of the transformer of the isolated supply of the multimeter, the dark block beside `COMM_GND` and the relay `RL7` on the board).
+While the wave is off the pin is low (C): PWM mode 2 with a compare value above the period keeps OC3REF low, and with CC3E = 0, CC3NE = 1 and CC3NP = 0 the output CH3N is OC3REF, not its inverse.
+With the wave on, the pin is high for 351 of 651 counts.
+**Do not hold PB15 high**: if it drives that switch, a direct current flows through the winding.
+This firmware did so until 2026-12-29, in PWM mode 1, and that block became hot within seconds; with the pin low it stays cold (seen on a device).
 
 Start-up init `0x0802a530`: pins of the shift registers (`0x0802a3f8`, all four low), then USART2 (`0x0802a498`).
 
@@ -146,7 +150,7 @@ Other than the stock firmware it
 - takes a byte into a frame only if its high nibble is the number it has there;
 - waits for a frame that came after a current function was set before it decides on SELECT;
 - starts the chip anew, pulse and function, when no frame came for 2 s, three times at the most;
-- holds PB15 low while the multimeter is off (the compare value is the whole period, as in the stock firmware; which level that is there was not read).
+- holds PB15 low while the multimeter is off (PWM mode 2 and a compare value of the whole period, as in the stock firmware).
 
 The scope is stopped while the multimeter is on.
 The frames are printed on the console as `[dmm ..]` with what they show.
@@ -164,4 +168,4 @@ The scope ran again after the multimeter was left.
 With the screen (`src/ui/meter.rs`) and the keys a voltage, a resistance, continuity, a capacitance and the drop of a p-n junction in the diode test were measured and found right;
 the values were not written down.
 A current of 0.25 mA at the `mA` input was read right (2026-12-24, a 2C72), with the input path of DC V and with that of resistance, see "The input path of DC V" in [HISTORY.md](../HISTORY.md).
-Not seen yet: a current at the `A` input or an AC current, whether the pulse of bit 7 is needed, the level of PB15 while the multimeter is off.
+Not seen yet: a current at the `A` input or an AC current, whether the pulse of bit 7 is needed.

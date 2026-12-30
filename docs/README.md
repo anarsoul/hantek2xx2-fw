@@ -178,7 +178,7 @@ Those not listed are left as they are after reset, floating inputs.
 | PB8 | Output, low | Set up with the LEDs, never changed. | |
 | PB9 | Output, high | Set before the LCD is reset, never cleared: supply of the LCD or of its backlight. | G |
 | PB13, PB14 | Output | Key matrix, rows 4 and 3. | C |
-| PB15 | Alternate | TIM1 channel 3N: 110.6 kHz while the multimeter is on. | C |
+| PB15 | Alternate | TIM1 channel 3N: 110.6 kHz while the multimeter is on, low while it is off. Do not hold it high: see [dmm.md](dmm.md). | C |
 | PC0 | Output | High on external power without a USB host, low with a host. G: charge current. See [power.md](power.md). | C, G |
 | PC1 | Input, pull-down | External power present. | G |
 | PC2 | Output, low | Set up with the charger pins, never changed. | |
