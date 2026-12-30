@@ -107,7 +107,7 @@ Not tried:
 - The window with two devices in DFU mode (2026-12-23): the question before a write names the one that was chosen, and with that one unplugged its button is off and nothing is written to the other.
   Only the test of `gone` in `flasher/gui/src/app.rs` was run.
 - The box in the window's question before a write that erases the settings, as `flash --erase-settings` does.
-- Windows with WinUSB put on by Zadig; the builds of Windows and macOS in CI, and `Hantek Flasher.app`.
+- The build for macOS on Intel.
 - The window on Windows with Direct3D 12, and the software adapter.
 
 ## The multimeter

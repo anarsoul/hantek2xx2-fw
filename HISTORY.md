@@ -210,6 +210,10 @@ the bootloader, the slots at `0x0807a000` and the rest of the flash are the same
 `leave` by itself started the firmware, which had the default settings, `SYST:STOR?` `blank,blank,blank,blank`, `CAL:ZERO:INT?` all `NAN` and the row `Probes off, Enter`;
 a zero calibration with the inputs open passed after it, the halves within 0.2 counts of the run before.
 
+At the time of `v0.1.0-rc3` (2026-12-29) the installation was done from the beginning on Windows, with the window of the flasher too, and the flasher was run on macOS on Apple silicon:
+all of it worked.
+The version of Windows, the model of the scope and the commands were not written down, nor whether it was `Hantek Flasher.app` or `hantek-flash` on macOS.
+
 ## The multimeter
 
 The commands for zoyi_gui (`*ESE`, `SYST:CAP?`, `SYST:DMM:RES?`, `SYST:DMM:STAT?`) were run on a 2C72 with nothing at the inputs of the multimeter:
