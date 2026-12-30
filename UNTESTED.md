@@ -149,7 +149,8 @@ It still did not start there (`HISTORY.md`); not tried: whether Windows starts i
 
 The direction from the host of endpoint 0 at NAK during the status stage of a request without data to the host (`status` and `data_out` in `src/usb_driver.rs`), which let a scope start on Windows 11 with an xHCI of AMD (`HISTORY.md`).
 The scope of that report has a processor of kind 3.
-Not tried: a processor from ST, a host with EHCI, and Windows 10.
+A processor from ST works with it on a Mac (`HISTORY.md`).
+Not tried: a processor from ST on a host that asks for the packet of the status stage as late as that xHCI, a host with EHCI, and Windows 10.
 
 Remote control (`docs/scpi.md`).
 What was run on a device is at the top of that file.
@@ -159,11 +160,9 @@ Not tried:
   On the STM32 of a 2D42: two hours of frames, all whole, see `docs/scpi.md`.
 - That what was set is seen on the screen: the values were read back, and the screen looked at for a few only.
 - The data toggle after `CLEAR_FEATURE(ENDPOINT_HALT)` and after a `SET_CONFIGURATION` that no bus reset came before (2026-12-18, `data0` in `src/usb_driver.rs`), which the USB specification (9.4.5) has at DATA0.
-  Seen for `CLEAR_FEATURE` on a 2C72 of kind 3, see "Seen on a device" in `docs/clones.md`.
-  Not tried: a processor from ST, and the `SET_CONFIGURATION` without a bus reset.
+  Seen for `CLEAR_FEATURE` on a 2C72 of kind 3, see "Seen on a device" in `docs/clones.md`, and on the STM32 of a 2D42, where no reply was lost after it (`HISTORY.md`).
+  Not tried: the `SET_CONFIGURATION` without a bus reset.
   The virtual device cannot stand in for it.
-  To try: after an odd number of packets each way, `CLEAR_FEATURE(ENDPOINT_HALT)` as a plain control transfer to the IN and to the OUT endpoint, then `*IDN?`, which has to be answered;
-  not `libusb_clear_halt`, which loses packets of its own on a Linux host with xHCI.
 - That a program written for OpenOSC reads the preamble and a frame right: the forms are from its documents, not from a run against it.
 
 The model and the serial number in `*IDN?`.
