@@ -340,6 +340,7 @@ That release on the same day, `318ca3e`, a 2D42 with its generator at CH1 and CH
 That release on 2026-12-29, `2831950`, a 2C72, an hour of it with settings in a random order: the same place.
 The search for the edge 300 ns back (`EDGE_LATE`), on the same day and scope with the open gateware and with Hantek's design, `96664fe` with that change:
 the same place.
+The release `v20261227` once more on 2026-12-29, with that change, `993f8fe`, a 2C72, another hour of settings in a random order: the same place.
 
 ### The open gateware loaded at start
 

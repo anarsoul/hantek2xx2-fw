@@ -1305,6 +1305,21 @@ Seen on the same 2C72 (2026-12-29, `2831950`) with the file of the release `v202
 - 10 starts were written again (`starts unheard` on the console), each in a second in which the time base was 200 or 500 ns/div at some time.
   **[G]** The new capture was complete before the status was read, see `Fpga::start`.
 
+Seen on the same 2C72 and day with `993f8fe`, which looks for the edge 300 ns back, and the same file:
+
+- **Another hour, 3485 settings in another random order** of the same kind, 13940 captures with the same checks.
+  Of some 463000 transfers none was unanswered and none failed, and no capture was dropped.
+- The edge was at 0 s in every capture, 23 ns off at the most from 200 kHz on.
+  404 of the captures were at 2 V/div, with 750 kHz and more and the slope `Falling` or `Either`, where it was off in the hour before.
+- Four captures had a single wrong sample, 10 to 14 counts too low, where the signal comes near its high level:
+  all on CH1 at 200 ns/div and 1 V/div, with the ADC at 125 MHz, one with CH1 alone and three with both channels on.
+  The one of the hour before was at the same settings, with both channels on.
+  Four and one are too few to say that it became more frequent; the cause is not known.
+- 24 starts were written again, each within a second or so of a time base of 2 us/div or faster.
+  That fits the same guess: a capture takes some tens of us there.
+- The test signal is lower than set at a few Hz: 1.0 % at 4 Hz, 0.2 % at 7 Hz and 0.03 % at 40 Hz.
+  At 7 Hz it was the same at 50 and 100 ms/div, so it is **[G]** the signal and not the time base.
+
 Seen on a 2D42 (2026-12-27, `318ca3e`, reported in pull request 15) with the file of the release `v20261227`, loaded at start by the setting `Open gateware`:
 
 - `tools/check-third.py open` gave no line with a `!`.
