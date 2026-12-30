@@ -342,6 +342,16 @@ The search for the edge 300 ns back (`EDGE_LATE`), on the same day and scope wit
 the same place.
 The release `v20261227` once more on 2026-12-29, with that change, `993f8fe`, a 2C72, another hour of settings in a random order: the same place.
 
+### The first release candidate
+
+`v0.1.0-rc1` (2026-12-29, `97843ab`) on a 2C72 on USB power, its `.dfu` file from the draft of the release, written with `hantek-flash` for Linux (x86_64) from the same draft:
+
+- 152 pages were written and checked in 49 s.
+  The settings and the zero calibration were kept, and `*IDN?` and the page `Info` said `v0.1.0-rc1`.
+- With the open gateware (`Vf3`): the test signal, a single capture as CSV, the spectrum, and DC V of the multimeter with nothing connected.
+- With Hantek's design (`V07`): `tools/check-third.py signal1` without a `!`, `tools/check-parts.py -n 5` with every part moved by 0, the spectrum, and the multimeter set to resistance, continuity, the diode test and capacitance over SCPI with nothing connected.
+- Not tried: a signal at CH2, a known value at the multimeter, and the keys of the front panel.
+
 ### The open gateware loaded at start
 
 Seen on a 2C72 on USB power (2026-12-26, `40c685c` with the setting `Open gateware` added), the test signal at both channels:
@@ -547,6 +557,13 @@ It was run on the 2D42 on 2026-12-20, see "With the inputs open, all or nothing"
 
   CH2 is low at 125 MHz as in the entry of `PLAN.md` from before the bar.
   No run of a build without the bar was made next to it.
+
+- 24 runs with each design of the FPGA (2026-12-29, `v0.1.0-rc1`, the 2C72 on USB power, the inputs open), 18 of them after `CAL:ZERO:CLE`, with the console:
+  - With the open gateware, `v20261227`, all 24 passed.
+    The middle was the same from run to run within 0.8 counts at every V/div, channel mode and channel.
+  - With Hantek's design 2 failed with `-340`, both after `CAL:ZERO:CLE`, and the run after each passed:
+    at 5 V/div with both channels on, `zero of CH1: 6220 DAC moved it 2550 tenths of a count`, and at 50 mV/div with CH1 alone, `zero of CH1: 3072 DAC moved it 2400 tenths of a count`, where 1200 are expected.
+  - 2 of 24 against none of 24 can be chance.
 
 ## USB and the remote control
 

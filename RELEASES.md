@@ -23,6 +23,9 @@ It has an oscilloscope with a spectrum, a multimeter, a signal generator on the 
 - The firmware was tried on a 2C72 and on a 2D42.
   The 2C42 and the 2D72 were not tried.
 - [UNTESTED.md](UNTESTED.md) lists what was not tried on a device.
+- The zero calibration can fail now and then with nothing connected to the inputs.
+  The scope then keeps the calibration that it had.
+  Run `Zero calibration` again.
 - The open gateware for the FPGA is experimental and off by default.
 
 ### Files

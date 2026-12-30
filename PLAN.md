@@ -41,7 +41,12 @@ What was run on a device and seen is in [HISTORY.md](HISTORY.md).
     A capture that is all 255 is read again four times (`Fpga::samples`) and one that is all 0 is kept, and the zero calibration takes either for a trace out of the ADC's range and moves the middle by a span (`Fpga::move_middle`):
     so one capture that is not of the input fails a run, and whether these were of the input is not known.
     Whether it failed so before 2026-12-19 is not known either: `daa7de6` was seen passing, how many times was not counted.
-    To find it: a build that prints, after a failure, the means over the whole range of the offset DAC, the two halves of the samples, the status and the first bytes, and the captures after it.
+    Seen again on 2026-12-29 with Hantek's design, 2 of 24 runs, and in none of 24 with the open gateware ("The zero calibration" in `HISTORY.md`):
+    too few to say that the open gateware does not have it.
+    In both the trace moved at least twice as far as the offset DAC should move it, as if the gain of a finer V/div were still on.
+    That is a guess.
+    Not to be looked for in Hantek's design any more (decided on 2026-12-29), since the open gateware is to take its place, see "Planned".
+    What would find it: a build that prints, after a failure, the means over the whole range of the offset DAC, the two halves of the samples, the status and the first bytes, and the captures after it.
     One was made, and the failure it caught was in a branch it did not print in; since 2026-12-19 the image has room for more (up to `0x08079000`).
 - The trace can still be off with a slow signal that is about a division high, as a sine:
   the trigger then comes 10 counts after the level (`TRIGGER_HYSTERESIS`), and the firmware finds the crossing of the level only up to 300 ns (`EDGE_LATE`) or 16 samples (`EDGE_WINDOW`) before that.
@@ -113,6 +118,8 @@ What was run on a device and seen is in [HISTORY.md](HISTORY.md).
 
 ## Planned
 
+- The open gateware for every scope in place of Hantek's design, in the releases after v0.1.0 (decided on 2026-12-29).
+  Until then the setting `Open gateware` stays off by default.
 ### The spectrum (FFT)
 
 
