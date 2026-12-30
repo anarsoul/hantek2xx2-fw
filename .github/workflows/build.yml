@@ -11,6 +11,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # From release.yml, for a tag.
+  workflow_call:
 
 permissions:
   contents: read
@@ -89,7 +91,7 @@ jobs:
           name=hantek2xx2-fw
           # As build.rs makes the version, without the mark of changed
           # files.
-          tag=$(git describe --tags --always --abbrev=7)
+          tag=$(tools/version.sh)
           mkdir out
           cp "target/$name.dfu" "out/$name-$tag.dfu"
           cp "target/thumbv7m-none-eabi/release/$name.bin" "out/$name-$tag.bin"
@@ -337,7 +339,7 @@ jobs:
       - name: Collect the files
         id: files
         run: |
-          tag=$(git describe --tags --always --abbrev=7)
+          tag=$(tools/version.sh)
 
           # NAME.app in FOLDER, of PROGRAM, with the Info.plist PLIST and
           # the version of the Cargo.toml MANIFEST.

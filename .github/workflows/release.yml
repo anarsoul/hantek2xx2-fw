@@ -1,0 +1,95 @@
+# A tag vX.Y.Z or vX.Y.Z-rcN makes a release: all of build.yml, its
+# checks and its files, then a draft with these files and the notes from
+# RELEASES.md. One with -rcN is a pre-release. The draft is published by
+# hand, after its .dfu file was tried on a scope. See "Releases" in
+# AGENTS.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  # Before the long build: the form of the tag, the versions in the two
+  # Cargo.toml, and that there are notes.
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the tag and the notes
+        run: tools/release-notes.py "$GITHUB_REF_NAME"
+
+  build:
+    needs: check
+    uses: ./.github/workflows/build.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Each artifact in a folder of its name.
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      # The files of the release have the tag and the system in their
+      # names: the .exe files, which do not, go into a .zip. A file that
+      # is missing, or built with another version, fails here.
+      - name: Collect the files
+        run: |
+          mkdir release
+          for name in hantek2xx2-fw hantek2xx2-fw-dejavu; do
+            for type in dfu bin elf; do
+              cp "artifacts/$name-$TAG/$name-$TAG.$type" release/
+            done
+          done
+          for name in hantek-flash hantek2xx2-sim; do
+            for system in x86_64-linux aarch64-linux; do
+              cp "artifacts/$name-$TAG-$system/$name-$TAG-$system.tar.gz" release/
+            done
+            for system in aarch64-macos x86_64-macos; do
+              cp "artifacts/$name-$TAG-$system/$name-$TAG-$system.zip" release/
+            done
+            (cd artifacts && zip -r "../release/$name-$TAG-x86_64-windows.zip" "$name-$TAG-x86_64-windows")
+          done
+          (cd release && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS")
+          mv "$RUNNER_TEMP/SHA256SUMS" release/
+          cat release/SHA256SUMS
+
+      # What `*IDN?` says is what build.rs made, not the names above.
+      - name: Check the version in the programs
+        run: |
+          tar xzf "release/hantek2xx2-sim-$TAG-x86_64-linux.tar.gz" -C "$RUNNER_TEMP"
+          version=$("$RUNNER_TEMP/hantek2xx2-sim-$TAG-x86_64-linux/hantek2xx2-sim" --version)
+          echo "$version"
+          [ "$version" = "hantek2xx2-fw $TAG" ]
+          for file in release/*.bin; do
+            grep --text --quiet --fixed-strings "$TAG" "$file"
+          done
+
+      # A draft of an earlier run is replaced, a published release never.
+      - name: Make the draft
+        run: |
+          tools/release-notes.py "$TAG" > "$RUNNER_TEMP/notes.md"
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)
+          case "$draft" in
+            true) gh release delete "$TAG" --yes ;;
+            false) echo "::error::$TAG is already published"; exit 1 ;;
+          esac
+          options=()
+          case "$TAG" in *-rc*) options+=(--prerelease) ;; esac
+          gh release create "$TAG" --draft --verify-tag "${options[@]}" \
+            --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" release/*

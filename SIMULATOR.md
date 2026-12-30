@@ -4,11 +4,12 @@ The firmware also runs on a computer as a virtual scope: the same firmware, with
 Use it to see what the firmware does before you flash it, to write a program for the remote control, or to test a change.
 It needs no scope.
 
-GitHub Actions builds the program for each system: open a run under "Actions" and download the `hantek2xx2-sim-*` artifact of your system.
+Download the `hantek2xx2-sim-*` file of your system from the [releases](https://github.com/anarsoul/hantek2xx2-fw/releases).
+For the newest commit, open a run under "Actions" on GitHub and download the artifact of the same name.
 Nothing has to be installed:
 
 - Linux (x86_64, aarch64): a `.tar.gz` with `hantek2xx2-sim`.
-- Windows (x86_64): `hantek2xx2-sim.exe`.
+- Windows (x86_64): a `.zip` with `hantek2xx2-sim.exe`.
   A console window with the debug output of the firmware opens too.
   To end the program, close the window of the scope and not the console: if you close the console, the settings are not saved.
 - macOS (Apple silicon, Intel): a `.zip` with `Hantek Virtual Scope.app`, and `hantek2xx2-sim` for the command line.

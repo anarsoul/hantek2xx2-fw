@@ -12,8 +12,10 @@ Keep this file in step with the code when a module is added or changes what it d
   Nothing the bootloader set up (clocks, SysTick, USART1) is relied on.
 
 - `build.rs` makes the version of the firmware of `git describe --tags --always --dirty=+` (`FW_VERSION`, `VERSION` in `src/main.rs`):
-  the tag, the commits since and the commit, the commit alone while there is no tag, a `+` for files that were changed, and the version of `Cargo.toml` without git.
+  the tag alone on its own commit, else the last tag of a release, the commits since and the commit, the commit alone while there is no tag, a `+` for files that were changed, and the version of `Cargo.toml` without git.
   The console, `*IDN?` and the settings list show it; it has to fit into a `Label`, 20 characters.
+  The tag of a pre-release, `vX.Y.Z-rcN`, counts only on its own commit: with the commits since it would be too long.
+  `tools/version.sh` gives the CI the same version for the names of its files.
 
 - `src/main.rs` has the list of the modules, and which of them are others on the computer ("The virtual device" below).
 

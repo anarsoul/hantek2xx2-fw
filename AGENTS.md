@@ -60,6 +60,24 @@ its job `flasher-check` runs the formatter's check, clippy and the tests of `fla
 its job `markdown` runs `tools/semlines.py --check 400` on the Markdown files.
 Keep it in step when a module gets host tests or a build step is added.
 
+## Releases
+
+A tag `vX.Y.Z`, or `vX.Y.Z-rcN` for a pre-release, starts `.github/workflows/release.yml`: all of `build.yml`, then a draft of a release with its files.
+Push a tag only when the user says so.
+
+1. Set the version, `X.Y.Z` also for a pre-release, in `Cargo.toml` and `flasher/Cargo.toml`, and in both `Cargo.lock`.
+2. Write the notes under `## vX.Y.Z` in [RELEASES.md](RELEASES.md); a pre-release has the same ones.
+   List the changes of the remote control, those that break programs apart (see "Rules the code relies on").
+3. Check with `tools/release-notes.py vX.Y.Z`, which prints the notes as GitHub gets them.
+4. Push `main`, wait until its CI passes, then tag that commit and push the tag.
+5. Try the `.dfu` file of the draft on a scope.
+   The user publishes the draft on GitHub.
+
+A run that is started again replaces its draft, and never a published release.
+Do not move a tag whose release is published: make the next one.
+The version in the firmware and in the names of the files is from `git describe` (`build.rs`, `tools/version.sh`: change both).
+The tag of a pre-release counts only on its own commit.
+
 ## Things that can brick a device
 
 - **PB4 is the chip select of the FPGA's configuration port.**

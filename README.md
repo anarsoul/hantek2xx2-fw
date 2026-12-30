@@ -85,7 +85,8 @@ Taken with `tools/scpi.py --screen` on the virtual device (`cargo sim`).
 
 ## Building
 
-Every commit on `main` is built by GitHub Actions (`.github/workflows/build.yml`).
+The [releases](https://github.com/anarsoul/hantek2xx2-fw/releases) have the firmware ready to flash, and [RELEASES.md](RELEASES.md) has their notes.
+Every commit on `main` is built by GitHub Actions too (`.github/workflows/build.yml`).
 The run's artifact `hantek2xx2-fw-*` has the `.dfu` file, the plain image and the ELF file: open the run under "Actions" on GitHub and download it.
 The artifact `hantek2xx2-fw-dejavu-*` has the same files of the firmware with the text in DejaVu Sans (see below).
 To build the firmware yourself:
@@ -123,7 +124,7 @@ The feature `fpga-diag` adds remote control commands for such tests.
 [FLASHING.md](FLASHING.md) has the details, the use of dfu-util, and how to go back to the stock firmware.
 In short:
 
-1. Download the flasher of this project, the `hantek-flash-*` artifact of your system, from a run under "Actions" on GitHub.
+1. Download the firmware, `hantek2xx2-fw-*.dfu`, and the flasher of this project, the `hantek-flash-*` file of your system, from the [releases](https://github.com/anarsoul/hantek2xx2-fw/releases).
    It has `hantek-flash` for the command line and `hantek-flash-gui` with a window, for Linux, Windows and macOS.
 2. Let the flasher open the device: on Linux, install the udev rule `flasher/60-hantek2xx2-dfu.rules`;
    on Windows, install the WinUSB driver with [Zadig](https://zadig.akeo.ie).
@@ -170,7 +171,7 @@ The USB port is not isolated from the inputs: the probe ground is connected to t
 
 The firmware also runs on a computer as a virtual scope, with simulated hardware:
 to see what the firmware does before you flash it, to write a program for the remote control, or to test a change.
-Download the `hantek2xx2-sim-*` artifact of your system from a run under "Actions" on GitHub, or build and start it in the folder of this repository:
+Download the `hantek2xx2-sim-*` file of your system from the [releases](https://github.com/anarsoul/hantek2xx2-fw/releases), or build and start it in the folder of this repository:
 
     cargo sim
 

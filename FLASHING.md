@@ -20,11 +20,12 @@ Do not unplug the device before the flasher or dfu-util says that it is done.
 ## With the flasher
 
 `flasher/` has a flasher of this project for Linux, Windows and macOS: `hantek-flash` on the command line and `hantek-flash-gui` in a window.
-GitHub Actions builds both for each system: open a run under "Actions" and download the `hantek-flash-*` artifact of your system.
+Download the `hantek-flash-*` file of your system from the [releases](https://github.com/anarsoul/hantek2xx2-fw/releases), where the firmware is too, `hantek2xx2-fw-*.dfu`.
+For the newest commit, open a run under "Actions" on GitHub and download the artifact of the same name.
 Nothing has to be installed:
 
 - Linux (x86_64, aarch64): a `.tar.gz` with both programs and the udev rule.
-- Windows (x86_64): `hantek-flash.exe` and `hantek-flash-gui.exe`.
+- Windows (x86_64): a `.zip` with `hantek-flash.exe` and `hantek-flash-gui.exe`.
 - macOS (Apple silicon, Intel): a `.zip` with `Hantek Flasher.app`, the window, and `hantek-flash`.
   The application is not signed by a developer: open it the first time with right click, `Open`.
 

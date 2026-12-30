@@ -63,12 +63,21 @@ fn git(arguments: &[&str]) -> Option<String> {
 /// The version is what `git describe` says: the last tag, the number of
 /// commits since and the commit, as `v0.1.0-12-g4a513f1`, the tag alone
 /// when it is the commit that is built, and the commit alone while
-/// there is no tag. A `+` at the end tells that the files were not as
+/// there is no tag. The tag of a pre-release, as `v0.1.0-rc1`, counts
+/// only on its own commit, and there only without the tag of a release:
+/// `v0.1.0-rc1-12-g4a513f1` would not fit either. `tools/version.sh`
+/// does the same for the names of the files. A `+` at the end tells that the files were not as
 /// committed; `-dirty` would not fit into a row of the settings list
 /// (`ui::text::LABEL`). Without git, as from an archive of the sources,
 /// it is the version of `Cargo.toml`.
 fn version() {
-    let version = git(&["describe", "--tags", "--always", "--dirty=+", "--abbrev=7"])
+    const RELEASES: &str = "--exclude=*-rc*";
+    let describe = |arguments: &[&str]| {
+        git(&[&["describe", "--tags", "--dirty=+"], arguments].concat())
+    };
+    let version = describe(&["--exact-match", RELEASES])
+        .or_else(|| describe(&["--exact-match"]))
+        .or_else(|| describe(&["--always", "--abbrev=7", RELEASES]))
         .unwrap_or_else(|| env::var("CARGO_PKG_VERSION").unwrap());
     println!("cargo:rustc-env=FW_VERSION={version}");
 

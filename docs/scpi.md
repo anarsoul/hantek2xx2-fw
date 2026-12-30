@@ -141,7 +141,7 @@ A setting changed with a key is what a query answers afterwards.
 
 | Command | |
 | --- | --- |
-| `*IDN?` | `hantek2xx2-fw,<model>,<serial number>,<version>`, for example `hantek2xx2-fw,2C72,CN22040012345678-70,v0.1.0-12-g4a513f1`. The version is what `git describe` said at the build: the last tag, the number of commits since it and the commit, or the commit alone while there is no tag, with a `+` at the end if the files were not as committed. The serial number is `0` if the scope has none. See "The model" below. |
+| `*IDN?` | `hantek2xx2-fw,<model>,<serial number>,<version>`, for example `hantek2xx2-fw,2C72,CN22040012345678-70,v0.1.0-12-g4a513f1`. The version is what `git describe` said at the build: the tag alone if the commit has one, as `v0.1.0`, or `v0.1.0-rc1` for a pre-release, else the last tag of a release, the number of commits since it and the commit, or the commit alone while there is no tag, with a `+` at the end if the files were not as committed. The serial number is `0` if the scope has none. See "The model" below. |
 | `SYST:CAP?` | The functions of this firmware in one line, for a program that has to know what it can ask for. See "Capabilities" below. |
 | `*RST` | Set the oscilloscope, the cursors and the signal generator to their default settings, select the oscilloscope and DC voltage, and run. `WAV:SOUR` is `CHAN1` again, and `WAV:STAR`, `WAV:STOP` and `WAV:POIN` give the whole capture. The brightness, the backlight timer, the auto power off, the persistence, the key sound, `SYST:LOG`, `SYST:GAT`, `SYST:AWG:FORC` and `*ESE` do not change. The error queue and the event register are not cleared: use `*CLS`. |
 | `*CLS` | Clear the error queue and the event register. |
