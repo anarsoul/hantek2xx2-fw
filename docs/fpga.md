@@ -1293,9 +1293,14 @@ Seen on the same 2C72 (2026-12-29, `2831950`) with the file of the release `v202
   Of some 480000 transfers none was unanswered and none failed, and no capture was dropped.
 - In 78 captures the edge was 80 to 250 ns before 0 s, all at 2 V/div, with 750 kHz and more and the slope `Falling` or `Either`:
   in 37 of the 105 such settings, and in none of 196 at 0.5 and 1 V/div.
-  **[G]** The trigger comes at the lower threshold, 10 counts below the level, which is 0.8 V there and near the bottom of the signal, where the edge is slow.
-  The firmware then does not find the crossing of the level within `EDGE_WINDOW`, 16 samples.
-  Not compared with Hantek's design, which gets the same thresholds.
+  **[G]** The trigger comes at the level only if the signal passed the threshold on the other side of it before, 10 counts away, and else at the threshold after the level, as in the simulation.
+  10 counts are 0.8 V there, and the test signal is 22 to 23 counts high, so it passes the upper threshold in some periods only;
+  the lower one is near its bottom, where the edge is slow.
+  The firmware looked for the crossing of the level 16 samples before that at the most, and did not find it.
+  Since then it looks 300 ns back (`EDGE_LATE` in `src/fpga.rs`), and takes the difference of the two halves of the ADC out first:
+  of 594 captures at 0.5 and 2 V/div and 200 kHz to 1 MHz 108 were off by more than 60 ns before, by 245 ns at the most, and none after, 26 ns at the most.
+  Hantek's design is late too (the same scope and day): at 2 V/div, 1 MHz and the slope `Falling` the crossing was 29 to 43 samples before the trigger in 80 captures of 80, 175 ns at the most.
+  With the search 300 ns back none of the same 594 captures was off by more than 20 ns with it.
 - One capture had a single wrong sample, with both channels on at 200 ns/div and the limit at 250 MS/s.
 - 10 starts were written again (`starts unheard` on the console), each in a second in which the time base was 200 or 500 ns/div at some time.
   **[G]** The new capture was complete before the status was read, see `Fpga::start`.

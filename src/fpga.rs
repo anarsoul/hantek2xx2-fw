@@ -113,6 +113,15 @@ const MODE_INTERLEAVED: u8 = 0x01;
 /// The edge that triggered is looked for this many samples either way of
 /// where the trigger should be.
 const EDGE_WINDOW: usize = 16;
+/// And at least this long before it, in ps. A signal that does not pass
+/// the threshold on the other side of the level triggers at the one after
+/// the level, `TRIGGER_HYSTERESIS` counts late: up to 250 ns were seen on
+/// a device, with the test signal a division high. Not after it, where
+/// the trigger is never early and the next edge may be.
+const EDGE_LATE: u64 = 300_000;
+// `Capture::edge` and `Capture::crossing` count to it in an `i8`, at the
+// fastest clock: 250 MS/s.
+const _: () = assert!(EDGE_LATE.div_ceil(timebase::period(3, 0, true)) < 128);
 /// Bits 2 to 4 of the status are the state of the acquisition, and from
 /// this state on it was triggered. Seen on a device: 1 while the samples
 /// before the trigger are taken, 2 while the trigger is waited for, 3
@@ -1375,6 +1384,12 @@ impl Settings {
         (columns * SLOW_SAMPLES_PER_COLUMN + 2 * EDGE_WINDOW as i32).max(PRE_LEAST as i32) as usize
     }
 
+    /// How many samples before where the trigger should be its edge is
+    /// looked for.
+    fn edge_before(&self) -> usize {
+        EDGE_WINDOW.max(EDGE_LATE.div_ceil(self.sample_period()) as usize)
+    }
+
     /// What is written for the samples before and after the trigger. The
     /// stock firmware halves both below 1 us/div if a function that was
     /// not read says so. With the interleaved sampling the FPGA counts
@@ -1973,9 +1988,9 @@ pub struct Capture {
     /// Of the spectrum, which `to_trace` makes.
     pub peak: Option<Peak>,
     /// The first sample past the trigger level on an edge of the slope
-    /// set, the nearest to where the trigger should be and within 16
-    /// samples of it, counted from there. `None` if there is no such
-    /// edge.
+    /// set, the nearest to where the trigger should be, counted from
+    /// there: from `Settings::edge_before` samples before it to
+    /// `EDGE_WINDOW` after it. `None` if there is no such edge.
     pub edge: Option<i8>,
     /// The sample nearest to where the signal crossed the trigger level,
     /// on a straight line between that sample and the one before it;
@@ -4130,10 +4145,15 @@ impl Fpga {
         let at = |i: usize| samples[layout.first + i * layout.step];
         let pre = settings.pre();
         let slope = settings.trigger.slope;
+        // Without the difference of the two halves of the ADC: with it a
+        // slow edge crosses the level at every other sample for a while.
+        let correction = self.correction(&settings, settings.trigger_channel());
+        let sample = |i: usize| raw(samples, layout, correction, i);
+        let to = i32::from(level);
         let crosses = |i: usize| {
-            let (before, after) = (at(i - 1), at(i));
-            let rising = before < level && after >= level;
-            let falling = before > level && after <= level;
+            let (before, after) = (sample(i - 1), sample(i));
+            let rising = before < to && after >= to;
+            let falling = before > to && after <= to;
             match slope {
                 Slope::Rising => rising,
                 Slope::Falling => falling,
@@ -4141,21 +4161,17 @@ impl Fpga {
             }
         };
         // None in the roll, which has no trigger.
-        let window = pre - EDGE_WINDOW..pre + EDGE_WINDOW;
+        let window = pre - settings.edge_before()..pre + EDGE_WINDOW;
         let seen = valid.start < window.start && window.end <= valid.end && !settings.roll();
         let edge = window
             .filter(|&i| seen && crosses(i))
             .min_by_key(|&i| i.abs_diff(pre));
         let crossing = edge.map_or(pre, |i| {
-            let to_level = level.abs_diff(at(i - 1));
-            let step = at(i).abs_diff(at(i - 1));
+            let to_level = to.abs_diff(sample(i - 1));
+            let step = sample(i).abs_diff(sample(i - 1));
             // Less than half way along the step: nearer to the sample
             // before.
-            if u16::from(to_level) * 2 < u16::from(step) {
-                i - 1
-            } else {
-                i
-            }
+            if to_level * 2 < step { i - 1 } else { i }
         });
         let from_pre = |i: usize| (i as i32 - pre as i32) as i8;
 

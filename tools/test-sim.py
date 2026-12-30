@@ -1917,11 +1917,36 @@ def auto_off(program, folder):
         d.no_errors("the auto power off")
 
 
+def late_trigger(program, folder):
+    """The place of the edge when the signal does not reach the threshold
+    on the other side of the level: the FPGA triggers at the threshold
+    after the level then, and the firmware finds the crossing of the level
+    before that. 1 MHz, 22 counts high at 2 V/div, with the threshold
+    10 counts from the level."""
+    with Device(program, "--ch1", "sine,1e6,1.76,0.88") as d:
+        for other in ("OFF", "ON"):
+            for rate in ("76.9e6", "250e6"):
+                d.settle("*RST", "CHAN2:DISP " + other, "CHAN1:SCAL 2", "TIM:SCAL 2e-7",
+                         "ACQ:SRAT:MAX " + rate)
+                for slope, level in (("NEG", 1.12), ("POS", 0.64)):
+                    d.settle("TRIG:EDGE:SLOP " + slope, "TRIG:EDGE:LEV %g" % level)
+                    times, channels = d.scope.frame()
+                    volts = channels[1]
+                    # The noise gives an edge more than one crossing.
+                    passed = [times[i] for i in range(1, len(times))
+                              if (volts[i] < level) != (volts[i - 1] < level)
+                              and (volts[i + 10 if i + 10 < len(volts) else -1] > level)
+                              == (slope == "POS")]
+                    check("%s at %s Sa/s, CH2 %s: the edge from 0 s in ns" % (slope, rate, other),
+                          round(1e9 * min(passed, key=abs, default=float("inf")), 1), 0, 30)
+        d.no_errors("the late trigger")
+
+
 TESTS = (help_text, calibrate, zero_power, scope_mode, remote_stopped, remote_measurements,
          time_bases, sample_rates, generator, auto_set, zero_locks, auto_locks,
          zero_failed, zero_noisy, spectrum,
          after_spectrum, arbitrary, slots, factory, generator_snap, list_keys, connections,
-         web_pages, contract, contract_parts, csv_export, channel_times, gateware,
+         web_pages, contract, contract_parts, csv_export, channel_times, late_trigger, gateware,
          backlight_timer, auto_off)
 NAMES = {test.__name__: test for test in TESTS}
 ALONE = ("help_text", "calibrate")
