@@ -113,7 +113,7 @@ Kind 3, with this firmware:
   Not checked against the marking of the chip.
 - **USB does not work with embassy's driver** (embassy-stm32 0.6.0), which counts on what ST's part does by itself.
   `src/usb_driver.rs` is used instead; with it the unit enumerates and the serial port works on a Linux host with xHCI and on one with EHCI (a Pinebook).
-  The same driver works on a processor from ST too (seen on a device; the data toggle of `data0` was not tried there).
+  The same driver works on a processor from ST too (seen on a device; no reply was lost after `CLEAR_FEATURE(ENDPOINT_HALT)` there, but the toggle bits were not read).
   What was seen on kind 3, with the registers of the peripheral traced in the interrupt:
   - With embassy's driver the interrupt came without end with `RESET` set in `ISTR`, the bus idle (`FNR` `9800`), and nothing else ran, not even the task that should have dealt with the reset.
     With the peripheral suspended (`FSUSP`, `LP_MODE`) or not.

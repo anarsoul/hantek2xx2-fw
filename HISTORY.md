@@ -603,6 +603,17 @@ There, on Linux, the host asks at once and gets the packet that the peripheral s
 With the direction from the host left at NAK there (`status` and `data_out`), as the library of ST in the stock firmware leaves it, the scope started on that computer (seen on a device of somebody else, a build of `792be11` with the change, 2026-12-28).
 That the processor answers with a STALL for both directions when one of them is at STALL is a guess that fits it; nothing else was changed.
 The same build on a 2C72 of kind 3 on Linux with xHCI (2026-12-28): the kernel listed it without an error, cdc_acm made ttyACM0, and `*IDN?` answered over it.
+On a processor from ST, the STM32 of a 2D42, with `bec7d58` on a Mac with Apple silicon and macOS 27 (2026-12-30), nothing failed and `SYST:ERR?` had no error after it:
+- `SET_FEATURE` and `CLEAR_FEATURE` of the remote wakeup, which have no data and so end in `status`, 500 in turn, each read back with `GET_STATUS`;
+- 400 changes of the speed of the port and 400 of DTR and RTS through the driver of macOS, with `*IDN?` answered after each, and 150 times the port opened and closed;
+- 100 requests that the scope does not know, each refused, and the request after it answered;
+- 11 resets of the port from the host, with `*IDN?` answered after each; the scope had a new address after the one where it was looked at;
+- `CLEAR_FEATURE(ENDPOINT_HALT)` as a plain control transfer with the port open, 20 times to the endpoint each way, after an even and an odd number of packets in turn:
+  the first `*IDN?` after it was answered each time.
+  The toggle bits were not read;
+- about 1600 blocks of 3072 bytes of a stopped capture, all the same, at 300 kB/s.
+
+Whether macOS fetched the packet of the driver in the status stage or the one that the peripheral sends by itself was not looked at.
 
 A key pressed by a finger in the remote mode: on a 2C72 (2026-12-18) with the port open, on the screen of the multimeter, `Menu` pressed twice did nothing, and the power key turned the device off, which saved its settings.
 On a 2D42 (2026-12-18) with a program that does not set DTR, so that the scope does not know of it, the remote mode ended at the first key, `Menu`, which did nothing else;
@@ -809,7 +820,7 @@ The last two were in the builds that ran on a 2C72 and a 2D42 on 2026-12-26 (`--
 
 A review of `f35d225`: three findings, all of them there in the code.
 Two were found by the second review of 2026-12-15 too: the rest of a line after another program opened the port, and the data toggle after `CLEAR_FEATURE(ENDPOINT_HALT)`.
-All three are done; the toggle was seen on a 2C72 of kind 3, not on a processor from ST (see "USB and the remote control" in `UNTESTED.md`).
+All three are done; the toggle was seen on a 2C72 of kind 3, and `CLEAR_FEATURE` was tried on a processor from ST later (see "USB and the remote control").
 The other two were run on the computer only, see "The flash and the saved records" there.
 
 ## Plans that were carried out
