@@ -122,7 +122,8 @@ The feature `fpga-diag` adds remote control commands for such tests.
 ## Flashing
 
 [FLASHING.md](FLASHING.md) has the details, the use of dfu-util, and how to go back to the stock firmware.
-In short:
+To use the flasher with a window, follow the steps in [In the window](FLASHING.md#in-the-window).
+In short, on the command line:
 
 1. Download the firmware, `hantek2xx2-fw-*.dfu`, and the flasher of this project, the `hantek-flash-*` file of your system, from the [releases](https://github.com/anarsoul/hantek2xx2-fw/releases).
    It has `hantek-flash` for the command line and `hantek-flash-gui` with a window, for Linux, Windows and macOS.
