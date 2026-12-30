@@ -14,7 +14,7 @@ What `docs/scpi.md` has under "OpenOSC Panel" (2026-12-21), on the virtual devic
 - The `Amplitude` row of the screen on a D model, which has the peak-to-peak voltage as `SOUR:VOLT` has.
 - The new fields of `SYST:CAP?` and `WAV:POIN` below 100.
 - How many frames a second a program gets at 20 ms/div with the wait of 0.9 s.
-- The panel itself with a scope.
+- The panel itself with a D model; it was run with a 2C72, see `HISTORY.md`.
 - What a review of these changes found (2026-12-21), with `contract` and `connections` of `tools/test-sim.py` for the first two and no test for the others:
   - `WAV:STAR` and `WAV:STOP` are all points again when a program opens the port.
   - In roll mode, the part that fills the capture has a new number if samples of the parts before are no longer in it.
@@ -113,7 +113,8 @@ Not tried:
 ## The multimeter
 
 The commands for zoyi_gui (`*ESE`, `SYST:CAP?`, `SYST:DMM:RES?`, `SYST:DMM:STAT?`).
-Not tried: a change of the range in the statistics (tried on the computer only), a frame without a number (14), a D model, and zoyi_gui itself.
+Not tried: a change of the range in the statistics (tried on the computer only), a frame without a number (14), and a D model.
+The program zoyi_gui itself was run with a 2C72, see `HISTORY.md`.
 
 The multimeter (`src/dmm.rs`).
 Not tried: a current at the `A` input, an AC current, and more than 0.25 mA at the `mA` input;

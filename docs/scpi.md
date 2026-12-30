@@ -791,7 +791,10 @@ They answer `-113`.
 
 [OpenOSC Panel](https://fyfar.github.io/openosc-panel/) works with a device that answers as its [COMMANDS.md](https://github.com/Fyfar/openosc-panel/blob/main/COMMANDS.md) says.
 This firmware follows that file as of 2026-12-21.
-`WAV:FRAM?` was seen on a 2C72, the rest on the virtual device only.
+The panel was run with a 2C72.
+`WAV:FRAM?` was looked at by itself on a 2C72, the rest of what the file asks for on the virtual device only.
+The browser offers the port of this firmware (`1209:0001`) after "Show all serial ports (other firmware)" on the panel's connect card:
+it has its own IDs and name, not those of OpenOSC.
 These points are its own:
 
 - `SYST:CAP?` has no `HPOS`: `TRIG:POS` is the position of the trigger on the screen here, not in the record.

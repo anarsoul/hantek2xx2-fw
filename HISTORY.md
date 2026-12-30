@@ -652,6 +652,11 @@ The serial number at 688, the three flags at 756 to 758 set, and `9c c6 00 20` t
   A `STOP` sent right behind a `WAV:FRAM?` was done 0.90 s after the query, and the stopped scope answered the held capture at once.
 - `SYST:ERR?` had no error after all of it, and `SYST:STAC?` answered 2840.
 
+OpenOSC Panel and zoyi_gui themselves were run with a 2C72 (written down on 2026-12-30), and both work with this firmware.
+The captures, the spectrum and the multimeter were looked at in both.
+The program zoyi_gui shows the spectrum that the scope sends (`WAV:SPEC?`); the panel makes its own of the samples of `WAV:FRAM?`.
+The versions of the programs and of the firmware were not written down.
+
 ## The stack
 
 The margin of the stack in `tools/size.sh` is from a run through the settings list, both channels with cursors and persistence, the X-Y mode, the roll, the auto set, the multimeter, the generator with `SYST:AWG:FORC ON` and 523 frames of the remote mode:
