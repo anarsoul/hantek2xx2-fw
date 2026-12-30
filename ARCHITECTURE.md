@@ -65,7 +65,8 @@ Keep this file in step with the code when a module is added or changes what it d
 
   The task runs in its own executor in the interrupt of the unused UART4, below the power key and above the main executor;
   `start` gives its spawner, and the key scan runs there too.
-  The IDs are a test number of pid.codes, `1209:0001`, to be replaced before a release.
+  The IDs are a test number of pid.codes, `1209:0001`, to be replaced once pid.codes gives this firmware one of its own;
+  the first release does not wait for that.
 
 - `src/usb_driver.rs`: the driver of the USB peripheral for embassy-usb, in place of the one of embassy-stm32, which does not work on a processor of kind 3 (most likely an HK32F103):
   see "Seen on a device" in `docs/clones.md`.

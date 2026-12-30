@@ -41,7 +41,8 @@ use crate::time;
 use crate::usb_driver::{self, Driver};
 
 /// A test number of pid.codes, for devices that are not given away. To
-/// be replaced before this firmware is.
+/// be replaced once this firmware is given one of its own; the first
+/// release does not wait for that, see `PLAN.md`.
 const VENDOR_ID: u16 = 0x1209;
 const PRODUCT_ID: u16 = 0x0001;
 /// `bcdDevice`. Windows keeps what it learnt of a device by vendor ID,

@@ -6,17 +6,16 @@ What was run on a device and seen is in [HISTORY.md](HISTORY.md).
 
 ## Before the first release
 
-- USB IDs of our own in place of the test number `1209:0001`, which is not to be given out:
-  a PID of pid.codes, asked for with a pull request to `pidcodes/pidcodes.github.com` (`org/<name>/index.md` and `1209/<PID>/index.md`; any free PID but `0xxx` and `1xxx`).
-  Asked for: https://github.com/pidcodes/pidcodes.github.com/pull/1471 (2026-12-23, waits to be merged).
-  To do once it is: the new number in the firmware and in what finds the scope by it.
-  `tools/scpi.py` and the programs on the host find the scope by them.
 - Worth doing, not needed: an empty battery seen once at the stock threshold of 3.1 V (`docs/power.md`);
   kind 3 turned off at 3.3 V on the corrected reading, seen;
   now 3.35 V, not seen.
 
 ## Known and not done
 
+- USB IDs of our own in place of the test number `1209:0001`, which pid.codes does not mean for devices that are given away:
+  a PID of pid.codes, asked for with https://github.com/pidcodes/pidcodes.github.com/pull/1471 (2026-12-23, waits to be merged).
+  The first release does not wait for it and goes out with the test number (decided on 2026-12-29).
+  To do once it is merged: the new number in the firmware and in what finds the scope by it, `tools/scpi.py` and the programs on the host.
 - The power off for an empty battery is in `battery::task`, in the main executor:
   with that one hung, the battery is drained (found in the review of 2026-12-15, read from the code).
   It no longer waits for the screen to take the notice, and `console::flush` gives up after about 250 ms.
