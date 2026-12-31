@@ -619,6 +619,13 @@ A key pressed by a finger in the remote mode: on a 2C72 (2026-12-18) with the po
 On a 2D42 (2026-12-18) with a program that does not set DTR, so that the scope does not know of it, the remote mode ended at the first key, `Menu`, which did nothing else;
 the scope ran on.
 
+The remote mode with a host that gives no power, the WiFi bridge hantek2xx2-wifi, on a 2C72 (2026-12-31).
+Before, PC1 alone closed the port within 50 ms after it was opened, and the first key ended the remote mode.
+With the frame number of USB (`usb_driver::frame`) the arrow keys did nothing after 53 s without a command, and the message stayed.
+With hantek2xx2-gui capturing over the bridge the keys were locked, the mode ended by itself when the cable to the bridge was pulled, and after the cable was put back and the program connected again all worked as before.
+With the cable to a computer pulled the mode ended too.
+So the frame number stands still without a host on that scope.
+
 `TFOR`, `*OPC?` ended by a line, the model in `*IDN?` and `SYST:DMM:READ?` were run:
 one capture without a trigger in the normal and in the single sweep, `0` from `*OPC?` 9 ms after a `STOP`, `2C72` with a serial number that ends in `-70`, and the reading of eight functions with nothing at the inputs;
 `2D42` on a 2D42, and with its generator at the inputs of the multimeter readings without a prefix (`999,3,0,V,DC AUTO`), one held at 1 V while the output went to -1 V (`1000,3,0,V,DC AUTO HOLD`), the relative mode (`499,3,0,V,DC AUTO REL`) and `SYST:DMM:STAT?`.

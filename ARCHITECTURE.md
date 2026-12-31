@@ -106,7 +106,7 @@ Keep this file in step with the code when a module is added or changes what it d
   If the second channel's `Waveform::sequence` or its `Reduction` is not that of the first, nothing is sent and another capture is waited for, `FRAME_TRIES` times at the most and within the same `FRAME_PATIENCE`, so a block is always of one capture.
 
   `SYST:REM ON` is the remote mode (`ui::set_remote`): the traces are not drawn, a message says so, and `fpga::task` reads every capture as soon as it is complete in place of one every `SCREEN_PERIOD`, which takes a program from 20 frames a second to 45;
-  the key scan drops the keys while a program has the port open (`port::open`, the DTR line), the mode ends when the port is closed or the cable taken out (`port::closed`, from PC1: DTR does not go low then), and with a key if nobody has it open.
+  the key scan drops the keys while a program has the port open (`port::open`, the DTR line), the mode ends when the port is closed or the cable taken out (`port::closed`, when PC1 is low and the frame number of USB stands still for 200 ms: DTR does not go low then, and PC1 is low too with a host that gives no power), and with a key if nobody has it open.
   When it ends the task draws the capture it holds, since none comes while stopped:
   `SYST:REM OFF` has it do so and waits (`fpga::Remote::Redraw`), so that `DISP:DATA?` after it has the new traces, and for the other ends the task sees it by itself.
   `WAV:MEAS?` and `MEAS:ITEM?` measure the points in `fpga::WAVEFORM` with `measure::measure`.

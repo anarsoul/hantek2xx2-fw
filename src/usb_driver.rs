@@ -297,6 +297,13 @@ pub fn resets() -> u32 {
     RESETS.load(Ordering::Relaxed)
 }
 
+/// The number of the last frame, 0 to 2047. A host begins one every
+/// millisecond, whether there are data or not, unless it suspends the
+/// bus: a number that stands still means that no host is there.
+pub fn frame() -> u16 {
+    pac::USB.fnr().read().fn_()
+}
+
 /// Prints the counters and the registers as they are.
 pub fn print_state() {
     let regs = pac::USB;

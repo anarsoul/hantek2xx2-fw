@@ -171,6 +171,8 @@ Not tried: a device without a serial number.
 Frames and the remote mode (`WAV:FRAM?`, `WAV:SEQ?`, `WAV:SNAP`, `SYST:REM`).
 Not tried:
 
+- The end of the port by the frame number of USB (`usb_driver::frame`, 2026-12-31) on a processor from ST, and with a host that suspends the bus and resumes it, after which the port is open again.
+  Seen on a 2C72 with the WiFi bridge and with a computer, see `HISTORY.md`.
 - Whether a key ever came between the reads of the two channels of a frame in the runs of `HISTORY.md`, so that the next capture was read (`FRAME_TRIES`):
   nothing tells it from the host.
 - A packet that the host never takes: `put` in `src/usb.rs` gives up the write after `REPLY_PATIENCE`, but the packet that was put into the endpoint before stays VALID, and every packet after it waits for it.

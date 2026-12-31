@@ -7,7 +7,9 @@
 //!
 //! The pins, as the stock firmware drives them:
 //!
-//! - PC1, input: high with external power, which is the cable.
+//! - PC1, input: high with external power. A host may give none, as the
+//!   WiFi bridge (hantek2xx2-wifi) does: low does not mean that no host
+//!   is there.
 //! - PC15: the pull-up of D+. Off at start, for 200 ms at the least and
 //!   until `fpga::task` told what the device is (`identify`), and on
 //!   from then on, cable or not; the stock firmware has it follow PC1.
@@ -65,6 +67,9 @@ const DETACH: Duration = Duration::from_millis(200);
 const IDENTITY_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often the cable is looked at.
 const CABLE_PERIOD: Duration = Duration::from_millis(50);
+/// After how many looks in a row at the same frame number the host is
+/// gone: 200 ms, in which a host begins 200 frames.
+const FRAMES_STOPPED: u8 = 4;
 
 /// External power is there.
 static EXTERNAL: AtomicBool = AtomicBool::new(false);
@@ -304,6 +309,8 @@ async fn task(pins: Pins) {
         let mut storm_told = false;
         let mut resets = 0;
         let mut told = time::now();
+        let mut frame = usb_driver::frame();
+        let mut same = 0u8;
         loop {
             usb_driver::watch(&mut storm_told);
             let now = usb_driver::resets();
@@ -319,13 +326,28 @@ async fn task(pins: Pins) {
             }
             if !on {
                 HOST.store(false, Ordering::Relaxed);
-                // DTR does not go low with the cable out, and no bus
-                // reset comes until it is put back: without this the
-                // keys would stay locked in the remote mode.
-                if port::open() {
-                    port::closed();
-                    println!("usb: port open = false, the cable is out");
-                }
+            }
+
+            let last = core::mem::replace(&mut frame, usb_driver::frame());
+            same = if frame == last {
+                same.saturating_add(1)
+            } else {
+                0
+            };
+            // DTR does not go low with the cable out, and no bus reset
+            // comes until it is put back: without this the keys would
+            // stay locked in the remote mode. Not by PC1 alone: a host
+            // that gives no power is still there.
+            if !on && same >= FRAMES_STOPPED && port::open() {
+                port::closed();
+                println!("usb: port open = false, the host is gone");
+            }
+            // The host only suspended the bus: DTR is as it was, and
+            // nothing comes that would wake `open` below. After a bus
+            // reset DTR is low.
+            if same == 0 && control_changed.dtr() && !port::open() {
+                port::opened();
+                println!("usb: port open = true, the host is back");
             }
             charge.set_level((!HOST.load(Ordering::Relaxed)).into());
             ticker.next().await;

@@ -232,9 +232,9 @@ pub fn opened() {
 }
 
 /// The program that had the port open is gone: DTR went low (also on a
-/// bus reset, which clears it in the class), or the cable was taken
-/// out. Ends the remote mode, which the program asked for. From the
-/// task only: the cable and the DTR line are watched there.
+/// bus reset, which clears it in the class), or the host is gone, as
+/// with the cable out. Ends the remote mode, which the program asked
+/// for. From the task only: the host and the DTR line are watched there.
 pub fn closed() {
     OPEN.store(false, Ordering::Relaxed);
     crate::ui::end_remote();
