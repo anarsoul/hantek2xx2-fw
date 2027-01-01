@@ -231,6 +231,15 @@ pub fn opened() {
     OPENED.signal(());
 }
 
+/// The host is back after `closed`, and the program that had the port
+/// open still has it: the bus was only suspended. Nothing is cleared and
+/// no session begins, unlike in `opened`: a command of that program may
+/// be here already. From the task only.
+#[cfg(target_os = "none")]
+pub fn resumed() {
+    OPEN.store(true, Ordering::Relaxed);
+}
+
 /// The program that had the port open is gone: DTR went low (also on a
 /// bus reset, which clears it in the class), or the host is gone, as
 /// with the cable out. Ends the remote mode, which the program asked

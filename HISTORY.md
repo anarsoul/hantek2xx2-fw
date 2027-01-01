@@ -625,6 +625,10 @@ With the frame number of USB (`usb_driver::frame`) the arrow keys did nothing af
 With hantek2xx2-gui capturing over the bridge the keys were locked, the mode ended by itself when the cable to the bridge was pulled, and after the cable was put back and the program connected again all worked as before.
 With the cable to a computer pulled the mode ended too.
 So the frame number stands still without a host on that scope.
+With `port::resumed` (2026-12-31), on the 2C72 with a computer:
+40 of 40 first commands right after the port was opened were answered, the remote mode stayed for 5 s without a command and ended when the port was closed.
+A port that was closed with a reply unread and opened again at once gave the end of that reply, `:1`, before the next one in 3 of 10 runs, and in none of 30 with a pause of 0.1 s or 0.3 s between.
+The suspend itself was not tried.
 
 `TFOR`, `*OPC?` ended by a line, the model in `*IDN?` and `SYST:DMM:READ?` were run:
 one capture without a trigger in the normal and in the single sweep, `0` from `*OPC?` 9 ms after a `STOP`, `2C72` with a serial number that ends in `-70`, and the reading of eight functions with nothing at the inputs;

@@ -18,6 +18,7 @@
 //!   the charge current.
 //! - PC2: low.
 
+use core::cell::Cell;
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -303,6 +304,10 @@ async fn task(pins: Pins) {
     pull_up.set_high();
     let mut device = builder.build();
 
+    // The port was closed because the host was gone, and DTR did not go
+    // low since.
+    let host_gone = Cell::new(false);
+
     // The pins of the cable, and what there is to tell of the bus.
     let cable = async {
         let mut ticker = Ticker::every(CABLE_PERIOD);
@@ -340,13 +345,15 @@ async fn task(pins: Pins) {
             // that gives no power is still there.
             if !on && same >= FRAMES_STOPPED && port::open() {
                 port::closed();
+                host_gone.set(true);
                 println!("usb: port open = false, the host is gone");
             }
             // The host only suspended the bus: DTR is as it was, and
             // nothing comes that would wake `open` below. After a bus
-            // reset DTR is low.
-            if same == 0 && control_changed.dtr() && !port::open() {
-                port::opened();
+            // reset DTR is low, and the next program is for `open`.
+            if same == 0 && host_gone.get() && control_changed.dtr() {
+                host_gone.set(false);
+                port::resumed();
                 println!("usb: port open = true, the host is back");
             }
             charge.set_level((!HOST.load(Ordering::Relaxed)).into());
@@ -359,8 +366,12 @@ async fn task(pins: Pins) {
         loop {
             control_changed.control_changed().await;
             let dtr = control_changed.dtr();
+            if !dtr {
+                host_gone.set(false);
+            }
             if dtr != port::open() {
                 if dtr {
+                    host_gone.set(false);
                     port::opened();
                 } else {
                     port::closed();
