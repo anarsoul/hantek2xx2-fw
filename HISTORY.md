@@ -366,6 +366,16 @@ The release `v20261227` once more on 2026-12-29, with that change, `993f8fe`, a 
 - With Hantek's design (`V07`): `tools/check-third.py signal1` without a `!`, `tools/check-parts.py -n 5` with every part moved by 0, the spectrum, and the multimeter set to resistance, continuity, the diode test and capacitance over SCPI with nothing connected.
 - Not tried: a signal at CH2, a known value at the multimeter, and the keys of the front panel.
 
+### The release v0.1.1
+
+`v0.1.1` (2026-12-31, `66385b9`) on a 2C72 on USB power, its `.dfu` file from the draft of the release, written with `hantek-flash` for Linux (x86_64) from the same draft:
+
+- 161 pages were written and checked in 51 s, and the scope started by itself.
+  `*IDN?` said `v0.1.1`.
+- The records of the settings and of the zero calibration were there after it (`SYST:STOR?`: `0:820,blank,0:524,blank`), and the zero calibration was in use (`CAL:ZERO:POW?`, `CAL:ZERO:OFFS?`).
+- A square wave at CH1 at 100 us/div: a capture as CSV, 3072 points, and the picture of the screen with a steady trace and `Trig'd`.
+- The lock of the keys in the remote mode was tried before the release was made, and not again with this file.
+
 ### The open gateware loaded at start
 
 Seen on a 2C72 on USB power (2026-12-26, `40c685c` with the setting `Open gateware` added), the test signal at both channels:
