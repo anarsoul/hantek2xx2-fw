@@ -1388,21 +1388,21 @@ dependencies = [
 
 [[package]]
 name = "hantek2xx2-dfu"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nusb",
 ]
 
 [[package]]
 name = "hantek2xx2-flash"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hantek2xx2-dfu",
 ]
 
 [[package]]
 name = "hantek2xx2-flash-gui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "eframe",
  "hantek2xx2-dfu",
